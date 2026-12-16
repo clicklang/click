@@ -84,8 +84,8 @@ impl WrittenWordCall {
         })
     }
 
+    #[cfg(test)]
     fn export(&self) -> OldMachineTerm {
-        #[cfg(test)]
         let _ = self.exported.set(());
         OldMachineTerm::PureFunctionApplication {
             name: self.name.clone(),
@@ -196,8 +196,8 @@ impl WrittenMixedCall {
         })
     }
 
+    #[cfg(test)]
     fn export(&self) -> OldMachineTerm {
-        #[cfg(test)]
         let _ = self.exported.set(());
         crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
         OldMachineTerm::ClickFunctionApplication {
@@ -230,6 +230,7 @@ impl WrittenWordInput {
     }
 
     /// Only a caller that requests the whole legacy word needs this output.
+    #[cfg(test)]
     pub(super) fn export(&self) -> OldMachineTerm {
         match self {
             Self::Word(slot) => slot.export(),
@@ -649,21 +650,20 @@ impl WrittenWordSlot {
         }
     }
 
+    #[cfg(test)]
     fn word(&self) -> OldMachineTerm {
         crate::instrumentation::record_deterministic_work(1);
         self.export()
     }
 
+    #[cfg(test)]
     fn export(&self) -> OldMachineTerm {
         match self {
             Self::Produced(producer) => producer.export_word(),
             Self::Call(call) => call.export(),
             Self::MixedCall(call) => call.export(),
-            Self::Leaf(leaf, ..) => {
-                #[cfg(test)]
-                if let Self::Leaf(_, requested) = self {
-                    let _ = requested.set(());
-                }
+            Self::Leaf(leaf, requested) => {
+                let _ = requested.set(());
                 leaf.word()
             }
             Self::Read(read, _) => read.clone().into_word(),
@@ -675,7 +675,7 @@ impl WrittenWordSlot {
                 destination: *destination,
             },
             Self::Float(root) => KernelTermExport::float_machine(root).expect("floating argument"),
-            Self::Compound(operation) => operation.word().clone(),
+            Self::Compound(operation) => operation.export(),
             Self::BoolCast(to, value, _) => OldMachineTerm::BoolCast {
                 to: *to,
                 value: value.clone(),

@@ -586,6 +586,7 @@ impl Hash for KernelObservedArgument {
 #[derive(Default)]
 struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
+    #[cfg(test)]
     Old(OldMachineTerm),
     Address(Address),
     Read(WrittenMachineRead),
@@ -593,6 +594,7 @@ enum MachineLeaf {
     BooleanApplication(Arc<PureApplicationIdentity>),
 }
 impl MachineLeafCache {
+    #[cfg(test)]
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,

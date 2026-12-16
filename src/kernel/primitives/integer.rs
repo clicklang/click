@@ -152,6 +152,7 @@ struct SharedPureApplicationNode {
     arguments: ApplicationArguments,
     /// The callee's declared result type: a payload, not part of `identity`.
     declared: crate::kernel::DeclaredResultType,
+    #[cfg(test)]
     native_output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
 }
@@ -612,6 +613,7 @@ impl SharedPureApplication {
             name,
             arguments,
             declared,
+            #[cfg(test)]
             native_output: OnceLock::new(),
             common_arguments: Mutex::new(None),
         }))
@@ -1014,8 +1016,9 @@ impl SharedPureApplication {
         matches!(&slots[index], ApplicationSlot::Scalar { output, .. } if output.get().is_some())
     }
 
-    /// Compatibility output for callers that still borrow a complete machine
+    /// Compatibility output for tests that still borrow a complete machine
     /// word. Reading the name, slots, or identity does not construct this output.
+    #[cfg(test)]
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
         self.0.native_output.get_or_init(|| {
             crate::instrumentation::record_deterministic_work(self.arity() + 1);
@@ -1392,6 +1395,7 @@ enum MachineIntegerOperand {
         identity: Option<SharedMachineIntegerTerm>,
         producer: WrittenObservation,
         root: OnceLock<KernelTerm>,
+        #[cfg(test)]
         word: OnceLock<OldMachineTerm>,
     },
     // A call or floating operand retains its own slot. It can supply a
@@ -1419,6 +1423,7 @@ impl WrittenObservation {
         }
     }
 
+    #[cfg(test)]
     fn word(&self) -> OldMachineTerm {
         match self {
             Self::Read(read) => read.clone().into_word(),
@@ -1435,11 +1440,13 @@ impl WrittenObservation {
 /// there is no such spelling, both native readers borrow the structural value.
 enum MachineIntegerNativeSource {
     Written(MachineWordSpelling),
+    #[cfg(test)]
     Structural,
 }
 
 enum MachineWordSpelling {
     Supplied(KernelTerm),
+    #[cfg(test)]
     Output(OldMachineTerm),
     // TODO(M5): a Click call keeps its supplied application beside its call
     // root; this is a second form of the same value and goes with the
@@ -1448,6 +1455,7 @@ enum MachineWordSpelling {
 }
 
 impl MachineWordSpelling {
+    #[cfg(test)]
     fn written(&self) -> &OldMachineTerm {
         match self {
             Self::Supplied(input) => input.retained_machine_input().expect("supplied word slot"),
@@ -1836,6 +1844,7 @@ impl SharedMachineIntegerTerm {
                 identity: None,
                 producer: WrittenObservation::Address(address.clone(), class.clone()),
                 root: OnceLock::new(),
+                #[cfg(test)]
                 word: OnceLock::new(),
             }
         })
@@ -1850,6 +1859,7 @@ impl SharedMachineIntegerTerm {
                 identity: Some(identity),
                 producer,
                 root: OnceLock::new(),
+                #[cfg(test)]
                 word: OnceLock::new(),
             },
             reading: OnceLock::new(),
@@ -1970,6 +1980,7 @@ impl SharedMachineIntegerTerm {
                 identity: None,
                 producer: WrittenObservation::Root(root.clone()),
                 root: OnceLock::new(),
+                #[cfg(test)]
                 word: OnceLock::new(),
             }
         })
@@ -2461,6 +2472,7 @@ impl SharedMachineIntegerTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn structural_value(&self) -> &OldMachineTerm {
         match &self.0.operand {
             MachineIntegerOperand::Selected { producer, word, .. } => {
@@ -2483,7 +2495,8 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    pub fn value(&self) -> &OldMachineTerm {
+    #[cfg(test)]
+    pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.0.operand {
             MachineIntegerOperand::Selected { .. } => self.structural_value(),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.value(),

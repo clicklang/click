@@ -105,7 +105,8 @@ impl KernelMemoryRead {
     }
 
     /// Explicit output for callers that still return a native machine value.
-    #[cfg_attr(test, track_caller)]
+    #[cfg(test)]
+    #[track_caller]
     pub(crate) fn written_scalar(&self, kind: LoadKind) -> OldMachineTerm {
         self.written_read(kind).into_word()
     }

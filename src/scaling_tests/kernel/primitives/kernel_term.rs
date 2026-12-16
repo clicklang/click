@@ -589,11 +589,14 @@ fn nested_read_address_import_is_linear_beside_unrelated_memory() {
                 Box::new(address(index)),
                 LoadKind::Int32,
             );
+            let exports = KernelTermExport::machine_export_count();
             let (term, work) = crate::instrumentation::measure_deterministic_work(|| {
                 raw.producer(MachineIntegerType::Int32)
             });
             assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
-            assert_eq!(KernelTermExport::machine(&term).unwrap(), raw.into_word());
+            assert_eq!(term.read_for_output().as_ref(), Some(&raw));
+            assert!(!term.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(
                 work <= 5 * depth + 5,
                 "depth={depth}, unrelated={unrelated}, work={work}"

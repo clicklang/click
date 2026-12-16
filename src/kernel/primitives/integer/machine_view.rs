@@ -2715,14 +2715,17 @@ mod tests {
                     count,
                 );
                 // TODO(M5-delete): retain the three import checks until written operators disappear.
-                let term = root.written_operator().unwrap();
-                let imported = KernelTermImport::default().machine(format, &term);
-                let arithmetic = KernelTermImport::default()
-                    .machine_arithmetic(format, &term)
-                    .unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let arithmetic =
+                    SharedMachineIntegerTerm::arithmetic_observation(format, root.clone()).unwrap();
+                let argument =
+                    crate::kernel::PureFunctionArgument::SharedMachine(arithmetic.clone());
+                let imported = KernelTermImport::default().argument(&argument);
                 let observed =
-                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&term));
-                for path in [&root, &imported, &arithmetic, &observed] {
+                    KernelTerm::retained_machine_operand(format, MachineOperandView::Shared(&root));
+                assert!(!arithmetic.has_boxed_operand());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                for path in [&root, &imported, arithmetic.producer(), &observed] {
                     let KernelTermNode::MachineBinary { arguments, .. } = path.node() else {
                         panic!("expected shift")
                     };

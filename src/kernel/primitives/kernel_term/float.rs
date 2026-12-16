@@ -298,6 +298,17 @@ impl KernelTermExport {
 }
 
 #[cfg(test)]
+fn round_trip_float(root: &KernelTerm) -> KernelTerm {
+    let before = KernelTermExport::float_export_count();
+    let value = KernelTermExport::float(root).expect("floating program value");
+    let argument = PureFunctionArgument::Value(value);
+    let restored = KernelTermImport::for_exact_field_inputs().argument(&argument);
+    assert_eq!(&restored, root);
+    assert_eq!(KernelTermExport::float_export_count(), before);
+    restored
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -353,9 +364,11 @@ mod tests {
                         KernelTermExport::default().argument(&root).unwrap(),
                         argument
                     );
-                    let native = KernelTermExport::float_machine(&root).unwrap();
-                    assert_eq!(native.written_literal_bits(), Some((*carrier, *bits)));
-                    assert_eq!(KernelTermImport::default().float(format, &native), root);
+                    let restored = round_trip_float(&root);
+                    assert_eq!(
+                        FloatOperandView::Shared(&restored).literal(),
+                        Some((*carrier, *bits))
+                    );
                 }
             }
         }
@@ -408,14 +421,13 @@ mod tests {
                 assert_eq!(view.constant_bits(), chosen.then_some(sign));
                 assert_eq!(view.closed_arithmetic_bits(), None);
                 assert!(!root.has_cached_machine_leaf());
-                let native = KernelTermExport::float_machine(&root).unwrap();
-                assert_eq!(KernelTermImport::default().float(format, &native), root);
+                round_trip_float(&root);
             }
         }
     }
 
     #[test]
-    fn float_arithmetic_uses_shared_operands_and_explicit_export() {
+    fn float_arithmetic_uses_shared_operands_through_the_program_value() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let variable =
@@ -431,8 +443,7 @@ mod tests {
             assert_eq!(view.literal(), None);
             assert_eq!(view.variable(), None);
             assert!(!root.has_cached_machine_leaf());
-            let native = KernelTermExport::float_machine(&root).unwrap();
-            assert_eq!(KernelTermImport::default().float(format, &native), root);
+            round_trip_float(&root);
         }
     }
 }
@@ -443,6 +454,7 @@ mod scaling_tests {
 }
 
 impl KernelTerm {
+    #[cfg(test)]
     fn float_written_atom(&self) -> Option<OldMachineTerm> {
         let format = FloatOperandView::from_shared(self)?.format();
         match self.node() {

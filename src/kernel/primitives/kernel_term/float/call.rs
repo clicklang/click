@@ -69,16 +69,14 @@ mod tests {
             vec![(opaque.clone(), None), (nested.clone(), None)],
         );
         let exports = KernelTermExport::float_export_count();
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
-            KernelTermExport::float_machine(&outer).unwrap()
-        else {
+        let result = round_trip_float(&outer);
+        let ("parent", [first, second]) = FloatOperandView::Shared(&result).call().unwrap() else {
             panic!("floating result");
         };
-        let [
-            PureFunctionArgument::Value(ProgramValue::Float32(first)),
-            PureFunctionArgument::Value(ProgramValue::Float64(second)),
-        ] = arguments.as_slice()
-        else {
+        let (ProgramValue::Float32(first), ProgramValue::Float64(second)) = (
+            KernelTermExport::float(first).unwrap(),
+            KernelTermExport::float(second).unwrap(),
+        ) else {
             panic!("mixed-width floating arguments");
         };
         assert_eq!(first.root().id(), opaque.id());
@@ -88,7 +86,7 @@ mod tests {
             assert!(!argument.has_cached_native_argument());
             assert!(!argument.has_cached_machine_leaf());
         }
-        assert_eq!(KernelTermExport::float_export_count(), exports + 1);
+        assert_eq!(KernelTermExport::float_export_count(), exports);
     }
 
     #[test]
@@ -143,22 +141,40 @@ mod tests {
                     KernelTermNode::FloatCall(_)
                 ));
                 assert_eq!(root.children()[1].id(), seed.id());
-                let exported = KernelTermExport::float_machine(&root).unwrap();
-                let OldMachineTerm::ClickFunctionApplication {
-                    name,
-                    arguments,
-                    declared: result,
-                } = &exported
-                else {
+                let restored = round_trip_float(&root);
+                let KernelTermNode::FloatCall(call) = restored.node() else {
                     panic!("float call output")
                 };
-                assert_eq!(name, "float_result");
-                assert_eq!(arguments, &expected);
-                assert_eq!(format!("{arguments:?}"), format!("{expected:?}"));
-                assert_eq!(result, &declared);
+                assert_eq!(call.name, "float_result");
+                assert_eq!(
+                    DeclaredResultType::declared(restored.ty().clone()),
+                    declared
+                );
+                assert_eq!(call.shared_machine_arguments.len(), expected.len());
+                for ((selected, carrier), expected) in call
+                    .arguments
+                    .iter()
+                    .zip(&call.shared_machine_arguments)
+                    .zip(&expected)
+                {
+                    match (carrier, expected) {
+                        (Some(actual), PureFunctionArgument::SharedMachine(expected)) => {
+                            assert_eq!(actual, expected);
+                            assert_eq!(actual.producer(), expected.producer());
+                            assert_eq!(selected, expected.producer());
+                            assert!(!actual.has_boxed_operand());
+                        }
+                        (None, PureFunctionArgument::Value(_)) => {
+                            let actual = KernelTermExport::default().argument(selected).unwrap();
+                            assert_eq!(&actual, expected);
+                            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                        }
+                        _ => panic!("changed argument carrier"),
+                    }
+                }
                 assert!(
                     FloatOperandView::Shared(&root)
-                        .syntax_equal(FloatOperandView::Native(format, &exported))
+                        .syntax_equal(FloatOperandView::Shared(&restored))
                 );
                 root
             });

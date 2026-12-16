@@ -78,6 +78,7 @@ impl KernelTerm {
     }
 
     /// Preserve this producer's typed root through a still-native field.
+    #[cfg(test)]
     pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
         Some(self.written_operand_leaf()?.word())
     }
@@ -393,6 +394,7 @@ impl KernelTerm {
     }
 
     /// Materialize a complete input only for a borrowed compatibility output.
+    #[cfg(test)]
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
         match self.node() {
             KernelTermNode::MachineObservationInput { observation, .. } => {
@@ -448,6 +450,7 @@ impl KernelTerm {
         self.call_application_identity().cloned()
     }
 
+    #[cfg(test)]
     pub(super) fn written_bool_cast(&self) -> Option<OldMachineTerm> {
         let KernelTermNode::BoolCast {
             destination,
@@ -1803,12 +1806,12 @@ impl KernelTermExport {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
+    #[cfg(test)]
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("machine");
         use KernelTermNode as Node;
         use OldMachineTerm as Old;
-        #[cfg(test)]
         MACHINE_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         crate::instrumentation::record_deterministic_work(1);
         Ok(match term.node() {

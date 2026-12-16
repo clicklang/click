@@ -801,11 +801,7 @@ mod handle_tests {
         let _session = super::super::VerificationSession::enter();
         let id = ThreadHandle(42);
         let shared = id.machine_root();
-        let native = shared.retained_machine_leaf().unwrap();
-        assert_eq!(
-            KernelTermImport::default().machine(MachineIntegerType::UInt64, &native),
-            shared
-        );
+        let exports = KernelTermExport::machine_export_count();
         let observed = super::super::SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt64,
             shared.clone(),
@@ -816,10 +812,10 @@ mod handle_tests {
         );
         assert_eq!(observed.operand_view().thread_handle(), Some(id));
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
-        assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
         assert!(!shared.has_cached_machine_leaf());
-        let exports = KernelTermExport::machine_export_count();
+        assert!(shared.machine_constant_reading().is_none());
+        assert!(observed.operand_view().written_literal().is_none());
         let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
             shared.clone(),
         ));
@@ -838,8 +834,14 @@ mod handle_tests {
                 .is_empty()
         );
         assert!(shared.is_shared_machine_operand());
-        assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
-        assert_eq!(native.as_machine_constant(), None);
+        let argument = stored.pure_call_argument();
+        let super::super::PureFunctionArgument::SharedMachine(held) = &argument else {
+            panic!("typed thread handle");
+        };
+        assert_eq!(held, &observed);
+        assert_eq!(KernelTermImport::default().argument(&argument), shared);
+        assert!(!held.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         for number in [0, 42, 43] {
             let equality = t::conditions::uint64_equal(shared.clone(), t::uint64_literal(number));
             assert_eq!(

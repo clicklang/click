@@ -381,6 +381,7 @@ impl KernelMatch {
                 .collect::<Result<_, &'static str>>()?,
         })
     }
+    #[cfg(test)]
     pub(crate) fn export_machine(
         &self,
         export: &mut KernelTermExport,
@@ -439,12 +440,12 @@ impl KernelMatch {
         SCALAR_MATCH_OUTPUTS.with(std::cell::Cell::get)
     }
 
+    #[cfg(test)]
     pub(super) fn export_scalar_arms(
         &self,
         export: &mut KernelTermExport,
         bodies: impl ExactSizeIterator<Item = OldMachineTerm>,
     ) -> Result<OldMachineTerm, &'static str> {
-        #[cfg(test)]
         SCALAR_MATCH_OUTPUTS.with(|count| count.set(count.get() + 1));
         debug_assert_eq!(self.arms.len(), bodies.len());
         Ok(OldMachineTerm::AlgebraicMatch {
@@ -642,21 +643,17 @@ mod tests {
             let variable = Variable(996_101);
             let scrutinee =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(program_type)]);
-            let mut written = OldMachineTerm::var(variable);
-            for _ in 0..16 {
-                written = OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee.clone()),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![AlgebraicValue::Program(format.symbolic_value(variable))],
-                        binding_names: names(),
-                        body: written,
-                    }],
-                };
-            }
             let machine_outputs = KernelTermExport::machine_export_count();
             let arm_outputs = KernelMatch::scalar_output_count();
-            let imported = KernelTermImport::for_exact_field_inputs().machine(format, &written);
+            let fields = vec![AlgebraicValue::Program(format.symbolic_value(variable))];
+            let slot = WrittenWordSlot::fixture_nested_matches(
+                (0..16).map(|_| (scrutinee.clone(), "Arm", fields.clone(), names())),
+                crate::kernel::test_terms::machine_variable(format, variable),
+            );
+            let input = KernelTerm::from_written_word_slot(format, slot);
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let imported = import.open_machine_input(format, &input);
+            let expected_scrutinee = import.algebraic(&scrutinee);
             let stored = crate::kernel::RetainedProgramValue::from(match format {
                 MachineIntegerType::Int128 => ProgramValue::Int128(
                     crate::kernel::RetainedInt128::from_match_root(imported.clone()).unwrap(),
@@ -674,6 +671,15 @@ mod tests {
                         panic!("nested retained match");
                     };
                     assert_eq!(current.ty(), &ty);
+                    assert_eq!(matched.arguments[0], expected_scrutinee);
+                    assert_eq!(matched.arms.len(), 1);
+                    assert_eq!(matched.arms[0].variant, "Arm");
+                    assert_eq!(
+                        matched.arms[0]
+                            .export_bindings(&mut KernelTermExport::default())
+                            .unwrap(),
+                        fields
+                    );
                     let binding = &matched.arms[0].bindings[0];
                     assert_eq!(binding.ty(), &ty);
                     let AlgebraicValue::Program(value) =
@@ -700,9 +706,8 @@ mod tests {
             }
             assert_eq!(KernelTermExport::machine_export_count(), machine_outputs);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
-            for root in roots {
-                assert_eq!(KernelTermExport::machine(root).unwrap(), written);
-            }
+            assert_eq!(roots[0], roots[1]);
+            assert!(!input.written_compound_has_native_output());
         }
     }
 
@@ -780,20 +785,29 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    fn numeric_match_input(format: MachineIntegerType, body: KernelTerm) -> KernelTerm {
+        let slot = WrittenWordSlot::fixture_match_arm(
+            scrutinee(),
+            "Box",
+            binding(),
+            names(),
+            body.with_machine_observation_type(format),
+        );
+        KernelTerm::from_written_word_slot(format, slot)
+    }
+
     #[test]
     fn numeric_match_roots_preserve_observation_identity_and_typed_arms() {
         use crate::kernel::test_terms as t;
         let _session = crate::kernel::VerificationSession::enter();
         let body = t::int32_add(t::int32_variable(991981), t::int32_literal(1));
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let matched = numeric_match(format, body.clone());
-            let native = matched
-                .export_machine(&mut KernelTermExport::default())
-                .unwrap();
-            let a = matched.into_term();
-            let b = KernelTermImport::default().machine(format, &native);
-            assert!(matches!(a.node(), KernelTermNode::Match(_)));
             let exports = KernelTermExport::machine_export_count();
+            let a = numeric_match(format, body.clone()).into_term();
+            let input = numeric_match_input(format, body.clone());
+            let b = KernelTermImport::default().open_machine_input(format, &input);
+            assert!(matches!(a.node(), KernelTermNode::Match(_)));
+            assert_eq!(a, b);
             let observed = SharedMachineIntegerTerm::observe_shared(format, a.clone()).unwrap();
             assert_eq!(
                 observed,
@@ -801,7 +815,7 @@ mod tests {
             );
             assert_eq!(
                 observed,
-                SharedMachineIntegerTerm::intern(format, native.clone())
+                SharedMachineIntegerTerm::from_retained_input(format, &input).unwrap()
             );
             assert!(crate::kernel::shared_machine_syntax_equal(&a, &b));
             let other = if format == MachineIntegerType::Int32 {
@@ -812,10 +826,10 @@ mod tests {
             let reread = a.with_machine_observation_type(other);
             assert_eq!(
                 SharedMachineIntegerTerm::observe_shared(other, reread).unwrap(),
-                SharedMachineIntegerTerm::intern(other, native.clone())
+                SharedMachineIntegerTerm::from_retained_input(other, &input).unwrap()
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelTermExport::machine(&b).unwrap(), native);
+            assert!(!input.written_compound_has_native_output());
         }
     }
 
@@ -833,16 +847,20 @@ mod tests {
                 crate::kernel::test_terms::int32_literal(1),
             );
             for body in [cast, sum] {
-                let matched = numeric_match(format, body);
-                let root = matched.into_term();
+                let input = numeric_match_input(format, body.clone());
+                let root = numeric_match(format, body).into_term();
                 let exports = KernelTermExport::machine_export_count();
                 let observed = SharedMachineIntegerTerm::observe_shared(format, root.clone())
                     .expect("opaque arm leaves fit arithmetic storage");
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                let written = KernelTermExport::machine(&root).unwrap();
-                let imported = KernelTermImport::default().machine(format, &written);
+                let imported = KernelTermImport::default().open_machine_input(format, &input);
                 assert!(crate::kernel::shared_machine_syntax_equal(&root, &imported));
-                assert_eq!(observed, SharedMachineIntegerTerm::intern(format, written));
+                assert_eq!(
+                    observed,
+                    SharedMachineIntegerTerm::from_retained_input(format, &input).unwrap()
+                );
+                assert!(!input.written_compound_has_native_output());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }
@@ -856,20 +874,25 @@ mod tests {
             vec![],
             crate::kernel::DeclaredResultType::int32(),
         );
-        let native = numeric_match(format, call)
-            .export_machine(&mut KernelTermExport::default())
-            .unwrap();
-        let root = KernelTermImport::default().machine(format, &native);
         let exports = KernelTermExport::machine_export_count();
+        let root = numeric_match(format, call.clone()).into_term();
+        let input = numeric_match_input(format, call);
         let observed = SharedMachineIntegerTerm::observe_shared(format, root).unwrap();
-        // Exercise a cold arithmetic import before `intern` records an alias.
         let arithmetic = KernelTermImport::default()
-            .machine_arithmetic(format, &native)
+            .import_written_operator(
+                &input,
+                format,
+                written_unary::WrittenOperatorImport::Arithmetic,
+            )
             .unwrap();
         let imported =
             SharedMachineIntegerTerm::arithmetic_observation(format, arithmetic).unwrap();
         assert_eq!(observed, imported);
-        assert_eq!(observed, SharedMachineIntegerTerm::intern(format, native));
+        assert_eq!(
+            observed,
+            SharedMachineIntegerTerm::from_retained_input(format, &input).unwrap()
+        );
+        assert!(!input.written_compound_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -890,19 +913,31 @@ mod tests {
         assert_eq!(common.arms[0].bindings[0].ty(), &KernelType::Integer);
         assert_eq!(common.arms[0].binding_names.get(0), Some("field"));
         assert_eq!(common.export_integer(&mut export).unwrap(), integer);
-        assert!(common.export_machine(&mut export).is_err());
+        assert!(crate::kernel::StoredMachineTerm::from_root(common.into_term()).is_none());
+        let exports = KernelTermExport::machine_export_count();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let native = numeric_match(format, crate::kernel::test_terms::int32_literal(7))
-                .export_machine(&mut export)
-                .unwrap();
-            let common = KernelMatch::import_machine(&mut import, format, &native).unwrap();
+            let body = crate::kernel::test_terms::int32_literal(7);
+            let expected = numeric_match(format, body.clone()).into_term();
+            let input = numeric_match_input(format, body);
+            let restored = import.open_machine_input(format, &input);
+            let KernelTermNode::Match(common) = restored.node() else {
+                panic!("machine match")
+            };
             assert_eq!(common.arms[0].binding_names.get(0), Some("field"));
+            assert_eq!(
+                common.arms[0].export_bindings(&mut export).unwrap(),
+                binding()
+            );
             assert_eq!(
                 common.arguments[1].ty(),
                 &KernelType::Program(format.program_type())
             );
-            assert_eq!(common.export_machine(&mut export).unwrap(), native);
+            assert!(common.export_integer(&mut export).is_err());
+            assert_eq!(restored, expected);
+            assert!(!input.written_compound_has_native_output());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
         let native = AlgebraicTerm {
             algebraic_type: datatype(),
             node: AlgebraicTermNode::Match {

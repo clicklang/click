@@ -2190,6 +2190,7 @@ impl WrittenOperandLeaf {
 
     // TODO(M5-delete): the export behind `WrittenWordSlot::written` and the
     // written compound's word output; dies with those old-word outputs.
+    #[cfg(test)]
     pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
         match self {
             Self::Variable(variable) => OldMachineTerm::RetainedVariable(variable.clone()),

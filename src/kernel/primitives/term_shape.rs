@@ -90,6 +90,7 @@ impl OldMachineTerm {
     /// The bare conversion node of `value` with this spelling, without
     /// folding. A legacy spelling takes its own formats, whatever `from` and
     /// `to` say ([`MachineCastSpelling::legacy_formats`]).
+    #[cfg(test)]
     pub(crate) fn cast_node(
         spelling: MachineCastSpelling,
         from: MachineIntegerType,

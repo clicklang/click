@@ -136,12 +136,12 @@ mod tests {
                 );
                 assert!(root.0.machine_leaf.0.get().is_none());
                 assert_eq!(KernelTermExport::float_export_count(), exports);
-                let source = KernelTermExport::float_machine(&root).unwrap();
+                let restored = round_trip_float(&root);
                 assert_eq!(
-                    MachineOperandView::from(&source).written_read_parts(),
+                    restored.float_read_parts(),
                     Some((read_point, &pointer, format.load_kind()))
                 );
-                assert_eq!(KernelTermImport::default().float(format, &source), root);
+                assert_eq!(KernelTermExport::float_export_count(), exports);
             }
         }
         // The supplied read keeps its integer load kind at a float position.
@@ -168,10 +168,10 @@ mod tests {
         assert_eq!(kind, LoadKind::Int32);
         assert_eq!(actual.parts(), (&point, pointer.shared()));
         assert!(output.get().is_none());
-        let output = KernelTermExport::float_machine(&root).unwrap();
-        assert_eq!(
-            MachineOperandView::from(&output).written_read_parts(),
-            Some((&point, &pointer, LoadKind::Int32))
-        );
+        let restored = round_trip_float(&root);
+        let (selected, kind) = FloatOperandView::Shared(&restored).written_cell().unwrap();
+        assert_eq!(selected.parts(), (&point, pointer.shared()));
+        assert_eq!(kind, LoadKind::Int32);
+        assert!(output.get().is_none());
     }
 }

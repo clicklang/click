@@ -58,6 +58,7 @@ struct UnaryData {
 }
 
 impl StoredMachineUnary {
+    #[cfg(test)]
     pub(in crate::kernel) fn from_root(root: &KernelTerm) -> Self {
         debug_assert!(matches!(root.node(), KernelTermNode::MachineUnary { .. }));
         Self(Arc::new(UnaryData {
@@ -123,6 +124,7 @@ impl std::hash::Hash for StoredMachineUnary {
 }
 
 impl KernelTermExport {
+    #[cfg(test)]
     pub(super) fn check_written_operator(root: &KernelTerm) -> Result<(), &'static str> {
         if root.0.key.0.known_machine_output {
             return Ok(());

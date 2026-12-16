@@ -4215,14 +4215,17 @@ mod shared_read_order_bridge_tests {
             );
         }
 
-        let native_left = KernelTermExport::machine(&left).unwrap();
         for (right, expected) in [(&renamed, true), (&free, false), (&moved_end, false)] {
-            let native_right = KernelTermExport::machine(right).unwrap();
             assert_eq!(
-                facts.range_fold_terms_alpha_equivalent(&native_left, &native_right),
-                expected,
+                facts.range_fold_terms_alpha_equivalent(&left, right),
+                expected
+            );
+            assert_eq!(
+                facts.range_fold_terms_alpha_equivalent(right, &left),
+                expected
             );
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
