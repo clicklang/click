@@ -56,31 +56,21 @@ impl HavocIdentityTask {
     }
 
     fn float(operand: FloatOperandView<'_>) -> Self {
-        let operand = operand.producer();
-        if let FloatOperandView::Shared(root) = operand {
-            match root.node() {
-                KernelTermNode::FloatRead(_)
-                | KernelTermNode::Variable(_)
-                | KernelTermNode::FloatConvert { .. } => return Self::Machine(root.clone()),
-                KernelTermNode::ImportedScalar(_)
-                    if MachineOperandView::Shared(root)
-                        .written_read_parts()
-                        .is_some() =>
-                {
-                    return Self::Machine(root.clone());
+        match operand.producer() {
+            FloatOperandView::Native(_, word) => Self::machine(MachineOperandView::Old(word)),
+            FloatOperandView::Shared(root) => {
+                let producer = root.written_machine_producer();
+                match producer.node() {
+                    KernelTermNode::FloatLiteral { carrier, bits } => {
+                        Self::Literal(*carrier, *bits)
+                    }
+                    KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+                        Self::FloatArithmetic(StoredFloatArithmetic::from_root(producer))
+                    }
+                    _ => Self::Machine(producer.clone()),
                 }
-                KernelTermNode::FloatLiteral { carrier, bits } => {
-                    return Self::Literal(*carrier, *bits);
-                }
-                KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
-                    return Self::FloatArithmetic(StoredFloatArithmetic::from_root(root));
-                }
-                _ => {}
             }
         }
-        Self::machine(MachineOperandView::Old(
-            operand.written_operand().expect("float operand"),
-        ))
     }
 }
 
@@ -509,7 +499,9 @@ fn push_havoc_machine(
         let producer = operand.written_producer();
         if producer.is_click_function_call() || producer.integer_conversion().is_some() {
             PredicateWord::from_operand(producer).hash(&mut hasher);
-        } else if producer.is_written_match() {
+        } else if producer.is_written_match()
+            || matches!(producer, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::FloatCall(_)))
+        {
             PredicateWord::hash_structural_operand(producer, &mut hasher);
         } else {
             unreachable!("missing havoc identity for machine producer");
@@ -934,6 +926,73 @@ mod call_havoc_local_retention_tests {
                 "ci64le(ti64c13;,ti64s(ti64c7;,ti64c2;))",
             ],
         );
+    }
+
+    #[test]
+    fn havoc_float_calls_and_matches_keep_carriers_and_written_field_order() {
+        use crate::kernel::{KernelMatch, test_terms as roots};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let scalar = roots::int32_literal(29);
+        let selected =
+            SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, scalar.clone())
+                .unwrap();
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        fn encode(root: &KernelTerm) -> String {
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::float(FloatOperandView::Shared(root))],
+            )
+        }
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let name = "float_payload";
+            let zero = format.literal_from_bits(0);
+            let call = KernelTerm::float_call(
+                format,
+                name.into(),
+                vec![
+                    (scalar.clone(), Some(selected.clone())),
+                    (zero.clone(), None),
+                ],
+            );
+            let arguments = [
+                PureFunctionArgument::SharedMachine(selected.clone()),
+                PureFunctionArgument::Value(format.retain(zero.clone())),
+            ];
+            let mut fields = DefaultHasher::new();
+            (7isize, name, &arguments).hash(&mut fields);
+            assert_eq!(encode(&call), format!("click:{:x};", fields.finish()));
+            let matched = KernelMatch::test_arm(
+                KernelTermImport::default().algebraic(&scrutinee),
+                vec![],
+                Default::default(),
+                call.clone(),
+            )
+            .into_term();
+            let arm = (
+                "Arm",
+                Vec::<AlgebraicValue>::new(),
+                (7isize, name, &arguments),
+            );
+            let mut fields = DefaultHasher::new();
+            (8isize, &scrutinee, [arm]).hash(&mut fields);
+            assert_eq!(encode(&matched), format!("click:{:x};", fields.finish()));
+            for root in [&zero, &call, &matched] {
+                assert!(!root.has_exported_machine_leaf());
+            }
+            assert_eq!(
+                (
+                    KernelTermExport::machine_export_count(),
+                    KernelTermExport::float_export_count()
+                ),
+                exports
+            );
+        }
+        assert!(!selected.has_boxed_operand());
     }
 
     #[test]

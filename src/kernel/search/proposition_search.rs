@@ -2423,11 +2423,9 @@ pub(crate) fn equality_names_application_or_constructor(fact: &Proposition) -> b
             | Node::MachineCast { operand, .. }
             | Node::BoolCast { operand, .. }
             | Node::ProgramParameter { operand } => side(operand),
-            // A mixed-sort call is carried as its written machine word.
-            Node::WrittenMachine(written) => matches!(
-                written.value(),
-                OldMachineTerm::ClickFunctionApplication { .. }
-            ),
+            Node::WrittenMachine(_) => {
+                MachineOperandView::Shared(term.written_machine_producer()).is_click_function_call()
+            }
             _ => term.captured_machine_application().is_some(),
         }
     }
@@ -2916,6 +2914,41 @@ fn reduce_solve_atomic_premises(
 #[cfg(test)]
 mod shared_atomic_premise_tests {
     use super::*;
+
+    #[test]
+    fn equality_selection_distinguishes_retained_mixed_calls_from_word_calls_without_export() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mixed = KernelTerm::written_mixed_call(
+            format,
+            "selected".into(),
+            vec![],
+            DeclaredResultType::int32(),
+        );
+        let words = KernelTerm::written_word_call(format, "selected".into(), []);
+        let other = crate::kernel::test_terms::int32_variable(994870);
+        let exports = KernelTermExport::machine_export_count();
+        for (term, matches) in [(&mixed, true), (&words, false)] {
+            for arguments in [[term.clone(), other.clone()], [other.clone(), term.clone()]] {
+                let condition =
+                    KernelTerm::boolean_comparison(format, CompareRelation::Equal, arguments);
+                let fact = Proposition::condition_is(
+                    StoredConditionTerm::from_root(condition).unwrap(),
+                    true,
+                );
+                assert_eq!(equality_names_application_or_constructor(&fact), matches);
+            }
+        }
+        assert!(
+            !mixed
+                .node()
+                .written_word_mixed_call()
+                .unwrap()
+                .has_native_output()
+        );
+        assert!(!words.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn connected_selection_and_restriction_keep_the_original_condition_producer() {

@@ -8443,13 +8443,26 @@ fn raise_kernel_term_dispatch(
                 // kernel term its parts denote.
                 recurse(&compound)?
             } else {
-                raise_old_word(
-                    Some(input.format()),
-                    input.value(),
+                let opened = term.opened_written_machine()?;
+                if let Some(leaf) =
+                    raise_word_leaf(MachineOperandView::Shared(&opened), bound_variables)
+                {
+                    leaf
+                } else if let Some(held) = synthesize_bitvector_holding(
+                    MachineOperandView::Shared(term).written_producer(),
                     parameter_binding,
                     state,
-                    bound_variables,
-                )?
+                    |cell_state| {
+                        raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
+                    },
+                ) {
+                    held?
+                } else if matches!(opened.node(), Node::WrittenMachine(_)) {
+                    // An opaque slot has no further Surface spelling.
+                    return None;
+                } else {
+                    recurse(&opened)?
+                }
             }
         }
         Node::MachineObservationInput {
@@ -8615,13 +8628,15 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 ),
-                _ => raise_old_word(
-                    None,
-                    &term.retained_machine_leaf()?,
+                _ => synthesize_bitvector_holding(
+                    MachineOperandView::Shared(term),
                     parameter_binding,
                     state,
-                    bound_variables,
-                ),
+                    |cell_state| {
+                        raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
+                    },
+                )
+                .flatten(),
             })?;
             if term.ty() == &crate::kernel::KernelType::Program(ProgramType::Int64) {
                 synthesize_observation_operand(expression, ProgramType::Int64)?
@@ -12481,27 +12496,12 @@ fn raise_integer_address_pointer(
     )
 }
 
-/// Raises an old-format word: a result, binder or 32-bit literal as itself,
-/// a holding by its name, and otherwise as the kernel term it imports to.
-/// The import's format is the caller's slot type when it has one, else the
-/// format the word's own head writes; with neither, the word is refused
-/// rather than given a guessed format. A word that imports to a written
-/// slot again is refused, so the written-slot arm's remaining fallback
-/// cannot re-enter itself. The
-/// `omt-census` build counts each call at its call site
-/// (`scripts/omt-census.sh`): these callers still hold an old word.
-#[cfg_attr(feature = "omt-census", track_caller)]
-fn raise_old_word(
-    format: Option<MachineIntegerType>,
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
+/// Results, binders and 32-bit literals take precedence over names of holdings.
+fn raise_word_leaf(
+    term: MachineOperandView<'_>,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    crate::omt_census::count_call("raise_old_word");
-    // A result, a binder or a 32-bit literal is spelled as itself before any
-    // holding can name it, in the retired old-word chain's order.
-    if let Some(variable) = term.written_variable() {
+    if let Some(variable) = term.variable() {
         if let Some(result) = synthesis_result_variable(*variable) {
             return Some(result);
         }
@@ -12513,11 +12513,28 @@ fn raise_old_word(
             )));
         }
     }
-    if let MachineOperandView::Shared(root) = MachineOperandView::from(term)
+    if let MachineOperandView::Shared(root) = term
         && let Some((spelling @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), _)) =
             term.written_literal_bits()
     {
         return Some(raise_literal_at(root, spelling));
+    }
+    None
+}
+
+/// Refuse words with no declared or written format. The census records
+/// the remaining callers with a legacy input.
+#[cfg_attr(feature = "omt-census", track_caller)]
+fn raise_old_word(
+    format: Option<MachineIntegerType>,
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::omt_census::count_call("raise_old_word");
+    if let Some(leaf) = raise_word_leaf(term.into(), bound_variables) {
+        return Some(leaf);
     }
     // A holding names the word next.
     if let Some(held) = synthesize_bitvector_holding(

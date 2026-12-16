@@ -314,19 +314,6 @@ impl KernelFold {
     }
 
     // TODO(M5-delete): execution_value and descriptor_values still own boxed fold parts.
-    pub(in crate::kernel) fn from_owned_machine_parts(
-        accumulator: Variable,
-        item: Variable,
-        arguments: [OldMachineTerm; 4],
-    ) -> Self {
-        let arguments = arguments
-            .map(|word| KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, word));
-        Self::new(KernelFoldIndex::Int32, accumulator, item, arguments)
-            .expect("native machine fold types")
-    }
-
-    /// Explicit compatibility boundary for the remaining Integer consumers.
-    /// Machine endpoints retain common operands instead of exporting prefixes.
     pub(crate) fn integer_compatibility(
         &self,
         export: &mut KernelTermExport,
