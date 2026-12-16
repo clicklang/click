@@ -590,12 +590,8 @@ impl ExecutionFacts {
     pub(crate) fn extend_shared(&mut self, other: &Self) {
         self.append(&mut other.clone());
     }
-    /// Publishes the facts of `facts` this stream does not yet hold as one
-    /// context block, and files them in the membership indexes. A lookup then
-    /// reads the indexes alone instead of probing every earlier context block,
-    /// which a step-by-step proof appends one of per statement.
-    pub(super) fn append_context(&mut self, facts: &ContextFacts) {
-        let fresh: Vec<Arc<ExecutionPureFact>> = match &self.data.covered_context {
+    fn fresh_context_facts(&self, facts: &ContextFacts) -> Vec<Arc<ExecutionPureFact>> {
+        match &self.data.covered_context {
             Some(previous) => previous
                 .diff(facts)
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
@@ -613,7 +609,15 @@ impl ExecutionFacts {
                 .filter(|(_, fact)| !self.contains_proposition(fact.proposition()))
                 .map(|(_, fact)| fact.clone())
                 .collect(),
-        };
+        }
+    }
+
+    /// Publishes the facts of `facts` this stream does not yet hold as one
+    /// context block, and files them in the membership indexes. A lookup then
+    /// reads the indexes alone instead of probing every earlier context block,
+    /// which a step-by-step proof appends one of per statement.
+    pub(super) fn append_context(&mut self, facts: &ContextFacts) {
+        let fresh = self.fresh_context_facts(facts);
         let excluded = (!fresh.is_empty()).then(|| Arc::new(self.clone()));
         let data = Arc::make_mut(&mut self.data);
         data.covered_context = Some(facts.clone());
@@ -642,25 +646,7 @@ impl ExecutionFacts {
     /// A later [`Self::append_context`] then reads only what its context
     /// added since this one.
     pub(in crate::kernel) fn cover_context(&mut self, facts: &ContextFacts) {
-        let fresh: Vec<Arc<ExecutionPureFact>> = match &self.data.covered_context {
-            Some(previous) => previous
-                .diff(facts)
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter_map(|change| match change {
-                    imbl::ordmap::DiffItem::Add(_, fact)
-                    | imbl::ordmap::DiffItem::Update { new: (_, fact), .. } => Some(fact),
-                    imbl::ordmap::DiffItem::Remove(..) => None,
-                })
-                .filter(|fact| !self.contains_proposition(fact.proposition()))
-                .cloned()
-                .collect(),
-            None => facts
-                .iter()
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter(|(_, fact)| !self.contains_proposition(fact.proposition()))
-                .map(|(_, fact)| fact.clone())
-                .collect(),
-        };
+        let fresh = self.fresh_context_facts(facts);
         for fact in fresh {
             self.push_shared(fact);
         }

@@ -3009,6 +3009,42 @@ impl<'a> Proof<'a> {
             .map(Some)
     }
 
+    pub(super) fn record_checked_unfold(
+        &self,
+        execution: &mut ExecutionProofState,
+        context: &ExecutionProofContext<'_>,
+        before_facts: &PureFactStore,
+        checked: &crate::surface::proof::resources::CheckedResourceUnfold,
+        tactic: &str,
+    ) -> Result<(), ClickError> {
+        let successor = if let Some(opening) = &checked.opening {
+            execution.core.record_resource_opening(
+                context.function,
+                context.arguments,
+                before_facts,
+                opening,
+                checked.state.resources(),
+                &checked.facts,
+            )
+        } else {
+            execution.core.record_resource_rewrite(
+                context.function,
+                context.arguments,
+                before_facts,
+                &checked.selected,
+                &checked.state,
+                &checked.facts,
+            )
+        }
+        .map_err(|message| {
+            self.step_error(format!(
+                "kernel rejected checked resource `{tactic}`: {message}"
+            ))
+        })?;
+        execution.core.state = successor.into();
+        Ok(())
+    }
+
     pub(super) fn apply_execution_resource_unfold(
         &self,
         resource: &ResourceClause,
@@ -3085,32 +3121,8 @@ impl<'a> Proof<'a> {
                 .iter()
                 .map(|(slot, value)| (slot.as_str(), value)),
         )?;
-        let successor = if let Some(opening) = &checked.opening {
-            execution.core.record_resource_opening(
-                context.function,
-                context.arguments,
-                &before_facts,
-                opening,
-                checked.state.resources(),
-                &checked.facts,
-            )
-        } else {
-            execution.core.record_resource_rewrite(
-                context.function,
-                context.arguments,
-                &before_facts,
-                &checked.selected,
-                &checked.state,
-                &checked.facts,
-            )
-        }
-        .map_err(|message| {
-            self.step_error(format!(
-                "kernel rejected checked resource `unfold`: {message}"
-            ))
-        })?;
+        self.record_checked_unfold(&mut execution, context, &before_facts, &checked, "unfold")?;
         execution.presentation.resource_unfolded = true;
-        execution.core.state = successor.into();
         let branch = self
             .focused_branch()
             .expect("resource unfold requires an open goal")

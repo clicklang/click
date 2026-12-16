@@ -1169,31 +1169,13 @@ impl<'a> Proof<'a> {
                     context.claim_label.printed(),
                     context.tactic_index,
                 )?;
-                let successor = if let Some(opening) = &checked.opening {
-                    execution.core.record_resource_opening(
-                        context.function,
-                        context.arguments,
-                        &before_facts,
-                        opening,
-                        checked.state.resources(),
-                        &checked.facts,
-                    )
-                } else {
-                    execution.core.record_resource_rewrite(
-                        context.function,
-                        context.arguments,
-                        &before_facts,
-                        &checked.selected,
-                        &checked.state,
-                        &checked.facts,
-                    )
-                }
-                .map_err(|message| {
-                    self.step_error(format!(
-                        "kernel rejected checked resource `with`: {message}"
-                    ))
-                })?;
-                execution.core.state = successor.into();
+                self.record_checked_unfold(
+                    &mut execution,
+                    context,
+                    &before_facts,
+                    &checked,
+                    "with",
+                )?;
                 let introduced_facts = checked.added_facts.clone();
                 let state = self
                     .state
