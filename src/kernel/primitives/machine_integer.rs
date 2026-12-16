@@ -5,7 +5,9 @@
 //! Checked conversions preserve the numeric value; modulo conversions are an
 //! explicit, separate policy for languages that specify them.
 
-use super::{MachineIntegerType, OldMachineTerm, ProgramValue};
+#[cfg(test)]
+use super::OldMachineTerm;
+use super::{MachineIntegerType, ProgramValue};
 use crate::kernel::MachineCastSpelling;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
@@ -180,6 +182,7 @@ impl WrittenMachineRead {
         ))
     }
 
+    #[cfg(test)]
     pub(crate) fn into_word(self) -> OldMachineTerm {
         OldMachineTerm::MemoryLoad(self)
     }

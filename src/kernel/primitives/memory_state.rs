@@ -14476,11 +14476,12 @@ mod local_variable_spelling_tests {
         assert!(!matched.written_compound_has_native_output());
         for child in [matched.clone(), matched.opened_written_machine().unwrap()] {
             let root = KernelTerm::machine_binary_shared(format, op, [child, conversion.clone()]);
-            let written = root.written_operator().unwrap();
+            let retained = crate::kernel::StoredMachineTerm::from_root(root.clone()).unwrap();
             assert_eq!(
-                held_operand_fingerprint((&written).into()),
+                held_operand_fingerprint(retained.operand_view()),
                 Some(expected.finish())
             );
+            assert!(!retained.has_written_output());
             assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
         }
         assert!(!matched.written_compound_has_native_output());

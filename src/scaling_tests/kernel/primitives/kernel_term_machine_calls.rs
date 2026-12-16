@@ -306,12 +306,15 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
                 assert_eq!(*word.variable(), variable(index));
                 assert!(output.get().is_none());
             }
-            let output = stored.export_word();
-            let (name, arguments) = MachineOperandView::from(&output).word_call().unwrap();
+            let output = root.opened_written_machine().unwrap();
+            let (name, arguments) = MachineOperandView::Shared(&output).word_call().unwrap();
             assert_eq!((name, arguments.len()), ("unsized", arity));
             for i in 0..arity {
                 assert_eq!(arguments.get(i).unwrap().variable(), Some(&variable(i)));
             }
+            assert!(!stored.has_written_output());
+            assert!(!root.node().written_call_has_native_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

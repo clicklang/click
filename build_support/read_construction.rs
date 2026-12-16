@@ -4,9 +4,8 @@
 //! Each read uses the point and address selected by its producer.
 //! `WrittenMachineRead::named` builds its operands through `read_operands`.
 //! A retained descriptor uses `exported_read_operands` for compatibility
-//! output. Only `WrittenMachineRead::into_word` constructs the legacy
-//! `OldMachineTerm::MemoryLoad(..)` variant. `Load::at` interns the load
-//! and `Load::base` forms a pointer base.
+//! output. Production reads never construct a legacy machine word.
+//! `Load::at` interns the load and `Load::base` forms a pointer base.
 //!
 //! Two further counts hold `design/loads.md`'s step 3b, which removes the
 //! untyped eight-byte kind:
@@ -44,7 +43,7 @@ pub(super) enum Form {
 impl Form {
     fn spelling(self) -> &'static str {
         match self {
-            Self::MemoryLoad => "`OldMachineTerm::MemoryLoad(..)`",
+            Self::MemoryLoad => "`MemoryLoad(..)`",
             Self::ReadOperands => "`read_operands(..)` and `exported_read_operands(..)` calls",
             Self::ReadPoint => "`ReadPoint(..)`",
             Self::LoadCell => "`LoadCell { .. }`",
@@ -88,12 +87,6 @@ impl Form {
 /// sites; never raise one.
 const BASELINE: &[(&str, Form, usize)] = &[
     // `WrittenMachineRead::named` builds the operands of a named read.
-    // `into_word` produces its native output.
-    (
-        "src/kernel/primitives/machine_integer.rs",
-        Form::MemoryLoad,
-        1,
-    ),
     (
         "src/kernel/primitives/machine_integer.rs",
         Form::ReadOperands,

@@ -120,9 +120,10 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
             for _ in 0..size {
                 input = KernelTerm::float_negate(format, input).unwrap();
             }
-            let native = KernelTermExport::float_machine(&input).unwrap();
+            let exports = KernelTermExport::float_export_count();
+            let argument = PureFunctionArgument::Value(format.retain(input.clone()));
             let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
-                KernelTermImport::default().float(format, &native)
+                KernelTermImport::default().argument(&argument)
             });
             let (exported, export_work) =
                 crate::instrumentation::measure_deterministic_work(|| {
@@ -130,7 +131,9 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
                 });
             let retained = FloatOperandView::from_value(&exported).unwrap();
             assert_eq!(retained.retained_operand().id(), root.id());
-            assert!(retained.syntax_equal(FloatOperandView::Native(format, &native)));
+            assert!(retained.syntax_equal(FloatOperandView::Shared(&input)));
+            assert_eq!(root.id(), input.id());
+            assert_eq!(KernelTermExport::float_export_count(), exports);
             assert!(import_work <= 4, "size={size}, work={import_work}");
             assert!(export_work <= 4, "size={size}, work={export_work}");
             assert!(root.0.machine_leaf.0.get().is_none());
@@ -358,7 +361,7 @@ fn float_call_construction_retains_growing_duplicate_arguments() {
 }
 
 #[test]
-fn float_call_import_and_export_scale_with_explicit_native_output() {
+fn float_call_import_and_export_reuse_each_typed_argument() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = KernelFloatType::Float64;
@@ -368,9 +371,10 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
             child = KernelTerm::float_call(format, "step".into(), vec![(child, None)]);
         }
         let call = KernelTerm::float_call(format, "step".into(), vec![(child.clone(), None)]);
-        let native = KernelTermExport::float_machine(&call).unwrap();
+        let exports = KernelTermExport::float_export_count();
+        let argument = PureFunctionArgument::Value(format.retain(call.clone()));
         let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTermImport::default().float(format, &native)
+            KernelTermImport::default().argument(&argument)
         });
         let (output, export_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermExport::float(&root).unwrap()
@@ -378,7 +382,21 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
         let retained = FloatOperandView::from_value(&output).unwrap();
         assert_eq!(retained.retained_operand().id(), root.id());
         assert_eq!(root.children()[0].id(), child.id());
-        assert!(retained.syntax_equal(FloatOperandView::Native(format, &native)));
+        assert!(retained.syntax_equal(FloatOperandView::Shared(&call)));
+        assert_eq!(root.id(), call.id());
+        let mut term = &root;
+        for _ in 0..size {
+            let (name, [argument]) = FloatOperandView::Shared(term).call().unwrap() else {
+                panic!("one selected call argument");
+            };
+            assert_eq!(name, "step");
+            term = argument;
+        }
+        assert_eq!(
+            FloatOperandView::Shared(term).variable(),
+            Some(Variable(1008202))
+        );
+        assert_eq!(KernelTermExport::float_export_count(), exports);
         assert!(
             import_work <= 8 * size + 8,
             "size={size}, work={import_work}"

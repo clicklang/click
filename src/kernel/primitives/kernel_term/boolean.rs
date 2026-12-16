@@ -871,6 +871,7 @@ impl KernelTermExport {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
 
+    #[cfg(test)]
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn condition_machine_operand(
         mut term: &KernelTerm,
@@ -927,6 +928,7 @@ impl KernelTerm {
             .then(|| self.with_machine_observation_type(format))
     }
 
+    #[cfg(test)]
     pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
         match self.node() {
             KernelTermNode::Variable(_) if self.is_machine_variable() => {

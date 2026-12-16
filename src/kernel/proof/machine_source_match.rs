@@ -993,9 +993,13 @@ mod tests {
                 assert_eq!(matcher.matches(ty, &root), Some(expected));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(root == source, expected);
-                let written = KernelTermExport::machine(&root).unwrap();
-                let imported = KernelTermImport::for_exact_field_inputs().machine(ty, &written);
+                let source = SharedMachineIntegerTerm::observe_call_root(ty, root.clone()).unwrap();
+                let argument = PureFunctionArgument::SharedMachine(source.clone());
+                let imported = KernelTermImport::for_exact_field_inputs().argument(&argument);
                 assert_eq!(imported, root);
+                assert_eq!(matcher.matches(ty, &imported), Some(expected));
+                assert!(!source.has_boxed_operand());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
     }

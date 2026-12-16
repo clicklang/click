@@ -138,22 +138,18 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
             let expected = storage_keys::ProgramStorageKey::native(&expected);
             assert_eq!(key.cmp(&expected), std::cmp::Ordering::Equal);
             assert_eq!(hash(&key), hash(&expected));
-            let (output, work) =
-                crate::instrumentation::measure_deterministic_work(|| application.native_call());
-            assert!(
-                work > 0,
-                "construct the complete output only on explicit request"
-            );
-            let OldMachineTerm::ClickFunctionApplication { arguments, .. } = output else {
-                panic!("written machine call");
-            };
+            assert!(!application.has_native_call_output());
+            let (captured, work) =
+                crate::instrumentation::measure_deterministic_work(|| application.argument(1));
+            assert_eq!(work, 0);
             let PureFunctionArgument::ArrayRef {
                 point: Some(selected),
                 ..
-            } = &arguments[1]
+            } = captured
             else {
                 panic!("selected array read");
             };
+            assert!(!application.has_native_call_output());
             assert!(selected.written_read_key() == point.written_read_key());
             key
         });
@@ -2318,16 +2314,11 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
         roots.push(KernelTerm::float_convert(format, ProgramType::Int32, integer).unwrap());
         // A newly added opaque native word keeps its identity and native
         // ordering even when carried by an unsupported legacy float input.
-        roots.push(
-            KernelTermImport::default().float(
-                format,
-                &crate::kernel::KernelTerm::thread_handle(
-                    crate::kernel::primitives::ThreadHandleId(998696),
-                )
-                .retained_machine_leaf()
-                .unwrap(),
-            ),
-        );
+        let handle = KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696));
+        let opaque = KernelTerm::opaque_float_replacement(format, &handle).unwrap();
+        assert!(matches!(opaque.node(), KernelTermNode::ImportedScalar(_)));
+        assert!(!handle.has_cached_machine_leaf());
+        roots.push(opaque);
         let literal = |bits| float_literal(format, MachineIntegerType::Int32, bits);
         roots.push(KernelTerm::conditional_raw(
             KernelType::Program(format.program_type()),

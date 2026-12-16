@@ -1474,10 +1474,9 @@ impl StoredMachineTerm {
         key
     }
 
-    // TODO(M5-delete): the remaining written call output needs an owned word for
-    // each argument. Keep every stored value free of that output.
+    // TODO(M5-delete): parity tests for written calls still export their arguments.
+    #[cfg(test)]
     pub(in crate::kernel) fn export_word(&self) -> OldMachineTerm {
-        #[cfg(test)]
         self.0.record_written_machine_output();
         let root = self.operand_root();
         match root.node() {

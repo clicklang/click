@@ -1041,7 +1041,7 @@ fn numeric_cells_retain_and_hash_shared_word_syntax() {
 }
 
 #[test]
-fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
+fn retained_complement_in_a_sum_preserves_its_shared_operands() {
     use std::hash::Hash;
 
     for depth in [16, 64, 256] {
@@ -1059,14 +1059,16 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         let root =
             KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, operand.clone());
         let exports = KernelTermExport::machine_export_count();
-        // Keep the explicit export separate from the measured import of the sum.
-        let (unary, export_work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTermExport::machine(&root).unwrap()
+        // Retaining the complement costs one lookup even for a deep, shared operand.
+        let (unary, retain_work) = crate::instrumentation::measure_deterministic_work(|| {
+            SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap()
         });
-        assert_eq!(export_work, 1);
-        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+        assert_eq!(retain_work, 1);
+        assert_eq!(unary.producer(), &root);
+        assert!(!unary.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let operands = [
-            machine_word_root(ty, &unary),
+            unary.producer().clone(),
             crate::kernel::test_terms::int32_literal(1),
         ]
         .map(crate::kernel::primitives::StoredBinaryOperand::new);
@@ -1091,7 +1093,8 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         assert_eq!(right, &crate::kernel::test_terms::int32_literal(1));
         assert!(!stored.has_cached_native_argument());
         assert!(!operand.has_cached_native_argument());
-        assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+        assert!(!unary.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 

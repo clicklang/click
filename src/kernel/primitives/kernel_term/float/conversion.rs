@@ -153,6 +153,7 @@ impl KernelTerm {
     }
 }
 
+#[cfg(test)]
 pub(super) fn float_conversion_name(source: ProgramType, target: KernelFloatType) -> String {
     numeric_float_conversion_name(source, target.program_type())
         .expect("typed float conversion")
@@ -178,6 +179,7 @@ impl KernelTermImport {
 }
 
 impl KernelTermExport {
+    #[cfg(test)]
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn float_to_machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("float_to_machine");
@@ -243,10 +245,17 @@ mod tests {
                     assert_eq!(operand.ty(), &KernelType::Program(source.program_type()));
                     assert_eq!(root.ty(), &KernelType::Program(target.program_type()));
                     assert_eq!(operand, &input);
-                    let native = KernelTermExport::machine(&root).unwrap();
-                    assert_eq!(KernelTermImport::default().machine(target, &native), root);
+                    let exports = KernelTermExport::machine_export_count();
+                    let (name, argument) = root.numeric_conversion_call().unwrap();
+                    let types = numeric_float_conversion_types(name).unwrap();
+                    assert_eq!(types, (source.program_type(), target.program_type()));
+                    let restored =
+                        KernelTerm::numeric_float_convert(types.1, types.0, argument.clone())
+                            .unwrap();
+                    assert_eq!(restored, root);
                     let observed = root.with_machine_observation_type(MachineIntegerType::UInt64);
-                    assert_eq!(KernelTermExport::machine(&observed).unwrap(), native);
+                    assert_eq!(observed.numeric_conversion_call(), Some((name, &input)));
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
             }
         }
@@ -308,8 +317,7 @@ mod tests {
                 assert_eq!(root.children()[0].ty(), &KernelType::Program(source));
                 assert_eq!(KernelTermExport::machine_export_count(), count);
                 assert_eq!(view.shared(), Some(&input));
-                let native = KernelTermExport::float_machine(&root).unwrap();
-                assert_eq!(KernelTermImport::default().float(target, &native), root);
+                round_trip_float(&root);
             }
         }
         // Structural conversion preserves exact operands, including signaling NaNs.
@@ -332,8 +340,7 @@ mod tests {
         ] {
             let root = KernelTerm::float_convert(target, source, literal.clone()).unwrap();
             assert_eq!(root.children(), &[literal]);
-            let native = KernelTermExport::float_machine(&root).unwrap();
-            assert_eq!(KernelTermImport::default().float(target, &native), root);
+            round_trip_float(&root);
         }
     }
 

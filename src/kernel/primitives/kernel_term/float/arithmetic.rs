@@ -558,12 +558,12 @@ impl KernelTermImport {
 }
 
 impl KernelTermExport {
+    #[cfg(test)]
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel::primitives::kernel_term) fn float_machine(
         source: &KernelTerm,
     ) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("float_machine");
-        #[cfg(test)]
         FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         enum Task<'a> {
             Enter(&'a KernelTerm),
@@ -762,12 +762,9 @@ mod tests {
                 assert_eq!(arguments[1].literal_bits(), Some(bits));
                 assert_eq!(arguments[1].retained_operand(), literal);
                 assert!(root.0.machine_leaf.0.get().is_none());
-                let source = KernelTermExport::float_machine(&root).unwrap();
-                assert_eq!(KernelTermImport::default().float(format, &source), root);
-                assert!(
-                    root.0.machine_leaf.0.get().is_none(),
-                    "explicit output must not cache every boxed prefix"
-                );
+                round_trip_float(&root);
+                assert!(root.0.machine_leaf.0.get().is_none());
+                assert_eq!(KernelTermExport::float_export_count(), before);
             }
         }
         let f32_root =

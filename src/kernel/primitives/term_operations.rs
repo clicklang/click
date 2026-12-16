@@ -508,6 +508,7 @@ fn int64_interval_fits(lower: i128, upper: i128) -> bool {
 
 impl OldMachineTerm {
     /// Carry a typed literal through a native word field.
+    #[cfg(test)]
     pub(crate) fn literal_word(format: MachineIntegerType, bits: u128) -> Self {
         let root = KernelTerm::written_machine_literal(format, bits);
         Self::RetainedLiteral(SharedMachineLeaf(root))

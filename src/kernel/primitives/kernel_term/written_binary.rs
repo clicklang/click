@@ -113,6 +113,7 @@ impl KernelTerm {
     }
 
     /// A written operator refers directly to each selected child producer.
+    #[cfg(test)]
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn written_operator(&self) -> Option<OldMachineTerm> {
         let _conversion = crate::omt_census::enter_if(

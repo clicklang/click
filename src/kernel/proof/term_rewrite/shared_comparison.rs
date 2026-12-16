@@ -2461,13 +2461,11 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         // Explicit output still reconstructs the exact source and imports to
         // the same identity after the original boxed source has been dropped.
-        let native = KernelTermExport::machine(&left).unwrap();
-        assert_eq!(
-            KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap(),
-            left
-        );
+        let arithmetic = SharedMachineIntegerTerm::arithmetic_observation(format, left.clone())
+            .expect("integer conversion in retained arithmetic");
+        assert_eq!(arithmetic.producer(), &left);
+        assert!(!arithmetic.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
     #[test]
     fn index_rewrite_refuses_an_opaque_integer_replacement() {
@@ -3418,16 +3416,22 @@ mod call_tests {
             assert_eq!(exact.refusal(), None);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-            // The source matcher also admits the compatibility spelling
-            // supplied by callers that have not migrated their inputs.
-            let written = KernelTermExport::machine(&root).unwrap();
-            let exports = KernelTermExport::machine_export_count();
+            let observed =
+                SharedMachineIntegerTerm::observe_call_root(format, root.clone()).unwrap();
+            let retained = KernelTerm::machine_observation_leaf(format, observed.clone());
+            assert_ne!(retained, root);
             let mut matcher = crate::kernel::proof::machine_source_match::MachineSourceMatcher::new(
-                MachineOperandView::Old(&written),
+                MachineOperandView::Shared(&retained),
             );
             assert_eq!(matcher.matches(format, &root), Some(true));
             assert_eq!(matcher.matches(format, &result), Some(false));
-            let retained = KernelTerm::retained_native_machine_operand(format, &written);
+            assert!(!observed.has_boxed_operand());
+            assert!(
+                !observed
+                    .captured_machine_application()
+                    .unwrap()
+                    .has_native_call_output()
+            );
             assert!(crate::kernel::shared_machine_syntax_equal(&root, &retained));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }

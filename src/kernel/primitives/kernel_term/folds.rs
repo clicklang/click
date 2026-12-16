@@ -349,6 +349,7 @@ impl KernelFold {
     }
 
     /// TODO(M5-delete): KernelTermExport::machine still returns a boxed range fold.
+    #[cfg(test)]
     pub(crate) fn export_machine(&self) -> Result<OldMachineTerm, &'static str> {
         if self.result_type() != &KernelType::Program(ProgramType::Int32) {
             return Err("expected int32 fold result");

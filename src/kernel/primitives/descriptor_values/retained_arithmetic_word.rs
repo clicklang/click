@@ -14,8 +14,8 @@ pub(in crate::kernel::primitives) struct RetainedArithmeticWord {
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 enum Key {
-    // Match the corresponding OldMachineTerm field order. Binary children
-    // compare and hash as stored operands, not as standalone machine words.
+    // Order binary keys by operation, carrier and the two stored operands.
+    // A unary key follows every binary key.
     Binary(
         MachineBinaryOp,
         MachineIntegerType,
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_operator_keys_match_native_with_ordered_children_and_carriers() {
+    fn retained_operator_keys_preserve_ordered_children_and_carriers() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point();
@@ -468,20 +468,48 @@ mod tests {
                 divide,
             ));
         }
-        let native = cases
-            .iter()
-            .map(|root| root.written_operator().unwrap())
-            .collect::<Vec<_>>();
+        // A literal sorts before a read. The read selection itself has no
+        // effect on the key. Both complements have the same numeric operand.
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        enum Expected {
+            Binary(MachineBinaryOp, MachineIntegerType, bool),
+            Complement,
+        }
         let exports = KernelTermExport::machine_export_count();
+        let expected = cases
+            .iter()
+            .map(|root| {
+                let mut writes = HashWrites::default();
+                root.scalar_storage_key().hash_stored_word(&mut writes);
+                let order = match root.node() {
+                    KernelTermNode::MachineBinary {
+                        operator,
+                        format,
+                        arguments,
+                    } => {
+                        let read_first = MachineOperandView::Shared(&arguments[0])
+                            .written_read_parts()
+                            .is_some();
+                        Expected::Binary(*operator, *format, read_first)
+                    }
+                    KernelTermNode::MachineUnary {
+                        operator: MachineUnaryOp::BitwiseNot,
+                        ..
+                    } => Expected::Complement,
+                    _ => panic!("retained operator"),
+                };
+                (order, writes.0)
+            })
+            .collect::<Vec<_>>();
         let retained = cases
             .iter()
             .map(|root| RetainedUInt64::from_written_operator(root.clone()).unwrap())
             .collect::<Vec<_>>();
         for (i, left) in retained.iter().enumerate() {
-            assert_eq!(hash_writes(left), hash_writes(&native[i]));
+            assert_eq!(hash_writes(left), expected[i].1);
             for (j, right) in retained.iter().enumerate() {
-                assert_eq!(left == right, native[i] == native[j]);
-                assert_eq!(left.cmp(right), native[i].cmp(&native[j]));
+                assert_eq!(left == right, expected[i].0 == expected[j].0);
+                assert_eq!(left.cmp(right), expected[i].0.cmp(&expected[j].0));
             }
             assert!(left.clone().into_operator_root().id() == cases[i].id());
         }
@@ -504,7 +532,7 @@ mod tests {
         let point = state.program_point().for_indexed_cell_read();
         let cell = Address::symbolic(Variable(998_452));
         let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-        let unowned = KernelMemoryRead::at(point, &cell).scalar_operand(FORMAT, kind);
+        let unowned = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(FORMAT, kind);
         let address = KernelTerm::integer_pointer_word(&cell);
         let operation =
             |root| KernelTerm::machine_unary_shared(FORMAT, MachineUnaryOp::BitwiseNot, root);
@@ -518,12 +546,11 @@ mod tests {
         assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        // Exporting the descriptor interns its load, but no read site built
-        // it: the read stays unowned.
-        let exported = KernelTermExport::machine(&unowned).unwrap();
-        let exports = KernelTermExport::machine_export_count();
+        // Caching a descriptor interns its load without acquiring a read site.
+        let read = unowned.cache_descriptor_read().unwrap();
+        assert_eq!(read.written_read_parts(), (&point, &cell, kind));
+        assert!(read.point().written_read_key() == point.written_read_key());
         assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
-        assert!(matches!(exported, OldMachineTerm::MemoryLoad(..)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

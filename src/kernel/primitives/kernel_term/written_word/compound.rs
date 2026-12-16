@@ -14,7 +14,8 @@ pub(crate) struct WrittenCompound {
     /// Borrowed by views of the unsized argument. A typed parent can
     /// still request a different reading with `opened`.
     argument: OnceLock<KernelTerm>,
-    native: OnceLock<OldMachineTerm>,
+    #[cfg(test)]
+    exported: OnceLock<()>,
     exact_cast_key: OnceLock<Option<ExactCastKey>>,
 }
 
@@ -120,6 +121,7 @@ impl WrittenMatchBinding {
         }
     }
 
+    #[cfg(test)]
     fn written(&self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.old_form().clone()),
@@ -521,7 +523,8 @@ impl WrittenCompound {
             match_keys,
             has_written_source,
             argument: OnceLock::new(),
-            native: OnceLock::new(),
+            #[cfg(test)]
+            exported: OnceLock::new(),
             exact_cast_key: OnceLock::new(),
         }
     }
@@ -655,61 +658,61 @@ impl WrittenCompound {
             .as_ref()
     }
 
-    pub(super) fn word(&self) -> &OldMachineTerm {
+    #[cfg(test)]
+    pub(super) fn export(&self) -> OldMachineTerm {
         use OldMachineTerm as Old;
         use WrittenCompoundPart as Part;
 
-        self.native.get_or_init(|| {
-            let mut values = Vec::new();
-            for part in self.parts.iter().rev() {
-                let word = match part {
-                    Part::Cast(spelling, from, to) => Old::Cast {
-                        spelling: *spelling,
-                        from: *from,
-                        to: *to,
-                        value: Box::new(values.pop().expect("cast operand")),
-                    },
-                    Part::Choice(condition) => Old::If {
-                        condition: condition.clone(),
-                        then_term: Box::new(values.pop().expect("then branch")),
-                        else_term: Box::new(values.pop().expect("else branch")),
-                    },
-                    Part::Fold(accumulator, item) => Old::RangeFold {
-                        start: Box::new(values.pop().expect("fold start")),
-                        end: Box::new(values.pop().expect("fold end")),
-                        initial: Box::new(values.pop().expect("fold initial value")),
-                        accumulator: *accumulator,
-                        item: *item,
-                        body: Box::new(values.pop().expect("fold body")),
-                    },
-                    Part::Match(scrutinee, declarations) => Old::AlgebraicMatch {
-                        scrutinee: Box::new(scrutinee.old_form().clone()),
-                        arms: declarations
-                            .iter()
-                            .map(|arm| AlgebraicBitvectorMatchArm {
-                                variant: arm.variant.clone(),
-                                bindings: arm
-                                    .bindings
-                                    .iter()
-                                    .map(WrittenMatchBinding::written)
-                                    .collect(),
-                                body: values.pop().expect("match arm"),
-                                binding_names: arm.binding_names.clone(),
-                            })
-                            .collect(),
-                    },
-                    Part::Atom(leaf) => leaf.word(),
-                    Part::Leaf(slot) => slot.word(),
-                };
-                values.push(word);
-            }
-            values.pop().expect("written compound operand")
-        })
+        let _ = self.exported.set(());
+        let mut values = Vec::new();
+        for part in self.parts.iter().rev() {
+            let word = match part {
+                Part::Cast(spelling, from, to) => Old::Cast {
+                    spelling: *spelling,
+                    from: *from,
+                    to: *to,
+                    value: Box::new(values.pop().expect("cast operand")),
+                },
+                Part::Choice(condition) => Old::If {
+                    condition: condition.clone(),
+                    then_term: Box::new(values.pop().expect("then branch")),
+                    else_term: Box::new(values.pop().expect("else branch")),
+                },
+                Part::Fold(accumulator, item) => Old::RangeFold {
+                    start: Box::new(values.pop().expect("fold start")),
+                    end: Box::new(values.pop().expect("fold end")),
+                    initial: Box::new(values.pop().expect("fold initial value")),
+                    accumulator: *accumulator,
+                    item: *item,
+                    body: Box::new(values.pop().expect("fold body")),
+                },
+                Part::Match(scrutinee, declarations) => Old::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.old_form().clone()),
+                    arms: declarations
+                        .iter()
+                        .map(|arm| AlgebraicBitvectorMatchArm {
+                            variant: arm.variant.clone(),
+                            bindings: arm
+                                .bindings
+                                .iter()
+                                .map(WrittenMatchBinding::written)
+                                .collect(),
+                            body: values.pop().expect("match arm"),
+                            binding_names: arm.binding_names.clone(),
+                        })
+                        .collect(),
+                },
+                Part::Atom(leaf) => leaf.word(),
+                Part::Leaf(slot) => slot.word(),
+            };
+            values.push(word);
+        }
+        values.pop().expect("written compound operand")
     }
 
     #[cfg(test)]
     pub(super) fn has_native_output(&self) -> bool {
-        self.native.get().is_some()
+        self.exported.get().is_some()
     }
 }
 
@@ -739,14 +742,24 @@ impl WrittenWordSlot {
         binding_names: BindingNames,
         body: KernelTerm,
     ) -> Self {
+        Self::fixture_nested_matches([(scrutinee, variant, bindings, binding_names)], body)
+    }
+
+    pub(in crate::kernel::primitives::kernel_term) fn fixture_nested_matches<'a>(
+        arms: impl IntoIterator<Item = (AlgebraicTerm, &'a str, Vec<AlgebraicValue>, BindingNames)>,
+        body: KernelTerm,
+    ) -> Self {
         let body = match Self::rewritten_argument(body).expect("written match body") {
             Self::Leaf(atom, ..) => WrittenCompoundPart::Atom(atom),
             slot => WrittenCompoundPart::Leaf(slot),
         };
-        let parts = vec![
-            WrittenCompoundPart::fixture_match(scrutinee, variant, bindings, binding_names),
-            body,
-        ];
+        let parts = arms
+            .into_iter()
+            .map(|(scrutinee, variant, bindings, names)| {
+                WrittenCompoundPart::fixture_match(scrutinee, variant, bindings, names)
+            })
+            .chain([body])
+            .collect();
         Self::Compound(Arc::new(WrittenCompound::from_parts(parts)))
     }
 }
