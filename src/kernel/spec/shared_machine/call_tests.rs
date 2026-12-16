@@ -433,7 +433,12 @@ fn spec_integer_arguments_keep_signedness_and_argument_order_in_both_call_paths(
     let _session = VerificationSession::enter();
     let mut arguments = Vec::new();
     let mut expected = Vec::new();
-    for (i, format) in FORMATS[..6].iter().copied().enumerate() {
+    for (i, format) in FORMATS[..6]
+        .iter()
+        .copied()
+        .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
+        .enumerate()
+    {
         let name = Variable(995860 + i as u64);
         let root = roots::machine_variable(format, name);
         let value = format.symbolic_value(name);
@@ -454,6 +459,37 @@ fn spec_integer_arguments_keep_signedness_and_argument_order_in_both_call_paths(
         assert!(path.facts.is_empty() && path.obligations.is_empty());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn full_width_arguments_keep_high_bits_and_written_call_refusals() {
+    let _session = VerificationSession::enter();
+    for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+        let bits = (1u128 << 127) | 23;
+        let literal = roots::machine_literal_value(format, bits);
+        check_call_argument(literal.clone(), &roots::machine_literal(format, bits));
+
+        let expression = call_expression(format, vec![SpecExpression::value(literal)]);
+        for disabled in [false, true] {
+            let paths = produced_paths(&expression, disabled);
+            let [path] = paths.as_slice() else {
+                panic!("one wide result")
+            };
+            let (_, root) = path.value.machine().unwrap();
+            assert!(call_cast_refused(&path.value, format.program_type()));
+            let argument = SpecCallArgument::from_value(path.value.clone());
+            let payload = call_arguments(vec![argument]);
+            let [PureFunctionArgument::SharedMachine(word)] = payload.as_slice() else {
+                panic!("shared wide call argument")
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer(), root);
+            assert!(call_cast_refused(
+                &SpecValue::Shared(word.producer().clone()),
+                ProgramType::Int32
+            ));
+        }
+    }
 }
 
 #[test]

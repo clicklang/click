@@ -937,7 +937,8 @@ impl SpecCallArgument {
     /// A registered name is still a name here, even when used as a fold bound.
     fn integer_argument(value: &ProgramValue) -> Option<Self> {
         let (format, root) = value.written_integer_root()?;
-        (format.format().bits() <= 32 && root.is_shared_machine_operand())
+        // The 64-bit carriers can also own a separate exact producer key.
+        (format.format().bits() != 64 && root.is_shared_machine_operand())
             .then(|| Self::Shared(root.clone()))
     }
 
