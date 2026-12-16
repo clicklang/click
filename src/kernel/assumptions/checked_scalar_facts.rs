@@ -108,65 +108,39 @@ impl ScalarOperandKey {
         ty: MachineIntegerType,
         view: MachineOperandView<'_>,
     ) -> Self {
-        Self::project_key(ty, view, Self::Shared, Self::written)
-    }
-
-    pub(super) fn project_key<R>(
-        ty: MachineIntegerType,
-        view: MachineOperandView<'_>,
-        shared: impl FnOnce(MachineAtom) -> R,
-        written: impl FnOnce(&OldMachineTerm) -> R,
-    ) -> R {
-        // Both 32-bit literal spellings denote the same word at this format.
-        // Normalize only the key's fixed-size literal; retain each fact's
-        // original operand and source proposition unchanged.
-        let literal = (ty.format().bits() == 32)
-            .then(|| view.literal())
-            .flatten()
-            .filter(|literal| {
-                matches!(
-                    literal.written_literal_bits(),
-                    Some((crate::kernel::MachineIntegerType::UInt32, _))
-                )
-            })
-            .map(OldMachineTerm::constant_word32);
-        let view = literal
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(view);
-        match view {
-            MachineOperandView::Shared(_) => shared(MachineAtom::from_numeric_operand(ty, view)),
-            MachineOperandView::Old(term) => {
-                if matches!(term, OldMachineTerm::ClickFunctionApplication { .. }) {
-                    // A call retains its typed argument identity regardless
-                    // of the producer's native/shared carrier choice.
-                    return shared(MachineAtom::from_numeric_operand(ty, view));
-                }
-                // Leaf imports have fixed work. Retaining them merely changes
-                // cold/warm accounting; only compound operands avoid a walk.
-                if matches!(
-                    term,
-                    OldMachineTerm::RetainedVariable(_) | OldMachineTerm::RetainedLiteral(_)
-                ) && let Some(root) =
-                    crate::kernel::KernelTermImport::default().machine_arithmetic(ty, term)
-                {
-                    return shared(MachineAtom::from_numeric_operand(
-                        ty,
-                        MachineOperandView::Shared(&root),
-                    ));
-                }
-                if let Some(import) =
-                    crate::kernel::SharedMachineIntegerTerm::import_arithmetic(ty, term)
-                {
-                    shared(MachineAtom::from_numeric_operand(ty, import.operand_view()))
-                } else if selected_call_expression(view) {
-                    // Only a cold import needs this selected syntax walk;
-                    // retained native imports above keep repeated lookup work.
-                    shared(MachineAtom::from_numeric_operand(ty, view))
-                } else {
-                    written(term)
-                }
-            }
+        // Normalize the key only. The fact keeps its own producer and spelling.
+        if ty.format().bits() == 32
+            && let Some((MachineIntegerType::UInt32, bits)) =
+                view.direct_literal().map(|literal| literal.written_bits())
+        {
+            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
+            let word = KernelTerm::int32_literal(bits as u32).with_machine_observation_type(ty);
+            return Self::Shared(MachineAtom::from_numeric_operand(
+                ty,
+                MachineOperandView::Shared(&word),
+            ));
+        }
+        let MachineOperandView::Old(term) = view else {
+            return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
+        };
+        // A call retains its argument identity even when the arguments are not
+        // arithmetic. Admit other written producers once, before observing them.
+        if matches!(term, OldMachineTerm::ClickFunctionApplication { .. }) {
+            return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
+        }
+        if let Some(root) = KernelTermImport::default().machine_arithmetic(ty, term) {
+            Self::Shared(MachineAtom::from_numeric_operand(
+                ty,
+                MachineOperandView::Shared(&root),
+            ))
+        } else if selected_call_expression(view) {
+            Self::Shared(MachineAtom::from_numeric_operand(ty, view))
+        } else {
+            Self::written(term)
         }
     }
 }

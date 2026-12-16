@@ -804,9 +804,19 @@ impl KernelMachineLiteral {
     /// At a program value boundary the 32-bit word takes the carrier's
     /// spelling. A promoted narrow literal must already be in range. Other
     /// literal formats keep the bits and spelling supplied by the producer.
-    fn value_operand(&self, carrier: MachineIntegerType) -> KernelTerm {
+    /// The spelling of a written 32-bit word before any narrowing.
+    pub(in crate::kernel) fn word_at(&self, carrier: MachineIntegerType) -> Self {
         use MachineIntegerType as T;
-        let literal = match self.word32() {
+        match (self.written_bits(), carrier) {
+            ((T::Int32, bits), T::UInt32) => Self::UInt32(bits as u32),
+            ((T::UInt32, bits), ty) if ty != T::UInt32 => Self::Word32(bits as u32),
+            _ => self.clone(),
+        }
+    }
+
+    fn value_literal(&self, carrier: MachineIntegerType) -> Self {
+        use MachineIntegerType as T;
+        match self.word32() {
             Some(word) if carrier.format().bits() < 32 => {
                 let bits = u128::from(word) & carrier.format().mask();
                 let narrow = MachineIntegerConstant::from_term_bits(carrier.format(), bits);
@@ -823,7 +833,27 @@ impl KernelMachineLiteral {
             Some(word) if carrier == T::UInt32 => Self::UInt32(word),
             Some(word) => Self::Word32(word),
             None => self.clone(),
-        };
+        }
+    }
+
+    /// Completion keys use the written word's low bits at a narrow carrier.
+    /// An oversized input still has no checked literal reading.
+    pub(in crate::kernel) fn stored_value_bits(
+        &self,
+        carrier: MachineIntegerType,
+    ) -> (MachineIntegerType, u128) {
+        let (format, bits) = self.written_bits();
+        if carrier.format().bits() < 32 && format.format().bits() == 32 {
+            Self::Word32(bits as u32)
+                .value_literal(carrier)
+                .written_bits()
+        } else {
+            self.word_at(carrier).written_bits()
+        }
+    }
+
+    fn value_operand(&self, carrier: MachineIntegerType) -> KernelTerm {
+        let literal = self.value_literal(carrier);
         KernelTerm::intern(
             KernelType::Program(carrier.program_type()),
             KernelTermNode::MachineLiteral(literal),

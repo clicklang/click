@@ -879,7 +879,11 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         let observed = SharedMachineIntegerTerm::observe_shared(format, root).unwrap();
         // Exercise a cold arithmetic import before `intern` records an alias.
-        let imported = SharedMachineIntegerTerm::import_arithmetic(format, &native).unwrap();
+        let arithmetic = KernelTermImport::default()
+            .machine_arithmetic(format, &native)
+            .unwrap();
+        let imported =
+            SharedMachineIntegerTerm::arithmetic_observation(format, arithmetic).unwrap();
         assert_eq!(observed, imported);
         assert_eq!(observed, SharedMachineIntegerTerm::intern(format, native));
         assert_eq!(KernelTermExport::machine_export_count(), exports);

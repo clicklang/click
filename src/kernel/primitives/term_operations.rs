@@ -644,10 +644,8 @@ impl KernelTerm {
         Self::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
     }
 
-    /// `left - right` at the 32-bit `format` over operand views, with the
-    /// folds of `OldMachineTerm::subtract_at`: constants, `x - 0`, `x - x`,
-    /// and the cancellation of a shared addend of two sums or of a sum and
-    /// one of its addends, matching operators of `format` only.
+    /// Fold a 32-bit difference of constants, subtraction of zero and
+    /// cancellation of identical operands or addends at the same format.
     pub(in crate::kernel) fn machine_subtract_folded32(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
@@ -964,66 +962,6 @@ impl OldMachineTerm {
             return right;
         }
         Self::node32(format, MachineBinaryOp::Add, left, right)
-    }
-
-    /// `left - right` at `int32`, folded (`Self::subtract_at`).
-    pub(in crate::kernel) fn subtract(left: Self, right: Self) -> Self {
-        Self::subtract_at(MachineIntegerType::Int32, left, right)
-    }
-
-    /// `left - right` at the 32-bit `format`, folded: constants, `x - 0`,
-    /// `x - x`, and the cancellation of a shared addend of two sums or of a
-    /// sum and one of its addends, matching operands of `format` only.
-    pub(crate) fn subtract_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        if let (Some(left), Some(right)) = (left.word_constant(), right.word_constant()) {
-            return Self::constant_at32(format, left.wrapping_sub(right));
-        }
-        if right.word_constant() == Some(0) {
-            return left;
-        }
-        if left == right {
-            return Self::constant_at32(format, 0);
-        }
-        let zero = || Self::constant_at32(format, 0);
-        if let (Some((left_base, left_addend)), Some((right_base, right_addend))) = (
-            left.operands_at32(format, MachineBinaryOp::Add),
-            right.operands_at32(format, MachineBinaryOp::Add),
-        ) {
-            for (a, remainder_left) in [(left_base, left_addend), (left_addend, left_base)] {
-                for (b, remainder_right) in [(right_base, right_addend), (right_addend, right_base)]
-                {
-                    if a == b {
-                        return Self::subtract_at(
-                            format,
-                            remainder_left.written().clone(),
-                            remainder_right.written().clone(),
-                        );
-                    }
-                }
-            }
-        }
-        if let Some((left_base, left_addend)) = left.operands_at32(format, MachineBinaryOp::Add) {
-            if left_base.key().matches_native(&right) {
-                return left_addend.written().clone();
-            }
-            if left_addend.key().matches_native(&right) {
-                return left_base.written().clone();
-            }
-        }
-        if let Some((right_base, right_addend)) = right.operands_at32(format, MachineBinaryOp::Add)
-        {
-            if right_base.key().matches_native(&left) {
-                return Self::subtract_at(format, zero(), right_addend.written().clone());
-            }
-            if right_addend.key().matches_native(&left) {
-                return Self::subtract_at(format, zero(), right_base.written().clone());
-            }
-        }
-        Self::node32(format, MachineBinaryOp::Subtract, left, right)
     }
 
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
@@ -1668,77 +1606,6 @@ impl OldMachineTerm {
             }
             cast_term!(Int64From32, _) => value,
             value => OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(value)),
-        }
-    }
-
-    pub(crate) fn uint32_from_64(value: Self) -> Self {
-        // Children are already constructed bottom-up. Only inspect the root
-        // and its trailing literal chain: rescanning the operand here makes
-        // repeated conversions quadratic.
-        fn root(value: OldMachineTerm) -> OldMachineTerm {
-            match value {
-                literal_word
-                    if let Some((crate::kernel::MachineIntegerType::UInt64, bits)) =
-                        literal_word.written_literal_bits() =>
-                {
-                    OldMachineTerm::constant(constant_u64(bits) as u32)
-                }
-                literal_word
-                    if let Some((crate::kernel::MachineIntegerType::Int64, bits)) =
-                        literal_word.written_literal_bits() =>
-                {
-                    OldMachineTerm::constant(constant_i64(bits) as u32)
-                }
-                cast_term!(UInt64From32, value)
-                | cast_term!(Int64From32, value)
-                | cast_term!(Int64FromUInt32, value)
-                | cast_term!(UInt64FromInt32, value) => *value,
-                value => {
-                    OldMachineTerm::legacy_cast(MachineCastSpelling::UInt32From64, Box::new(value))
-                }
-            }
-        }
-        let low_literal = |operand: &kernel_term::StoredBinaryOperand| {
-            let (MachineIntegerType::UInt64, bits) =
-                MachineOperandView::Shared(operand.root()).written_literal_bits()?
-            else {
-                return None;
-            };
-            Some(constant_u64(bits) as u32)
-        };
-        // Peel every `± literal` of the trailing chain, not only the root's:
-        // the result must be a fixed point, since lowering its raised form
-        // runs this constructor again on the cast's operand.
-        let mut operand = value;
-        let mut peeled = TrailingLiterals::default();
-        while let Self::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
-            left,
-            right,
-        } = &operand
-        {
-            let (piece, rest) = if let Some(low) = low_literal(right) {
-                (TrailingLiteral::Right(*op, low), left.written().clone())
-            } else if *op == MachineBinaryOp::Add
-                && let Some(low) = low_literal(left)
-            {
-                (TrailingLiteral::Left(low), right.written().clone())
-            } else {
-                break;
-            };
-            peeled.push(piece);
-            operand = rest;
-        }
-        let base = root(operand);
-        match peeled.single() {
-            Some(TrailingLiteral::Right(MachineBinaryOp::Subtract, low)) => {
-                Self::subtract(base, Self::constant(low))
-            }
-            Some(TrailingLiteral::Right(_, low)) => Self::add(base, Self::constant(low)),
-            Some(TrailingLiteral::Left(low)) => Self::add(Self::constant(low), base),
-            None if peeled.count == 0 => base,
-            None => Self::add(base, Self::constant(peeled.offset)),
         }
     }
 

@@ -728,62 +728,6 @@ impl OldMachineTerm {
         }
     }
 
-    /// `self` as a value of `ty`: a root 32-bit constant takes `ty`'s
-    /// format, `uint32` at `uint32` and `int32` at every other
-    /// format. Both name one word (rule K1), so this changes no meaning;
-    /// it lets a `uint32` constant print as itself. One match on the root.
-    pub(crate) fn in_format32(self, ty: MachineIntegerType) -> Self {
-        match (ty, self) {
-            (MachineIntegerType::UInt32, literal_word)
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::uint32_constant(constant_u32(value))
-            }
-            (MachineIntegerType::UInt32, term) => term,
-            (_, literal_word)
-                if let Some((crate::kernel::MachineIntegerType::UInt32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::constant(constant_u32(value))
-            }
-            (_, term) => term,
-        }
-    }
-
-    /// `self` as a value of `ty`: at an 8- or 16-bit `ty`, a 32-bit constant
-    /// is read as the word of a `ty` value, its sign or zero extension, and
-    /// becomes that value's own constant; every other term is unchanged. One
-    /// match on the root.
-    pub(crate) fn in_narrow_format(self, ty: MachineIntegerType) -> Self {
-        match self {
-            literal_word
-                if let Some(word) = literal_word.written_word32_bits()
-                    && ty.format().bits() < 32 =>
-            {
-                debug_assert!(
-                    ty.constant_from_term(&Self::narrow_constant(
-                        ty,
-                        u128::from(constant_u32(word))
-                    ))
-                    .is_some_and(|value| {
-                        value.to_i128().is_some_and(|value| {
-                            if ty.format().is_signed() {
-                                value == i128::from(constant_u32(word) as i32)
-                            } else {
-                                value == i128::from(constant_u32(word))
-                            }
-                        })
-                    }),
-                    "{word:#x} is not the word of a {ty:?} value",
-                    word = constant_u32(word)
-                );
-                Self::narrow_constant(ty, u128::from(constant_u32(word)))
-            }
-            term => term,
-        }
-    }
-
     /// A `uint32` constant as its word's `Constant`; every other term,
     /// σ included, unchanged. The signed 32-bit operator, comparison and
     /// overflow constructors read their operands through it. σ is a node of
@@ -1109,11 +1053,12 @@ mod tests {
         for bits in [0u32, 1, 0x7FFF_FFFF, 0x8000_0000, 4_000_000_000, u32::MAX] {
             let word = OldMachineTerm::constant(bits);
             let formatted = OldMachineTerm::uint32_constant(bits);
-            assert_eq!(word.clone().in_format32(M::UInt32), formatted);
-            assert_eq!(formatted.clone().in_format32(M::UInt32), formatted);
-            for ty in [M::Int8, M::Int16, M::Int32, M::UInt8, M::UInt16, M::Int64] {
-                assert_eq!(formatted.clone().in_format32(ty), word, "{ty:?}");
-                assert_eq!(word.clone().in_format32(ty), word, "{ty:?}");
+            use crate::kernel::KernelMachineLiteral as L;
+            for literal in [L::Word32(bits), L::UInt32(bits)] {
+                assert_eq!(literal.word_at(M::UInt32), L::UInt32(bits));
+                for ty in [M::Int8, M::Int16, M::Int32, M::UInt8, M::UInt16, M::Int64] {
+                    assert_eq!(literal.word_at(ty), L::Word32(bits), "{ty:?}");
+                }
             }
             assert_eq!(formatted.clone().into_word32(), word);
             assert_eq!(
@@ -1151,6 +1096,37 @@ mod tests {
             M::UInt8.constant_from_term(&OldMachineTerm::constant(200)),
             None
         );
+    }
+
+    #[test]
+    fn completion_literal_bits_preserve_width_and_signed_word_spelling() {
+        use crate::kernel::KernelMachineLiteral as L;
+        use MachineIntegerType as M;
+        let all = u128::from(u32::MAX);
+        assert_eq!(
+            L::Word32(u32::MAX).stored_value_bits(M::Int8),
+            (M::Int8, 255)
+        );
+        assert_eq!(L::UInt32(255).stored_value_bits(M::UInt8), (M::UInt8, 255));
+        assert_eq!(
+            L::Word32(u32::MAX).stored_value_bits(M::UInt32),
+            (M::UInt32, all)
+        );
+        assert_eq!(
+            L::UInt32(u32::MAX).stored_value_bits(M::Int64),
+            (M::Int32, all)
+        );
+        assert_eq!(
+            L::UInt64(u64::MAX).stored_value_bits(M::UInt64),
+            (M::UInt64, u128::from(u64::MAX))
+        );
+        let oversized = L::Unmasked(M::Int32, (1u128 << 96) + 3);
+        assert_eq!(oversized.stored_value_bits(M::UInt32), (M::UInt32, 3));
+        assert_eq!(
+            oversized.stored_value_bits(M::Int32),
+            oversized.written_bits()
+        );
+        assert!(oversized.constant_at(M::Int32).is_none());
     }
 
     #[test]

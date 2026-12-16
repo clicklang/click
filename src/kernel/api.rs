@@ -160,14 +160,6 @@ impl MachineWordInput for KernelTerm {
     }
 }
 
-// TODO(M5-delete): remove with the remaining written test inputs.
-#[cfg(test)]
-impl MachineWordInput for OldMachineTerm {
-    fn into_stored_word(self) -> StoredMachineTerm {
-        StoredMachineTerm::from_written_word(MachineIntegerType::Int32, self)
-    }
-}
-
 /// An `int32` value holding `bits`: a literal word, a typed producer, or a
 /// stored operand (see [`machine_value`]).
 pub fn int32(bits: impl MachineWordInput) -> ProgramValue {
