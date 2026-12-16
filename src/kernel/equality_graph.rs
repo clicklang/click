@@ -1881,15 +1881,31 @@ impl EqualityGraph {
         pointer_calls: impl IntoIterator<Item = &'a SharedPureApplication>,
         shared_seen: &mut crate::persistent::PersistentSet<u64>,
     ) -> Vec<Address> {
+        use crate::kernel::primitives::ApplicationArgumentView;
         enum Work<'a> {
             SharedMachine(&'a crate::kernel::KernelTerm),
-            Machine(&'a OldMachineTerm),
+            Machine(MachineOperandView<'a>),
             Algebraic(&'a AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
             IntegerRoot(&'a crate::kernel::KernelTerm),
             Value(&'a ProgramValue),
             Argument(&'a PureFunctionArgument),
         }
+        fn argument_work(input: ApplicationArgumentView<'_>) -> Option<Work<'_>> {
+            match input {
+                ApplicationArgumentView::Descriptor(argument) => Some(Work::Argument(argument)),
+                ApplicationArgumentView::Scalar(value) => {
+                    if value.is_pointer_integer() {
+                        return None;
+                    }
+                    MachineIntegerType::from_program_type(value.program_type())?;
+                    Some(Work::SharedMachine(
+                        value.written_operand_root().expect("machine slot"),
+                    ))
+                }
+            }
+        }
+
         // Arithmetic literals and ordinary binders cannot name a read or an
         // address. Only enqueue children that the pointer walk can register.
         fn machine_child(operand: MachineOperandView<'_>) -> Option<Work<'_>> {
@@ -1905,7 +1921,7 @@ impl EqualityGraph {
                 None => {}
             }
             Some(match operand {
-                MachineOperandView::Old(term) => Work::Machine(term),
+                MachineOperandView::Old(_) => Work::Machine(operand),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
         }
@@ -1918,7 +1934,7 @@ impl EqualityGraph {
                 AlgebraicOperand::Written(term) => written.push(term),
                 AlgebraicOperand::Root(root) => {
                     let (start, registered) = (root_work.len(), pointers.len());
-                    if algebraic_root_work(root, &mut root_work, &mut pointers).is_none() {
+                    if argument_root_work(root, &mut root_work, &mut pointers).is_none() {
                         root_work.truncate(start);
                         pointers.truncate(registered);
                         unread.push(root);
@@ -1950,7 +1966,7 @@ impl EqualityGraph {
             IntegerOperand::Root(root) => integer_child(root),
         }));
         for call in pointer_calls {
-            pending.extend(call.arguments().iter().map(Work::Argument));
+            pending.extend(call.argument_views().filter_map(argument_work));
         }
         /// The pointer walk of an algebraic root, as its old form is walked:
         /// constructor fields and call arguments are visited by kind, a
@@ -1958,7 +1974,7 @@ impl EqualityGraph {
         /// pointer field registers its address. `None` for a node with no
         /// root reading here (a Bool or descriptor field, a parameter, a
         /// stored argument, an address with an unwritten index).
-        fn algebraic_root_work<'a>(
+        fn argument_root_work<'a>(
             root: &'a crate::kernel::KernelTerm,
             pending: &mut Vec<Work<'a>>,
             pointers: &mut Vec<Address>,
@@ -1967,6 +1983,14 @@ impl EqualityGraph {
             let mut roots = vec![root];
             while let Some(root) = roots.pop() {
                 crate::instrumentation::record_deterministic_work(1);
+                if let Some(slot) = root.written_scalar_slot() {
+                    pending.extend(argument_work(ApplicationArgumentView::Scalar(slot)));
+                    continue;
+                }
+                if let Some(argument) = root.written_argument() {
+                    pending.push(Work::Argument(argument));
+                    continue;
+                }
                 match (root.ty(), root.node()) {
                     (T::Algebraic(_), N::Variable(_) | N::Match(_) | N::If { .. }) => {}
                     (T::Algebraic(_), N::AlgebraicRead(read)) => {
@@ -1979,21 +2003,21 @@ impl EqualityGraph {
                         for (argument, shared) in
                             call.arguments.iter().zip(&call.shared_machine_arguments)
                         {
-                            match shared.as_ref().map(|value| value.operand_view()) {
-                                Some(MachineOperandView::Shared(root)) => {
-                                    pending.push(Work::SharedMachine(root))
-                                }
-                                Some(MachineOperandView::Old(word)) => {
-                                    pending.push(Work::Machine(word))
-                                }
-                                None => roots.push(argument),
+                            if let Some(value) = shared {
+                                pending.push(Work::SharedMachine(value.producer()));
+                            } else {
+                                roots.push(argument);
                             }
                         }
                     }
                     (T::Integer, _) => pending.push(Work::IntegerRoot(root)),
-                    (T::Program(_), N::Pointer(pointer)) => {
+                    (T::ArrayRef(_), N::ArrayReference { pointer, .. }) => roots.push(pointer),
+                    (T::Program(_), N::ProgramParameter { operand }) => roots.push(operand),
+                    (T::Program(_), _) if let Some(pointer) = root.pointer_payload() => {
                         pointers.push(pointer.node().address.written().ok()?.clone())
                     }
+                    // Boolean arguments are stored as opaque casts.
+                    (T::Bool, _) | (T::Program(P::Bool), _) => {}
                     (
                         T::Program(
                             P::Int8
@@ -2041,7 +2065,8 @@ impl EqualityGraph {
                             if root.integer_application().is_some()
                                 && let Some(application) = root.captured_machine_application()
                             {
-                                pending.extend(application.arguments().iter().map(Work::Argument))
+                                pending
+                                    .extend(application.argument_views().filter_map(argument_work))
                             }
                         }
                         _ => {}
@@ -2054,13 +2079,7 @@ impl EqualityGraph {
                         continue;
                     }
                     match term {
-                        I::Machine(value) => {
-                            if let Some(term) = value.shared_operand() {
-                                pending.push(Work::SharedMachine(term));
-                            } else {
-                                pending.push(Work::Machine(value.value()));
-                            }
-                        }
+                        I::Machine(value) => pending.push(Work::SharedMachine(value.producer())),
                         I::Negate(value) => pending.push(integer_child(value.root())),
                         I::Add(a, b)
                         | I::Subtract(a, b)
@@ -2070,7 +2089,7 @@ impl EqualityGraph {
                             pending.extend([integer_child(a.root()), integer_child(b.root())])
                         }
                         I::PureFunctionApplication(application) => {
-                            pending.extend(application.arguments().iter().map(Work::Argument))
+                            pending.extend(application.argument_views().filter_map(argument_work))
                         }
                         // Match/fold bodies have their own binding scope.
                         _ => {}
@@ -2099,11 +2118,7 @@ impl EqualityGraph {
                 },
                 Work::Argument(argument) => match argument {
                     PureFunctionArgument::SharedMachine(value) => {
-                        if let Some(root) = value.shared_operand() {
-                            pending.push(Work::SharedMachine(root));
-                        } else {
-                            pending.push(Work::Machine(value.value()));
-                        }
+                        pending.push(Work::SharedMachine(value.producer()));
                     }
                     PureFunctionArgument::Value(value)
                     | PureFunctionArgument::ArrayRef { pointer: value, .. } => {
@@ -2115,7 +2130,7 @@ impl EqualityGraph {
                     PureFunctionArgument::Algebraic(term) => {
                         let (start, registered) = (pending.len(), pointers.len());
                         if term.root().is_none_or(|root| {
-                            algebraic_root_work(root, &mut pending, &mut pointers).is_none()
+                            argument_root_work(root, &mut pending, &mut pointers).is_none()
                         }) {
                             pending.truncate(start);
                             pointers.truncate(registered);
@@ -2126,7 +2141,7 @@ impl EqualityGraph {
                 },
                 Work::Value(value) => match value {
                     ProgramValue::Pointer(pointer) => pointers.push(pointer.address().clone()),
-                    ProgramValue::Bool(t) => pending.push(Work::Machine(t.old_form())),
+                    ProgramValue::Bool(t) => pending.push(Work::SharedMachine(t.operand_root())),
                     value @ (ProgramValue::Int32(_)
                     | ProgramValue::UInt32(_)
                     | ProgramValue::Int8(_)
@@ -2226,48 +2241,50 @@ impl EqualityGraph {
                                 pending.push(integer_child(integer));
                             }
                         }
-                        // A call carrying its application walks the application's
-                        // arguments, as its written form's are walked.
-                        N::Call { .. } if let Some(call) = term.captured_machine_application() => {
-                            pending.extend(call.arguments().iter().map(Work::Argument))
+                        N::Call { arguments, .. } => {
+                            if let Some(call) = term.captured_machine_application() {
+                                pending.extend(call.argument_views().filter_map(argument_work));
+                            } else {
+                                for argument in arguments {
+                                    argument_root_work(argument, &mut pending, &mut pointers)
+                                        .expect("typed machine call argument");
+                                }
+                            }
                         }
-                        // TODO(M5-delete): X. Written wrappers and calls without an
-                        // application still walk their conversion leaf.
-                        // An untyped word call is an opaque scalar, just
-                        // like a MachineWordCall. Its slots do not supply
-                        // independent pointer premises.
+                        // A word call is opaque. Its slots supply no independent pointer premises.
                         node if node.written_word_slots().is_some() => {}
-                        N::MachineObservationInput { .. }
-                        | N::WrittenMachine(_)
-                        | N::Call { .. } => pending.push(Work::Machine(
-                            term.machine_conversion_leaf().expect("conversion leaf"),
-                        )),
+                        N::MachineObservationInput { observation, .. } => {
+                            pending.push(Work::SharedMachine(observation.producer()))
+                        }
+                        N::WrittenMachine(_) => {
+                            pending.push(Work::Machine(MachineOperandView::Shared(term)))
+                        }
+                        N::ImportedScalar(_) => {
+                            pending.extend(
+                                term.written_machine_input()
+                                    .map(|word| Work::Machine(MachineOperandView::Old(word))),
+                            );
+                        }
                         _ => unreachable!("shared machine operand fragment"),
                     }
                 }
-                Work::Machine(term) => {
-                    if let OldMachineTerm::ClickFunctionApplication { arguments, .. } = term {
-                        pending.extend(arguments.iter().map(Work::Argument));
-                    } else if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
-                        pending.extend(
-                            [left.root(), right.root()]
-                                .into_iter()
-                                .map(MachineOperandView::Shared)
-                                .filter_map(machine_child),
-                        );
-                    } else if let OldMachineTerm::RetainedUnary(unary) = term {
-                        pending.extend(machine_child(MachineOperandView::Shared(unary.parts().2)));
-                    } else if let OldMachineTerm::Cast { value, .. } = term {
-                        pending.extend(machine_child(MachineOperandView::Old(value)));
-                    } else if let OldMachineTerm::IntegerToMachine { value, .. } = term {
-                        pending.push(Work::Integer(value));
+                Work::Machine(operand) => {
+                    if let Some((_, arguments)) = operand.mixed_call() {
+                        pending.extend(arguments.filter_map(argument_work));
+                    } else if let Some((_, _, children)) = operand.binary() {
+                        pending.extend(children.into_iter().filter_map(machine_child));
+                    } else if let Some((_, _, child)) = operand.unary() {
+                        pending.extend(machine_child(child));
+                    } else if let Some((_, _, _, child)) = operand.cast() {
+                        pending.extend(machine_child(child));
+                    } else if let Some((_, value)) = operand.integer_conversion() {
+                        pending.push(integer_child(value));
                     } else if let Some((_, pointer)) =
-                        terms::uint64_read(MachineOperandView::Old(term))
-                            .or_else(|| terms::int32_read(MachineOperandView::Old(term)))
+                        terms::uint64_read(operand).or_else(|| terms::int32_read(operand))
                     {
                         pointers.push(pointer);
-                    } else if let Some(pointer) = term.address_pointer() {
-                        pointers.push(pointer.clone());
+                    } else if let Some(address) = operand.integer_address() {
+                        pointers.push(address.written().expect("integer address").clone());
                     }
                 }
             }
@@ -5496,6 +5513,44 @@ mod tests {
 #[cfg(test)]
 mod boolean_cast_dependency_tests {
     use super::*;
+    #[test]
+    fn machine_call_pointer_discovery_leaves_pointer_and_array_slots_cold() {
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, ProgramType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let addresses = [999_583, 999_584].map(|id| Address::symbolic(Variable(id)));
+        let [pointer, array_pointer] = addresses.clone().map(|address| {
+            KernelTerm::shared_pointer_value(
+                Pointer::new(address, ProgramType::Int32Pointer)
+                    .shared()
+                    .clone(),
+            )
+        });
+        let array =
+            KernelTerm::shared_array_reference(None, array_pointer.clone(), ProgramType::Int32);
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "reads_two_cells".into(),
+            vec![pointer.clone(), array.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let seen = EqualityGraph::expression_pointer_operands(
+            [MachineOperandView::Shared(&call)],
+            [],
+            [],
+            [],
+            &mut Default::default(),
+        );
+        assert_eq!(seen.len(), 2);
+        for address in addresses {
+            assert!(seen.contains(&address));
+        }
+        for argument in [pointer, array_pointer, array] {
+            assert!(!argument.has_cached_native_argument());
+        }
+        assert!(!call.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     #[test]
     fn shared_boolean_cast_pointer_discovery_keeps_native_opacity() {
         use crate::kernel::{KernelTerm, KernelTermExport, SharedMachineIntegerTerm};

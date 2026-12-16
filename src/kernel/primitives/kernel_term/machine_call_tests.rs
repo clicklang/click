@@ -520,6 +520,50 @@ mod scaling_tests {
 }
 
 #[test]
+fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
+    use crate::kernel::RetainedBool;
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(995_821);
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let address = Address::symbolic(Variable(995_822));
+    let read = KernelMemoryRead::at(point, &address).written_read(LoadKind::Bits64);
+    let root = KernelTerm::owned_imported_scalar(
+        ProgramType::UInt64,
+        WrittenWordSlot::Read(read.clone(), Default::default()),
+    );
+    let KernelTermNode::ImportedScalar(input) = root.node() else {
+        unreachable!()
+    };
+    let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+    let expected = SharedPureApplication::identity_for(
+        "read_guard",
+        &[
+            PureFunctionArgument::Value(ProgramValue::Bool(RetainedBool::literal(true))),
+            PureFunctionArgument::Value(ProgramValue::Bool(RetainedBool::byte_variable(variable))),
+            PureFunctionArgument::Value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_read(read).unwrap(),
+            )),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for truth in [true, false] {
+        let guard = KernelTerm::boolean_literal(truth);
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "read_guard".into(),
+            vec![guard.clone(), raw.clone(), root.clone()],
+        );
+        let identity = call.machine_call_identity().unwrap();
+        assert_eq!(identity == expected, truth);
+        assert!(!guard.has_cached_native_argument());
+        assert!(!call.has_cached_machine_leaf());
+    }
+    assert!(!raw.has_cached_native_argument());
+    assert!(!input.has_cached_exact_read_word());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn common_call_numeric_identity_matches_native_without_changing_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
     for format in [

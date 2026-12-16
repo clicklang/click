@@ -525,7 +525,7 @@ impl TermClasses {
                 }
                 N::MachineObservationInput { .. } | N::WrittenMachine(_) => self
                     .intern_typed_machine(
-                        term.machine_conversion_leaf().expect("conversion leaf"),
+                        term.retained_machine_input().expect("retained input"),
                         width,
                     ),
                 N::Variable(variable)
