@@ -1,24 +1,16 @@
 //! Explicit C thread-runtime assumptions. The modeled binding is a conditional
 //! client-verification profile; no native pthread implementation is certified.
+//! The kernel models the operations ([`crate::kernel::thread_runtime`]); this
+//! module binds the pthread and C11 atomic names to them.
 
-use crate::kernel::{
-    FunctionContractInterface, InstanceId, ProgramParameter, ProgramType, ResourceAccessMode,
-    ResourceBinderIds, ResourceQuantity, ResourceSpec, ResourceStateSource, ResourceTerm,
-    ResourceTransferRole,
+pub(crate) use crate::kernel::thread_runtime::{
+    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, PublicationOperation,
+    RuntimeOperation, ThreadOperation as PthreadOperation, ThreadRuntimeBinding,
+    publication_payload as atomic_init_payload,
 };
 use sha2::{Digest, Sha256};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MutexOperation {
-    Init,
-    Lock,
-    Unlock,
-    Destroy,
-}
-
 impl MutexOperation {
-    pub const ALL: [Self; 4] = [Self::Init, Self::Lock, Self::Unlock, Self::Destroy];
-
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Init => "pthread_mutex_init",
@@ -27,136 +19,6 @@ impl MutexOperation {
             Self::Destroy => "pthread_mutex_destroy",
         }
     }
-
-    /// The named authority part of the runtime contract. Storage, return
-    /// values and synchronization are still handled by the trusted transition.
-    /// Never apply this partial interface as a standalone extern assumption.
-    pub(crate) fn interface(self) -> &'static FunctionContractInterface {
-        &RUNTIME_CONTRACTS.mutexes[self as usize]
-    }
-
-    fn build_interface(self, ids: &mut ResourceBinderIds) -> FunctionContractInterface {
-        use ResourceStateSource::{Current, Entry, Post};
-        use ResourceTransferRole::{Borrow, Consume, Produce};
-        let mut parameters = vec![ProgramParameter::new("mutex", ProgramType::VoidPointer)];
-        if self == Self::Init {
-            parameters.push(
-                ProgramParameter::new("attributes", ProgramType::VoidPointer)
-                    .with_pointee_constant(true),
-            );
-        }
-        let mut interface = FunctionContractInterface::new(ProgramType::Int32, parameters);
-        interface.opaque_contract_supported = false;
-        let mutex = || Box::new(crate::kernel::program_expression::variable("mutex"));
-        let mut authority = |term, role, name: &str| {
-            ResourceSpec::new(
-                term,
-                ResourceAccessMode::Own,
-                ResourceQuantity::One,
-                role,
-                if role == Produce { Post } else { Entry },
-            )
-            .and_then(|spec| spec.with_mutex_authority_binding(ids.authority(), name.into()))
-            .expect("valid modeled mutex authority")
-        };
-        match self {
-            Self::Init => interface.resource_ensures.push(authority(
-                ResourceTerm::MutexLive {
-                    mutex: mutex(),
-                    state_source: Current,
-                },
-                Produce,
-                "lifetime",
-            )),
-            Self::Destroy => interface.resource_requires.push(authority(
-                ResourceTerm::MutexLive {
-                    mutex: mutex(),
-                    state_source: Current,
-                },
-                Consume,
-                "lifetime",
-            )),
-            Self::Lock | Self::Unlock => {
-                let acquiring = self == Self::Lock;
-                let access = authority(
-                    ResourceTerm::MutexUse {
-                        mutex: mutex(),
-                        state_source: Current,
-                        protected: None,
-                    },
-                    Borrow,
-                    "access",
-                );
-                interface.resource_requires.push(access.clone());
-                interface.resource_ensures.push(access);
-                let guard = ResourceTerm::MutexGuard {
-                    mutex: mutex(),
-                    state_source: Current,
-                };
-                if acquiring {
-                    interface
-                        .resource_ensures
-                        .push(authority(guard, Produce, "guard"));
-                } else {
-                    interface
-                        .resource_requires
-                        .push(authority(guard, Consume, "guard"));
-                }
-            }
-        }
-        interface
-    }
-
-    /// A borrowed ensure returns the input, without declaring another binder.
-    pub(crate) fn authorities(self) -> impl Iterator<Item = &'static ResourceSpec> {
-        let interface = self.interface();
-        interface.resource_requires().iter().chain(
-            interface
-                .resource_ensures()
-                .iter()
-                .filter(|spec| spec.role() == ResourceTransferRole::Produce),
-        )
-    }
-
-    /// The protected resource has no concrete schema until the caller
-    /// supplies it. Keep its binder separate until contracts can quantify
-    /// over resource types.
-    pub(crate) fn state_binding(self) -> Option<(InstanceId, ResourceTransferRole)> {
-        RUNTIME_CONTRACTS.states[self as usize]
-    }
-}
-
-/// Construct the declarations in one deterministic order, independent of
-/// which operation a parser or a replay happens to request first.
-struct RuntimeContracts {
-    mutexes: [FunctionContractInterface; MutexOperation::ALL.len()],
-    states: [Option<(InstanceId, ResourceTransferRole)>; MutexOperation::ALL.len()],
-    atomic_payload: InstanceId,
-}
-
-static RUNTIME_CONTRACTS: std::sync::LazyLock<RuntimeContracts> =
-    std::sync::LazyLock::new(RuntimeContracts::new);
-
-impl RuntimeContracts {
-    fn new() -> Self {
-        use ResourceTransferRole::{Consume, Produce};
-        let mut ids = ResourceBinderIds::runtime();
-        let mutexes = MutexOperation::ALL.map(|op| op.build_interface(&mut ids));
-        let states = MutexOperation::ALL.map(|op| match op {
-            MutexOperation::Init | MutexOperation::Unlock => Some((ids.instance(), Consume)),
-            MutexOperation::Lock => Some((ids.instance(), Produce)),
-            MutexOperation::Destroy => None,
-        });
-        Self {
-            mutexes,
-            states,
-            atomic_payload: ids.instance(),
-        }
-    }
-}
-
-pub(crate) fn atomic_init_payload() -> InstanceId {
-    RUNTIME_CONTRACTS.atomic_payload
 }
 
 /// The C11 atomic operations of the one-shot publication subset.
@@ -167,13 +29,6 @@ pub const ATOMIC_LOAD_NAME: &str = "atomic_load_explicit";
 /// The C11 atomic operations of the one-shot publication subset.
 pub const PUBLICATION_OPERATIONS: [&str; 3] =
     [ATOMIC_INIT_NAME, ATOMIC_STORE_NAME, ATOMIC_LOAD_NAME];
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PthreadOperation {
-    Create,
-    Join,
-    Mutex(MutexOperation),
-}
 
 impl PthreadOperation {
     pub(crate) const fn name(self) -> &'static str {
@@ -209,16 +64,17 @@ pub fn is_modeled_pthread_function(name: &str) -> bool {
     PthreadOperation::for_name(name).is_some()
 }
 
-/// The layout of the only supported modeled pthread ABI, also used when
-/// checking abstract resource contracts without a concrete runtime ledger.
-pub(crate) const MUTEX_STORAGE_BYTES: u32 = 40;
-pub(crate) const MUTEX_STORAGE_ALIGNMENT: u32 = 8;
-
 pub fn is_publication_operation(name: &str) -> bool {
-    matches!(
-        name,
-        ATOMIC_INIT_NAME | ATOMIC_STORE_NAME | ATOMIC_LOAD_NAME
-    )
+    publication_operation(name).is_some()
+}
+
+fn publication_operation(name: &str) -> Option<PublicationOperation> {
+    match name {
+        ATOMIC_INIT_NAME => Some(PublicationOperation::Init),
+        ATOMIC_STORE_NAME => Some(PublicationOperation::Store),
+        ATOMIC_LOAD_NAME => Some(PublicationOperation::Load),
+        _ => None,
+    }
 }
 
 /// Retained identity of the selected pthread declarations and trusted
@@ -239,10 +95,6 @@ pub struct ModeledPthreadBinding {
 }
 
 impl ModeledPthreadBinding {
-    pub(crate) fn operation(&self, name: &str) -> Option<PthreadOperation> {
-        PthreadOperation::for_name(name)
-    }
-
     pub fn builtin() -> Self {
         Self {
             target: super::target::CTarget::X86_64LinuxUserspace,
@@ -258,6 +110,24 @@ impl ModeledPthreadBinding {
             requires_direct_worker: true,
             requires_null_join_result: true,
         }
+    }
+
+    /// The kernel's view of this binding: each modeled function's name and
+    /// the operation it performs, under this binding's identity.
+    pub fn kernel_binding(&self) -> ThreadRuntimeBinding {
+        ThreadRuntimeBinding::new(
+            PthreadOperation::all()
+                .map(|op| (op.name().to_string(), RuntimeOperation::Thread(op)))
+                .chain(PUBLICATION_OPERATIONS.into_iter().map(|name| {
+                    (
+                        name.to_string(),
+                        RuntimeOperation::Publication(
+                            publication_operation(name).expect("a publication name"),
+                        ),
+                    )
+                })),
+            self.identity(),
+        )
     }
 
     pub fn identity(&self) -> String {
@@ -346,80 +216,9 @@ mod assumption_tests {
 }
 
 #[cfg(test)]
-mod mutex_contract_tests {
+mod binding_tests {
     use super::*;
     use MutexOperation::{Destroy, Init, Lock, Unlock};
-    use ResourceTransferRole::{Borrow, Consume, Produce};
-
-    #[test]
-    fn mutex_contracts_borrow_access_and_transfer_lifetimes_and_guards() {
-        use crate::kernel::ResourceFamily::{MutexGuard, MutexLive, MutexUse};
-        let clauses = |specs: &[ResourceSpec]| {
-            specs
-                .iter()
-                .map(|spec| (spec.family(), spec.role()))
-                .collect::<Vec<_>>()
-        };
-        assert!(Init.interface().resource_requires().is_empty());
-        assert_eq!(
-            clauses(Init.interface().resource_ensures()),
-            [(MutexLive, Produce)]
-        );
-        assert_eq!(
-            clauses(Destroy.interface().resource_requires()),
-            [(MutexLive, Consume)]
-        );
-        assert!(Destroy.interface().resource_ensures().is_empty());
-        assert_eq!(
-            clauses(Lock.interface().resource_requires()),
-            [(MutexUse, Borrow)]
-        );
-        assert_eq!(
-            clauses(Lock.interface().resource_ensures()),
-            [(MutexUse, Borrow), (MutexGuard, Produce)]
-        );
-        assert_eq!(
-            clauses(Unlock.interface().resource_requires()),
-            [(MutexUse, Borrow), (MutexGuard, Consume)]
-        );
-        assert_eq!(
-            clauses(Unlock.interface().resource_ensures()),
-            [(MutexUse, Borrow)]
-        );
-        for op in [Lock, Unlock] {
-            assert_eq!(
-                op.interface().resource_requires()[0],
-                op.interface().resource_ensures()[0]
-            );
-        }
-    }
-
-    #[test]
-    fn runtime_binders_are_distinct_and_reproducible() {
-        let rebuilt = RuntimeContracts::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for (index, op) in MutexOperation::ALL.into_iter().enumerate() {
-            assert_eq!(op.interface(), &rebuilt.mutexes[index]);
-            assert_eq!(op.state_binding(), rebuilt.states[index]);
-            assert_eq!(
-                op.interface().parameters().len(),
-                if op == Init { 2 } else { 1 }
-            );
-            assert!(!op.interface().opaque_contract_supported());
-            for spec in op.authorities() {
-                assert!(seen.insert(spec.binding_identity().unwrap().variable()));
-            }
-            if let Some((id, _)) = op.state_binding() {
-                assert!(seen.insert(id.variable()));
-            }
-        }
-        assert_eq!(atomic_init_payload(), rebuilt.atomic_payload);
-        assert!(seen.insert(atomic_init_payload().variable()));
-        let mut source = ResourceBinderIds::default();
-        for _ in 0..seen.len() {
-            assert!(!seen.contains(&source.instance().variable()));
-        }
-    }
 
     #[test]
     fn modeled_binding_resolves_the_six_header_operations() {
@@ -432,8 +231,19 @@ mod mutex_contract_tests {
             ("pthread_mutex_unlock", PthreadOperation::Mutex(Unlock)),
             ("pthread_mutex_destroy", PthreadOperation::Mutex(Destroy)),
         ] {
-            assert_eq!(binding.operation(name), Some(op));
+            assert_eq!(binding.kernel_binding().thread_operation(name), Some(op));
         }
-        assert_eq!(binding.operation("pthread_mutex_trylock"), None);
+        assert_eq!(
+            binding.kernel_binding().operation("pthread_mutex_trylock"),
+            None
+        );
+        for name in PUBLICATION_OPERATIONS {
+            assert!(
+                binding
+                    .kernel_binding()
+                    .publication_operation(name)
+                    .is_some()
+            );
+        }
     }
 }

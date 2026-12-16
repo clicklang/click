@@ -242,7 +242,7 @@ pub(in crate::kernel) fn install_entry(
                     MutexEntry::Unlocked {
                         initialization: MutexInitialization(
                             MutexInitializationId(initialization),
-                            crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                            crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
                         ),
                         invariant: None,
                         interface: None,

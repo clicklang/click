@@ -229,12 +229,13 @@ pub(super) fn execute_program_call_paths(
     }
     if let Some(operation) = execution_context
         .environment
-        .modeled_pthread_binding
+        .thread_runtime
         .as_ref()
-        .and_then(|binding| binding.operation(function_name))
+        .and_then(|binding| binding.thread_operation(function_name))
     {
         return super::pthread::execute_paths(
             operation,
+            function_name,
             state,
             result_call,
             arguments,
@@ -268,15 +269,16 @@ pub(super) fn execute_program_call_paths(
     {
         return Ok(vec![authority_call_refusal_path()]);
     }
-    if execution_context
+    if let Some(operation) = execution_context
         .environment
-        .modeled_pthread_binding
-        .is_some()
-        && super::publication::is_publication_operation(function_name)
+        .thread_runtime
+        .as_ref()
+        .and_then(|binding| binding.publication_operation(function_name))
     {
         return super::publication::execute_publication_paths(
             state,
             None,
+            operation,
             function_name,
             arguments,
             assumptions,

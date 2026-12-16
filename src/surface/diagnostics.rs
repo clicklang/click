@@ -4597,6 +4597,11 @@ fn describe_model_field_version_stop(
                     "the call to `{callee}` produced `{owner}`, so its model is fresh here. Only \
                      an {promise} on `{callee}` relates it to an earlier one."
                 ),
+                Some(crate::kernel::model_fields::ModelMint::MutexAcquisition) => format!(
+                    "acquiring the mutex that protects `{owner}` handed it out with a fresh \
+                     model. Only the mutex's protected-resource invariant relates it to the \
+                     model it had when it was released."
+                ),
                 Some(crate::kernel::model_fields::ModelMint::LoopHead) => format!(
                     "the loop owns `{owner}`, and a loop head is an arbitrary visit, so it gives \
                      `{owner}` a fresh model. If the body keeps the field, carry it through as \

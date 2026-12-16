@@ -159,6 +159,7 @@ pub(crate) use termination::{CallDependency, program_function_call_dependencies}
 // Checked internal fork/join; binding to imported pthread declarations is a
 // separate checkpoint, so no C execution path invokes these rules yet.
 mod threads;
+pub(crate) mod thread_runtime;
 
 pub use api::*;
 pub(crate) use assumptions::exact_propagation::with_guarded_read_selection;

@@ -2384,10 +2384,13 @@ fn verify_program_in_context(
         };
         let mut function_environment = initial_function_environment
             .unwrap_or(built_function_environment)
-            .with_modeled_pthread_binding(
+            .with_thread_runtime(
                 (selected_thread_runtime
                     == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin),
+                    .then(|| {
+                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
+                            .kernel_binding()
+                    }),
             )
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
