@@ -14015,22 +14015,7 @@ impl Parser {
                     if let Some(struct_name) = field_struct_name {
                         if matches!(field_type, InterfaceType::Int32Pointer | InterfaceType::UInt8Pointer) {
                             self.validate_struct_pointer_value(&struct_name, &value)?;
-                        } else if matches!(
-                            field_type,
-                            InterfaceType::Int8PointerPointer
-                                | InterfaceType::Int16PointerPointer
-                                | InterfaceType::UInt16PointerPointer
-                                | InterfaceType::Int32PointerPointer
-                                | InterfaceType::CharPointerPointer(_)
-                                | InterfaceType::UInt8PointerPointer
-                                | InterfaceType::UInt32PointerPointer
-                                | InterfaceType::Int128PointerPointer
-                                | InterfaceType::Int64PointerPointer(_)
-                                | InterfaceType::UInt128PointerPointer
-                                | InterfaceType::UInt64PointerPointer(_)
-                                | InterfaceType::Float32PointerPointer
-                                | InterfaceType::Float64PointerPointer
-                        ) {
+                        } else if field_type.is_numeric_pointer_pointer() {
                             self.validate_struct_pointer_pointer_value(&struct_name, &value)?;
                         }
                     }
@@ -14375,21 +14360,7 @@ impl Parser {
                             } if *interface_type == target_element
                         )
                     }
-                    Some(
-                        InterfaceType::Int8PointerPointer
-                        | InterfaceType::Int16PointerPointer
-                        | InterfaceType::UInt16PointerPointer
-                        | InterfaceType::Int32PointerPointer
-                        | InterfaceType::CharPointerPointer(_)
-                        | InterfaceType::UInt8PointerPointer
-                        | InterfaceType::UInt32PointerPointer
-                        | InterfaceType::Int128PointerPointer
-                        | InterfaceType::Int64PointerPointer(_)
-                        | InterfaceType::UInt128PointerPointer
-                        | InterfaceType::UInt64PointerPointer(_)
-                        | InterfaceType::Float32PointerPointer
-                        | InterfaceType::Float64PointerPointer,
-                    ) => matches!(
+                    Some(ty) if ty.is_numeric_pointer_pointer() => matches!(
                         element_size,
                         CExpression::Int32Literal(8)
                             | CExpression::SizeOfType {
@@ -19229,24 +19200,10 @@ impl Parser {
         match expression {
             CExpression::StepResult { struct_name, .. } => struct_name.clone(),
             CExpression::Variable(name)
-                if matches!(
-                    self.variable_types.get(name),
-                    Some(
-                        InterfaceType::Int8PointerPointer
-                            | InterfaceType::Int16PointerPointer
-                            | InterfaceType::UInt16PointerPointer
-                            | InterfaceType::Int32PointerPointer
-                            | InterfaceType::CharPointerPointer(_)
-                            | InterfaceType::UInt8PointerPointer
-                            | InterfaceType::UInt32PointerPointer
-                            | InterfaceType::Int128PointerPointer
-                            | InterfaceType::Int64PointerPointer(_)
-                            | InterfaceType::UInt128PointerPointer
-                            | InterfaceType::UInt64PointerPointer(_)
-                            | InterfaceType::Float32PointerPointer
-                            | InterfaceType::Float64PointerPointer
-                    )
-                ) =>
+                if self
+                    .variable_types
+                    .get(name)
+                    .is_some_and(|ty| ty.is_numeric_pointer_pointer()) =>
             {
                 self.variable_structs.get(name).cloned()
             }
@@ -19263,41 +19220,15 @@ impl Parser {
             CExpression::Assignment { struct_name, .. }
             | CExpression::ScalarUpdate { struct_name, .. } => struct_name.clone(),
             CExpression::StatementExpression {
-                interface_type:
-                    InterfaceType::Int8PointerPointer
-                    | InterfaceType::Int16PointerPointer
-                    | InterfaceType::UInt16PointerPointer
-                    | InterfaceType::Int32PointerPointer
-                    | InterfaceType::CharPointerPointer(_)
-                    | InterfaceType::UInt8PointerPointer
-                    | InterfaceType::UInt32PointerPointer
-                    | InterfaceType::Int128PointerPointer
-                    | InterfaceType::Int64PointerPointer(_)
-                    | InterfaceType::UInt128PointerPointer
-                    | InterfaceType::UInt64PointerPointer(_)
-                    | InterfaceType::Float32PointerPointer
-                    | InterfaceType::Float64PointerPointer,
+                interface_type,
                 struct_name,
                 ..
-            } => struct_name.clone(),
+            } if interface_type.is_numeric_pointer_pointer() => struct_name.clone(),
             CExpression::Field {
-                field_type:
-                    InterfaceType::Int8PointerPointer
-                    | InterfaceType::Int16PointerPointer
-                    | InterfaceType::UInt16PointerPointer
-                    | InterfaceType::Int32PointerPointer
-                    | InterfaceType::CharPointerPointer(_)
-                    | InterfaceType::UInt8PointerPointer
-                    | InterfaceType::UInt32PointerPointer
-                    | InterfaceType::Int128PointerPointer
-                    | InterfaceType::Int64PointerPointer(_)
-                    | InterfaceType::UInt128PointerPointer
-                    | InterfaceType::UInt64PointerPointer(_)
-                    | InterfaceType::Float32PointerPointer
-                    | InterfaceType::Float64PointerPointer,
+                field_type,
                 field_struct_name: Some(struct_name),
                 ..
-            } => Some(struct_name.clone()),
+            } if field_type.is_numeric_pointer_pointer() => Some(struct_name.clone()),
             CExpression::AddressOf(target) => match target.as_ref() {
                 CExpression::Variable(name)
                     if matches!(
@@ -19765,21 +19696,9 @@ impl Parser {
                 | InterfaceType::Float32Pointer
                 | InterfaceType::Float64Pointer,
             ) => self.validate_struct_pointer_value(expected_struct, expression),
-            Some(
-                InterfaceType::Int8PointerPointer
-                | InterfaceType::Int16PointerPointer
-                | InterfaceType::UInt16PointerPointer
-                | InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::UInt32PointerPointer
-                | InterfaceType::Int128PointerPointer
-                | InterfaceType::Int64PointerPointer(_)
-                | InterfaceType::UInt128PointerPointer
-                | InterfaceType::UInt64PointerPointer(_)
-                | InterfaceType::Float32PointerPointer
-                | InterfaceType::Float64PointerPointer,
-            ) => self.validate_struct_pointer_pointer_value(expected_struct, expression),
+            Some(ty) if ty.is_numeric_pointer_pointer() => {
+                self.validate_struct_pointer_pointer_value(expected_struct, expression)
+            }
             _ => Ok(()),
         }
     }
