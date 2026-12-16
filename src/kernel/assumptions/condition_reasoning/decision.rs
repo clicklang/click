@@ -987,19 +987,13 @@ impl PureFactContext {
 
     fn decide_reflexive_float_comparison(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
         let (_, operator, [left_view, right_view]) = condition.float_comparison()?;
-        if !left_view.syntax_equal(right_view) {
-            // TODO(M5-delete): float bit equality has no MachineOperandView of a
-            // float root yet, so it still reads the written float words.
-            let (left, right) = (left_view.written_operand()?, right_view.written_operand()?);
-            if left != right
-                && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                    self,
-                )
-            {
-                return None;
-            }
+        if !left_view.syntax_equal(right_view)
+            && !left_view.same_written_operand(right_view)
+            && !crate::kernel::reasoning::float_values_equal_for_memory_resolution(
+                left_view, right_view, self,
+            )
+        {
+            return None;
         }
         let [finite_left, finite_right] = [left_view, right_view].map(|operand| {
             StoredConditionTerm::from_root(
@@ -4036,6 +4030,49 @@ mod shared_equality_dispatch_tests {
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as Op, SharedMachineIntegerTerm,
     };
+
+    #[test]
+    fn float_reflexivity_requires_finiteness_and_the_same_selected_value() {
+        use crate::kernel::{FloatOperandView, KernelFloatType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let read = |id| {
+                KernelTerm::float_read(
+                    format,
+                    point.clone(),
+                    crate::kernel::Address::symbolic(Variable(id)).into_shared(),
+                )
+            };
+            let left = read(1015321);
+            let other = read(1015322);
+            let decide = |facts: &PureFactContext, right: &KernelTerm, op| {
+                let goal =
+                    KernelTerm::float_compare(format, op, [left.clone(), right.clone()]).unwrap();
+                facts.decide_reflexive_float_comparison(BooleanOperandView::Shared(&goal))
+            };
+            let empty = PureFactContext::new();
+            assert_eq!(decide(&empty, &left, ComparisonOperator::Equal), None);
+            let finite = StoredConditionTerm::from_root(
+                FloatOperandView::Shared(&left)
+                    .evaluated_classification(FloatClassification::Finite),
+            )
+            .unwrap();
+            let facts = empty.assume_condition_field(finite, true);
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(decide(&facts, &left, ComparisonOperator::Equal), Some(true));
+            assert_eq!(
+                decide(&facts, &left, ComparisonOperator::LessThan),
+                Some(false)
+            );
+            assert_eq!(decide(&facts, &other, ComparisonOperator::Equal), None);
+            assert!(!left.has_exported_machine_leaf());
+            assert!(!other.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn wide_mask_zero_keeps_shared_bounds_and_selected_evidence() {

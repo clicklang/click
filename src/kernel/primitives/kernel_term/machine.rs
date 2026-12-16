@@ -430,7 +430,12 @@ impl KernelTerm {
     /// Inspect an operand whose shape cannot be a retained call. Call readers
     /// borrow the application or its written slots separately.
     pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
-        if self.has_retained_machine_call_input() {
+        if self.has_retained_machine_call_input()
+            || self
+                .node()
+                .written_word_slot()
+                .is_some_and(WrittenWordSlot::is_float_arithmetic)
+        {
             return None;
         }
         self.retained_machine_input()
@@ -1055,6 +1060,9 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             observation.producer().observed_machine_constant()
         }
         node if node.written_word_slots().is_some()
+            || node
+                .written_word_slot()
+                .is_some_and(WrittenWordSlot::is_float_arithmetic)
             || matches!(
                 node.written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))

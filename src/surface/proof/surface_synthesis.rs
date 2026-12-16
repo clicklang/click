@@ -1978,7 +1978,16 @@ fn synthesize_surface_value_in_scope(
         )));
     }
     if let Some(float) = crate::kernel::FloatOperandView::from_value(value) {
-        return synthesize_float_value(float, parameter_binding, state);
+        // Float import preserves matches as typed nodes, including in captured arguments.
+        let crate::kernel::FloatOperandView::Shared(root) = float.producer() else {
+            unreachable!("stored float has a retained root")
+        };
+        return match root.node() {
+            crate::kernel::KernelTermNode::Match(_) => {
+                raise_kernel_term(root, parameter_binding, state, bound_variables)
+            }
+            _ => None,
+        };
     }
     let operand = match value {
         ProgramValue::Bool(word) => Some(word.operand_view()),
@@ -2012,40 +2021,6 @@ fn synthesize_surface_value_in_scope(
 }
 
 /// A float value raises only as a match over its retained root.
-fn synthesize_float_value(
-    view: crate::kernel::FloatOperandView<'_>,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-) -> Option<SyntaxTerm> {
-    use crate::kernel::{FloatOperandView, KernelTermNode as Node};
-    // Transitional: a supplied word raises only as its imported match.
-    let raise_written = |format, word: &OldMachineTerm| {
-        let OldMachineTerm::AlgebraicMatch { .. } = word else {
-            return None;
-        };
-        let root = crate::kernel::KernelTermImport::for_exact_field_inputs().float(format, word);
-        raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
-    };
-    let root = match view {
-        FloatOperandView::Native(format, word) => return raise_written(format, word),
-        FloatOperandView::Shared(root) => root,
-    };
-    match root.node() {
-        Node::Match(_) => raise_kernel_term(root, parameter_binding, state, &BTreeMap::new()),
-        Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
-            raise_written(view.format(), view.written_operand()?)
-        }
-        Node::FloatLiteral { .. }
-        | Node::Variable(_)
-        | Node::FloatRead(_)
-        | Node::FloatNegate { .. }
-        | Node::FloatBinary { .. }
-        | Node::FloatConvert { .. }
-        | Node::FloatCall(_) => None,
-        _ => unreachable!("not a float node"),
-    }
-}
-
 pub(in crate::surface) fn synthesize_surface_proposition_with_bound_variable_names(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -17022,7 +16997,41 @@ mod float_value_tests {
     #[test]
     fn float_values_synthesize_only_exact_literals_and_matches() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::{
+            AlgebraicTermNode, KernelFloatType, KernelMatch, KernelTermExport, KernelTermImport,
+            PureFunctionArgument, test_terms,
+        };
         let state = ExecutionState::new();
+        let exports = KernelTermExport::float_export_count();
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+            unreachable!()
+        };
+        let root = KernelMatch::test_arm(
+            KernelTermImport::default().algebraic(&scrutinee),
+            vec![],
+            Default::default(),
+            test_terms::float_literal(
+                KernelFloatType::Float32,
+                MachineIntegerType::Int32,
+                0x3fc0_0000,
+            ),
+        )
+        .into_term();
+        let observed = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
+            KernelTermExport::float(&root).unwrap(),
+        ));
+        for term in [&root, &observed] {
+            let value = KernelTermExport::float(term).unwrap();
+            let raised = synthesize_surface_value_in_scope(
+                &value,
+                ParameterBinding::default(),
+                &state,
+                &BTreeMap::from([(selector, SurfaceBinder::from("source"))]),
+            );
+            assert!(matches!(raised, Some(SyntaxTerm::AlgebraicMatch { .. })));
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
         for (name, value) in
             crate::surface::proof_diagnostics::render::float_value_tests::float_shapes()
         {

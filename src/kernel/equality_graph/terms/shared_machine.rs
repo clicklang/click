@@ -523,6 +523,19 @@ impl TermClasses {
                 {
                     self.intern_machine_atom(width, MachineAtom(call))
                 }
+                node if let Some(slot) = node.written_word_slot()
+                    && slot.is_float_arithmetic() =>
+                {
+                    // Keep float arithmetic opaque at the width of this query.
+                    // A bit observation does not perform a numeric conversion.
+                    let format = graph_format(width);
+                    let operand = crate::kernel::SharedMachineIntegerTerm::from_shared(
+                        format,
+                        slot.opened(format),
+                    )
+                    .expect("floating operation in a machine slot");
+                    self.intern_machine_atom(width, MachineAtom(operand))
+                }
                 N::MachineObservationInput { .. } | N::WrittenMachine(_) => self
                     .intern_typed_machine(
                         term.retained_machine_input().expect("retained input"),

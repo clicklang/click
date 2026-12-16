@@ -1199,14 +1199,9 @@ fn collect_condition_operand_reads(
                     collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads)
                 });
             }
-        } else if let Some(predicate) = leaf.float_predicate() {
-            for operand in predicate.operands() {
-                collect_operand_reads(
-                    crate::kernel::MachineOperandView::Old(
-                        operand.written_operand().expect("float operand"),
-                    ),
-                    reads,
-                );
+        } else if let Some(operands) = leaf.float_operand_roots() {
+            for root in operands {
+                collect_operand_reads(crate::kernel::MachineOperandView::Shared(root), reads);
             }
         }
     });

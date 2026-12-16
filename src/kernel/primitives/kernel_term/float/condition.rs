@@ -405,6 +405,13 @@ impl<'a> BooleanOperandView<'a> {
         Some(format.classify_bits(operand.closed_arithmetic_bits()?, classification))
     }
 
+    pub(in crate::kernel) fn float_operand_roots(
+        self,
+    ) -> Option<impl DoubleEndedIterator<Item = &'a KernelTerm>> {
+        let (_, predicate) = self.root().read_float_condition(Ok).ok()?;
+        Some(predicate.operands())
+    }
+
     pub(crate) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
         match self {
             Self::Shared(root) => root
@@ -453,8 +460,8 @@ impl<'a> BooleanOperandView<'a> {
     }
 }
 
-impl<'a> FloatCondition<FloatOperandView<'a>> {
-    pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
+impl<T> FloatCondition<T> {
+    pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = T> {
         let (first, second) = match self {
             Self::Identity { left, right } | Self::Comparison { left, right, .. } => {
                 (left, Some(right))
@@ -463,7 +470,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         };
         std::iter::once(first).chain(second)
     }
+}
 
+impl<'a> FloatCondition<FloatOperandView<'a>> {
     /// Rebuild the written predicate, even when both mapped operands are literals.
     pub(in crate::kernel) fn try_rewrite(
         self,
@@ -527,18 +536,20 @@ impl<'a> FloatOperandView<'a> {
         }
     }
 
-    pub(crate) fn same_written_operand(self, other: Self) -> bool {
-        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
-        let key = |view: Self| match view {
+    pub(in crate::kernel) fn written_storage_key(self) -> crate::kernel::ScalarStorageKey {
+        match self {
             Self::Shared(root) => root.scalar_storage_key(),
-            Self::Native(_, word) => ScalarStorageKey::native(word),
-        };
+            Self::Native(_, word) => crate::kernel::ScalarStorageKey::native(word),
+        }
+    }
+
+    pub(crate) fn same_written_operand(self, other: Self) -> bool {
         if let (Self::Shared(left), Self::Shared(right)) = (self, other)
             && left == right
         {
             return true;
         }
-        key(self) == key(other)
+        self.written_storage_key() == other.written_storage_key()
     }
 }
 

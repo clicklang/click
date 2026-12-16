@@ -119,6 +119,17 @@ impl ScalarOperandKey {
                 MachineOperandView::Shared(&word),
             ));
         }
+        if let MachineOperandView::Shared(root) = view
+            && let Some(slot) = root.node().written_word_slot()
+            && slot.is_float_arithmetic()
+        {
+            // This opaque key must also find facts recorded from an explicitly
+            // supplied floating operation, independent of the observation width.
+            return Self::Written(WrittenScalarOperand {
+                key: NumericWordKey::of_view(view),
+                producer: std::sync::Arc::new(slot.retained_input()),
+            });
+        }
         let MachineOperandView::Old(term) = view else {
             return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
         };

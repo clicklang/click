@@ -2375,6 +2375,14 @@ impl<'a> ResolutionOperand<'a> {
             )),
             // TODO(M5-delete): float/arithmetic.rs still owns the bit spelling
             // of compound float expressions used by bitvector equality.
+            KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
+                // Floating arithmetic is opaque to the bitvector solver. Retain
+                // its exact operation and width in the selected word slot.
+                Self::Root(KernelTerm::from_written_word_slot(
+                    carrier,
+                    crate::kernel::WrittenWordSlot::Float(root.clone()),
+                ))
+            }
             _ => Self::Operand(MachineOperandView::Old(
                 view.written_operand().expect("float expression"),
             )),
@@ -6004,6 +6012,49 @@ mod operand_equality_view_tests {
     use crate::kernel::{
         KernelTermExport, MachineIntegerType as Ty, StoredConditionTerm, test_terms as roots,
     };
+
+    #[test]
+    fn float_arithmetic_resolution_preserves_the_operation_without_export() {
+        use crate::kernel::{FloatBinaryOperator, FloatOperandView, KernelFloatType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let x = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(1045012),
+            );
+            let zero = format.literal_from_bits(0);
+            let add =
+                |a, b| KernelTerm::float_binary(format, FloatBinaryOperator::Add, [a, b]).unwrap();
+            let sum = add(x.clone(), zero.clone());
+            let swapped = add(zero.clone(), x.clone());
+            let negative = KernelTerm::float_negate(format, x.clone()).unwrap();
+            let exports = KernelTermExport::float_export_count();
+            let equal = |a, b| {
+                float_values_equal_for_memory_resolution(
+                    FloatOperandView::Shared(a),
+                    FloatOperandView::Shared(b),
+                    &facts,
+                )
+            };
+            assert!(equal(&sum, &sum));
+            for (a, b) in [
+                (&sum, &swapped),
+                (&sum, &zero),
+                (&sum, &negative),
+                (&negative, &x),
+            ] {
+                assert!(!equal(a, b));
+                assert!(!equal(b, a));
+            }
+            for root in [&sum, &swapped, &negative] {
+                let bits = ResolutionOperand::float_bits(FloatOperandView::Shared(root));
+                assert_eq!(bits.view().written_scalar_key(), root.scalar_storage_key());
+                assert!(!root.has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
 
     #[test]
     fn float_read_resolution_keeps_the_selected_cell_and_width() {

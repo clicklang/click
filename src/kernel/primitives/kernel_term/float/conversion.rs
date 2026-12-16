@@ -102,9 +102,7 @@ impl<'a> FloatOperandView<'a> {
 impl KernelTerm {
     /// Both directions use the same C conversion name in exact word keys
     /// and at the explicit output boundary.
-    pub(in crate::kernel::primitives::kernel_term) fn numeric_conversion_parts(
-        &self,
-    ) -> Option<(String, &Self)> {
+    pub(crate) fn numeric_conversion_parts(&self) -> Option<(String, &Self)> {
         let KernelTermNode::FloatConvert {
             source,
             destination,
