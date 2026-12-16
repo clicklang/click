@@ -4003,9 +4003,12 @@ mod tests {
                 assert!(!call.has_written_scalar_argument_output(index));
                 assert!(!next.has_written_scalar_argument_output(index));
             }
-            assert!(
-                matches!(next.argument(1), PureFunctionArgument::Value(value) if value.written_integer_root() == Some((format, &to)))
-            );
+            let selected = next
+                .argument(1)
+                .machine_input()
+                .expect("selected machine argument");
+            assert_eq!(selected.ty(), format);
+            assert_eq!(selected.producer(), &to);
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

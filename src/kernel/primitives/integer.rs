@@ -268,9 +268,16 @@ impl ApplicationSlot {
 
     pub(in crate::kernel) fn written(&self) -> &PureFunctionArgument {
         match self {
-            Self::Scalar { producer, output } => {
-                output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
-            }
+            Self::Scalar { producer, output } => output.get_or_init(|| {
+                if !producer.is_pointer_integer()
+                    && let Some(format) =
+                        MachineIntegerType::from_program_type(producer.program_type())
+                {
+                    return PureFunctionArgument::retained_machine_input(format, producer)
+                        .expect("admitted machine slot keeps its selected producer");
+                }
+                PureFunctionArgument::from(producer.old_form().clone())
+            }),
             Self::Input(argument) => argument,
         }
     }
@@ -4434,14 +4441,14 @@ mod tests {
         assert!(!rebuilt.has_written_scalar_argument_output(0));
         assert!(!rebuilt.has_written_scalar_argument_output(2));
 
-        let [
-            PureFunctionArgument::Value(ProgramValue::Int32(_)),
-            PureFunctionArgument::SharedMachine(shared),
-            PureFunctionArgument::Value(ProgramValue::Int32(word)),
-        ] = rebuilt.arguments()
-        else {
-            panic!("kept boxed, shared, and replaced boxed arguments in order");
+        let [first, second, last] = rebuilt.arguments() else {
+            panic!("kept three selected machine arguments in order");
         };
+        let first = first.machine_input().unwrap();
+        let shared = second.machine_input().unwrap();
+        let word = last.machine_input().unwrap();
+        assert_eq!(first.ty(), MachineIntegerType::Int32);
+        assert_eq!(first.producer(), &kept_root);
         assert_eq!(shared.ty(), MachineIntegerType::UInt64);
         assert_eq!(
             word.operand_view().written_literal_bits(),

@@ -3705,18 +3705,22 @@ mod tests {
                 assert_eq!(argument.ty(), format);
                 assert_eq!(argument.producer(), expected);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(!application.has_written_scalar_argument_output(0));
+                let selected = application.argument(0);
+                assert_eq!(selected, &typed);
+                let PureFunctionArgument::SharedMachine(selected) = selected else {
+                    panic!("expected a selected producer for {format:?}");
+                };
+                assert_eq!(selected.ty(), format);
+                assert_eq!(selected.producer(), expected);
+                assert!(application.has_written_scalar_argument_output(0));
                 if !program_first {
                     assert!(!producer.has_written_machine_output());
                 }
                 assert_eq!(root.written_program_argument(), Some(&value));
                 assert_eq!(argument.producer(), expected);
-                assert!(!application.has_written_scalar_argument_output(0));
-                let PureFunctionArgument::Value(original) = application.argument(0) else {
-                    panic!("expected the original program slot for {format:?}");
-                };
-                assert_eq!(original, &value);
-                assert_eq!(original.written_integer_root(), Some((format, expected)));
-                assert!(application.has_written_scalar_argument_output(0));
+                assert_eq!(selected.producer(), expected);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert!(!application.has_written_scalar_argument_output(1));
                 assert!(!application.has_native_call_output());
             }
@@ -4245,18 +4249,8 @@ impl KernelTermExport {
             // The application still owns its original descriptor for readers
             // that explicitly request the written call.
             if let Some(slot) = term.written_machine_slot() {
-                let selected = if let Some(value) = slot.stored_native_value() {
-                    value.shared_call_root()
-                } else {
-                    MachineIntegerType::from_program_type(slot.program_type()).zip(slot.root())
-                };
-                if let Some((source, root)) = selected
-                    && source == format
-                    && let Some(argument) =
-                        PureFunctionArgument::selected_machine_input(format, root)
-                {
-                    return Ok(argument);
-                }
+                return PureFunctionArgument::retained_machine_input(format, slot)
+                    .ok_or("unsupported retained machine argument");
             }
             if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
                 && let argument @ PureFunctionArgument::SharedMachine(_) = descriptor.0.as_ref()

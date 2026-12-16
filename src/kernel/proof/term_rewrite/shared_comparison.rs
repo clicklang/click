@@ -3395,10 +3395,12 @@ mod call_tests {
         assert_eq!(result.name(), application.name());
         assert_eq!(result.arity(), 2);
         assert_eq!(result.argument(1), application.argument(1));
-        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = result.argument(0) else {
-            panic!("the rewritten match keeps its written argument carrier");
-        };
-        let KernelTermNode::Match(matched) = word.operand_root().node() else {
+        let word = result
+            .argument(0)
+            .machine_input()
+            .expect("rewritten machine argument");
+        assert_eq!(word.ty(), format);
+        let KernelTermNode::Match(matched) = word.producer().node() else {
             panic!("retained match");
         };
         assert_eq!(matched.arguments[1], to);

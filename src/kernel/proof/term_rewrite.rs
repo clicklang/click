@@ -69,7 +69,7 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
             .and_then(observed_machine_application)
     }) {
         if variables.visit() {
-            collect_argument_list_carriers(application.arguments(), variables);
+            collect_application_carriers(application, variables);
         }
         return;
     }
@@ -154,7 +154,7 @@ fn collect_machine_operand_carriers(root: &KernelTerm, variables: &mut CarrierVa
                     }
                 }
                 KernelTermNode::ApplicationCount(count) => {
-                    collect_argument_list_carriers(count.application.arguments(), variables);
+                    collect_application_carriers(&count.application, variables);
                 }
                 KernelTermNode::FloatConvert { operand, .. } => {
                     collect_numeric_carriers(std::slice::from_ref(operand), variables);
@@ -870,7 +870,7 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             KernelTermNode::Call { arguments, .. } => {
                 let at_root = matches!(root, BooleanOperandView::Shared(root) if term == root);
                 if let Some(call) = term.written_boolean_application() {
-                    collect_argument_list_carriers(call.arguments(), variables);
+                    collect_application_carriers(call, variables);
                 } else {
                     collect_boolean_call_carriers(arguments, at_root, variables);
                 }
@@ -1075,7 +1075,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 pending.push((fold.arguments.iter(), Children::Numeric));
             }
             KernelTermNode::ApplicationCount(count) => {
-                collect_argument_list_carriers(count.application.arguments(), variables);
+                collect_application_carriers(&count.application, variables);
             }
             KernelTermNode::Match(matched)
                 if term.is_shared_machine_operand() && variables.pointer_terms.is_none() =>
@@ -1250,7 +1250,7 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
             if let KernelTermNode::ApplicationCount(count) = producer.operand_root().node() =>
         {
             if variables.visit() {
-                collect_argument_list_carriers(count.application.arguments(), variables);
+                collect_application_carriers(&count.application, variables);
             }
         }
         WrittenWordSlot::Produced(producer) => {
@@ -1655,6 +1655,31 @@ fn collect_integer_carriers(
     }
 }
 
+fn collect_application_carriers(
+    application: &SharedPureApplication,
+    variables: &mut CarrierVariables,
+) {
+    let mut seen = BTreeSet::new();
+    for index in 0..application.arity() {
+        if let Some(source) = application.written_machine_argument(index) {
+            // The argument and its program value are separate visits. A
+            // written read contributes once per slot, even at the same root.
+            if !variables.visit() || !variables.visit() {
+                return;
+            }
+            let root = source
+                .written_operand_root()
+                .expect("retained machine input");
+            collect_program_integer_carriers(source.program_type(), root, variables);
+        } else {
+            collect_argument_carriers(application.argument(index), variables, &mut seen);
+        }
+        if variables.exhausted() {
+            return;
+        }
+    }
+}
+
 fn collect_argument_list_carriers(
     arguments: &[PureFunctionArgument],
     variables: &mut CarrierVariables,
@@ -1745,6 +1770,27 @@ fn collect_bool_value_carriers(
     collect_machine_operand_carriers(root, variables);
 }
 
+fn collect_program_integer_carriers(
+    ty: ProgramType,
+    root: &KernelTerm,
+    variables: &mut CarrierVariables,
+) {
+    if variables.pointer_terms.is_some()
+        && matches!(ty, ProgramType::Int32 | ProgramType::UInt32)
+        && (matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+            || matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Slot(..))
+            ))
+    {
+        // A direct written read contributes its occurrence. An
+        // arithmetic expression keeps the shared operand's walk.
+        collect_numeric_carriers(std::slice::from_ref(root), variables);
+    } else {
+        collect_machine_operand_carriers(root, variables);
+    }
+}
+
 fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierVariables) {
     if !variables.visit() {
         return;
@@ -1777,20 +1823,7 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => {
             let (_, root) = value.written_integer_root().expect("integer operand");
-            if variables.pointer_terms.is_some()
-                && matches!(value, ProgramValue::Int32(_) | ProgramValue::UInt32(_))
-                && (matches!(root.node(), KernelTermNode::MemoryLoad { .. })
-                    || matches!(
-                        root.integer_read_form(),
-                        Some(crate::kernel::IntegerReadForm::Slot(..))
-                    ))
-            {
-                // A direct written read contributes its occurrence. A boxed
-                // arithmetic expression keeps the shared operand's walk.
-                collect_numeric_carriers(std::slice::from_ref(root), variables);
-            } else {
-                collect_machine_operand_carriers(root, variables);
-            }
+            collect_program_integer_carriers(value.program_type(), root, variables);
         }
         ProgramValue::Pointer(pointer) => collect_pointer_value_components(pointer, variables),
     }
@@ -7834,7 +7867,7 @@ impl<'a> TermRewrite<'a> {
     ) -> KernelTerm {
         let mut rewrite = Self::for_bits(from, to);
         let mut variables = rewrite.new_carrier_variables();
-        collect_argument_list_carriers(call.arguments(), &mut variables);
+        collect_application_carriers(call, &mut variables);
         rewrite.reserve_source_variables(variables);
         let rewritten = call.map_arguments(|argument| rewrite.argument(argument));
         if rewrite.refusal().is_some() || rewritten == *call {
@@ -11510,6 +11543,8 @@ mod tests {
         );
         let field = StoredConditionTerm::from_written_call(&application).kernel_operand();
         assert_eq!(pointers(field), [address.clone(), address.clone()]);
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_written_scalar_argument_output(1));
         assert_eq!(pointers(call), std::slice::from_ref(&address));
         assert_eq!(pointers(nested), [address.clone(), address]);
     }
@@ -13736,15 +13771,11 @@ mod tests {
                 Some(&expected)
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let PureFunctionArgument::Value(result) = result.argument(0) else {
-                panic!("expected a boxed argument at {format:?}")
-            };
-            assert_eq!(result, &value, "{format:?}");
-            assert_eq!(
-                result.written_integer_root(),
-                Some((format, &expected)),
-                "{format:?}"
-            );
+            let selected = result.argument(0);
+            assert_eq!(selected, &PureFunctionArgument::from(value), "{format:?}");
+            let machine = selected.machine_input().expect("selected match argument");
+            assert_eq!(machine.ty(), format);
+            assert_eq!(machine.producer(), &expected, "{format:?}");
         }
         assert!(applications >= 6, "{applications}");
     }
@@ -13820,12 +13851,11 @@ mod tests {
         );
         assert_eq!(
             result.argument(0),
-            &PureFunctionArgument::Value(t::int32_value(&to))
+            &PureFunctionArgument::from(t::int32_value(&to))
         );
-        assert!(matches!(
-            result.argument(0),
-            PureFunctionArgument::Value(ProgramValue::Int32(_))
-        ));
+        let published = result.argument(0).machine_input().unwrap();
+        assert_eq!(published.ty(), MachineIntegerType::Int32);
+        assert_eq!(published.producer(), &to);
         let PureFunctionArgument::SharedMachine(raw) = rewrite.argument(input.argument(0)) else {
             panic!("rewriting the explicit C argument selects the new producer")
         };
@@ -14732,8 +14762,8 @@ mod tests {
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_x).into()),
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_y).into()),
-                        PureFunctionArgument::Value(ProgramValue::int32_variable(c_x)),
-                        PureFunctionArgument::Value(ProgramValue::int32_variable(c_y)),
+                        PureFunctionArgument::from(ProgramValue::int32_variable(c_x)),
+                        PureFunctionArgument::from(ProgramValue::int32_variable(c_y)),
                     ],
                 ))
                 .into(),
@@ -14771,11 +14801,11 @@ mod tests {
             &arm.bindings[0],
             AlgebraicValue::Integer(IntegerTerm::Variable(variable)) if *variable != integer_x
         ));
-        assert!(matches!(
-            &arm.bindings[1],
-            AlgebraicValue::Program(ProgramValue::Int32(word))
-                if word.operand_view().variable().is_some_and(|v| *v != c_x)
-        ));
+        let AlgebraicValue::Program(ProgramValue::Int32(word)) = &arm.bindings[1] else {
+            panic!("expected the typed C binder")
+        };
+        let fresh_c = *word.operand_view().variable().expect("fresh C binder");
+        assert_ne!(fresh_c, c_x);
         let IntegerTerm::PureFunctionApplication(application) = arm.body.as_ref() else {
             panic!("typed match body changed shape")
         };
@@ -14789,16 +14819,13 @@ mod tests {
             PureFunctionArgument::Integer(value)
                 if matches!(value.as_ref(), IntegerTerm::Variable(variable) if *variable == integer_x)
         ));
-        assert!(matches!(
-            &application.arguments()[2],
-            PureFunctionArgument::Value(ProgramValue::Int32(value))
-                if matches!(value, word if word.operand_view().variable().is_some_and(|v| *v != c_x))
-        ));
-        assert!(matches!(
-            &application.arguments()[3],
-            PureFunctionArgument::Value(ProgramValue::Int32(value))
-                if matches!(value, word if word.operand_view().variable() == Some(&c_x))
-        ));
+        for (index, expected) in [(2, fresh_c), (3, c_x)] {
+            let Some(word) = application.argument(index).machine_input() else {
+                panic!("expected the selected C argument");
+            };
+            assert_eq!(word.ty(), MachineIntegerType::Int32);
+            assert_eq!(word.operand_view().variable(), Some(&expected));
+        }
     }
 
     /// The placeholder a refused scope leaves behind is only told from a

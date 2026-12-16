@@ -277,15 +277,21 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = roots::int32_var(Variable(999674));
         let arguments = [
-            PureFunctionArgument::Value(roots::int32_value(word.clone())),
-            PureFunctionArgument::from(roots::shared_machine(MachineIntegerType::Int32, word)),
+            crate::kernel::ApplicationSlot::scalar_fixture(roots::int32_value(word.clone())),
+            crate::kernel::ApplicationSlot::new(PureFunctionArgument::from(roots::shared_machine(
+                MachineIntegerType::Int32,
+                word,
+            ))),
         ];
         let conditions = arguments.map(|arg| {
             let mut model =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Bool)]);
             let variable = model.clone();
-            let application =
-                SharedPureApplication::intern("constructor_boolean_field".into(), vec![arg]);
+            let application = SharedPureApplication::retained_slot_fixture(
+                "constructor_boolean_field".into(),
+                &[arg],
+                crate::kernel::DeclaredResultType::none(),
+            );
             let field = StoredConditionTerm::from_written_call(&application);
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
@@ -296,7 +302,7 @@ mod tests {
         assert_eq!(conditions[0], conditions[1]);
         let facts =
             crate::kernel::ConditionFacts::default().with_inserted(conditions[0].clone(), false);
-        for (condition, shared) in conditions.iter().zip([false, true]) {
+        for condition in &conditions {
             let root = condition.root().expect("shared constructor equality");
             assert_eq!(facts.stored_value(condition), Some(false));
 
@@ -313,11 +319,13 @@ mod tests {
                 let call = crate::kernel::BooleanOperandView::Shared(condition)
                     .written_call()
                     .expect("Boolean call");
-                assert!(matches!(
-                    (shared, call.arguments()),
-                    (true, [PureFunctionArgument::SharedMachine(_)])
-                        | (false, [PureFunctionArgument::Value(ProgramValue::Int32(_))])
-                ));
+                assert_eq!(call.arity(), 1);
+                let arg = call
+                    .argument(0)
+                    .machine_input()
+                    .expect("Boolean call argument");
+                assert_eq!(arg.ty(), MachineIntegerType::Int32);
+                assert_eq!(arg.producer(), &roots::int32_var(Variable(999674)));
             }
         }
     }

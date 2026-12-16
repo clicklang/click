@@ -1371,14 +1371,13 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn written_input_view(self) -> Self {
         if let Self::Shared(root) = self
-            && let Some(producer) = root.written_machine_slot()
             && matches!(
-                producer.program_type(),
-                ProgramType::Int32 | ProgramType::UInt32
+                root.ty(),
+                KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
             )
-            && let Some(operand) = producer.written_operand_root()
+            && let Some(operand) = self.written_argument_operand()
         {
-            return Self::Shared(operand);
+            return operand;
         }
         self
     }

@@ -5855,6 +5855,25 @@ impl From<SharedMachineIntegerTerm> for PureFunctionArgument {
 }
 
 impl PureFunctionArgument {
+    /// Publish the selected scalar directly. Looking at a slot's producer
+    /// must not fill the program output cache or read a sibling slot.
+    fn retained_machine_input(
+        format: MachineIntegerType,
+        slot: &crate::kernel::RetainedProgramValue,
+    ) -> Option<Self> {
+        let (carrier, root) = match slot.stored_native_value() {
+            Some(value) => value.shared_call_root()?,
+            None => (
+                MachineIntegerType::from_program_type(slot.program_type())?,
+                slot.root()?,
+            ),
+        };
+        if carrier != format {
+            return None;
+        }
+        Self::selected_machine_input(format, root)
+    }
+
     /// The caller has already selected the exact producer, including any
     /// mixed-call key. Keep its spelling even when an observation is interned.
     fn selected_machine_input(format: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
@@ -5879,6 +5898,15 @@ impl PureFunctionArgument {
     }
 
     /// An algebraic argument from its written form.
+    #[cfg(test)]
+    /// Borrow the selected machine argument without constructing an output.
+    pub(in crate::kernel) fn machine_input(&self) -> Option<&SharedMachineIntegerTerm> {
+        match self {
+            Self::SharedMachine(word) => Some(word),
+            _ => None,
+        }
+    }
+
     pub fn algebraic(value: AlgebraicTerm) -> Self {
         Self::Algebraic(value.into())
     }
