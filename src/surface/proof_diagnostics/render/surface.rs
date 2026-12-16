@@ -1814,10 +1814,12 @@ impl Printer<'_> {
         hint: Option<Hint>,
         depth: usize,
     ) -> Option<Spelled> {
+        use crate::kernel::KernelTermNode as Node;
+        // A retained scalar returned by float_root is already a word input.
         if let MachineOperandView::Shared(root) = view
             && !matches!(
                 root.node(),
-                crate::kernel::KernelTermNode::Match(_) | crate::kernel::KernelTermNode::If { .. }
+                Node::Match(_) | Node::If { .. } | Node::ImportedScalar(_)
             )
             && let Some(float) = crate::kernel::FloatOperandView::from_shared(root)
         {
@@ -5263,6 +5265,12 @@ mod float_value_tests {
                 let source = printer(&mut labels, Mode::Source).cvalue(&value, 0);
                 let mut labels = MemoryStateLabels::default();
                 let report = printer(&mut labels, Mode::Exact).cvalue(&value, 0);
+                let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                    crate::kernel::FloatOperandView::from_value(&value)
+                else {
+                    panic!("retained float")
+                };
+                assert!(!root.has_exported_machine_leaf(), "{name}");
                 format!(
                     "{name}: {} | {:?}",
                     source.expect("source spelling").text,

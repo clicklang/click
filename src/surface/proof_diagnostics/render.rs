@@ -3199,8 +3199,12 @@ impl Renderer<'_> {
 
     fn bitvector_operand(&mut self, operand: MachineOperandView<'_>) {
         use crate::kernel::{FloatOperandView, KernelTermNode as Node};
+        // Imported scalars already supply the word requested by float_operand.
         if let MachineOperandView::Shared(root) = operand
-            && !matches!(root.node(), Node::Match(_) | Node::If { .. })
+            && !matches!(
+                root.node(),
+                Node::Match(_) | Node::If { .. } | Node::ImportedScalar(_)
+            )
             && let Some(float) = FloatOperandView::from_shared(root)
         {
             return self.float_operand(float);
@@ -5268,6 +5272,12 @@ pub(in crate::surface) mod float_value_tests {
                     trace_facts,
                 };
                 renderer.cvalue(&value);
+                let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                    crate::kernel::FloatOperandView::from_value(&value)
+                else {
+                    panic!("retained float")
+                };
+                assert!(!root.has_exported_machine_leaf(), "{name}");
                 format!("{name}: {}", renderer.output)
             })
             .collect()

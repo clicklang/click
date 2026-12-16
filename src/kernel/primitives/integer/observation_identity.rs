@@ -76,7 +76,7 @@ fn normalize_slot(format: MachineIntegerType, slot: &WrittenWordSlot) -> Option<
             crate::kernel::eval::registered_scalar_read_term(binding.variable(), format)
                 .unwrap_or_else(|| slot.opened(format))
         }
-        slot if slot.is_float_arithmetic() => slot.opened(format),
+        slot if slot.is_float_expression() => slot.opened(format),
         Slot::Leaf(..) | Slot::IntegerConversion(..) | Slot::BoolCast(..) => slot.opened(format),
         _ => return None,
     };

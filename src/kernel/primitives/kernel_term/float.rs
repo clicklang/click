@@ -166,15 +166,7 @@ impl<'a> FloatOperandView<'a> {
         match self.producer() {
             Self::Native(_, word) => Err(word.into()),
             Self::Shared(root) => match root.node() {
-                KernelTermNode::ImportedScalar(_)
-                    if matches!(
-                        root.node().written_word_slot(),
-                        Some(WrittenWordSlot::Read(..))
-                    ) =>
-                {
-                    Err(MachineOperandView::Shared(root))
-                }
-                KernelTermNode::ImportedScalar(input) => Err(input.value().into()),
+                KernelTermNode::ImportedScalar(_) => Err(MachineOperandView::Shared(root)),
                 _ => Ok(Self::Shared(root)),
             },
         }
