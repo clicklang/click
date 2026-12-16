@@ -883,8 +883,6 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
         strict: bool,
     ) -> Option<bool> {
-        let left = opaque_operand(left);
-        let right = opaque_operand(right);
         if left.conditional_view().is_none() && right.conditional_view().is_none() {
             return None;
         }
@@ -1013,7 +1011,6 @@ impl PureFactContext {
     /// The interval is reconstructed over the term's structure, so the walk
     /// is finite with no depth cut: each arithmetic node ranges its operands.
     fn signed_interval_uncached(&self, term: MachineOperandView<'_>) -> Option<(i64, i64)> {
-        let term = opaque_operand(term);
         use crate::kernel::{MachineBinaryOp as Op, MachineCastSpelling as E};
         if let Some(value) = self.signed_constant_known_equal_view(term) {
             return Some((value, value));
@@ -1822,6 +1819,36 @@ mod tests {
     }
 
     #[test]
+    fn conditional_interval_checks_keep_unbounded_call_inputs_cold() {
+        use crate::kernel::{KernelTermExport, KernelType, ProgramType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "unbounded_value".into(),
+            vec![var(93_032)],
+        );
+        let other = indicator(93_033);
+        let exports = KernelTermExport::machine_export_count();
+        for (left, right) in [(&call, &other), (&other, &call)] {
+            assert_eq!(
+                assumptions.decide_signed_order_from_conditional_interval_views(
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                    true,
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            assumptions.signed_interval_view(MachineOperandView::Shared(&call)),
+            Some((i64::from(i32::MIN), i64::from(i32::MAX)))
+        );
+        assert!(!call.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn a_conditional_is_ranged_by_the_hull_of_its_arms() {
         let assumptions = PureFactContext::new();
         let indicator = indicator(93_006);
@@ -2510,13 +2537,3 @@ mod shared_overflow_query_tests {
 
 // An opaque retained leaf borrows the same native input used by the existing
 // interval rules. Arithmetic parents remain shared and memoized by node id.
-fn opaque_operand(view: MachineOperandView<'_>) -> MachineOperandView<'_> {
-    match view {
-        MachineOperandView::Shared(root) if root.node().written_word_slots().is_some() => view,
-        MachineOperandView::Shared(root) => root
-            .machine_conversion_leaf()
-            .map(MachineOperandView::Old)
-            .unwrap_or(view),
-        _ => view,
-    }
-}

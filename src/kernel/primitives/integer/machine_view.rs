@@ -1923,7 +1923,6 @@ impl<'a> MachineOperandView<'a> {
             return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
         }
         if let Self::Shared(term) = self
-            && !term.has_opaque_observation_boundary()
             && matches!(
                 term.node(),
                 KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. }
@@ -1940,10 +1939,12 @@ impl<'a> MachineOperandView<'a> {
             } else {
                 term.clone()
             };
-            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
-                ty,
-                root.with_machine_observation_type(ty),
-            )?));
+            return Some(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_shared(
+                    ty,
+                    root.with_machine_observation_type(ty),
+                )?,
+            ));
         }
         if let Self::Shared(term) = self
             && matches!(term.node(), KernelTermNode::Call { .. })
@@ -1993,7 +1994,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 _ => {}
             }
-            if let Some(value) = term.machine_conversion_leaf() {
+            if let Some(value) = term.retained_machine_input() {
                 return Self::Old(value).observe(ty);
             }
         }
@@ -2203,6 +2204,62 @@ mod tests {
             assert_eq!(producer, &root);
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
+    }
+
+    #[test]
+    fn conversion_observations_normalize_nested_calls_without_exporting_the_cast() {
+        use crate::kernel::{
+            CompareRelation, KernelTermExport, KernelType, ProgramType, StoredConditionTerm,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "observed_value".into(),
+            vec![KernelTerm::int32_literal(3)],
+        );
+        let measured: SharedIntegerTerm = MachineOperandView::Shared(&call)
+            .observe(format)
+            .unwrap()
+            .into();
+        let guard = StoredConditionTerm::word32_compare_views(
+            format,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&call),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for root in [
+            KernelTerm::integer_to_machine(format, measured.root().clone()).unwrap(),
+            KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap(),
+        ] {
+            assert!(root.has_opaque_observation_boundary());
+            for ty in [
+                format,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::Int64,
+            ] {
+                let expected = SharedMachineIntegerTerm::observe_shared(
+                    ty,
+                    root.with_machine_observation_type(ty),
+                )
+                .unwrap();
+                assert_eq!(
+                    MachineOperandView::Shared(&root).observe(ty),
+                    Some(IntegerTerm::Machine(expected))
+                );
+            }
+            assert!(
+                MachineOperandView::Shared(&root)
+                    .observe(MachineIntegerType::UInt128)
+                    .is_none()
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
