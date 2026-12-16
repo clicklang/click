@@ -465,7 +465,7 @@ impl KernelMatch {
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
                 |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
                     PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-                        Ok(word.old_form().clone())
+                        KernelTermExport::condition_machine_operand(word.operand_root())
                     }
                     PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
                         Ok(word.old_form().clone())

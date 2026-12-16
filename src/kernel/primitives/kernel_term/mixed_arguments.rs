@@ -155,7 +155,7 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
             root.scalar_storage_key(),
             retained.operand_root().scalar_storage_key()
         );
-        assert!(!retained.has_compatibility_word());
+        assert!(!retained.operand_root().has_exported_machine_leaf());
         assert_eq!(
             format!("{:?}", KernelTermExport::default().argument(&root).unwrap()),
             format!("{source:?}")

@@ -3501,7 +3501,7 @@ mod root_bool_call_tests {
         };
         assert_eq!(id, tagged(ProgramType::Bool));
         assert_ne!(id, tagged(ProgramType::UInt8));
-        assert!(!byte.has_compatibility_word());
+        assert!(!byte.operand_root().has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

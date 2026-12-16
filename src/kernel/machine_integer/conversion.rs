@@ -664,7 +664,7 @@ mod shared_operand_tests {
         assert_ne!(guard, truth);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(byte.truth(), guard);
-        assert!(!byte.has_compatibility_word());
+        assert!(!byte.operand_root().has_exported_machine_leaf());
         for to in [
             T::Int8,
             T::UInt8,

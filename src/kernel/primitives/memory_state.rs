@@ -2491,17 +2491,25 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        if term.cast_operand().is_some() || term.operand_view().written_leaf().is_some() {
-            return Some(term.operand_view());
-        }
-        // Raw Boolean reads and matches still use their written input key.
-        Some(MachineOperandView::Old(term.old_form()))
+        Some(term.operand_view())
     } else {
         numeric
             .written_integer_operand()
             .map(|(_, operand)| operand)
     }
 }
+
+/// Compare the selected operands only after the held-value index finds a candidate.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordedCompound<'a>(MachineOperandView<'a>);
+
+impl PartialEq for RecordedCompound<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_predicate_operand(other.0)
+    }
+}
+
+impl Eq for RecordedCompound<'_> {}
 
 /// Written identity of a recorded scalar. A counted application keeps its
 /// argument payload identity across recorded states.
@@ -2515,12 +2523,13 @@ pub(crate) enum RecordedInteger<'a> {
     // A normalized Boolean keeps the destination as well as the guard.
     // Stored condition equality also covers equivalent retained spellings.
     BoolCast(MachineIntegerType, StoredConditionTerm),
-    Compound(&'a OldMachineTerm),
+    Compound(RecordedCompound<'a>),
 }
 
 impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
     fn from(value: &'a OldMachineTerm) -> Self {
-        Self::from_operand(MachineOperandView::from(value)).unwrap_or(Self::Compound(value))
+        Self::from_operand(MachineOperandView::from(value))
+            .unwrap_or_else(|| Self::Compound(RecordedCompound(MachineOperandView::Old(value))))
     }
 }
 
@@ -2553,7 +2562,7 @@ impl<'a> RecordedInteger<'a> {
             MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => {
                 Some(Self::Read(read.load_id(), read.kind()))
             }
-            MachineOperandView::Old(term) => Some(Self::Compound(term)),
+            MachineOperandView::Old(_) => Some(Self::Compound(RecordedCompound(operand))),
             MachineOperandView::Shared(root)
                 if matches!(
                     root.ty(),
@@ -2571,7 +2580,9 @@ impl<'a> RecordedInteger<'a> {
     pub(crate) fn fingerprint(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match self {
-            Self::Compound(term) => return held_term_fingerprint(term),
+            Self::Compound(operand) => {
+                return held_operand_fingerprint(operand.0).expect("recorded machine operand");
+            }
             Self::BoolCast(..) => HeldMachineShape::BoolCast.hash(&mut hash),
             Self::ApplicationCount(_, creation) => hash_held_count(*creation, &mut hash),
             Self::Leaf(leaf) => leaf.hash(&mut hash),
@@ -2579,6 +2590,20 @@ impl<'a> RecordedInteger<'a> {
         }
         hash.finish()
     }
+}
+
+fn recorded_boolean(byte: &crate::kernel::RetainedBool) -> RecordedInteger<'_> {
+    let operand = byte.operand_view();
+    if let Some(key) = recorded_integer_of(operand) {
+        return key;
+    }
+    let root = byte.operand_root();
+    if let KernelTermNode::MemoryLoad { kind, .. } = root.node()
+        && let Some(load) = root.selected_read_load()
+    {
+        return RecordedInteger::Read(load.id(), *kind);
+    }
+    RecordedInteger::Compound(RecordedCompound(operand))
 }
 
 fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
@@ -2589,7 +2614,11 @@ fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
         MachineIntegerType::from_program_type(value.program_type())?;
         return RecordedInteger::from_operand(MachineOperandView::Shared(root));
     }
-    RecordedInteger::from_operand(recorded_integer_operand(value.native_payload()?)?)
+    let native = value.native_payload()?;
+    if let ProgramValue::Bool(byte) = native.numeric_value() {
+        return Some(recorded_boolean(byte));
+    }
+    RecordedInteger::from_operand(recorded_integer_operand(native)?)
 }
 
 /// The specification value a local of an abstract type holds, when it is a
@@ -2770,7 +2799,7 @@ pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperan
 fn recorded_value_integer(value: &ExecutionValue) -> Option<RecordedInteger<'_>> {
     match value {
         ExecutionValue::Shared(root) => recorded_integer_of(MachineOperandView::Shared(root)),
-        ExecutionValue::Native(value) => recorded_integer_of(recorded_integer_operand(value)?),
+        ExecutionValue::Native(value) => recorded_program_integer(value),
     }
 }
 
@@ -2779,8 +2808,15 @@ fn recorded_value_integer(value: &ExecutionValue) -> Option<RecordedInteger<'_>>
 fn stored_value_integer(held: &StoredExecutionValue) -> Option<RecordedInteger<'_>> {
     match held.shared() {
         Some(root) => recorded_integer_of(MachineOperandView::Shared(root)),
-        None => recorded_integer_of(recorded_integer_operand(held.native_payload()?)?),
+        None => recorded_program_integer(held.native_payload()?),
     }
+}
+
+fn recorded_program_integer(value: &ProgramValue) -> Option<RecordedInteger<'_>> {
+    if let ProgramValue::Bool(byte) = value.numeric_value() {
+        return Some(recorded_boolean(byte));
+    }
+    recorded_integer_of(recorded_integer_operand(value)?)
 }
 
 /// The recorded-local key of an operand being raised. A shared read is keyed
@@ -13981,6 +14017,47 @@ mod local_variable_spelling_tests {
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
+    }
+
+    #[test]
+    fn recorded_boolean_choices_keep_distinct_arms_in_the_same_holding_bucket() {
+        use crate::kernel::{RetainedBool, VerificationSession};
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::UInt8;
+        let guard = StoredConditionTerm::variable(Variable(1_048_157));
+        let choose = |yes, no| {
+            let root = KernelTerm::machine_if_shared(
+                ty,
+                [
+                    guard.kernel_operand(),
+                    KernelTerm::written_machine_literal(ty, yes),
+                    KernelTerm::written_machine_literal(ty, no),
+                ],
+            );
+            RetainedBool::from_exact_root(&root).unwrap()
+        };
+        let first = choose(1, 0);
+        let second = choose(0, 1);
+        let exports = KernelTermExport::machine_export_count();
+        let state = ExecutionState::new()
+            .with_local("first", ProgramValue::Bool(first.clone()))
+            .with_local("second", ProgramValue::Bool(second.clone()));
+        let locals = state.locals();
+        let a = recorded_boolean(&first);
+        let b = recorded_boolean(&second);
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert!(a != b);
+        for (byte, name) in [(first, "first"), (second, "second")] {
+            let name = BindingName::from(name);
+            let key = recorded_boolean(&byte);
+            assert!(locals.holds_integer(&name, key.clone()));
+            assert_eq!(
+                locals.names_holding_recorded(key).collect::<Vec<_>>(),
+                [&name]
+            );
+            assert!(!byte.operand_root().has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

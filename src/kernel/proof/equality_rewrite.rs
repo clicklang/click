@@ -3682,8 +3682,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(unchanged.operand_root(), matched.operand_root());
-        assert!(!word.has_compatibility_word());
-        assert!(!moved.has_compatibility_word());
+        assert!(!word.operand_root().has_exported_machine_leaf());
+        assert!(!moved.operand_root().has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), output);
     }

@@ -11793,7 +11793,7 @@ fn substitution_keeps_a_raw_boolean_byte_in_a_match_and_folds_logical_casts() {
             panic!("Boolean arm")
         };
         assert_eq!(value, expected);
-        assert!(!result.has_compatibility_word());
+        assert!(!result.operand_root().has_exported_machine_leaf());
         expected = ProgramValue::Bool(result);
     }
     let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(

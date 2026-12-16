@@ -1797,14 +1797,14 @@ fn program_bool_storage_keys_use_the_written_call_slots() {
     assert_eq!(stored_word.operand_root(), &call);
     assert!(call.node().written_word_slots().is_some());
     assert!(!call.node().written_call_has_native_output());
-    assert!(!stored_word.has_compatibility_word());
+    assert!(!stored_word.operand_root().has_exported_machine_leaf());
 
     let stored = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
     assert_eq!(stored, StoredExecutionValue::from(value.clone()));
     let cell = StoredMemoryValue::from(ExecutionValue::Shared(root.clone()));
     assert_eq!(cell, StoredMemoryValue::from(value));
     assert!(!call.node().written_call_has_native_output());
-    assert!(!stored_word.has_compatibility_word());
+    assert!(!stored_word.operand_root().has_exported_machine_leaf());
 }
 
 #[test]

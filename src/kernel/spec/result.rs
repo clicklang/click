@@ -1133,7 +1133,7 @@ mod pointer_observation_tests {
                 .expect("retained cast");
             assert_eq!(destination, format);
             assert_eq!(guard.root(), Some(&call));
-            assert!(!word.has_compatibility_word());
+            assert!(!word.operand_root().has_exported_machine_leaf());
             assert!(!machine.has_cached_machine_leaf());
         }
         let replacement = crate::kernel::test_terms::int32_literal(7);

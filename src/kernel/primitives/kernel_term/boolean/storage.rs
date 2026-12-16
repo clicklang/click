@@ -1,20 +1,16 @@
 //! Selected native storage identity for retained Boolean value carriers.
 use super::*;
 
-/// A C Boolean retains the written word and its carrier. A cast's logical
-/// condition is a child of the written word, and a raw byte keeps its bits.
+/// A C Boolean keeps its selected carrier. A cast retains the logical
+/// condition as a child, while a raw byte keeps its original bits.
 #[derive(Clone)]
 pub struct RetainedBool {
     root: KernelTerm,
-    compatibility_word: OnceLock<Arc<OldMachineTerm>>,
 }
 
 impl RetainedBool {
     fn from_root(root: KernelTerm) -> Self {
-        Self {
-            root,
-            compatibility_word: OnceLock::new(),
-        }
+        Self { root }
     }
 
     /// A C Boolean byte named directly by a machine variable. The carrier
@@ -177,24 +173,6 @@ impl RetainedBool {
             .same_predicate_operand(MachineOperandView::Old(word))
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_compatibility_word(&self) -> bool {
-        self.compatibility_word.get().is_some()
-    }
-
-    pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        self.root.retained_machine_input().unwrap_or_else(|| {
-            self.compatibility_word
-                .get_or_init(|| {
-                    Arc::new(
-                        KernelTermExport::condition_machine_operand(&self.root)
-                            .expect("written Boolean word"),
-                    )
-                })
-                .as_ref()
-        })
-    }
-
     pub(in crate::kernel) fn written_key(
         &self,
     ) -> crate::kernel::execution_value::storage_keys::BooleanStorageKey {
@@ -204,7 +182,7 @@ impl RetainedBool {
 
 impl std::fmt::Debug for RetainedBool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        self.operand_view().fmt(f)
     }
 }
 
@@ -615,7 +593,7 @@ mod payload_tests {
                 );
                 assert_eq!(value == other, ranks[index] == ranks[j]);
             }
-            assert!(value.compatibility_word.get().is_none());
+            assert!(!value.operand_root().has_exported_machine_leaf());
             if index >= 5 {
                 let (selected, cell, kind) = value.operand_view().written_read_parts().unwrap();
                 assert_eq!(selected.is_exact_read(), index == 5);
