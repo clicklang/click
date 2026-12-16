@@ -117,6 +117,12 @@ when the default misses or when a proof must not search.
   `match` splits on constructors and `branch` follows a C `if`. Arms that
   reach a common program point can rejoin and carry their common facts.
   An `ensuring` interface adds obligations at the join.
+  After return, an arm of `if`, `cases` or `match` can open a resource to
+  prove `false`. If every case of a nested split proves `false`, the whole
+  arm is impossible. Only the surviving arms contribute facts and resource
+  state to the join. Proving an ordinary `ensuring` fact still leaves the
+  arm responsible for restoring its resources.
+  See [nested resource refutations](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_resource_refutation.md).
 
 ## Automation and search
 
@@ -3213,9 +3219,14 @@ The arms can use nested logical splits and point aliases. See
 `mdtests/return_join_with_nested_splits_and_alias.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, an arm of `if`, `cases` or `match` can unfold a resource to
-prove `false` and end with `close()`. The resource stays folded on the
-surviving paths. They can rejoin with or without `ensuring`
+After return, an arm of `if`, `cases` or `match` can prove `false`
+with `have false by close();`. A following `close();` retires that
+impossible arm. The surviving arms can still rejoin and continue
+([`partial_join_return_bare_close.md`](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_bare_close.md)).
+
+An arm can also unfold a resource to prove `false` and end with
+`close()`. The resource stays folded on the surviving paths.
+They can rejoin with or without `ensuring`
 (`mdtests/partial_join_return_resource_refutation.md`).
 
 After execution, arms that establish facts over the same outcome state can

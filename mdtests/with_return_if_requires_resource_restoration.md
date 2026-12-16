@@ -24,5 +24,5 @@ int32 read_tag(int32 x) {
 ```
 
 ```expect
-fail: return if arm must restore its resource state before rejoining
+fail: must restore its resource state before rejoining
 ```
