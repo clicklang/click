@@ -3784,8 +3784,8 @@ fn collect_stored_load_connection_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     if collecting_connection_variables() {
-        // A written load depends on the value at its exact address,
-        // rather than every value stored in the same state.
+        // Follow the producer at the load's exact address. The collector
+        // reads integer roots directly and keeps pointer evidence intact.
         struct Depth(usize);
         impl Drop for Depth {
             fn drop(&mut self) {
@@ -3798,7 +3798,7 @@ fn collect_stored_load_connection_variables(
             CONNECTION_LOAD_DEPTH.with(|current| current.set(depth + 1));
             crate::instrumentation::record_deterministic_work(1);
             if let Some(value) = memory.memory().cells.explicitly_stored_value(pointer) {
-                collect_program_value_bitvector_variables(value, variables);
+                collect_expression_value_bitvector_variables(value.value(), variables);
             }
         }
     }

@@ -1831,7 +1831,7 @@ impl CellStore {
     pub(in crate::kernel) fn retain_for_unresolved_load(
         &mut self,
         load: &Address,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, ProgramType, u32) -> bool,
     ) -> Option<usize> {
         if !self.runs.is_empty() {
             return None;
@@ -1879,7 +1879,7 @@ impl CellStore {
             .chain(own_block)
             .filter(|(pointer, value)| {
                 visited += 1;
-                !keep(pointer, value.native())
+                !keep(pointer, value.program_type(), value.physical_cell_width())
             })
             .map(|(pointer, _)| pointer.clone())
             .collect::<Vec<_>>();
@@ -2497,8 +2497,8 @@ impl CellStore {
     pub(in crate::kernel) fn explicitly_stored_value(
         &self,
         pointer: &Address,
-    ) -> Option<&ProgramValue> {
-        self.concrete.get(pointer).map(StoredMemoryValue::native)
+    ) -> Option<&StoredMemoryValue> {
+        self.concrete.get(pointer)
     }
 
     /// Inspect a scalar atom without copying an unrelated symbolic expression.
@@ -3274,7 +3274,7 @@ impl CellStore {
     pub(crate) fn retain_only_candidates_by(
         &mut self,
         candidates: &AliasCandidates,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, ProgramType, u32) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> usize {
         self.reset();
@@ -3283,7 +3283,7 @@ impl CellStore {
             .entries(&self.concrete)
             .filter(|(pointer, value)| {
                 visited += 1;
-                keep(pointer, value.native())
+                keep(pointer, value.program_type(), value.physical_cell_width())
             })
             .map(|(pointer, value)| (pointer.clone(), value.clone()))
             .collect::<Vec<_>>();
@@ -3297,6 +3297,11 @@ impl CellStore {
         // them alone, as the concrete map is.
         let candidate_runs = self.visited_runs(Some(candidates));
         let mut kept_runs = Self::default();
+        // Run slots already have a program value. Use the same physical
+        // width and type as the retained cells in the concrete map.
+        let mut keep = |pointer: &Address, value: &ProgramValue| {
+            keep(pointer, value.program_type(), value.byte_width())
+        };
         for (key, mut run) in candidate_runs {
             visited += 1;
             let (decision, answer) = run_rule(&run);

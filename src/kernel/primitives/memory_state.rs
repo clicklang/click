@@ -4868,9 +4868,12 @@ impl SymbolicMemory {
         if !matches!(pointer.base, AddressBase::Heap(_)) {
             return None;
         }
-        self.heap
-            .effective_types
-            .class_at(pointer, self.cells.explicitly_stored_value(pointer))
+        self.heap.effective_types.class_at(
+            pointer,
+            self.cells
+                .explicitly_stored_value(pointer)
+                .map(StoredMemoryValue::native),
+        )
     }
 
     /// Records the effective type a C store of `value` through an lvalue of
