@@ -3,6 +3,37 @@ use super::*;
 use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
 use crate::surface::proof::proof_object::{OutcomeBindings, OutcomeMatchInput};
 
+/// Recover the actual edges of one continuing path. Only fixed-state
+/// operations with a checked join are eligible. Private arms keep their
+/// independent contract cursors and may perform arbitrary operations.
+fn continuing_route(
+    step: &DeferredPostExecutionTactic,
+    decisions: &ExecutionBranchDecisions,
+    route: &mut Vec<bool>,
+) -> Option<()> {
+    match &step.tactic {
+        PostExecutionTactic::If {
+            condition,
+            disjunction: false,
+            execution_route: None,
+            then_tactics,
+            else_tactics,
+            ..
+        } => {
+            let value = decisions
+                .value_for_key(condition, ExecutionBranchDecisions::key(condition))
+                .ok()??;
+            route.push(value);
+            for child in (if value { then_tactics } else { else_tactics }).iter() {
+                continuing_route(child, decisions, route)?;
+            }
+            Some(())
+        }
+        PostExecutionTactic::Have(_) | PostExecutionTactic::Apply(_) => Some(()),
+        _ => None,
+    }
+}
+
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Partition each incoming outcome and report whether any produced
     /// more than one path. Refuting a different outcome cannot hide a fork.
@@ -53,8 +84,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .ok_or_else(|| {
                 driver_proof.step_error("post-execution case split is not a case split")
             })?;
-        let root = outcome_case_region(&pending, Some(split_root), &mut nodes)
-            .expect("the new case follows the deferred prefix");
+        let mut incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
+            let evidence = execution.evidence_for_outcome(i);
+            (!evidence.branch_decisions.departed).then_some(evidence)
+        });
+        let sole = incoming.next().filter(|_| incoming.next().is_none());
+        // The contract cursor owns a joined region, including the facts
+        // proved between it and the next split. Checking them here would
+        // use the pre-join facts, before the arm intersection is available.
+        let resumed = sole.as_ref().is_some_and(|ev| {
+            pending.first().is_some_and(|first| {
+                ev.branch_decisions
+                    .joined
+                    .get(&first.source_index)
+                    .is_some()
+            })
+        });
+        let root = if resumed {
+            split_root
+        } else {
+            outcome_case_region(&pending, Some(split_root), &mut nodes)
+                .expect("the new case follows the deferred prefix")
+        };
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
@@ -66,6 +117,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         for (path_index, path) in checked.paths().iter().enumerate() {
             check_verification_deadline()?;
             let mut path_evidence = execution.evidence_for_outcome(path_index);
+            if path_evidence.branch_decisions.departed {
+                paths.push(path.clone());
+                outcome_evidence.push(path_evidence);
+                evidence_plan.push(OutcomeEvidenceFork::Keep);
+                continue;
+            }
             let retained = path_evidence
                 .checked_leaf_facts
                 .as_deref()
@@ -165,7 +222,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let obligation_failed = std::cell::Cell::new(false);
             let condition_failed = std::cell::RefCell::new(None);
             let first_output = paths.len();
+            let mut live = Vec::new();
+            let mut original = None;
             let mut partitioner = OutcomePartitioner {
+                join_root: sole.as_ref().map(|_| split_root),
                 nodes: &nodes,
                 lower: &|condition, facts, bindings| {
                     let mut scoped =
@@ -285,7 +345,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     }
                     result
                 },
-                emit: &mut |facts, mut path_evidence| {
+                emit: &mut |facts, mut path_evidence, visit| {
+                    if visit == OutcomeVisit::JoinRoot && facts.len() == base_len {
+                        original = Some((path.clone(), path_evidence));
+                        return;
+                    }
+                    if visit == OutcomeVisit::Continuing {
+                        live.push(paths.len() - first_output);
+                    }
                     let additional = facts[base_len..]
                         .iter()
                         .cloned()
@@ -304,6 +371,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             });
                         path_evidence.checked_leaf_facts =
                             Some(Arc::new((published.clone(), facts, *holds_effects)));
+                    }
+                    if visit == OutcomeVisit::JoinRoot {
+                        original = Some((published, path_evidence));
+                        return;
                     }
                     paths.push(published);
                     outcome_evidence.push(path_evidence);
@@ -329,7 +400,48 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             forked |= paths.len() - first_output > 1;
             continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
-            evidence_plan.push(fork.evidence);
+            // Never combine different C outcomes. Every alternative here
+            // was checked against the very same incoming candidate.
+            if live.len() > 1
+                && fork.departures.finished
+                && let Some((common, mut joined)) = original
+                && let Some(routes) = live
+                    .iter()
+                    .map(|i| {
+                        let ev = &outcome_evidence[first_output + *i];
+                        let mut route = Vec::new();
+                        continuing_route(split, &ev.branch_decisions, &mut route)?;
+                        Some(route)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            {
+                let mut next = live.iter().copied().peekable();
+                let mut write = first_output;
+                for read in first_output..paths.len() {
+                    if next.peek() == Some(&(read - first_output)) {
+                        next.next();
+                    } else {
+                        paths.swap(write, read);
+                        outcome_evidence.swap(write, read);
+                        outcome_evidence[write].branch_decisions.departed = true;
+                        write += 1;
+                    }
+                }
+                paths.truncate(write);
+                outcome_evidence.truncate(write);
+                joined.branch_decisions.joined = joined
+                    .branch_decisions
+                    .joined
+                    .with_inserted(split.source_index, Arc::new(routes));
+                paths.push(common);
+                outcome_evidence.push(joined);
+                evidence_plan.push(OutcomeEvidenceFork::Rejoin {
+                    fork: Box::new(fork.evidence),
+                    continuing: live,
+                });
+            } else {
+                evidence_plan.push(fork.evidence);
+            }
         }
         let candidates = crate::kernel::program_function_execution_candidates_from_retained_paths(
             checked.state().clone(),

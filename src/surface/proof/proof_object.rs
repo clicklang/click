@@ -1113,6 +1113,9 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
+    /// A checked outcome may stand for several paths through one logical split.
+    joined: PersistentMap<usize, Arc<Vec<Vec<bool>>>>,
+    departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm
     /// opens so every path the arm completes shares it.

@@ -142,6 +142,9 @@ impl CheckedFrontierRefutation {
 /// Cloning or extending a path never searches its history for an endpoint.
 #[derive(Clone, Default)]
 pub(crate) struct ExecutionEvidence {
+    // Case alternatives closed at a fixed outcome. Their guards count for
+    // coverage only. No individual guard authorizes the common suffix.
+    joined_outcome_cases: PersistentSequence<Arc<[CheckedExecutionEvent]>>,
     events: PersistentSequence<CheckedExecutionEvent>,
     origin: Option<Arc<StatementOutcome>>,
     retained: Option<Arc<ExecutionState>>,
@@ -156,6 +159,10 @@ impl Deref for ExecutionEvidence {
 }
 
 impl ExecutionEvidence {
+    pub(crate) fn joined_outcome_cases(&self) -> impl Iterator<Item = &[CheckedExecutionEvent]> {
+        self.joined_outcome_cases.iter().map(AsRef::as_ref)
+    }
+
     pub(crate) fn push(&mut self, event: CheckedExecutionEvent) {
         match &event {
             CheckedExecutionEvent::Statement(theorem) => {
@@ -3577,6 +3584,12 @@ pub(crate) struct CheckedProofCasePartition {
 /// split it into one trace per live case of a checked partition, each of
 /// which may split again.
 pub(crate) enum OutcomeEvidenceFork {
+    /// Keep the private leaves in order and check the shared continuation
+    /// once under the original outcome. Indices are local to this fork.
+    Rejoin {
+        fork: Box<Self>,
+        continuing: Vec<usize>,
+    },
     Keep,
     Split {
         partition: Arc<CheckedProofCasePartition>,
@@ -3623,6 +3636,9 @@ impl OutcomeEvidenceFork {
 /// How many traces one entry of an outcome evidence fork plan produces.
 fn outcome_fork_count(fork: &OutcomeEvidenceFork) -> usize {
     match fork {
+        OutcomeEvidenceFork::Rejoin { fork, continuing } => {
+            outcome_fork_count(fork) - continuing.len() + 1
+        }
         OutcomeEvidenceFork::Keep => 1,
         OutcomeEvidenceFork::Split { arms, .. } => {
             arms.iter().map(|arm| outcome_fork_count(&arm.then)).sum()
@@ -10064,8 +10080,43 @@ impl ExecutionProofCore {
             trace: &ExecutionEvidence,
             fork: &OutcomeEvidenceFork,
             traces: &mut Vec<ExecutionEvidence>,
+            root: bool,
         ) -> Result<(), &'static str> {
             match fork {
+                OutcomeEvidenceFork::Rejoin { fork, continuing } => {
+                    if !root {
+                        return Err("only a complete outcome fork can rejoin");
+                    }
+                    let mut children = Vec::new();
+                    append(trace, fork, &mut children, false)?;
+                    if continuing.len() < 2
+                        || continuing.windows(2).any(|w| w[0] >= w[1])
+                        || continuing.last().is_some_and(|i| *i >= children.len())
+                    {
+                        return Err("outcome join requires distinct ordered leaves of one fork");
+                    }
+                    let mut joined = trace.clone();
+                    let mut live = continuing.iter().copied().peekable();
+                    for (index, child) in children.into_iter().enumerate() {
+                        if live.peek() != Some(&index) {
+                            traces.push(child);
+                            continue;
+                        }
+                        live.next();
+                        let cases = child
+                            .suffix_since(trace)
+                            .ok_or("outcome join lost its common ancestor")?;
+                        if cases.is_empty()
+                            || cases
+                                .iter()
+                                .any(|e| !matches!(e, CheckedExecutionEvent::ProofCase(_)))
+                        {
+                            return Err("only logical alternatives of one outcome can rejoin");
+                        }
+                        joined.joined_outcome_cases.push(cases.into());
+                    }
+                    traces.push(joined);
+                }
                 OutcomeEvidenceFork::Keep => traces.push(trace.clone()),
                 OutcomeEvidenceFork::Split { partition, arms } => {
                     // A split path takes every case the partition leaves
@@ -10089,14 +10140,14 @@ impl ExecutionProofCore {
                         }
                         let mut forked = trace.clone();
                         forked.push(CheckedExecutionEvent::ProofCase(Box::new(arm)));
-                        append(&forked, &fork_arm.then, traces)?;
+                        append(&forked, &fork_arm.then, traces, false)?;
                     }
                 }
             }
             Ok(())
         }
         for (trace, fork) in self.execution_evidence.iter().zip(plan) {
-            append(trace, fork, &mut traces)?;
+            append(trace, fork, &mut traces, true)?;
         }
         if let (Some(start), Some(completed)) = (
             self.pending_loop_return_start,

@@ -6628,6 +6628,11 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
     let mut covered = std::collections::BTreeMap::new();
     for trace in evidence {
         let mut path_partitions = std::collections::BTreeSet::new();
+        for cases in trace.joined_outcome_cases() {
+            if !collect(cases, &mut covered, &mut std::collections::BTreeSet::new()) {
+                return false;
+            }
+        }
         if !collect(trace.iter(), &mut covered, &mut path_partitions) {
             return false;
         }
@@ -7019,6 +7024,38 @@ mod proof_case_evidence_tests {
             1,
             "a rejected tree changes nothing"
         );
+        let rejoin = |corrupt, continuing| OutcomeEvidenceFork::Rejoin {
+            fork: Box::new(plan(corrupt)),
+            continuing,
+        };
+        let mut joined = core.clone();
+        assert!(
+            joined
+                .fork_outcome_evidence(&[rejoin(true, vec![1, 2])])
+                .is_err()
+        );
+        for leaves in [vec![], vec![1], vec![1, 1], vec![1, 3], vec![2, 0]] {
+            assert!(
+                joined
+                    .fork_outcome_evidence(&[rejoin(false, leaves)])
+                    .is_err()
+            );
+        }
+        joined
+            .fork_outcome_evidence(&[rejoin(false, vec![1, 2])])
+            .unwrap();
+        let evidence = joined.execution_evidence.as_slice();
+        assert_eq!(evidence.len(), 2);
+        assert_eq!(evidence[0].len(), 2);
+        assert_eq!(
+            evidence[1].len(),
+            0,
+            "a shared path inherits no private assumptions"
+        );
+        assert!(proof_case_partitions_are_exhaustive(evidence));
+        assert!(!proof_case_partitions_are_exhaustive(&evidence[..1]));
+        assert!(!proof_case_partitions_are_exhaustive(&evidence[1..]));
+
         core.fork_outcome_evidence(&[plan(false)]).unwrap();
         assert_eq!(core.execution_evidence.len(), 3);
         assert_eq!(
