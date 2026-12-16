@@ -893,15 +893,14 @@ fn next_checked_post_execution_tactic<'a>(
                 return Ok(Some(deferred));
             }
         };
-        if routed_by_arm
-            && matches!(
-                &deferred.tactic,
-                PostExecutionTactic::If {
-                    execution_route: Some(_),
-                    ..
-                }
-            )
-        {
+        let terminal_route = matches!(
+            deferred.tactic,
+            PostExecutionTactic::If {
+                execution_route: Some(_),
+                ..
+            }
+        );
+        if routed_by_arm && terminal_route {
             pending.extend(arm.iter().rev().map(|tactic| {
                 PendingPostExecutionTactic::Tactic(tactic, child_depth, scope.clone())
             }));
@@ -927,7 +926,7 @@ fn next_checked_post_execution_tactic<'a>(
                     ),
                 ),
                 bindings_before_arm: locals.checked_bindings,
-                finishes: false,
+                finishes: terminal_route,
             });
         }
         choices.push(SurfacePathChoice {
@@ -937,6 +936,12 @@ fn next_checked_post_execution_tactic<'a>(
             tactic_offset: surface_tactics.len(),
             scope_end: None,
         });
+        if terminal_route {
+            // Expansion uses a logical split to select the remaining proof
+            // of each terminal execution path. Each arm owns its contract
+            // suffix, including the closers added after resource restoration.
+            surface_tactics.push(ProofTactic::Finish);
+        }
         if let PostExecutionTactic::If {
             ensuring: Some(check),
             ..

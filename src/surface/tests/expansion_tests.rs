@@ -11615,13 +11615,13 @@ fn source_expander_rewrites_a_have_body_tactic_in_a_post_execution_if_arm() {
         } by {\n\
         \x20   step_until(function.exit);\n\
         \x20   if x > 0 {\n\
-        \x20       close();\n\
+        \x20       finish(); close();\n\
         \x20   } else {\n\
         \x20       have x <= x by {\n\
         \x20           have x == x by close();\n\
         \x20           close();\n\
         \x20       }\n\
-        \x20       close();\n\
+        \x20       finish(); close();\n\
         \x20   }\n\
         }\n";
     assert_mixed_have_body_solve_expands(click_source, &[("identity.c", c_source)], 11, 13);
