@@ -4236,29 +4236,6 @@ mod tests {
 
     /// The shared root a lowering builds for `tree`: leaves as retained
     /// operands, each operation and cast as its shared node over its children.
-    fn shared_root(ty: MachineIntegerType, tree: &OldMachineTerm) -> KernelTerm {
-        match tree {
-            OldMachineTerm::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => KernelTerm::machine_binary_shared_as(
-                ty,
-                *format,
-                *op,
-                [shared_root(*format, left), shared_root(*format, right)],
-            ),
-            OldMachineTerm::Cast {
-                spelling,
-                from,
-                to,
-                value,
-            } => KernelTerm::machine_cast_shared(*spelling, *from, *to, shared_root(*from, value)),
-            leaf => KernelTerm::retained_native_machine_operand(ty, leaf),
-        }
-    }
-
     /// A machine value has one observation identity whether a producer
     /// supplies it as a boxed tree or as a shared root, so a comparison can
     /// hold the observation handle and compare operands by id.
@@ -4756,18 +4733,49 @@ mod tests {
         use MachineBinaryOp as O;
         use MachineIntegerType as Ty;
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::var(Variable(id));
-        let binary =
-            |format, op, left, right| OldMachineTerm::written_binary(format, op, left, right);
+        use crate::kernel::test_terms::{
+            int32_literal, int64_literal, machine_variable, uint64_literal,
+        };
+        // Construct both producers at each node. Walking the boxed result
+        // to obtain the expected children would itself open their words.
+        let variable = |ty, id| {
+            (
+                OldMachineTerm::var(Variable(id)),
+                machine_variable(ty, Variable(id)),
+            )
+        };
+        let signed = |id| variable(Ty::Int64, id);
+        let binary = |format, op, (left, a), (right, b)| {
+            (
+                OldMachineTerm::written_binary(format, op, left, right),
+                KernelTerm::machine_binary_shared(format, op, [a, b]),
+            )
+        };
+        let (word, operand) = variable(Ty::Int32, 954003);
+        let cast = (
+            OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, Box::new(word)),
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Int64From32,
+                Ty::Int32,
+                Ty::Int64,
+                operand,
+            ),
+        );
+        let opaque = OldMachineTerm::opaque_conversion(
+            "observed_leaf",
+            OldMachineTerm::var(Variable(954004)),
+        );
+        let opaque_root = KernelTerm::retained_native_machine_operand(Ty::UInt64, &opaque);
+        let one = || (OldMachineTerm::constant(1), int32_literal(1));
         let cases = [
-            (Ty::Int64, variable(954000)),
+            (Ty::Int64, signed(954000)),
             (
                 Ty::Int64,
                 binary(
                     Ty::Int64,
                     O::Add,
-                    variable(954000),
-                    OldMachineTerm::int64_constant(1),
+                    signed(954000),
+                    (OldMachineTerm::int64_constant(1), int64_literal(1)),
                 ),
             ),
             (
@@ -4778,41 +4786,25 @@ mod tests {
                     binary(
                         Ty::Int64,
                         O::Multiply,
-                        binary(Ty::Int64, O::Add, variable(954000), variable(954001)),
-                        OldMachineTerm::int64_constant(3),
+                        binary(Ty::Int64, O::Add, signed(954000), signed(954001)),
+                        (OldMachineTerm::int64_constant(3), int64_literal(3)),
                     ),
-                    variable(954002),
+                    signed(954002),
                 ),
             ),
-            (
-                Ty::Int64,
-                binary(
-                    Ty::Int64,
-                    O::Add,
-                    OldMachineTerm::legacy_cast(
-                        MachineCastSpelling::Int64From32,
-                        Box::new(variable(954003)),
-                    ),
-                    variable(954000),
-                ),
-            ),
+            (Ty::Int64, binary(Ty::Int64, O::Add, cast, signed(954000))),
             (
                 Ty::UInt64,
                 binary(
                     Ty::UInt64,
                     O::Add,
-                    OldMachineTerm::opaque_conversion("observed_leaf", variable(954004)),
-                    OldMachineTerm::uint64_constant(1),
+                    (opaque, opaque_root),
+                    (OldMachineTerm::uint64_constant(1), uint64_literal(1)),
                 ),
             ),
             (
                 Ty::UInt32,
-                binary(
-                    Ty::Int32,
-                    O::Add,
-                    variable(954005),
-                    OldMachineTerm::constant(1),
-                ),
+                binary(Ty::Int32, O::Add, variable(Ty::Int32, 954005), one()),
             ),
         ];
         let memory = crate::kernel::intern_memory(
@@ -4826,17 +4818,21 @@ mod tests {
             )),
             crate::kernel::LoadKind::Int32,
         );
+        let selected = KernelTerm::retained_native_machine_operand(Ty::Int32, &read);
         let reads = [
-            (Ty::Int32, read.clone()),
+            (Ty::Int32, (read.clone(), selected.clone())),
             (
                 Ty::Int32,
-                binary(Ty::Int32, O::Subtract, read, OldMachineTerm::constant(1)),
+                binary(Ty::Int32, O::Subtract, (read, selected), one()),
             ),
         ];
-        for (ty, tree) in cases.into_iter().chain(reads) {
+        for (ty, (tree, root)) in cases.into_iter().chain(reads) {
             let boxed = SharedMachineIntegerTerm::intern(ty, tree.clone());
-            let shared = SharedMachineIntegerTerm::observe_shared(ty, shared_root(ty, &tree))
-                .expect("shared observation");
+            let shared = SharedMachineIntegerTerm::observe_shared(
+                ty,
+                root.with_machine_observation_type(ty),
+            )
+            .expect("shared observation");
             assert_eq!(boxed.id(), shared.id(), "{ty:?} {tree:?}");
             assert_eq!(
                 SharedMachineIntegerTerm::intern(ty, tree.clone()).id(),

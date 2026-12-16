@@ -1964,37 +1964,6 @@ pub(crate) const fn constant_u64(bits: u128) -> u64 {
     bits as u64
 }
 
-/// Matches every two-operand 32-bit [`OldMachineTerm`] operation, binding the operands to `$left`
-/// and `$right`.
-macro_rules! binary_bitvector32_term {
-    ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            left: $left,
-            right: $right,
-            ..
-        }
-    };
-}
-pub(crate) use binary_bitvector32_term;
-
-/// Matches every two-operand [`OldMachineTerm`] operation of any width, binding the operands to
-/// `$left` and `$right`.
-macro_rules! binary_machine_term {
-    (..) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary { .. }
-    };
-    ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            left: $left,
-            right: $right,
-            ..
-        }
-    };
-}
-pub(crate) use binary_machine_term;
-
 /// Matches every two-operand [`IntegerTerm`] operation, binding the operands to `$left` and
 /// `$right`.
 macro_rules! binary_integer_term {

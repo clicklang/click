@@ -37,10 +37,12 @@ impl<'a> MachineOperandView<'a> {
             return Some((BitvectorBinaryOp::Machine(format, op), operands));
         }
         // TODO(M5-delete): pass float operands directly once load matching accepts float reads.
-        let crate::kernel::FloatOperandView::Native(_, input) = self.float_operation()? else {
+        let crate::kernel::FloatOperandView::Native(_, OldMachineTerm::FloatArithmetic(operation)) =
+            self.float_operation()?
+        else {
             return None;
         };
-        let (op, left, right) = input.as_binary()?;
+        let (op, left, right) = operation.binary_spelling()?;
         Some((op, [Self::Old(left), Self::Old(right)]))
     }
 
@@ -51,81 +53,13 @@ impl<'a> MachineOperandView<'a> {
         if let Some((spelling, from, to, operand)) = self.cast() {
             return Some((BitvectorUnaryOp::Cast { spelling, from, to }, operand));
         }
-        let crate::kernel::FloatOperandView::Native(_, input) = self.float_operation()? else {
+        let crate::kernel::FloatOperandView::Native(_, OldMachineTerm::FloatArithmetic(operation)) =
+            self.float_operation()?
+        else {
             return None;
         };
-        let (op, operand) = input.as_unary()?;
+        let (op, operand) = operation.unary_spelling()?;
         Some((op, Self::Old(operand)))
-    }
-}
-
-impl OldMachineTerm {
-    /// The operator and operands of a two-operand arithmetic node, or `None`
-    /// for every other variant.
-    pub(crate) fn as_binary(&self) -> Option<(BitvectorBinaryOp, &Self, &Self)> {
-        match self {
-            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::RetainedBinary {
-                format,
-                op,
-                left,
-                right,
-            } => Some((BitvectorBinaryOp::Machine(*format, *op), left, right)),
-            Self::FloatArithmetic(operation) => operation.binary_spelling(),
-
-            OldMachineTerm::RetainedLiteral(_)
-            | Self::RetainedVariable(_)
-            | Self::If { .. }
-            | Self::RangeFold { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::AlgebraicMatch { .. }
-            | Self::MemoryLoad(..)
-            | Self::IntegerAddress(_, _)
-            | Self::IntegerToMachine { .. }
-            | Self::RetainedUnary(_)
-            | Self::Cast { .. }
-            | Self::BoolCast { .. } => None,
-        }
-    }
-
-    /// The operator and operand of a one-operand arithmetic node or
-    /// conversion, or `None` for every other variant.
-    pub(crate) fn as_unary(&self) -> Option<(BitvectorUnaryOp, &Self)> {
-        match self {
-            Self::SharedLeaf(_) | Self::PureApplicationCount(_) => None,
-            Self::RetainedUnary(unary) => {
-                let (format, op, _) = unary.parts();
-                Some((BitvectorUnaryOp::Machine(format, op), unary.written_child()))
-            }
-            Self::Cast {
-                spelling,
-                value,
-                from,
-                to,
-            } => Some((
-                BitvectorUnaryOp::Cast {
-                    spelling: *spelling,
-                    from: *from,
-                    to: *to,
-                },
-                value,
-            )),
-            Self::FloatArithmetic(operation) => operation.unary_spelling(),
-
-            OldMachineTerm::RetainedLiteral(_)
-            | Self::RetainedVariable(_)
-            | Self::If { .. }
-            | Self::RangeFold { .. }
-            | Self::PureFunctionApplication { .. }
-            | Self::ClickFunctionApplication { .. }
-            | Self::AlgebraicMatch { .. }
-            | Self::MemoryLoad(..)
-            | Self::IntegerAddress(_, _)
-            | Self::IntegerToMachine { .. }
-            | crate::kernel::binary_machine_term!(..)
-            | Self::BoolCast { .. } => None,
-        }
     }
 }
 
@@ -605,12 +539,15 @@ mod tests {
     fn every_binary_operator_splits_back_from_its_bare_node() {
         for op in binary_ops() {
             let node = op.on_variables(Variable(1), Variable(2));
+            let view = MachineOperandView::Old(&node);
+            let (found, children) = view.bitvector_binary().expect("binary operation");
+            assert_eq!(found, op);
             assert_eq!(
-                node.as_binary(),
-                Some((op, &variable(1), &variable(2))),
+                children.map(|child| child.variable().copied()),
+                [Some(Variable(1)), Some(Variable(2))],
                 "{op:?}"
             );
-            assert_eq!(node.as_unary(), None, "{op:?}");
+            assert!(view.bitvector_unary().is_none(), "{op:?}");
         }
     }
 
@@ -618,8 +555,11 @@ mod tests {
     fn every_unary_operator_splits_back_from_its_bare_node() {
         for op in unary_ops() {
             let node = op.on_variable(Variable(1));
-            assert_eq!(node.as_unary(), Some((op, &variable(1))), "{op:?}");
-            assert_eq!(node.as_binary(), None, "{op:?}");
+            let view = MachineOperandView::Old(&node);
+            let (found, child) = view.bitvector_unary().expect("unary operation");
+            assert_eq!(found, op);
+            assert_eq!(child.variable(), Some(&Variable(1)), "{op:?}");
+            assert!(view.bitvector_binary().is_none(), "{op:?}");
         }
     }
 
@@ -645,8 +585,9 @@ mod tests {
             },
         ];
         for term in others {
-            assert_eq!(term.as_binary(), None, "{term:?}");
-            assert_eq!(term.as_unary(), None, "{term:?}");
+            let view = MachineOperandView::Old(&term);
+            assert!(view.bitvector_binary().is_none(), "{term:?}");
+            assert!(view.bitvector_unary().is_none(), "{term:?}");
         }
         assert_eq!(binary_ops().len(), 33 + 2 * FLOAT_OPERATORS.len());
         assert_eq!(unary_ops().len(), 12);

@@ -5984,23 +5984,8 @@ pub(crate) fn narrow_read_has_recorded_value(
     // Identical conversions preserve equality of the selected raw reads.
     // Signed narrow reads are represented by an unsigned read wrapped in
     // a machine conversion. Walk only the two explicitly named terms.
-    fn unary(
-        operand: MachineOperandView<'_>,
-    ) -> Option<(BitvectorUnaryOp, MachineOperandView<'_>)> {
-        if let Some((format, operator, child)) = operand.unary() {
-            return Some((BitvectorUnaryOp::Machine(format, operator), child));
-        }
-        if let MachineOperandView::Old(word) = operand {
-            return word
-                .as_unary()
-                .map(|(op, child)| (op, MachineOperandView::Old(child)));
-        }
-        operand.cast().map(|(spelling, from, to, child)| {
-            (BitvectorUnaryOp::Cast { spelling, from, to }, child)
-        })
-    }
     while let (Some((left_op, left_value)), Some((right_op, right_value))) =
-        (unary(left), unary(right))
+        (left.bitvector_unary(), right.bitvector_unary())
     {
         if left_op != right_op {
             break;
@@ -6012,7 +5997,7 @@ pub(crate) fn narrow_read_has_recorded_value(
     // A read compared through its 32-bit widening (as C promotes it) has
     // its stored value compared through the same widening.
     let stored_value_matches = |term: MachineOperandView<'_>, other: MachineOperandView<'_>| {
-        let (term, widening) = match unary(term) {
+        let (term, widening) = match term.bitvector_unary() {
             Some((
                 BitvectorUnaryOp::Cast {
                     spelling: MachineCastSpelling::Generic,
