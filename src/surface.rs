@@ -7823,6 +7823,18 @@ impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn complement(self) -> Option<Self> {
+        Some(match self {
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::LessThan => Self::GreaterEqual,
+            Self::LessEqual => Self::GreaterThan,
+            Self::GreaterThan => Self::LessEqual,
+            Self::GreaterEqual => Self::LessThan,
+            Self::In => return None,
+        })
+    }
+
     fn symbol(self) -> &'static str {
         match self {
             Self::Equal => "==",

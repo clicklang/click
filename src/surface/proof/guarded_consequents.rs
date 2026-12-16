@@ -286,14 +286,7 @@ impl GuardedTermRaiser<'_, '_> {
         let operator = if *value != view.negated {
             operator
         } else {
-            match operator {
-                ComparisonOperator::Equal => ComparisonOperator::NotEqual,
-                ComparisonOperator::LessThan => ComparisonOperator::GreaterEqual,
-                ComparisonOperator::LessEqual => ComparisonOperator::GreaterThan,
-                ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
-                ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
-                ComparisonOperator::NotEqual | ComparisonOperator::In => return None,
-            }
+            operator.complement()?
         };
         Some(SyntaxProposition::Comparison {
             left: self.operand(view.operands[0].operand_view())?,
