@@ -1406,12 +1406,7 @@ impl KernelTermImport {
                 left,
                 right,
             } => {
-                let root = KernelTerm::machine_binary_shared_as(
-                    result,
-                    *format,
-                    *op,
-                    [left.root().clone(), right.root().clone()],
-                );
+                let root = KernelTerm::from_stored_binary(result, *format, *op, [left, right]);
                 return self.import_written_operator(
                     &root,
                     result,
@@ -1644,12 +1639,7 @@ impl KernelTermImport {
                 left,
                 right,
             } => {
-                let root = KernelTerm::machine_binary_shared_as(
-                    result,
-                    *format,
-                    *op,
-                    [left.root().clone(), right.root().clone()],
-                );
+                let root = KernelTerm::from_stored_binary(result, *format, *op, [left, right]);
                 return self
                     .import_written_operator(
                         &root,

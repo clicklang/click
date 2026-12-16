@@ -599,6 +599,23 @@ impl ScalarStorageKey {
             if actual == load && *actual_kind == kind)
     }
 
+    pub(in crate::kernel) fn matches_call(
+        &self,
+        name: &str,
+        arguments: &[PureFunctionArgument],
+    ) -> bool {
+        let ScalarShape::Call(stored, keys) = &self.0.shape else {
+            return false;
+        };
+        stored == name
+            && keys.len() == arguments.len()
+            && keys
+                .iter()
+                .zip(arguments)
+                .rev()
+                .all(|(key, arg)| key.matches_native(arg))
+    }
+
     /// Check a bucket entry against a borrowed native word. Only the selected
     /// syntax is read, and common shapes need no second storage key.
     // TODO(M5-delete): matches an old word for `NumericWordKey::compound`'s
@@ -706,19 +723,12 @@ impl ScalarStorageKey {
                     pending.extend(keys.iter().zip(arguments).rev());
                 }
                 (
-                    ScalarShape::Call(name, keys),
+                    _,
                     OldMachineTerm::ClickFunctionApplication {
-                        name: written,
-                        arguments,
-                        ..
+                        name, arguments, ..
                     },
-                ) if name == written && keys.len() == arguments.len() => {
-                    if !keys
-                        .iter()
-                        .zip(arguments)
-                        .rev()
-                        .all(|(key, arg)| key.matches_native(arg))
-                    {
+                ) => {
+                    if !key.matches_call(name, arguments) {
                         return false;
                     }
                 }

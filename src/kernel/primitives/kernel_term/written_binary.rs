@@ -126,6 +126,22 @@ impl Hash for StoredBinaryOperand {
 }
 
 impl KernelTerm {
+    /// Retain the selected operands and the operator's own format even when
+    /// the enclosing observation reads the result at a different width.
+    pub(in crate::kernel) fn from_stored_binary(
+        result: MachineIntegerType,
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        operands: [&StoredBinaryOperand; 2],
+    ) -> Self {
+        Self::machine_binary_shared_as(
+            result,
+            format,
+            op,
+            operands.map(|operand| operand.root().clone()),
+        )
+    }
+
     /// A written operator refers directly to each selected child producer.
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn written_operator(&self) -> Option<OldMachineTerm> {

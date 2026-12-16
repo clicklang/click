@@ -78,12 +78,6 @@ impl crate::kernel::OldMachineTerm {
         Self::bool_cast_raw(to, value)
     }
 
-    /// A Boolean literal cast to its destination integer format.
-    pub(crate) fn bool_literal_word(to: super::MachineIntegerType, value: bool) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        Self::literal_word(to, u128::from(value))
-    }
-
     #[cfg(test)]
     /// Keep a producer's written cast, including a cast of a literal.
     pub(in crate::kernel) fn bool_cast_raw(
@@ -98,10 +92,10 @@ impl crate::kernel::OldMachineTerm {
         to: super::MachineIntegerType,
         value: super::StoredConditionTerm,
     ) -> Self {
-        if let Some(literal) = value.operand_view().constant() {
-            return Self::bool_literal_word(to, literal);
-        }
         crate::instrumentation::record_deterministic_work(1);
+        if let Some(literal) = value.operand_view().constant() {
+            return Self::literal_word(to, u128::from(literal));
+        }
         Self::BoolCast { to, value }
     }
 

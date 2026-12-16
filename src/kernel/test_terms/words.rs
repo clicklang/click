@@ -31,10 +31,8 @@ pub(crate) fn read_root(
     )
 }
 
-/// The unfolded machine operator `left op right` at `format`: the root
-/// `OldMachineTerm::written_binary` (`binary_node!`) retained. Each operand
-/// is observed at the operator's format, except a shift count, which keeps
-/// its own.
+/// The unfolded machine operator at its declared format. A shift count keeps
+/// its own format, and every other operand takes the operator's format.
 pub(crate) fn binary(
     format: MachineIntegerType,
     op: crate::kernel::MachineBinaryOp,
@@ -54,7 +52,7 @@ pub(crate) fn binary(
     )
 }
 
-/// The root form of `binary_node!`: `binary_root!(Int32, Add, left, right)`,
+/// Build `binary_root!(Int32, Add, left, right)`,
 /// or at a format value, `binary_root!(@ format, Add, left, right)`.
 macro_rules! binary_root {
     (@ $format:expr, $op:ident, $left:expr, $right:expr $(,)?) => {

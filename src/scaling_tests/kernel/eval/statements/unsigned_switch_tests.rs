@@ -155,27 +155,26 @@ fn switch_match_reaches_case_comparison_without_export() {
             // case without ever asking the query to build its written operands.
             let label = 7u32;
             let query = selected.case_condition(label);
-            // TODO(M5-delete): a distinct written match requires a compound slot.
-            // WrittenMatchDeclaration has no typed constructor outside compound.rs.
-            let mut written_body = OldMachineTerm::var(Variable(996_015));
+            let mut written_body = roots::machine_variable(format, Variable(996_015));
             for _ in 0..depth {
-                written_body =
-                    OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, written_body);
+                written_body = KernelTerm::machine_unary_shared(
+                    format,
+                    MachineUnaryOp::BitwiseNot,
+                    written_body,
+                );
             }
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![],
-                    binding_names: BindingNames::default(),
-                    body: written_body,
-                }],
-            };
+            let slot = crate::kernel::WrittenWordSlot::fixture_match_arm(
+                KernelMatch::test_scrutinee(vec![]),
+                "Arm",
+                vec![],
+                BindingNames::default(),
+                written_body,
+            );
             let written = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
                 format,
                 CompareRelation::Equal,
                 [
-                    KernelTerm::written_machine_operand(format, &native),
+                    KernelTerm::from_written_word_slot(format, slot),
                     KernelTerm::written_machine_literal(format, u128::from(label)),
                 ],
             ))

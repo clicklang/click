@@ -694,42 +694,41 @@ mod tests {
             .expect("the store's version");
         assert_eq!(exact.read_key(), indexed.read_key());
         assert!(exact.is_exact_read() && !indexed.is_exact_read());
-        let hash = |term: &OldMachineTerm| {
+        let hash = |term: &WrittenMachineRead| {
             let mut state = std::collections::hash_map::DefaultHasher::new();
             term.hash(&mut state);
             state.finish()
         };
+        let read = |point, kind| WrittenMachineRead::named(point, Box::new(slot.clone()), kind);
         for (first, second) in [(&exact, &indexed), (&indexed, &exact)] {
-            let left = OldMachineTerm::read_named(first.clone(), slot.clone(), LoadKind::Int32);
-            let right = OldMachineTerm::read_named(second.clone(), slot.clone(), LoadKind::Int32);
+            let left = read(first.clone(), LoadKind::Int32);
+            let right = read(second.clone(), LoadKind::Int32);
             assert_eq!(left, right, "one read key, cell and kind: one term");
             assert_eq!(hash(&left), hash(&right));
             assert_eq!(left.cmp(&right), std::cmp::Ordering::Equal);
-            let (
-                OldMachineTerm::MemoryLoad(left_point, left_cell, _),
-                OldMachineTerm::MemoryLoad(right_point, right_cell, _),
-            ) = (&left, &right)
-            else {
-                unreachable!("reads")
-            };
-            assert_eq!(left_cell.load(), right_cell.load());
-            // Each term keeps the selection its producer chose, not the
-            // load's first one.
-            assert_eq!(left_point.is_exact_read(), first.is_exact_read());
-            assert_eq!(right_point.is_exact_read(), second.is_exact_read());
+            assert_eq!(left.borrowed_identity(), right.borrowed_identity());
+            assert_eq!(
+                left.written_read_parts().0.is_exact_read(),
+                first.is_exact_read()
+            );
+            assert_eq!(
+                right.written_read_parts().0.is_exact_read(),
+                second.is_exact_read()
+            );
         }
-        let int32 = OldMachineTerm::read_named(exact.clone(), slot.clone(), LoadKind::Int32);
+
+        let int32 = read(exact.clone(), LoadKind::Int32);
         for kind in [LoadKind::UInt8, LoadKind::UInt32, LoadKind::Bits64] {
-            let other = OldMachineTerm::read_named(exact.clone(), slot.clone(), kind);
+            let other = read(exact.clone(), kind);
             assert_ne!(int32, other, "{kind:?} at one address is another term");
-            let (OldMachineTerm::MemoryLoad(_, left, _), OldMachineTerm::MemoryLoad(_, right, _)) =
-                (&int32, &other)
-            else {
-                unreachable!("reads")
-            };
-            assert_eq!(left.load(), right.load(), "one cell's bytes, one load");
+            assert_eq!(
+                int32.borrowed_identity().0,
+                other.borrowed_identity().0,
+                "one cell's bytes, one load"
+            );
         }
-        let next = OldMachineTerm::read_named(exact, slot.offset_by_bytes(4), LoadKind::Int32);
+        let next =
+            WrittenMachineRead::named(exact, Box::new(slot.offset_by_bytes(4)), LoadKind::Int32);
         assert_ne!(int32, next, "another cell is another load");
     }
 
@@ -910,27 +909,34 @@ mod tests {
     fn a_formatted_constant_debug_prints_its_former_variant() {
         use MachineIntegerType as M;
         let wide = MachineIntegerConstant::from_signed(M::Int8.format(), -56).unwrap();
+        use crate::kernel::MachineOperandView;
+        let minus_one = machine_literal(M::Int64, u64::MAX.into());
+        let signed_byte = machine_literal(M::Int8, wide.bits());
         for (term, spelling) in [
-            (OldMachineTerm::constant(u32::MAX), "Constant(4294967295)"),
-            (OldMachineTerm::uint32_constant(3), "UInt32Constant(3)"),
-            (OldMachineTerm::int64_constant(-1), "Int64Constant(-1)"),
             (
-                OldMachineTerm::uint64_constant(u64::MAX),
+                machine_literal(M::Int32, u32::MAX.into()),
+                "Constant(4294967295)",
+            ),
+            (machine_literal(M::UInt32, 3), "UInt32Constant(3)"),
+            (minus_one.clone(), "Int64Constant(-1)"),
+            (
+                machine_literal(M::UInt64, u64::MAX.into()),
                 "UInt64Constant(18446744073709551615)",
             ),
             (
-                OldMachineTerm::machine_constant(wide),
+                signed_byte.clone(),
                 "MachineIntegerConstant(MachineIntegerConstant { format: MachineIntegerFormat { width: Bits8, signed: true }, bits: 200 })",
             ),
         ] {
-            assert_eq!(format!("{term:?}"), spelling);
+            let leaf = super::super::SharedMachineLeaf(term);
+            assert_eq!(format!("{leaf:?}"), spelling);
         }
         assert_eq!(
-            OldMachineTerm::int64_constant(-1).written_literal_bits(),
+            MachineOperandView::Shared(&minus_one).written_literal_bits(),
             Some((M::Int64, u128::from(u64::MAX)))
         );
         assert_eq!(
-            OldMachineTerm::machine_constant(wide).as_machine_constant(),
+            MachineOperandView::Shared(&signed_byte).constant_at(M::Int8),
             Some(wide)
         );
     }
@@ -1616,69 +1622,69 @@ mod tests {
         }
     }
 
-    /// `Bits32 @ f` binds the matched 32-bit format, so a rule that rebuilds
-    /// the operator over new operands keeps it (`binary_node!(@ f, ..)`).
     #[test]
     fn a_rebuilt_32_bit_operator_keeps_its_format() {
-        use crate::kernel::{binary_node, binary_term};
-        let rebuild = |term: &OldMachineTerm| match term {
-            binary_term!(Bits32 @ format, Add, left, right) => Some(binary_node!(
-                @ *format,
-                Add,
-                right.written().clone(),
-                left.written().clone()
-            )),
-            _ => None,
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, MachineBinaryOp, MachineOperandView, Variable,
         };
-        let (a, b) = (
-            OldMachineTerm::var(crate::kernel::Variable(186_021)),
-            OldMachineTerm::var(crate::kernel::Variable(186_022)),
-        );
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-            let sum = binary_node!(@ format, Add, a.clone(), b.clone());
-            assert_eq!(
-                rebuild(&sum),
-                Some(binary_node!(@ format, Add, b.clone(), a.clone()))
+        use MachineIntegerType as T;
+        let rebuild = |term: &KernelTerm| {
+            let (format @ (T::Int32 | T::UInt32), MachineBinaryOp::Add, [left, right]) =
+                MachineOperandView::Shared(term).binary_roots()?
+            else {
+                return None;
+            };
+            Some(KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [right.clone(), left.clone()],
+            ))
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for format in [T::Int32, T::UInt32, T::Int64] {
+            let [a, b] = [186_021, 186_022].map(|id| machine_variable(format, Variable(id)));
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [a.clone(), b.clone()],
             );
+            let expected = (format != T::Int64)
+                .then(|| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [b, a]));
+            assert_eq!(rebuild(&sum), expected);
         }
-        assert_eq!(
-            rebuild(&binary_node!(@ MachineIntegerType::Int64, Add, a, b)),
-            None
-        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
-    /// A rule that reads only an operation's bits reads it at either 32-bit
-    /// format (`binary_term!(Bits32, ..)`): the constant value of a `uint32`
-    /// sum is its bits, and a `uint32` mask is a canonical byte carrier.
     #[test]
     fn bit_readers_read_a_32_bit_operator_at_either_format() {
-        use crate::kernel::binary_node;
-        let constant = OldMachineTerm::constant;
-        for (signed, unsigned) in [
-            (
-                binary_node!(Int32, Add, constant(7), constant(u32::MAX)),
-                binary_node!(UInt32, Add, constant(7), constant(u32::MAX)),
-            ),
-            (
-                binary_node!(Int32, BitwiseXor, constant(5), constant(3)),
-                binary_node!(UInt32, BitwiseXor, constant(5), constant(3)),
-            ),
-            (
-                OldMachineTerm::written_unary(
-                    MachineIntegerType::Int32,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                    constant(0),
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, MachineBinaryOp, MachineOperandView, MachineUnaryOp,
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let literal = |bits: u32| machine_literal(format, bits.into());
+            let binary =
+                |op, a, b| KernelTerm::machine_binary_shared(format, op, [literal(a), literal(b)]);
+            for (term, expected) in [
+                (binary(MachineBinaryOp::Add, 7, u32::MAX), 6),
+                (binary(MachineBinaryOp::BitwiseXor, 5, 3), 6),
+                (
+                    KernelTerm::machine_unary_shared(
+                        format,
+                        MachineUnaryOp::BitwiseNot,
+                        literal(0),
+                    ),
+                    u32::MAX,
                 ),
-                OldMachineTerm::written_unary(
-                    MachineIntegerType::UInt32,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                    constant(0),
-                ),
-            ),
-        ] {
-            assert!(signed.as_const().is_some());
-            assert_eq!(unsigned.as_const(), signed.as_const(), "{unsigned:?}");
+            ] {
+                assert_eq!(
+                    MachineOperandView::Shared(&term).word32_constant(),
+                    Some(expected),
+                    "{format:?}"
+                );
+            }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[cfg(test)]

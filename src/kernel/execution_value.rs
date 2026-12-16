@@ -2947,12 +2947,7 @@ pub(in crate::kernel) fn machine_word_root(
             op,
             left,
             right,
-        } => KernelTerm::machine_binary_shared_as(
-            carrier,
-            format,
-            op,
-            [left.root().clone(), right.root().clone()],
-        ),
+        } => KernelTerm::from_stored_binary(carrier, format, op, [&left, &right]),
         OldMachineTerm::RetainedUnary(unary) => unary.root(),
         OldMachineTerm::If {
             condition,

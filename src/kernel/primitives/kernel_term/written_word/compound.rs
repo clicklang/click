@@ -435,18 +435,23 @@ impl WrittenCompound {
 impl WrittenWordSlot {
     pub(in crate::kernel) fn fixture_match_arm(
         scrutinee: crate::kernel::AlgebraicTerm,
+        variant: &str,
         bindings: Vec<AlgebraicValue>,
         binding_names: BindingNames,
         body: KernelTerm,
     ) -> Self {
         let declaration = WrittenMatchDeclaration {
-            variant: "Arm".into(),
+            variant: variant.into(),
             bindings: bindings.into_iter().map(Into::into).collect(),
             binding_names,
         };
+        let body = match Self::rewritten_argument(body).expect("written match body") {
+            Self::Leaf(atom, _) => WrittenCompoundPart::Atom(atom),
+            slot => WrittenCompoundPart::Leaf(slot),
+        };
         let parts = vec![
             WrittenCompoundPart::Match(scrutinee.into(), Box::new([declaration])),
-            WrittenCompoundPart::Atom(body.written_operand_leaf().expect("a written atom")),
+            body,
         ];
         Self::Compound(Arc::new(WrittenCompound::from_parts(parts)))
     }
