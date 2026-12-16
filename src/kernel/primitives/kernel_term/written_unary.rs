@@ -318,7 +318,6 @@ impl KernelTermImport {
                     let word = if let Some(input) = node
                         .retained_machine_input()
                         .or_else(|| node.written_machine_input())
-                        .or_else(|| node.machine_read_leaf())
                     {
                         input
                     } else {

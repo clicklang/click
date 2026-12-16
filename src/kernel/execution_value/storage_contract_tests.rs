@@ -1481,7 +1481,12 @@ fn exact_written_read_names_only_a_registered_load() {
     assert_eq!(read.identity(), held.identity());
     assert_eq!(crate::kernel::interned_load_contents(), loads);
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    bare.machine_read_leaf().expect("compatibility leaf");
+    let selected = bare.cache_descriptor_read().expect("selected read");
+    assert_eq!(selected.identity(), held.identity());
+    assert!(bare.has_cached_machine_leaf());
+    assert!(!bare.has_exported_machine_leaf());
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

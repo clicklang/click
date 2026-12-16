@@ -459,7 +459,7 @@ impl KernelTerm {
         };
         match self.0.machine_leaf.0.get() {
             Some(MachineLeaf::Application(application)) => return Some(application.identity()),
-            Some(MachineLeaf::BooleanApplication(_)) => return None,
+            Some(MachineLeaf::BooleanApplication(_) | MachineLeaf::Read(_)) => return None,
             #[cfg(test)]
             Some(MachineLeaf::PredicateOperands(..)) => return None,
             Some(MachineLeaf::Old(_)) => {}
@@ -1055,11 +1055,6 @@ impl KernelMachineLiteral {
             Self::Wide(v) => (T::of_format(v.format()), v.bits()),
             Self::Unmasked(format, bits) => (*format, *bits),
         }
-    }
-
-    pub(crate) fn old_term(&self) -> OldMachineTerm {
-        let (format, bits) = self.written_bits();
-        OldMachineTerm::literal_word(format, bits)
     }
 }
 
@@ -1975,8 +1970,8 @@ impl KernelTermExport {
                 kind,
                 ..
             } => {
-                if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
-                    value.clone()
+                if let Some(read) = term.held_machine_read() {
+                    read.into_word()
                 } else {
                     // A descriptor's export interns its load but builds no
                     // read site: the export alone makes no read owned.

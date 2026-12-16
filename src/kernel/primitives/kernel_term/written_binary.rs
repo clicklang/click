@@ -33,7 +33,10 @@ impl StoredBinaryOperand {
         }
         self.0.written.get_or_init(|| {
             root.written_machine_atom()
-                .or_else(|| root.machine_read_leaf().cloned())
+                .or_else(|| {
+                    root.cache_descriptor_read()
+                        .map(|read| read.clone().into_word())
+                })
                 .or_else(|| root.written_machine_input().cloned())
                 .or_else(|| match root.node() {
                     KernelTermNode::IntegerAddress { .. } => {

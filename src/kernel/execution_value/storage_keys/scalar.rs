@@ -259,7 +259,7 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
-    pub(super) fn captured_call(application: &SharedPureApplication) -> Self {
+    pub(in crate::kernel) fn captured_call(application: &SharedPureApplication) -> Self {
         let keys = (0..application.arity())
             .map(|index| {
                 if let Some(value) = application.written_scalar_argument(index) {
@@ -518,20 +518,6 @@ impl ScalarStorageKey {
 
     pub(in crate::kernel) fn from_atom(atom: ScalarAtom) -> Self {
         Self::new(ScalarShape::Atom(atom))
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn mixed_call(application: &SharedPureApplication) -> Self {
-        let slots = (0..application.arity())
-            .map(|index| {
-                if let Some(value) = application.written_scalar_argument(index) {
-                    ArgumentKey::Program(value.storage_key().clone())
-                } else {
-                    ArgumentKey::native(application.argument(index))
-                }
-            })
-            .collect();
-        Self::new(ScalarShape::Call(application.name().to_owned(), slots))
     }
 
     pub(in crate::kernel) fn integer_conversion(
