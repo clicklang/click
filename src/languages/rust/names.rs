@@ -607,31 +607,12 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if let Cow::Owned(instances) = display_resource_instances(text) {
         return Cow::Owned(display_rust_names(&instances).into_owned());
     }
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(PREFIX) {
-        let preceded_by_identifier = rest[..start]
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-        output.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        let end = candidate
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(candidate.len());
-        let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| rust_display_name(identifier))
-            .flatten()
-        {
-            Some(path) => output.push_str(&path),
-            None => output.push_str(identifier),
-        }
-        rest = &candidate[end..];
-    }
-    output.push_str(rest);
-    Cow::Owned(output)
+    Cow::Owned(crate::languages::render_importer_names(
+        text,
+        PREFIX,
+        rust_display_name,
+        || {},
+    ))
 }
 
 #[cfg(test)]
