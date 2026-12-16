@@ -617,10 +617,11 @@ pub(super) fn shared_slice_local(slice: &E) -> Option<&MirLocalId> {
     }
 }
 
-/// The slice type of a shared slice `&[T]` of a scalar `T`, a wide pointer
+/// The slice type of `&str` or a shared slice `&[T]` of a scalar `T`, a wide pointer
 /// (`design/rust-slice-values.md`); `None` for any other type.
 fn shared_slice_type(t: &Type) -> Result<Option<ProgramType>, String> {
     let slice = match t {
+        Type::StrSlice => return slice_program_type(t),
         Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. } => t,
         Type::Reference {
             mutable: false,
@@ -2304,6 +2305,17 @@ impl Context<'_> {
                 captures,
                 value_type,
             } => self.prepared_closure(function, site, captures, value_type),
+            E::EnumConstruct {
+                name,
+                variant,
+                fields,
+            } if *name == super::names::option_type_name("&str") && variant == "Some" => {
+                let [field] = fields.as_slice() else {
+                    return Err("Some requires one string slice".into());
+                };
+                let (checks, value) = self.slice_operand(field, &Type::StrSlice)?;
+                Ok((checks, enum_construct(name, variant, [Ok(value)])?))
+            }
             E::TupleConstruct { components, fields } => self.prepared_tuple(components, fields),
             E::Call {
                 function,
@@ -2532,8 +2544,12 @@ impl Context<'_> {
             }
             return Ok((pointer, length));
         }
-        // A tuple's slice component is read in place, as a slice local is.
-        if tuples::slice_component(e) {
+        // Tuple components and the string in Some(rest) carry the same
+        // wide pointer as a slice local.
+        if tuples::slice_component(e)
+            || matches!(e, E::EnumField { name, variant, index: 0, .. }
+                if *name == super::names::option_type_name("&str") && variant == "Some")
+        {
             return Ok(slice_components(self.expr(e)?));
         }
         let E::Local { name } = e else {

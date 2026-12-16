@@ -76,6 +76,9 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
                     let sort = match program_type {
                         ProgramType::Int32 => Sort::ProgramInt32,
                         ProgramType::Int64 => Sort::ProgramInt64,
+                        // A slice binder identifies both the data pointer and
+                        // the length, just as in a quantified slice value.
+                        ProgramType::SlicePointer(_) => Sort::ProgramPointer(*program_type),
                         ty if ty.is_pointer() => match field_type.object_class() {
                             Some(class) => Sort::ProgramObjectPointer(*ty, class),
                             None => Sort::ProgramPointer(*ty),
@@ -193,6 +196,29 @@ mod tests {
         AlgebraicTerm {
             algebraic_type,
             node: AlgebraicTermNode::Variable(Variable(0)),
+        }
+    }
+
+    #[test]
+    fn constructor_cases_bind_each_wide_pointer_as_one_value() {
+        for element in [
+            crate::kernel::SliceElement::UInt8,
+            crate::kernel::SliceElement::Str,
+        ] {
+            let slice = ProgramType::SlicePointer(element);
+            let value = arbitrary(datatype(
+                "Wrapped",
+                vec![AlgebraicVariantType {
+                    name: "Wrap".into(),
+                    fields: vec![AlgebraicValueType::Program(slice)],
+                }],
+            ));
+            let theorem = algebraic_constructor_cases(&value).unwrap();
+            let Proposition::Exists { sort, body, .. } = theorem.proposition() else {
+                panic!("expected a slice witness")
+            };
+            assert_eq!(sort, &Sort::ProgramPointer(slice));
+            assert!(matches!(body.as_ref(), Proposition::Equal(_, _)));
         }
     }
 

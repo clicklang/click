@@ -4877,6 +4877,52 @@ fn check_str_pattern(source: &str, sidecar: &str) {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verify the exact borrowed remainder of strip_prefix"]
+fn charon_str_strip_prefix() {
+    let p = Project::new(
+        r#"pub fn strip<'a>(s: &'a str, p: &str) -> Option<&'a str> { s.strip_prefix(p) }
+pub fn rest_len(s: &str, p: &str) -> usize {
+    match s.strip_prefix(p) {
+        Some(rest) => rest.len(),
+        None => 0,
+    }
+}
+pub fn wrap(s: &str) -> Option<&str> { Some(s) }
+pub fn empty() -> Option<&'static str> { Some("") }"#,
+    );
+    let sidecar = r#"import click::rust::str;
+import click::rust::slice;
+verifying "borrow.rs";
+
+fn strip(s: &str, p: &str) -> Option<&str> {
+    ensures result == Option<&str>::None implies not str::starts_with(s, p);
+    ensures result != Option<&str>::None implies str::starts_with(s, p);
+    ensures p.len() <= s.len() and result != Option<&str>::None implies result == Option<&str>::Some(str::from_utf8_unchecked(slice::subslice(str::as_bytes(s), p.len(), s.len())));
+}
+
+fn rest_len(s: &str, p: &str) -> usize {
+    ensures p.len() <= s.len() and str::starts_with(s, p) implies result == s.len() - p.len();
+    ensures not str::starts_with(s, p) implies result == 0u64;
+}
+fn wrap(s: &str) -> Option<&str> { ensures result == Option<&str>::Some(s); }
+fn empty() -> Option<&str> { ensures result != Option<&str>::None; }"#;
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let wrong = sidecar.replacen("p.len(), s.len()", "0u64, s.len()", 1);
+    assert_ne!(wrong, sidecar);
+    let error = verify_rust_function(&wrong, &prepared, "strip").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: capture trim_ascii and reject a length-preserving contract"]
 fn charon_str_trim_ascii() {
     let p = Project::new(

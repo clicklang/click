@@ -979,7 +979,7 @@ struct Adapter<'a> {
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
 }
 impl Adapter<'_> {
-    // Preserve the string type at call boundaries and in tuple fields.
+    // Preserve the string type at call boundaries and in tuple and Option fields.
     // A local string inside the body is read as a byte slice.
     fn signature_type(&self, ty: &a::Ty) -> Result<Type, String> {
         if str_methods::shared_str(ty) {
@@ -1237,7 +1237,7 @@ impl Adapter<'_> {
             // An `Option<T>` of a scalar is the value of the library's
             // `spec enum Option<T>` at that scalar.
             a::TyKind::Adt(_) if let Some(payload) = self.option_payload(t) => {
-                self.option_enum(self.ty(payload)?)?
+                self.option_enum(self.signature_type(payload)?)?
             }
             // A `Result<T, E>` of scalars is the value of the library's
             // `spec enum Result<T, E>` at them.
@@ -1583,14 +1583,16 @@ impl Adapter<'_> {
     /// The library's `spec enum Option<T>` at `payload`, recorded so the
     /// import declares the instance.
     fn option_enum(&self, payload: Type) -> Result<Type, String> {
-        let name = super::names::option_type_name(
-            &self.library_argument_spelling(&payload).ok_or_else(|| {
+        let argument = match &payload {
+            Type::StrSlice => "&str".to_owned(),
+            _ => self.library_argument_spelling(&payload).ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a crate enum, \
-                     i32, u8, u16, u32, usize or bool",
+                     &str, i32, u8, u16, u32, usize or bool",
                 )
             })?,
-        );
+        };
+        let name = super::names::option_type_name(&argument);
         self.enum_instances
             .borrow_mut()
             .insert(name.clone(), ("Option".into(), vec![payload]));

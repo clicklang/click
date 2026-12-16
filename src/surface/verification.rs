@@ -9444,6 +9444,9 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             crate::kernel::AlgebraicValueType::Program(crate::kernel::ProgramType::Parameter(
                 name,
             )) => name.name().to_string(),
+            crate::kernel::AlgebraicValueType::Program(
+                crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+            ) => "&str".into(),
             // A shared slice, one wide pointer: the chunk of
             // `Option<&[u8]>`.
             crate::kernel::AlgebraicValueType::Program(

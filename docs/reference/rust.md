@@ -1470,6 +1470,12 @@ exact UTF-8 bytes at the start and end of `s`, respectively. See
 [`str::ends_with`](library/index.md#strends_with). The empty pattern matches
 every input. Character and closure patterns are unsupported.
 
+For the same `p: &str`, `s.strip_prefix(p)` returns an [`Option<&str>`](#option-values).
+A mismatch gives `Option<&str>::None`. A match gives `Some` of the original
+slice from byte `p.len()` to its end. An empty prefix therefore leaves the
+slice unchanged. The [interface](library/index.md#rust-string-slice-methods)
+uses `str::starts_with` to distinguish these cases.
+
 ### String splitting and indexing
 
 In Rust source, `s.split_at(mid)` returns a pair of borrowed strings.
@@ -2474,7 +2480,7 @@ implementation and a box field ("destructor of a struct holding a box").
 
 ## Option values
 
-A Rust `Option<T>` of `i32`, `u8`, `u16`, `u32`, `usize` or `bool`, or in
+A Rust `Option<T>` of `&str`, `i32`, `u8`, `u16`, `u32`, `usize` or `bool`, or in
 generic code of the function's own type parameter, is a value of the library's [`spec enum Option<T>`](library/index.md#clickoption) at `T`,
 imported like a crate enum (see [Enums and `match`](#enums-and-match)): `Some(x)`
 and `None` construct it, and `match`, `if let` and `matches!` on it step and

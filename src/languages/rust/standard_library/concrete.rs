@@ -54,10 +54,12 @@ fn concrete_type(ty: &syn::Type) -> Option<Type> {
             let syn::GenericArgument::Type(payload) = args.args.first()? else {
                 return None;
             };
-            let name = simple(payload)?;
-            scalar(&name)?;
+            let argument = match concrete_type(payload)? {
+                Type::StrSlice => "&str",
+                ty => ty.scalar_name()?,
+            };
             (args.args.len() == 1).then(|| Type::Enum {
-                name: names::option_type_name(&name),
+                name: names::option_type_name(argument),
             })
         }
         _ => scalar(&simple(ty)?),
