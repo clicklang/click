@@ -4774,19 +4774,7 @@ fn contract_shift_result_type(
 }
 
 fn type_is_scalar(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Bool
-            | InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-    )
+    crate::languages::c::syntax::is_integer_type(interface_type)
 }
 
 pub(super) fn type_is_arithmetic(interface_type: InterfaceType) -> bool {

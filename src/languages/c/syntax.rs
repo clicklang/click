@@ -2212,19 +2212,7 @@ impl CAbi {
 }
 
 pub(crate) fn is_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Bool
-            | InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-            | InterfaceType::Char(_)
-    )
+    interface_type == InterfaceType::Bool || is_non_bool_integer_type(interface_type)
 }
 
 fn is_arithmetic_type(interface_type: InterfaceType) -> bool {
@@ -5939,19 +5927,8 @@ enum StaticIntegerKind {
     Unsigned,
 }
 
-fn is_static_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-    )
+pub(crate) fn is_non_bool_integer_type(interface_type: InterfaceType) -> bool {
+    static_integer_type_info(interface_type).is_some()
 }
 
 fn static_integer_type_info(interface_type: InterfaceType) -> Option<(StaticIntegerKind, u32)> {
@@ -6527,7 +6504,7 @@ fn normalize_static_initializer(
     initializer: &CExpression,
     storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
-    if !is_static_integer_type(interface_type) {
+    if !is_non_bool_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
             parser.decayed_static_pointer_initializer(initializer)
         } else {
@@ -16292,19 +16269,7 @@ impl Parser {
                 let interface_type = self.variable_types.get(name).copied()?;
                 // Integer and object-pointer values compare exactly; a float
                 // can be NaN, which `==` would refuse spuriously.
-                let integer = matches!(
-                    interface_type,
-                    InterfaceType::Bool
-                        | InterfaceType::Int8
-                        | InterfaceType::Int16
-                        | InterfaceType::Int32
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::UInt16
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                );
+                let integer = is_integer_type(interface_type);
                 if !(integer || interface_type.is_object_pointer()) {
                     return None;
                 }
@@ -18148,19 +18113,7 @@ impl Parser {
             parsed_type.struct_name,
             parsed_type.union_name,
         ) {
-            (
-                InterfaceType::Int8
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_),
-                None,
-                None,
-            ) => (parsed_type.interface_type, None),
+            (ty, None, None) if is_non_bool_integer_type(ty) => (ty, None),
             (InterfaceType::Float32 | InterfaceType::Float64, None, None) => {
                 (parsed_type.interface_type, None)
             }
