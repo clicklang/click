@@ -2353,13 +2353,33 @@ impl KernelTerm {
                 operand,
                 ..
             } => operand.with_machine_observation_type(Ty::Int32),
-            _ => Self::checking_cast_node(
-                value.clone(),
-                Ty::UInt64,
-                Ty::UInt32,
-                MachineCastSpelling::UInt32From64,
-            )
-            .with_machine_observation_type(Ty::Int32),
+            _ => {
+                // An untyped word call takes its spelling from its consumer.
+                // The low-word operator reads uint64 even for an int64 source.
+                // Keep the selected argument slots and their cold outputs.
+                let input = match value.node() {
+                    KernelTermNode::WrittenMachine(call)
+                        if call.format != Ty::UInt64
+                            && value.node().written_word_slots().is_some() =>
+                    {
+                        Self::intern(
+                            KernelType::Program(ProgramType::UInt64),
+                            KernelTermNode::WrittenMachine(KernelWrittenMachine {
+                                format: Ty::UInt64,
+                                source: call.source.clone(),
+                            }),
+                        )
+                    }
+                    _ => value.clone(),
+                };
+                Self::checking_cast_node(
+                    input,
+                    Ty::UInt64,
+                    Ty::UInt32,
+                    MachineCastSpelling::UInt32From64,
+                )
+                .with_machine_observation_type(Ty::Int32)
+            }
         };
         // Peel every `± literal` of the trailing chain, not only the root's:
         // the result must be a fixed point, since lowering its raised form

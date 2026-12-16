@@ -3247,25 +3247,6 @@ impl IntegerTerm {
         if ty.format().bits() == 128 && !ty.accepts_wide_term(&value) {
             return None;
         }
-        {
-            use crate::kernel::machine_integer::format_audit as audit;
-            if audit::is_sign_free_word_operator(&value) {
-                if ty == MachineIntegerType::UInt32 {
-                    audit::record(
-                        audit::WordIdentity::UInt32OperatorAtInt32,
-                        std::panic::Location::caller(),
-                    );
-                } else if ty.format().bits() < 32 {
-                    audit::record(
-                        audit::WordIdentity::NarrowValueAsWord,
-                        std::panic::Location::caller(),
-                    );
-                }
-            }
-        }
-        // Follow the same conversion relations as the retained reader. Keep
-        // the producer intact when the result is symbolic. Only its outer
-        // destination can change the format of the observation we store.
         use machine_view::CastReading;
         let mut input = &value;
         let mut reading = ty;

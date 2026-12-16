@@ -130,50 +130,38 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         KernelTermExport, ProgramValue, PureFunctionArgument, VerificationSession,
     };
     let _session = VerificationSession::enter();
-    let argument = roots::uint64_literal(7);
-    let shared = roots::shared_machine(MachineIntegerType::UInt64, argument.clone());
-    let call = |argument| OldMachineTerm::ClickFunctionApplication {
-        name: "promoted_digit".into(),
-        arguments: vec![argument],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    use MachineIntegerType as T;
+    let call = |source, argument, written| {
+        let name = "promoted_digit";
+        let declared = crate::kernel::DeclaredResultType::int32();
+        let operand = if written {
+            roots::written_mixed_call(source, name, vec![argument], declared)
+        } else {
+            roots::click_call(name, vec![argument], declared).with_machine_observation_type(source)
+        };
+        roots::machine_cast(source, T::Int32, operand)
     };
-    let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
-        roots::retained_uint64(argument),
-    )));
-    let retained = call(PureFunctionArgument::SharedMachine(shared));
-    let promote = |value| {
-        OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int32,
-            value,
-        )
+    let value = |bits| PureFunctionArgument::Value(ProgramValue::uint64_literal(bits));
+    let shared = || {
+        PureFunctionArgument::SharedMachine(roots::shared_machine(
+            T::UInt64,
+            roots::uint64_literal(7),
+        ))
     };
-    let native = promote(native);
-    let retained = promote(retained);
+    let native = call(T::UInt8, value(7), true);
+    let retained = call(T::UInt8, shared(), true);
+    let root = call(T::UInt8, shared(), false);
     let exports = KernelTermExport::machine_export_count();
-    let key = |term: &OldMachineTerm| ScalarOperandKey::new(MachineOperandView::Old(term));
+    let key = |term: &KernelTerm| ScalarOperandKey::new(MachineOperandView::Shared(term));
     assert_eq!(key(&native), key(&retained));
-    let root = KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &retained);
-    assert_eq!(
-        key(&native),
-        ScalarOperandKey::new(MachineOperandView::Shared(&root))
-    );
+    assert_eq!(key(&native), key(&root));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    let different = promote(call(PureFunctionArgument::Value(ProgramValue::UInt64(
-        crate::kernel::RetainedUInt64::literal(8),
-    ))));
+    let different = call(T::UInt8, value(8), true);
     assert_ne!(key(&native), key(&different));
-    let different_sort = promote(call(PureFunctionArgument::Value(
-        crate::kernel::test_terms::int64_value(crate::kernel::test_terms::int64_literal(7)),
-    )));
+    let signed = PureFunctionArgument::Value(roots::int64_value(roots::int64_literal(7)));
+    let different_sort = call(T::UInt8, signed, true);
     assert_ne!(key(&native), key(&different_sort));
-    let different_cast = OldMachineTerm::machine_integer_cast(
-        MachineIntegerType::Int8,
-        MachineIntegerType::Int32,
-        call(PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::literal(7),
-        ))),
-    );
+    let different_cast = call(T::Int8, value(7), true);
     assert_ne!(key(&native), key(&different_cast));
 }
 
@@ -183,72 +171,81 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
         KernelTermExport, ProgramValue, PureFunctionArgument, VerificationSession,
     };
     let _session = VerificationSession::enter();
-    let call = |shared| OldMachineTerm::ClickFunctionApplication {
-        name: "arithmetic_digit".into(),
-        arguments: vec![if shared {
+    use MachineIntegerType as T;
+    let argument = |shared: bool| {
+        if shared {
             PureFunctionArgument::SharedMachine(roots::shared_machine(
-                MachineIntegerType::UInt64,
+                T::UInt64,
                 roots::uint64_literal(7),
             ))
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
-        }],
-        declared: crate::kernel::DeclaredResultType::int32(),
+        }
     };
-    let promote = |value| {
-        OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int32,
-            value,
-        )
+    let name = "arithmetic_digit";
+    let call = |shared, written, format| {
+        let args = vec![argument(shared)];
+        let declared = crate::kernel::DeclaredResultType::int32();
+        if written {
+            roots::written_mixed_call(format, name, args, declared)
+        } else {
+            roots::click_call(name, args, declared).with_machine_observation_type(format)
+        }
     };
-    let add = |left, right| {
-        OldMachineTerm::written_binary(MachineIntegerType::Int32, MachineBinaryOp::Add, left, right)
-    };
-    let invert = |operand| {
-        OldMachineTerm::written_unary(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineUnaryOp::BitwiseNot,
-            operand,
-        )
-    };
-    let key = |term: &OldMachineTerm| ScalarOperandKey::new(MachineOperandView::Old(term));
+    let key = |term: &KernelTerm| ScalarOperandKey::new(MachineOperandView::Shared(term));
     let exports = KernelTermExport::machine_export_count();
-    for (native, retained) in [
-        (
-            add(promote(call(false)), OldMachineTerm::constant(1)),
-            add(promote(call(true)), OldMachineTerm::constant(1)),
-        ),
-        (invert(promote(call(false))), invert(promote(call(true)))),
-    ] {
+    for invert in [false, true] {
+        let expression = |shared, written| {
+            let operand = roots::machine_cast(T::UInt8, T::Int32, call(shared, written, T::UInt8));
+            if invert {
+                KernelTerm::machine_unary_shared(
+                    T::Int32,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    operand,
+                )
+            } else {
+                roots::int32_add(operand, roots::int32_literal(1))
+            }
+        };
+        let native = expression(false, true);
+        let retained = expression(true, true);
         assert_eq!(key(&native), key(&retained));
-        let root =
-            KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &retained);
-        assert_eq!(
-            key(&native),
-            ScalarOperandKey::new(MachineOperandView::Shared(&root))
-        );
+        assert_eq!(key(&native), key(&expression(true, false)));
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     let read = roots::read_root(
-        MachineIntegerType::Int32,
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&SymbolicMemory::new()))),
-        Box::new(Address::null()),
+        T::Int32,
+        ProgramPoint::at(&crate::kernel::intern_memory_ref(&SymbolicMemory::new())),
+        Address::null(),
         LoadKind::Int32,
     );
-    let mixed = add(call(false), roots::stored(read).old_form().clone());
+    let mixed = OldMachineTerm::written_binary(
+        T::Int32,
+        MachineBinaryOp::Add,
+        OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments: vec![argument(false)],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        },
+        roots::stored(read).old_form().clone(),
+    );
     assert!(!selected_call_expression(MachineOperandView::Old(&mixed)));
-    // A Click call imports as its call root, so the mixed operand is keyed by
-    // its shared import rather than refused as a written word.
     assert_eq!(
-        key(&mixed),
-        ScalarOperandKey::new(MachineOperandView::Shared(
-            &KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &mixed)
+        ScalarOperandKey::new(MachineOperandView::Old(&mixed)),
+        key(&KernelTerm::retained_native_machine_operand(
+            T::Int32,
+            &mixed
         ))
     );
     assert_ne!(
-        key(&add(call(false), OldMachineTerm::constant(1))),
-        key(&add(call(true), OldMachineTerm::constant(2)))
+        key(&roots::int32_add(
+            call(false, true, T::Int32),
+            roots::int32_literal(1)
+        )),
+        key(&roots::int32_add(
+            call(true, true, T::Int32),
+            roots::int32_literal(2)
+        ))
     );
 }
 

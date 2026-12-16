@@ -393,27 +393,8 @@ pub fn uint16(bits: impl MachineWordInput) -> ProgramValue {
 pub fn uint32(bits: impl MachineWordInput) -> ProgramValue {
     use crate::kernel::machine_integer::format_audit;
     let bits = bits.into_stored_word();
-    let view = bits.operand_view();
-    if bits.format() == MachineIntegerType::Int32
-        && (matches!(
-            view.binary(),
-            Some((
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::ShiftLeft
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr
-                    | MachineBinaryOp::BitwiseXor,
-                _,
-            ))
-        ) || matches!(view.unary(), Some((MachineIntegerType::Int32, _, _))))
-    {
-        format_audit::record(
-            format_audit::WordIdentity::UInt32OperatorAtInt32,
-            std::panic::Location::caller(),
-        );
+    if bits.format() == MachineIntegerType::Int32 {
+        format_audit::record_word_operator(MachineIntegerType::UInt32, bits.operand_view());
     }
     machine_value(MachineIntegerType::UInt32, bits)
 }

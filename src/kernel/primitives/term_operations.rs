@@ -703,9 +703,8 @@ impl KernelTerm {
         Self::machine_binary_shared(format, MachineBinaryOp::Subtract, [left, right])
     }
 
-    /// `left * right` at the 32-bit `format` over operand views, with the
-    /// folds of `OldMachineTerm::multiply_at`: constants, `x * 1` and
-    /// `x * 0`. An unfolded product keeps each operand's written root.
+    /// Fold constants and multiplication by zero or one at 32 bits.
+    /// An unfolded product keeps each operand's written root.
     pub(in crate::kernel) fn machine_multiply_folded32(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
@@ -1025,27 +1024,6 @@ impl OldMachineTerm {
             }
         }
         Self::node32(format, MachineBinaryOp::Subtract, left, right)
-    }
-
-    /// `left * right` at `int32`, folded (`Self::multiply_at`).
-    pub(crate) fn multiply(left: Self, right: Self) -> Self {
-        Self::multiply_at(MachineIntegerType::Int32, left, right)
-    }
-
-    /// `left * right` at the 32-bit `format`, folded: constants, `x * 1`
-    /// and `x * 0`.
-    pub(crate) fn multiply_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
-        let (left, right) = (
-            Self::operand32(format, left),
-            Self::operand32(format, right),
-        );
-        match (left.word_constant(), right.word_constant()) {
-            (Some(left), Some(right)) => Self::constant_at32(format, left.wrapping_mul(right)),
-            (_, Some(1)) => left,
-            (Some(1), _) => right,
-            (_, Some(0)) | (Some(0), _) => Self::constant_at32(format, 0),
-            _ => Self::node32(format, MachineBinaryOp::Multiply, left, right),
-        }
     }
 
     pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
@@ -1761,111 +1739,6 @@ impl OldMachineTerm {
             Some(TrailingLiteral::Left(low)) => Self::add(Self::constant(low), base),
             None if peeled.count == 0 => base,
             None => Self::add(base, Self::constant(peeled.offset)),
-        }
-    }
-
-    pub(crate) fn uint64_from_32(value: Self) -> Self {
-        let value = value.into_word32();
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::uint64_constant(u64::from(constant_u32(value)))
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                literal_word
-            }
-            cast_term!(UInt64From32, _) => value,
-            value => {
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(value))
-            }
-        }
-    }
-
-    pub(crate) fn int64_from_uint32(value: Self) -> Self {
-        let value = value.into_word32();
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::int64_constant(i64::from(constant_u32(value)))
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                literal_word
-            }
-            cast_term!(Int64FromUInt32, _) => value,
-            value => {
-                OldMachineTerm::legacy_cast(MachineCastSpelling::Int64FromUInt32, Box::new(value))
-            }
-        }
-    }
-
-    pub(crate) fn uint64_from_int32(value: Self) -> Self {
-        let value = value.into_word32();
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::uint64_constant((constant_u32(value) as i32 as i64) as u64)
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                literal_word
-            }
-            cast_term!(UInt64FromInt32, _) => value,
-            value => {
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(value))
-            }
-        }
-    }
-
-    pub(crate) fn uint64_from_int64(value: Self) -> Self {
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::uint64_constant(constant_i64(value) as u64)
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                literal_word
-            }
-            cast_term!(UInt64FromInt64, _) => value,
-            value => {
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt64, Box::new(value))
-            }
-        }
-    }
-
-    /// Both typed values use the same 64-bit bitvector carrier. Signedness
-    /// determines the following operators; this conversion preserves the bits.
-    // TODO(M5-delete): callers move to `KernelTerm::int64_from_uint64_bits`.
-    pub(crate) fn int64_from_uint64_bits(value: Self) -> Self {
-        match value {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, bits)) =
-                    literal_word.written_literal_bits() =>
-            {
-                Self::int64_constant(constant_u64(bits) as i64)
-            }
-            cast_term!(UInt64FromInt64, value) => *value,
-            cast_term!(UInt64From32, value) => Self::int64_from_uint32(*value),
-            cast_term!(UInt64FromInt32, value) => Self::int64_from_32(*value),
-            value => value,
         }
     }
 

@@ -10472,19 +10472,7 @@ impl AllocationSize {
         if source == format {
             return root;
         }
-        crate::kernel::spec::execution_machine_cast(
-            &crate::kernel::ExecutionValue::Shared(root),
-            format,
-            IntegerCastMode::CConversion,
-        )
-        .unwrap_or_else(|| {
-            let word = crate::kernel::machine_integer::conversion::convert_term(
-                source,
-                format,
-                self.bytes.old_form().clone(),
-            );
-            KernelTerm::owned_written_machine_operand(format, word)
-        })
+        crate::kernel::spec::cast_machine_root(&root, source, format)
     }
 
     /// The byte count as a 32-bit word, for a 32-bit size only. A 32-bit

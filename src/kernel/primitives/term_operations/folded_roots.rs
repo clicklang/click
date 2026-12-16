@@ -2,14 +2,22 @@
 
 use super::*;
 
-/// The root of a 32-bit operand at `format`, as the old constructors'
-/// `into_word32` and `operand32` read it.
-/// A 32-bit literal is respelled in `format` (`constant_word32`, then
-/// `operand32`'s `uint32` respelling).
+/// Spell 32-bit constants at the operator's format and keep other roots intact.
+#[track_caller]
 pub(super) fn operand32(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
-    match operand.written_word32() {
-        Some(bits) => KernelTerm::machine_word(format, u128::from(bits)),
-        None => KernelTerm::written_machine_operand_view(format, operand),
+    use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+    use MachineIntegerType::{Int32, UInt32};
+    match operand.written_literal_bits() {
+        Some((source @ (Int32 | UInt32), bits)) => {
+            if source == UInt32 && format == Int32 {
+                format_audit::record(
+                    WordIdentity::UInt32ConstantPeeled,
+                    std::panic::Location::caller(),
+                );
+            }
+            KernelTerm::machine_word(format, u128::from(bits as u32))
+        }
+        _ => KernelTerm::written_machine_operand_view(format, operand),
     }
 }
 

@@ -1955,6 +1955,7 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    #[track_caller]
     pub(crate) fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
         if let Some(literal) = self.written_literal() {
             return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
@@ -2034,6 +2035,7 @@ impl<'a> MachineOperandView<'a> {
                 return Self::Old(value).observe(ty);
             }
         }
+        crate::kernel::machine_integer::format_audit::record_word_operator(ty, self);
         match self {
             Self::Shared(term)
                 if ty.format().bits() == 128
