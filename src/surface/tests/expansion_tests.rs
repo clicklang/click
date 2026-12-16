@@ -604,6 +604,34 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn nested_return_finish_keeps_one_shared_contract_suffix() {
+    let source = r#"verifying "id.c";
+        int32 id(int32 x, int32 y) {
+            requires x > 0;
+            ensures result == x;
+            ensures result > 0;
+        } by {
+            step();
+            if x == 1 {
+                if y == 2 { finish(); close(); close(); } else {}
+            } else {}
+            have result == x by close();
+            close();
+            close();
+        }"#;
+    let sources = [("id.c", "int id(int x, int y) { return x; }")];
+    let expanded = expand_function_proof_source(source, &sources, "id").unwrap();
+    assert_eq!(expanded.matches("finish();").count(), 1, "{expanded}");
+    assert_eq!(
+        expanded.matches("have result == x").count(),
+        1,
+        "{expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
 fn returned_unfold_witnesses_replay_in_their_written_scope() {
     let source = r#"
         verifying "id.c";

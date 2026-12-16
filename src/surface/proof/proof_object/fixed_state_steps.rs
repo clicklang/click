@@ -4,6 +4,7 @@
 use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
+use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
 use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
@@ -56,6 +57,7 @@ struct OutcomeMatch<'a> {
 }
 
 enum OutcomeNode<'a> {
+    Finish,
     Have {
         scope: Option<usize>,
         occurrence: usize,
@@ -80,13 +82,16 @@ fn outcome_case_region_in_scope<'a>(
     nodes: &mut Vec<OutcomeNode<'a>>,
     scope: Option<usize>,
 ) -> Option<usize> {
-    if tactics
-        .iter()
-        .any(|entry| matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
-    {
-        // A finishing arm keeps its private operations and leaves the
-        // enclosing continuation out of its outcome partition.
-        next = None;
+    // Compile the private suffix against the contract exit. The branch
+    // interpreter visits this exit only on a path which actually took it.
+    let mut segments = tactics.splitn(2, |entry| {
+        matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish))
+    });
+    let tactics = segments.next().unwrap_or_default();
+    if let Some(private) = segments.next() {
+        let exit = nodes.len();
+        nodes.push(OutcomeNode::Finish);
+        next = outcome_case_region_in_scope(private, Some(exit), nodes, scope);
     }
     for tactic in tactics.iter().rev() {
         if tactic.reads_deferred_binding {
@@ -138,7 +143,7 @@ fn outcome_case_region_in_scope<'a>(
                 next = Some(nodes.len() - 1);
             }
             PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. }
-                if next.is_some() =>
+                if next.is_some_and(|i| !matches!(nodes[i], OutcomeNode::Finish)) =>
             {
                 nodes.push(OutcomeNode::Have {
                     scope,
@@ -194,50 +199,53 @@ fn partition_outcome_match(
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
-) -> Result<OutcomeEvidenceFork, ClickError> {
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
     let cases = (partitioner.match_cases)(node.source, query, authority, bindings)?;
-    let mut arms = Vec::new();
-    for case in cases.partition.live_cases() {
-        let selection = cases.arm(case)?;
-        let written = selection.written;
-        let arm_facts = cases
-            .partition
-            .facts_for_case(case)
-            .ok_or_else(|| ClickError::new("a `match` constructor case has no facts"))?;
-        let added = cases
-            .partition
-            .case_fact(case)
-            .into_iter()
-            .chain(cases.partition.additions_for_case(case))
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut child = outcome_evidence.clone();
-        child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
-        let arm_query = added.iter().fold(query.clone(), |query, fact| {
-            query.with_kernel_checked_fact(fact.clone())
-        });
-        let old_len = facts.len();
-        facts.extend(added);
-        let then = partition_outcome_cases(
-            partitioner,
-            node.arms[written],
-            &arm_facts,
-            &arm_query,
-            facts,
-            child,
-        );
-        facts.truncate(old_len);
-        arms.push(OutcomeForkArm {
-            case,
-            facts: arm_facts,
-            then: then?,
-        });
-    }
-    Ok(OutcomeEvidenceFork::Split {
+    let checked = interpret_arms(
+        cases.partition.live_cases(),
+        |case| {
+            let selection = cases.arm(case)?;
+            let written = selection.written;
+            let arm_facts = cases
+                .partition
+                .facts_for_case(case)
+                .ok_or_else(|| ClickError::new("a `match` constructor case has no facts"))?;
+            let added = cases
+                .partition
+                .case_fact(case)
+                .into_iter()
+                .chain(cases.partition.additions_for_case(case))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut child = outcome_evidence.clone();
+            child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
+            let arm_query = added.iter().fold(query.clone(), |query, fact| {
+                query.with_kernel_checked_fact(fact.clone())
+            });
+            let old_len = facts.len();
+            facts.extend(added);
+            let then = partition_outcome_cases(
+                partitioner,
+                node.arms[written],
+                &arm_facts,
+                &arm_query,
+                facts,
+                child,
+            );
+            facts.truncate(old_len);
+            Ok(then?.map(|then| OutcomeForkArm {
+                case,
+                facts: arm_facts,
+                then,
+            }))
+        },
+        |(), ()| Ok(()),
+    )?;
+    Ok(checked.map(|arms| OutcomeEvidenceFork::Split {
         partition: cases.partition,
         arms,
-    })
+    }))
 }
 
 /// The case one arm of a post-execution split stands for, as it records it
@@ -260,7 +268,7 @@ fn descend_outcome_case(
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
     fact: Option<Proposition>,
-) -> Result<OutcomeEvidenceFork, ClickError> {
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let mut child = outcome_evidence;
     child.branch_decisions.push(ExecutionBranchDecision {
         disjunction_arm: None,
@@ -294,7 +302,7 @@ fn partition_outcome_cases(
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
     outcome_evidence: OutcomeEvidence,
-) -> Result<OutcomeEvidenceFork, ClickError> {
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     // Flat source haves are a sequence, not nested proof branches. Consume
     // them iteratively so a long explicit certificate does not grow the stack.
     // The enclosing arm owns the facts buffer's push/pop boundary.
@@ -304,10 +312,20 @@ fn partition_outcome_cases(
     let mut query = query.clone();
     let index = loop {
         check_verification_deadline()?;
-        let Some(index) = next else {
+        let finish =
+            next.is_some_and(|index| matches!(partitioner.nodes[index], OutcomeNode::Finish));
+        if next.is_none() || finish {
             (partitioner.emit)(facts, outcome_evidence);
-            return Ok(OutcomeEvidenceFork::Keep);
-        };
+            let leaf = ArmResult::continuing((), OutcomeEvidenceFork::Keep);
+            return Ok(if query.holds_false() {
+                leaf.refute()
+            } else if finish {
+                leaf.finish()
+            } else {
+                leaf
+            });
+        }
+        let index = next.expect("a nonterminal node");
         let OutcomeNode::Have {
             scope,
             occurrence,
@@ -348,7 +366,9 @@ fn partition_outcome_cases(
     let authority = &authority;
     let query = &query;
     let node = match &partitioner.nodes[index] {
-        OutcomeNode::Have { .. } => unreachable!("the linear prefix was consumed"),
+        OutcomeNode::Finish | OutcomeNode::Have { .. } => {
+            unreachable!("the linear prefix was consumed")
+        }
         OutcomeNode::Case(node) => node,
         OutcomeNode::Match(node) => {
             return partition_outcome_match(
@@ -521,33 +541,32 @@ fn partition_outcome_cases(
         authority.with_kernel_checked_fact(positive.clone()),
         authority.with_kernel_checked_fact(negative.clone()),
     ];
-    let then_arm = descend_outcome_case(
-        partitioner,
-        node,
-        arm_case(0),
-        true,
-        &arm_facts[0],
-        &query.with_kernel_checked_fact(positive.clone()),
-        facts,
-        outcome_evidence.clone(),
-        Some(positive),
+    let checked = interpret_arms(
+        [0, 1],
+        |index| {
+            let fact = cases[index].clone();
+            descend_outcome_case(
+                partitioner,
+                node,
+                arm_case(index),
+                index == 0,
+                &arm_facts[index],
+                &query.with_kernel_checked_fact(fact.clone()),
+                facts,
+                outcome_evidence.clone(),
+                Some(fact),
+            )
+        },
+        |(), ()| Ok(()),
     )?;
-    let else_arm = descend_outcome_case(
-        partitioner,
-        node,
-        arm_case(1),
-        false,
-        &arm_facts[1],
-        &query.with_kernel_checked_fact(negative.clone()),
-        facts,
-        outcome_evidence,
-        Some(negative),
-    )?;
-    Ok(OutcomeEvidenceFork::binary(
-        partition,
-        arm_facts,
-        [then_arm, else_arm],
-    ))
+    Ok(checked.map(|arms| {
+        OutcomeEvidenceFork::binary(
+            partition,
+            arm_facts,
+            arms.try_into()
+                .unwrap_or_else(|_| unreachable!("binary split")),
+        )
+    }))
 }
 
 /// An instantiated application whose arguments and conclusions are retained.
@@ -2741,66 +2760,6 @@ impl<'a> Proof<'a> {
             "focused outcome does not decide which side of the `cases` disjunction holds: `{}`",
             crate::surface::diagnostics::describe_click_proposition(disjunction)
         )))
-    }
-
-    pub(in crate::surface::proof) fn post_execution_if_is_path_decided(
-        &self,
-        condition: &SyntaxProposition,
-        disjunction: bool,
-    ) -> Result<bool, ClickError> {
-        self.require_execution_frontier("post-execution `if`")?;
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("post-execution `if` lost its execution frontier"))?;
-        if !execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error("post-execution `if` requires function exit"));
-        }
-        let checked =
-            execution.core.frontier.execution().ok_or_else(|| {
-                self.step_error("post-execution `if` has no checked execution paths")
-            })?;
-        let sides = if disjunction {
-            Some(
-                crate::surface::split_case_disjunction(condition).ok_or_else(|| {
-                    self.step_error("a post-execution `cases` split is not on a disjunction")
-                })?,
-            )
-        } else {
-            None
-        };
-        for path_index in 0..checked.paths().len() {
-            check_verification_deadline()?;
-            let outcome_evidence = execution.evidence_for_outcome(path_index);
-            // A `cases` arm records that its own disjunct holds.
-            if let Some((left, right)) = &sides {
-                let holds = |surface: &SyntaxProposition| {
-                    outcome_evidence
-                        .branch_decisions
-                        .value_for_key(surface, ExecutionBranchDecisions::key(surface))
-                        .map(|value| value == Some(true))
-                };
-                if !holds(left)? && !holds(right)? {
-                    return Ok(false);
-                }
-                continue;
-            }
-            let mut recorded = None;
-            for decision in outcome_evidence.branch_decisions.iter() {
-                if &decision.condition != condition {
-                    continue;
-                }
-                if recorded.is_some_and(|value| value != decision.value) {
-                    return Err(self.step_error(
-                        "checked execution path records both sides of the post-execution `if` condition",
-                    ));
-                }
-                recorded = Some(decision.value);
-            }
-            if recorded.is_none() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     /// Resolves the view with the caller's effect-availability context: the

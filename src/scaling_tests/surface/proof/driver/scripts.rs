@@ -34,13 +34,25 @@ fn return_join_visits_fact_suffixes() {
         };
         let [left, right] = [arm(20_000), arm(30_000)];
         let (common, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut join = ReturnJoinFacts::default();
-            for end in [&left, &right] {
-                join.intersect(end.introduced_since(&root).unwrap(), |_| {
-                    Some(spelling.clone())
-                });
-            }
-            join.into_common().collect::<Vec<_>>()
+            use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
+
+            let checked = interpret_arms(
+                [&left, &right],
+                |end| {
+                    let mut facts = ReturnJoinFacts::default();
+                    facts.intersect(end.introduced_since(&root).unwrap(), |_| {
+                        Some(spelling.clone())
+                    });
+                    Ok(ArmResult::continuing(facts, ()))
+                },
+                ReturnJoinFacts::join,
+            )
+            .unwrap();
+            checked
+                .continuation
+                .unwrap()
+                .into_common()
+                .collect::<Vec<_>>()
         });
         assert_eq!(common, [(shared.clone(), spelling.clone())]);
         work
