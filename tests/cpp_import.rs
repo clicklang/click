@@ -4824,24 +4824,8 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
         .expect("verify pointer load/store and reference address through shared rules");
     assert_eq!(verified.len(), 6);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the pointer caller proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the pointer caller proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded pointer proof must reverify");
 
@@ -4934,24 +4918,8 @@ fn record_reference_member_loads_and_stores_verify_offline() {
         .expect("verify field access and the loaded pointer through shared memory rules");
     assert_eq!(verified.len(), 7);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the record execution proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the record execution proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded record proof must reverify");
 
@@ -5040,24 +5008,8 @@ fn brace_initialized_local_aggregate_verifies_offline() {
         .expect("verify local aggregate initialization and later field reads");
     assert_eq!(verified.len(), 3);
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the local aggregate execution proof");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the local aggregate execution proof");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded local aggregate proof must reverify");
 
@@ -5190,24 +5142,8 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify the constructor body and its implicit local invocation modularly");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the caller proof across construction");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the caller proof across construction");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded constructor caller proof must reverify");
 
@@ -5335,24 +5271,8 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify captured result and restored caller memory");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across terminal cleanup");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across terminal cleanup");
     assert!(!expanded.contains("__click_cpp_return_value"), "{expanded}");
     assert!(!expanded.contains("__click_cpp_nested_value"), "{expanded}");
     assert!(!expanded.contains("<temporary storage>"), "{expanded}");
@@ -5534,24 +5454,8 @@ fn every_return_after_construction_runs_the_checked_destructor() {
         "both caller return paths must certify ownership, the captured result, and restoration: {ensure_indices:?}"
     );
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both cleanup edges");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both cleanup edges");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded early-return cleanup proof must reverify");
 
@@ -5830,24 +5734,8 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify early exit and normal exit from the nested scope");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both nested-scope cleanup edges");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both nested-scope cleanup edges");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded nested-scope proof must reverify");
 
@@ -5963,24 +5851,8 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify independent cleanup and restoration in both sibling scopes");
 
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .expect("expand the proof across both sibling lifetime boundaries");
+    let expanded = expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures")
+        .expect("expand the proof across both sibling lifetime boundaries");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
         .expect("the expanded sibling-scope proof must reverify");
 
@@ -6668,24 +6540,8 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
             .collect::<Vec<_>>(),
         vec![click::instrumentation::IMPLICIT_TAIL_TACTIC]
     );
-    let execute = project_tactic_source_position(
-        &click_project,
-        &ProgramInputs::program(&import),
-        &claims::claim_in_project(
-            &click_project,
-            &ProgramInputs::program(&import),
-            "owns value;\n    ‸ensures",
-        ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
-    )
-    .unwrap();
+    let expanded =
+        expand_first_claim_tactic(&click_project, &import, "owns value;\n    ‸ensures").unwrap();
     assert_ne!(expanded, click_source);
     let rewritten = click_project.with_entry_source(expanded.clone());
     verify_program_prepared_project(&rewritten, &import).expect("expanded proof must reverify");
@@ -8019,6 +7875,18 @@ fn check_return_call_sidecar(
 ) {
     let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
     check_sidecar_tactic(project, import, source, Some(&function));
+}
+
+#[track_caller]
+fn expand_first_claim_tactic(
+    project: &click::surface::ClickProject,
+    import: &click::languages::cpp::PreparedCppImport,
+    marker: &str,
+) -> Result<String, click::surface::ClickError> {
+    let inputs = ProgramInputs::program(import);
+    let claim = claims::claim_in_project(project, &inputs, marker);
+    let position = project_tactic_source_position(project, &inputs, &claim, 0).unwrap();
+    expand_project_tactic_source_at(project, &inputs, position.line, position.column)
 }
 
 fn check_sidecar_tactic(
