@@ -1057,12 +1057,11 @@ Today a proposition goal carries a Surface copy beside its kernel term
 (`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`,
 read through `Proof::surface_goal`). Steps that refine a goal edit that copy
 by Surface substitution (witnesses and instantiation in
-`proof_object/fixed_state_steps.rs`, `rewrite`). Smart search reads the goal
-it raises on demand (`Proof::goal_spelling`); two search readers of the copy
-remain (`try_loaded_array_frame` in `smart_execution/history_equalities.rs`
-and the field accesses `guarded_consequents.rs` collects). The other
-`surface_goal()` readers are goal-refining steps, driver bookkeeping and
-diagnostic text. The copy is why expansion can print a
+`proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
+copy: it decides from the kernel goal and spells what it emits from the goal
+it raises on demand (`Proof::goal_spelling`) or from one raised operand
+(`Proof::machine_operand_spelling`). The remaining `surface_goal()` readers
+are goal-refining steps, driver bookkeeping and diagnostic text. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has
 these problems:
 
