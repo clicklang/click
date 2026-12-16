@@ -1467,11 +1467,17 @@ mod condition_output_tests {
         let format = MachineIntegerType::UInt16;
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let cell = Address::symbolic(Variable(1_099_393));
-        let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
-        let root = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
+            .expect("retained UInt16 read");
         let read = SpecValue::Shared(root.clone());
         let native_read =
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(word));
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_unselected_read(
+                crate::kernel::WrittenMachineRead::named(
+                    point.clone(),
+                    Box::new(cell.clone()),
+                    LoadKind::UInt16,
+                ),
+            ));
         let bound = crate::kernel::int32(1000);
         let retained_bound = SpecValue::Native(bound.clone());
         let exports = KernelTermExport::machine_export_count();
@@ -1508,8 +1514,12 @@ mod condition_output_tests {
         let root = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
             .expect("retained UInt16 read");
         let read = SpecValue::Shared(root.clone());
-        let written = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+        let written = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_unselected_read(
+            crate::kernel::WrittenMachineRead::named(
+                point.clone(),
+                Box::new(cell.clone()),
+                LoadKind::UInt16,
+            ),
         ));
         let peer =
             ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(Variable(1_099_398)));

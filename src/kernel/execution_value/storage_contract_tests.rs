@@ -358,6 +358,11 @@ fn stored_read_views_borrow_their_own_selected_point_without_boxing_a_word() {
     }
 }
 
+fn selected_uint64_read(point: ProgramPoint, address: &Address) -> ProgramValue {
+    let read = WrittenMachineRead::named(point, Box::new(address.clone()), LoadKind::Bits64);
+    ProgramValue::UInt64(RetainedUInt64::from_read(read).expect("a wide read"))
+}
+
 #[test]
 fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
     for exact_first in [false, true] {
@@ -374,10 +379,7 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(
-                OldMachineTerm::read_named(point, source.clone(), LoadKind::Bits64),
-            ))
-            .complete_word(identity.clone())
+            selected_uint64_read(point, &source).complete_word(identity.clone())
         });
         let cells = words.each_ref().map(|word| {
             let cell = StoredMemoryValue::from(word.clone());
@@ -457,6 +459,14 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
     }
 }
 
+fn complement_of_read(point: ProgramPoint, cell: &Address) -> KernelTerm {
+    KernelTerm::machine_unary_shared(
+        MachineIntegerType::Int32,
+        MachineUnaryOp::BitwiseNot,
+        int32_read(point, cell.clone()),
+    )
+}
+
 #[test]
 fn compound_machine_descriptors_keep_each_written_read() {
     for exact_first in [false, true] {
@@ -465,33 +475,30 @@ fn compound_machine_descriptors_keep_each_written_read() {
             .begin_function_entry_memory()
             .program_point();
         let source = Address::symbolic(Variable(997584));
-        let operands = [exact_first, !exact_first].map(|exact| {
+        let exports = KernelTermExport::machine_export_count();
+        let terms = [exact_first, !exact_first].map(|exact| {
             let point = if exact {
                 point.clone().for_exact_read()
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            OldMachineTerm::written_unary(
-                MachineIntegerType::Int32,
-                MachineUnaryOp::BitwiseNot,
-                OldMachineTerm::read_named(point, source.clone(), LoadKind::Int32),
-            )
-        });
-        let terms = operands.map(|operand| {
-            StoredMachineTerm::from_written_word(MachineIntegerType::Int32, operand)
+            stored(complement_of_read(point, &source))
         });
         assert_eq!(terms[0], terms[1]);
         assert!(terms[0].cmp(&terms[1]).is_eq());
         assert_eq!(hash(&terms[0]), hash(&terms[1]));
         for (term, exact) in [(&terms[1], !exact_first), (&terms[0], exact_first)] {
-            let OldMachineTerm::RetainedUnary(unary) = term.old_form() else {
-                panic!("written complement");
-            };
-            let OldMachineTerm::MemoryLoad(point, _, _) = unary.written_child() else {
-                panic!("selected read");
-            };
+            let (format, op, operand) = term.operand_view().unary().expect("written complement");
+            assert_eq!(
+                (format, op),
+                (MachineIntegerType::Int32, MachineUnaryOp::BitwiseNot)
+            );
+            let (point, cell, kind) = operand.written_read_point().expect("selected read");
             assert_eq!(point.is_exact_read(), exact);
+            assert_eq!((cell, kind), (source.clone(), LoadKind::Int32));
+            assert!(!term.has_written_output());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -509,11 +516,7 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            int32_value(OldMachineTerm::written_unary(
-                MachineIntegerType::Int32,
-                MachineUnaryOp::BitwiseNot,
-                OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32),
-            ))
+            int32_value(complement_of_read(point, &address))
         });
         let cells = words.each_ref().map(|word| {
             let key = ProgramStorageKey::native(word);
@@ -825,13 +828,12 @@ fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
     ] {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(998897));
+        let exports = KernelTermExport::machine_export_count();
         let cells = classes.map(|class| {
-            StoredMemoryValue::from(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_root(OldMachineTerm::IntegerAddress(
-                    Box::new(address.clone()),
-                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                )),
-            ))
+            StoredMemoryValue::from(uint64_value(numeric_address(
+                &address,
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            )))
         });
         assert_eq!(cells[0], cells[1]);
         assert_eq!(hash(&cells[0]), hash(&cells[1]));
@@ -847,14 +849,19 @@ fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
                 panic!("written word");
             };
             assert_eq!(exposed.operand_root(), word.operand_root());
-            let Some(OldMachineTerm::IntegerAddress(selected, declaration)) =
-                exposed.export_written_word()
+            let KernelTermNode::IntegerAddress {
+                address: selected,
+                object_class,
+                ..
+            } = exposed.operand_root().node()
             else {
                 panic!("written address");
             };
-            assert_eq!(selected.as_ref(), &address);
-            assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+            assert!(selected.same_written_producer(address.shared()));
+            assert_eq!(*object_class, Some(CAccessClass::Scalar(class)));
+            assert!(cell.0.word_output.get().is_none());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -867,49 +874,49 @@ fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
     ] {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(998951));
+        let exports = KernelTermExport::machine_export_count();
         let branch = |class| {
-            OldMachineTerm::IntegerAddress(
-                Box::new(address.clone()),
+            numeric_address(
+                &address,
                 AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
             )
         };
-        let inputs = [classes, [classes[1], classes[0]]].map(|[yes, no]| OldMachineTerm::If {
-            condition: StoredConditionTerm::variable(Variable(998952)),
-            then_term: Box::new(branch(yes)),
-            else_term: Box::new(branch(no)),
-        });
-        let stored = inputs
-            .clone()
-            .map(|word| StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, word));
-        assert_eq!(stored[0].storage_key(), stored[1].storage_key());
+        let condition = StoredConditionTerm::variable(Variable(998952));
+        let selections = [classes, [classes[1], classes[0]]];
+        let inputs = selections.map(|[yes, no]| machine_if(&condition, branch(yes), branch(no)));
+        let choices = inputs.clone().map(stored);
+        assert_eq!(choices[0].storage_key(), choices[1].storage_key());
+        assert_eq!(hash(&choices[0]), hash(&choices[1]));
+        assert!(choices[0].cmp(&choices[1]).is_eq());
         for i in [1, 0] {
-            let root = stored[i].root().expect("stored choice");
-            assert!(matches!(root.node(), KernelTermNode::If { .. }));
-            assert_eq!(
-                stored[i].storage_key(),
-                &crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&inputs[i])
-            );
-            let OldMachineTerm::If {
-                then_term,
-                else_term,
-                ..
-            } = stored[i].old_form()
+            let root = choices[i].root().expect("stored choice");
+            let KernelTermNode::If {
+                arguments: [guard, yes, no],
+            } = root.node()
             else {
                 panic!("written choice");
             };
-            let expected = if i == 0 {
-                classes
-            } else {
-                [classes[1], classes[0]]
-            };
-            for (word, class) in [then_term, else_term].into_iter().zip(expected) {
-                let OldMachineTerm::IntegerAddress(selected, annotation) = word.as_ref() else {
+            assert_eq!(guard, &condition.kernel_operand());
+            let native = uint64_value(inputs[i].clone());
+            assert_eq!(
+                ProgramStorageKey::native(&native),
+                ProgramStorageKey::Scalar(ProgramType::UInt64, choices[i].storage_key().clone())
+            );
+            for (word, class) in [yes, no].into_iter().zip(selections[i]) {
+                let KernelTermNode::IntegerAddress {
+                    address: selected,
+                    object_class,
+                    ..
+                } = word.node()
+                else {
                     panic!("written address");
                 };
-                assert_eq!(selected.as_ref(), &address);
-                assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+                assert!(selected.same_written_producer(address.shared()));
+                assert_eq!(*object_class, Some(CAccessClass::Scalar(class)));
             }
+            assert!(!choices[i].has_written_output());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -917,20 +924,21 @@ fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
 fn equal_match_keys_recover_each_arms_written_binding_name() {
     for names in [["field", "value"], ["value", "field"]] {
         let _session = VerificationSession::enter();
-        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
-        let binding = IntegerTerm::Variable(Variable(998939));
+        let exports = KernelTermExport::machine_export_count();
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Integer,
+        ]));
+        let binding = KernelTerm::variable(KernelType::Integer, Variable(998939));
+        let body = uint32_var(Variable(998940));
         let make = |name: &str| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee.clone()),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![AlgebraicValue::Integer(binding.clone())],
-                        body: old_word(&int32_var(Variable(998940))),
-                        binding_names: BindingNames::written(&[name.to_owned()]),
-                    }],
-                },
-            ))
+            let root = KernelMatch::test_arm(
+                scrutinee.clone(),
+                vec![binding.clone()],
+                BindingNames::written(&[name.to_owned()]),
+                body.clone(),
+            )
+            .into_term();
+            ProgramValue::UInt32(RetainedUInt32::from_match_root(root).unwrap())
         };
         let address = Address::symbolic(Variable(998941));
         let base = SymbolicMemory::new();
@@ -959,18 +967,15 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
             else {
                 panic!("written match");
             };
-            let written = word.export_written_word();
-            let Some(OldMachineTerm::AlgebraicMatch {
-                scrutinee: selected,
-                arms,
-            }) = written.as_ref()
-            else {
+            let KernelTermNode::Match(written) = word.operand_root().node() else {
                 panic!("written match");
             };
-            assert_eq!(**selected, scrutinee);
-            assert_eq!(arms[0].bindings, [AlgebraicValue::Integer(binding.clone())]);
-            assert_eq!(arms[0].binding_names.get(0), Some(name));
+            assert_eq!(written.arguments, [scrutinee.clone(), body.clone()]);
+            assert_eq!(written.arms[0].variant, "Arm");
+            assert_eq!(written.arms[0].bindings, std::slice::from_ref(&binding));
+            assert_eq!(written.arms[0].binding_names.get(0), Some(name));
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -985,71 +990,68 @@ fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
         let address = Address::symbolic(Variable(998936));
         let accumulator = Variable(998937);
         let item = Variable(998938);
+        let exports = KernelTermExport::machine_export_count();
         let make = |exact| {
-            let (point, class) = if exact {
+            let (selected, class) = if exact {
                 (point.clone().for_exact_read(), CScalarClass::Int)
             } else {
                 (point.clone().for_indexed_cell_read(), CScalarClass::Char)
             };
-            OldMachineTerm::RangeFold {
-                start: Box::new(OldMachineTerm::read_named(
-                    point,
-                    address.clone(),
-                    LoadKind::Int32,
-                )),
-                end: Box::new(old_word(&int32_var(item))),
-                initial: Box::new(old_word(&int32_literal(0))),
+            int32_range_fold(
                 accumulator,
                 item,
-                body: Box::new(OldMachineTerm::IntegerAddress(
-                    Box::new(address.clone()),
-                    AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                )),
-            }
+                [
+                    read_word(selected, address.clone(), LoadKind::Int32),
+                    int32_var(item),
+                    int32_literal(0),
+                    numeric_address(
+                        &address,
+                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                    ),
+                ],
+            )
         };
         let [first, second] = [first_exact, !first_exact].map(|exact| {
-            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, make(exact))
+            stored(make(exact).with_machine_observation_type(MachineIntegerType::UInt64))
         });
         assert_eq!(first, second);
-        for (stored, exact) in [(&second, !first_exact), (&first, first_exact)] {
-            let root = stored.root().expect("retained fold");
-            assert!(matches!(root.node(), KernelTermNode::Fold(_)));
-            assert_eq!(
-                stored.storage_key(),
-                &crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&make(
-                    exact
-                ))
-            );
-            let OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator: a,
-                item: i,
-                body,
-            } = stored.old_form()
-            else {
-                panic!("written fold");
+        assert_eq!(hash(&first), hash(&second));
+        for (term, exact) in [(&second, !first_exact), (&first, first_exact)] {
+            let root = term.root().expect("retained fold");
+            let KernelTermNode::Fold(fold) = root.node() else {
+                panic!("written fold")
             };
-            assert_eq!((*a, *i), (accumulator, item));
-            assert_eq!(**end, old_word(&int32_var(item)));
-            assert_eq!(**initial, old_word(&int32_literal(0)));
-            let OldMachineTerm::MemoryLoad(selected, _, _) = start.as_ref() else {
-                panic!("bound read")
-            };
+            assert_eq!(term.format(), MachineIntegerType::UInt64);
+            assert_eq!(term.storage_key(), &make(exact).scalar_storage_key());
+            assert_eq!((fold.accumulator, fold.item), (accumulator, item));
+            let [start, end, initial, body] = &fold.arguments;
+            assert_eq!(end, &int32_var(item));
+            assert_eq!(initial, &int32_literal(0));
+            let (selected, cell, kind) = MachineOperandView::Shared(start)
+                .written_read_point()
+                .expect("bound read");
             assert_eq!(selected.is_exact_read(), exact);
-            let OldMachineTerm::IntegerAddress(_, class) = body.as_ref() else {
+            assert_eq!((cell, kind), (address.clone(), LoadKind::Int32));
+            let KernelTermNode::IntegerAddress {
+                address: source,
+                object_class,
+                ..
+            } = body.node()
+            else {
                 panic!("body address")
             };
+            assert!(source.same_written_producer(address.shared()));
             assert_eq!(
-                class.class(),
+                *object_class,
                 Some(CAccessClass::Scalar(if exact {
                     CScalarClass::Int
                 } else {
                     CScalarClass::Char
                 }))
             );
+            assert!(!term.has_written_output());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -1073,6 +1075,7 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
                 CScalarClass::Char
             })
         };
+        let exports = KernelTermExport::machine_export_count();
         let base = SymbolicMemory::new();
         let [first, second] = [exact_first, !exact_first].map(|exact| {
             let selected = if exact {
@@ -1083,21 +1086,13 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
             base.clone()
                 .store(
                     read_cell.clone(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(
-                        OldMachineTerm::read_named(
-                            selected,
-                            read_address.clone(),
-                            LoadKind::Bits64,
-                        ),
-                    )),
+                    selected_uint64_read(selected, &read_address),
                 )
                 .store(
                     address_cell.clone(),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(
-                        OldMachineTerm::IntegerAddress(
-                            Box::new(read_address.clone()),
-                            AddressObjectClass::new(Some(class(exact))),
-                        ),
+                    uint64_value(numeric_address(
+                        &read_address,
+                        AddressObjectClass::new(Some(class(exact))),
                     )),
                 )
         });
@@ -1122,14 +1117,18 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
             else {
                 panic!("written word");
             };
-            let Some(OldMachineTerm::IntegerAddress(address, declaration)) =
-                word.export_written_word()
+            let KernelTermNode::IntegerAddress {
+                address: selected,
+                object_class,
+                ..
+            } = word.operand_root().node()
             else {
                 panic!("written address");
             };
-            assert_eq!(address.as_ref(), &read_address);
-            assert_eq!(declaration.class(), Some(class(exact)));
+            assert!(selected.same_written_producer(read_address.shared()));
+            assert_eq!(*object_class, Some(class(exact)));
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(first.known_value(&unrelated_cell).is_none());
     }
 }
@@ -1585,11 +1584,10 @@ fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let word = OldMachineTerm::read_named(point, source.clone(), LoadKind::Bits64);
-            state.memory().clone().store(
-                destination.clone(),
-                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(word)),
-            )
+            state
+                .memory()
+                .clone()
+                .store(destination.clone(), selected_uint64_read(point, &source))
         });
         assert!(memories[0] == memories[1]);
         for (memory, exact) in memories.iter().zip([exact_first, !exact_first]) {
@@ -1621,9 +1619,7 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(
-                OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64),
-            ))
+            selected_uint64_read(selected, &address)
         };
         let first = StoredMemoryValue::from(word(exact_first));
         let second = StoredMemoryValue::from(word(!exact_first));
@@ -1659,6 +1655,7 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
 
 #[test]
 fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
+    use crate::kernel::primitives::WrittenWordSlot;
     let _session = VerificationSession::enter();
     let variable = Variable(998895);
     let point = ExecutionState::new()
@@ -1672,20 +1669,20 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let read =
-                OldMachineTerm::read_named(selected.clone(), address.clone(), LoadKind::Bits64);
-            let OldMachineTerm::MemoryLoad(_, written_cell, _) = &read else {
-                unreachable!()
-            };
-            let load = written_cell.load().clone();
-            let call = OldMachineTerm::PureFunctionApplication {
-                name: "word_source".into(),
-                arguments: vec![old_word(&int32_var(variable)), read],
-            };
+            let read = WrittenMachineRead::named(
+                selected.clone(),
+                Box::new(address.clone()),
+                LoadKind::Bits64,
+            );
+            let load = read.identity().0;
+            let slots = [
+                WrittenWordSlot::rewritten_argument(int32_var(variable)).unwrap(),
+                WrittenWordSlot::Read(read, Default::default()),
+            ];
+            let ty = MachineIntegerType::UInt8;
+            let call = KernelTerm::written_word_call(ty, "word_source".into(), slots);
             (
-                StoredMemoryValue::from(ProgramValue::UInt8(
-                    crate::kernel::RetainedUInt8::from_written_word(call),
-                )),
+                StoredMemoryValue::from(machine_value(ty, call)),
                 selected,
                 load,
             )
@@ -1700,22 +1697,19 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
             assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "word_source");
-            assert_eq!(
-                slots.get(0).and_then(MachineOperandView::variable),
-                Some(&variable)
-            );
-            let Some(MachineOperandView::Old(OldMachineTerm::MemoryLoad(
-                selected,
-                cell,
-                LoadKind::Bits64,
-            ))) = slots.get(1)
-            else {
+            let (format, first) = slots.argument(0).unwrap();
+            assert_eq!(format, None);
+            assert_eq!(first.variable(), Some(&variable));
+            let Some(WrittenWordSlot::Read(read, output)) = slots.retained_word_slot(1) else {
                 panic!("written read argument");
             };
+            let (selected, cell, kind) = read.written_read_parts();
             assert_eq!(selected.is_exact_read(), point.is_exact_read());
             assert_eq!(selected.read_version_id(), point.read_version_id());
-            assert_eq!(cell.load(), &load);
-            assert_eq!(cell.address(), &address);
+            assert_eq!(read.borrowed_identity(), (&load, LoadKind::Bits64));
+            assert_eq!((cell, kind), (&address, LoadKind::Bits64));
+            assert!(output.get().is_none());
+            assert!(!stored.has_written_output());
             assert!(slots.get(2).is_none());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1847,10 +1841,7 @@ fn float_calls_over_the_two_word_argument_forms_are_one_value() {
     let word = int32_var(Variable(998610));
     let arguments = [
         PureFunctionArgument::Value(uint32_value(word.clone())),
-        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::UInt32,
-            old_word(&word),
-        )),
+        PureFunctionArgument::SharedMachine(shared_machine(MachineIntegerType::UInt32, word)),
     ];
     let values = arguments.map(|argument| float_call_with_word("storage_contract", argument));
     assert_eq!(values[0], values[1]);
@@ -2083,17 +2074,18 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
 
 #[test]
 fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() {
-    use crate::kernel::{FloatClassification, FloatCondition, KernelFloatType};
+    use crate::kernel::{FloatClassification, KernelFloatType};
     let _session = VerificationSession::enter();
-    let word = int32_var(Variable(998699));
+    let exports = KernelTermExport::machine_export_count();
     for (format, classification) in [
         (KernelFloatType::Float32, FloatClassification::Nan),
         (KernelFloatType::Float64, FloatClassification::Finite),
     ] {
-        let field = format.written_predicate(&FloatCondition::Classification {
-            classification,
-            value: Box::new(format.written_negate(&old_word(&word))),
-        });
+        let word =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(998699));
+        let negative = KernelTerm::float_negate(format, word).unwrap();
+        let guard = KernelTerm::float_classify(format, classification, negative).unwrap();
+        let field = StoredConditionTerm::from_root(guard).unwrap();
         let root = field.root().unwrap();
         let Proposition::ConditionIs(proposition_guard, false) =
             Proposition::condition_is(field.clone(), false)
@@ -2101,13 +2093,7 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
             panic!("expected the written false proposition");
         };
         assert_eq!(proposition_guard.root(), Some(root));
-        let conditional = OldMachineTerm::If {
-            condition: field.clone(),
-            then_term: Box::new(old_word(&int32_literal(3))),
-            else_term: Box::new(old_word(&int32_literal(4))),
-        };
-        let conditional = KernelTermImport::for_exact_field_inputs()
-            .machine(MachineIntegerType::Int32, &conditional);
+        let conditional = machine_if(&field, int32_literal(3), int32_literal(4));
         let KernelTermNode::If { arguments } = conditional.node() else {
             panic!("expected a symbolic machine conditional");
         };
@@ -2122,6 +2108,7 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
             Some(root)
         );
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -2175,14 +2162,11 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
             );
             let root = field.root().unwrap().clone();
             if warm {
-                let written = [old_word(&left), old_word(&right)];
+                let (carrier, relation, operands) = field.written_comparison_operands().unwrap();
+                assert_eq!((carrier, relation), (format, CompareRelation::GreaterThan));
                 assert_eq!(
-                    field.written_comparison_operands(),
-                    Some((
-                        format,
-                        CompareRelation::GreaterThan,
-                        [&written[0], &written[1]]
-                    ))
+                    operands.map(|value| MachineOperandView::from(value).written_leaf()),
+                    [&left, &right].map(|root| view(root).written_leaf()),
                 );
             }
             let execution = ExecutionValue::Shared(root.clone());
@@ -2270,12 +2254,15 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
                 .unwrap(),
             ),
         );
-        let native = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::variable(Variable(998692)),
-            then_term: Box::new(old_word(&int32_literal(1))),
-            else_term: Box::new(old_word(&int32_literal(2))),
-        };
-        roots.push(KernelTermImport::default().float(format, &native));
+        let literal = |bits| float_literal(format, MachineIntegerType::Int32, bits);
+        roots.push(KernelTerm::conditional_raw(
+            KernelType::Program(format.program_type()),
+            [
+                StoredConditionTerm::variable(Variable(998692)).kernel_operand(),
+                literal(1),
+                literal(2),
+            ],
+        ));
     }
     let values = roots
         .iter()
@@ -2352,10 +2339,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     let word = int32_var(Variable(998735));
     for arg in [
         PureFunctionArgument::Value(int32_value(word.clone())),
-        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            old_word(&word),
-        )),
+        PureFunctionArgument::SharedMachine(shared_machine(MachineIntegerType::Int32, word)),
         PureFunctionArgument::algebraic(variable.clone()),
         PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(variable.clone()))),
     ] {
@@ -2639,19 +2623,19 @@ fn deep_pointer_storage_keys_use_a_small_stack() {
 fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
     let _session = VerificationSession::enter();
     let word = int32_var(Variable(998795));
+    let format = MachineIntegerType::UInt32;
     let call = |arg| {
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "memory_carrier_key".into(),
-                arguments: vec![arg],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+        uint32_value(written_mixed_call(
+            format,
+            "memory_carrier_key",
+            vec![arg],
+            crate::kernel::DeclaredResultType::int32(),
         ))
     };
     let a = call(PureFunctionArgument::Value(uint32_value(word.clone())));
-    let b = call(PureFunctionArgument::SharedMachine(
-        SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, old_word(&word)),
-    ));
+    let b = call(PureFunctionArgument::SharedMachine(shared_machine(
+        format, word,
+    )));
     assert_eq!(a, b);
     assert_eq!(
         StoredExecutionValue::from(a.clone()),
@@ -2723,15 +2707,16 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Bits64);
-            let call = OldMachineTerm::ClickFunctionApplication {
-                name: "observe".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_root(read),
+            let format = MachineIntegerType::UInt8;
+            let call = written_mixed_call(
+                format,
+                "observe",
+                vec![PureFunctionArgument::Value(selected_uint64_read(
+                    point, &address,
                 ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
-            let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(call));
+                crate::kernel::DeclaredResultType::int32(),
+            );
+            let value = machine_value(format, call);
             let key = ProgramStorageKey::native(&value);
             let stored = RetainedProgramValue::from(value);
             assert_eq!(stored.storage_key(), &key);
@@ -2747,23 +2732,24 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
         let b = store(!first);
         assert_eq!(a.storage_key(), b.storage_key());
         for (stored, exact) in [(b, !first), (a, first)] {
-            let ProgramValue::UInt8(word) = stored.old_form() else {
-                panic!("stored byte");
-            };
-            let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
-                word.export_written_word()
+            let root = stored.root().expect("stored byte");
+            assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
+            let call = root.node().written_word_mixed_call().expect("stored call");
+            let (
+                "observe",
+                [crate::kernel::primitives::ApplicationSlot::Scalar { producer, output }],
+            ) = call.parts()
             else {
-                panic!("stored call");
+                panic!("retained scalar argument")
             };
-            let [PureFunctionArgument::Value(ProgramValue::UInt64(word))] = arguments.as_slice()
-            else {
-                panic!("written read")
-            };
-            let (point, _, _) = word
-                .written_read()
-                .expect("written read")
-                .written_read_parts();
+            let (carrier, read) = producer.written_machine_read().expect("written read");
+            let (point, cell, kind) = read.written_read_parts();
+            assert_eq!(carrier, MachineIntegerType::UInt64);
+            assert_eq!((cell, kind), (&address, LoadKind::Bits64));
             assert_eq!(point.is_exact_read(), exact);
+            assert!(output.get().is_none());
+            assert!(!call.has_native_output());
+            assert!(!stored.has_written_machine_output());
         }
     }
 }
@@ -3066,9 +3052,9 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
     for (index, format) in formats.into_iter().enumerate() {
         for variable in [998_960 + 2 * index as u64, 998_961 + 2 * index as u64] {
             let value = PureFunctionArgument::Value(format.symbolic_value(Variable(variable)));
-            let shared = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            let shared = PureFunctionArgument::SharedMachine(shared_machine(
                 format,
-                old_word(&int32_var(Variable(variable))),
+                machine_variable(format, Variable(variable)),
             ));
             assert_eq!(value, shared, "{format:?}");
             assert_eq!(value.cmp(&shared), Ordering::Equal, "{format:?}");
@@ -3102,31 +3088,47 @@ fn a_fact_about_a_written_word_call_applies_to_the_stored_call() {
 
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
+    use crate::kernel::primitives::WrittenWordSlot;
     let sized = KernelTerm::machine_word(MachineIntegerType::UInt32, 5)
-        .with_machine_observation_type(format)
-        .retained_machine_leaf()
-        .expect("literal leaf");
+        .with_machine_observation_type(format);
     let unsized_argument = int32_var(Variable(997_811));
     let seven = KernelTerm::machine_word(format, 7);
-    for argument in [sized, old_word(&unsized_argument)] {
-        let call = OldMachineTerm::PureFunctionApplication {
-            name: "opaque_word".into(),
-            arguments: vec![argument],
-        };
-        let stored = RetainedProgramValue::from_machine_word(format, call.clone());
-        let root = stored.producer_root().expect("stored word call").clone();
-        // The fact names the written call; the query names the stored root.
-        let mut graph = EqualityGraph::default();
-        graph.add_uint64_equality(
-            MachineOperandView::Old(&call),
-            MachineOperandView::Shared(&seven),
+    let exports = KernelTermExport::machine_export_count();
+    for (argument, carrier) in [
+        (sized, Some(MachineIntegerType::UInt32)),
+        (unsized_argument, None),
+    ] {
+        let slot = || WrittenWordSlot::rewritten_argument(argument.clone()).unwrap();
+        let call = KernelTerm::written_word_call(format, "opaque_word".into(), [slot()]);
+        let selected = KernelTerm::from_written_word_slot(
+            format,
+            WrittenWordSlot::untyped_call("opaque_word".into(), [slot()]),
         );
+        let retained = RetainedProgramValue::from(ExecutionValue::Shared(selected));
+        let root = retained.producer_root().expect("stored word call");
+        let (_, arguments) = view(&root).word_call().unwrap();
+        assert_eq!(arguments.argument(0).unwrap().0, carrier);
+        let mut graph = EqualityGraph::default();
+        assert!(!graph.are_uint64_equal(view(&root), view(&seven)));
+        graph.add_uint64_equality(view(&call), view(&seven));
         assert!(
-            graph.are_uint64_equal(
-                MachineOperandView::Shared(&root),
-                MachineOperandView::Shared(&seven)
-            ),
+            graph.are_uint64_equal(view(&root), view(&seven)),
             "{call:?}"
         );
+        if let Some(written) = carrier {
+            let typed = |bits| {
+                KernelTerm::machine_word_call(
+                    format,
+                    "opaque_word".into(),
+                    vec![KernelTerm::machine_word(written, bits)],
+                )
+            };
+            assert!(graph.are_uint64_equal(view(&typed(5)), view(&seven)));
+            assert!(!graph.are_uint64_equal(view(&typed(6)), view(&seven)));
+        }
+        assert!(!call.node().written_call_has_native_output());
+        assert!(!root.node().written_call_has_native_output());
+        assert!(!retained.has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
