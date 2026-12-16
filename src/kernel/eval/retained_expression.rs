@@ -2999,8 +2999,8 @@ pub(super) fn retained_binary(
         children = merged;
     }
     let raw = KernelTerm::machine_binary_shared(format, op, children.clone());
-    // These constructors reproduce OldMachineTerm's native root reductions, not
-    // an equality/fact-driven choice of the result representation.
+    // Fold only at the root. The result representation must be independent
+    // of the equalities currently in scope.
     let value =
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(&raw, &children)?;
     if increment
@@ -3477,13 +3477,13 @@ mod tests {
             else {
                 panic!("Rust Bool value");
             };
-            let zero = OldMachineTerm::constant(0);
+            let zero = KernelTerm::int32_literal(0);
             let expected = StoredConditionTerm::machine_compare_views(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
                     MachineOperandView::Shared(&matched),
-                    MachineOperandView::Old(&zero),
+                    MachineOperandView::Shared(&zero),
                 ],
             )
             .negated();
@@ -3680,17 +3680,13 @@ mod tests {
                 assert!(matches!(operand, MachineOperandView::Shared(root) if root == &matched));
                 assert_eq!(zero.written_literal_bits(), Some((carrier, 0)));
             }
-            let zero = match carrier {
-                MachineIntegerType::Int64 => OldMachineTerm::int64_constant(0),
-                MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(0),
-                _ => unreachable!(),
-            };
+            let zero = KernelTerm::machine_word(carrier, 0);
             let condition = StoredConditionTerm::machine_compare_views(
                 carrier,
                 CompareRelation::Equal,
                 [
                     MachineOperandView::Shared(&matched),
-                    MachineOperandView::Old(&zero),
+                    MachineOperandView::Shared(&zero),
                 ],
             );
             let facts = facts.assume_condition_field(condition, true);
@@ -4693,7 +4689,9 @@ mod tests {
             let against_zero = ProgramExpression::LessThan(operand(), literal(0));
             let observed = IntegerTerm::from_machine(
                 format,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::machine_variable(format, variable),
+                ),
             )
             .unwrap();
             let opposite = crate::kernel::IntegerComparisonOperator::GreaterEqual
@@ -5735,10 +5733,7 @@ mod tests {
             Op::Multiply,
             [
                 KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(998322)),
-                KernelTerm::retained_native_machine_operand(
-                    format,
-                    &OldMachineTerm::uint32_constant(3),
-                ),
+                KernelTerm::machine_word(format, 3),
             ],
         );
         let mut state = ExecutionState::new();
@@ -5852,7 +5847,7 @@ mod tests {
     fn local_call_output_equations_keep_call_and_match_producers() {
         use crate::kernel::{
             IntegerTerm, KernelMatch, KernelMatchArm, PureFunctionArgument,
-            SharedMachineIntegerTerm, WrittenWordSlot,
+            SharedMachineIntegerTerm, test_terms as roots,
         };
 
         let _session = crate::kernel::VerificationSession::enter();
@@ -5875,13 +5870,13 @@ mod tests {
         );
         assert_ne!(state.program_point_id(), output.program_point_id());
 
-        let pure = KernelTerm::written_word_call(
-            format,
-            "pure".into(),
-            [WrittenWordSlot::from(OldMachineTerm::var(Variable(
-                996_032,
-            )))],
-        );
+        let call = |name: &str| {
+            let slot =
+                crate::kernel::WrittenWordSlot::rewritten_argument(roots::int32_variable(996_032))
+                    .unwrap();
+            KernelTerm::written_word_call(format, name.into(), [slot])
+        };
+        let pure = call("pure");
         let mixed = KernelTerm::fixture_call(
             KernelType::Program(ty),
             "mixed".into(),
@@ -5889,26 +5884,19 @@ mod tests {
         );
         let observed_pure = KernelTerm::machine_observation_leaf(
             format,
-            SharedMachineIntegerTerm::intern(
-                format,
-                OldMachineTerm::PureFunctionApplication {
-                    name: "observed_pure".into(),
-                    arguments: vec![OldMachineTerm::var(Variable(996_032))],
-                },
-            ),
+            roots::selected_word_call(format, &call("observed_pure")),
         );
+        let captured = roots::click_call(
+            "observed_mixed",
+            vec![PureFunctionArgument::Integer(
+                IntegerTerm::constant_i64(1).into(),
+            )],
+            DeclaredResultType::int32(),
+        );
+        assert!(captured.captured_machine_application().is_some());
         let observed_mixed = KernelTerm::machine_observation_leaf(
             format,
-            SharedMachineIntegerTerm::intern(
-                format,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "observed_mixed".into(),
-                    arguments: vec![PureFunctionArgument::Integer(
-                        IntegerTerm::constant_i64(1).into(),
-                    )],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ),
+            SharedMachineIntegerTerm::from_shared(format, captured).unwrap(),
         );
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
         let matched = KernelMatch::new(
@@ -6161,7 +6149,7 @@ mod tests {
         ] {
             let guard = StoredConditionTerm::variable(Variable(998325));
             let root = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
-            let word = OldMachineTerm::bool_cast_stored(format, guard);
+            let word = KernelTerm::boolean_cast(format, guard.kernel_operand());
             let width = format.format().bits();
             let literal_format = if width == 32 { T::Int32 } else { format };
             let comparison_format = if width == 64 {
@@ -6178,7 +6166,7 @@ mod tests {
                         comparison_format,
                         relation,
                         [
-                            crate::kernel::MachineOperandView::Old(&word),
+                            crate::kernel::MachineOperandView::Shared(&word),
                             crate::kernel::MachineOperandView::Shared(&endpoint),
                         ],
                     ),
@@ -6270,22 +6258,14 @@ mod tests {
         };
         // A Bool local holds the comparison at its written operands even when
         // both operands are identical. Its byte-sized cast still has range facts.
-        let value = OldMachineTerm::constant(3);
+        let value = KernelTerm::int32_literal(3);
         let format = MachineIntegerType::Int32;
-        let relation = crate::kernel::CompareRelation::Equal;
-        let stored = StoredConditionTerm::written_machine_comparison(
-            format,
-            relation,
-            [&value, &value].map(MachineOperandView::Old),
-        );
-        let root = stored.kernel_operand();
-        let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            format,
-            relation,
-            [
-                crate::kernel::MachineOperandView::Old(&value),
-                crate::kernel::MachineOperandView::Old(&value),
-            ],
+        let relation = CompareRelation::Equal;
+        let operands = [&value, &value].map(crate::kernel::MachineOperandView::Shared);
+        let root = StoredConditionTerm::written_machine_comparison(format, relation, operands)
+            .kernel_operand();
+        let written = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format, relation, operands,
         );
         let word = ProgramValue::of_stored_bool(written);
         check(root.clone(), ProgramType::Bool, word);
@@ -6299,8 +6279,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(1_009_149));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let word = OldMachineTerm::read_named(ProgramPoint::at(&memory), cell, LoadKind::Bits64);
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+        let root = crate::kernel::test_terms::read_root(
+            MachineIntegerType::Int64,
+            ProgramPoint::at(&memory),
+            cell,
+            LoadKind::Bits64,
+        );
         let expression = ProgramExpression::Ternary {
             condition: Box::new(ProgramExpression::value(ExecutionValue::Shared(
                 root.clone(),
@@ -6354,8 +6338,12 @@ mod tests {
         let cell = Address::symbolic(Variable(1_009_148));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let point = ProgramPoint::at(&memory);
-        let word = OldMachineTerm::read_named(point, cell.clone(), LoadKind::Bits64);
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+        let root = crate::kernel::test_terms::read_root(
+            MachineIntegerType::Int64,
+            point,
+            cell.clone(),
+            LoadKind::Bits64,
+        );
         let view = MachineOperandView::Shared(&root);
         let (selected_point, _, _) = view.written_read_parts().expect("selected read");
         let exports = KernelTermExport::machine_export_count();

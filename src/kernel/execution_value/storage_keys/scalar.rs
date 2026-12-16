@@ -1,7 +1,9 @@
 //! Scalar storage identity follows the native variant and field order.
 //! Shared arithmetic projects each selected DAG node once.
 use super::*;
-use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
+use crate::kernel::primitives::{
+    ApplicationArgumentView, ApplicationSlot, WrittenCompoundPart, WrittenWordSlot,
+};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 use std::rc::Rc;
 
@@ -211,7 +213,13 @@ impl ArgumentKey {
         }
     }
 
-    fn matches_native(&self, value: &PureFunctionArgument) -> bool {
+    fn matches_argument(&self, input: ApplicationArgumentView<'_>) -> bool {
+        let value = match input {
+            ApplicationArgumentView::Scalar(producer) => {
+                return matches!(self, Self::Program(key) if key == producer.storage_key());
+            }
+            ApplicationArgumentView::Descriptor(value) => value,
+        };
         if let (
             Self::Program(ProgramStorageKey::Scalar(carrier, _)),
             PureFunctionArgument::Value(value),
@@ -590,10 +598,10 @@ impl ScalarStorageKey {
             if actual == load && *actual_kind == kind)
     }
 
-    pub(in crate::kernel) fn matches_call(
+    pub(in crate::kernel) fn matches_call<'a>(
         &self,
         name: &str,
-        arguments: &[PureFunctionArgument],
+        arguments: impl ExactSizeIterator<Item = ApplicationArgumentView<'a>> + DoubleEndedIterator,
     ) -> bool {
         let ScalarShape::Call(stored, keys) = &self.0.shape else {
             return false;
@@ -604,133 +612,55 @@ impl ScalarStorageKey {
                 .iter()
                 .zip(arguments)
                 .rev()
-                .all(|(key, arg)| key.matches_native(arg))
+                .all(|(key, arg)| key.matches_argument(arg))
     }
 
-    /// Check a bucket entry against a borrowed native word. Only the selected
-    /// syntax is read, and common shapes need no second storage key.
-    // TODO(M5-delete): matches an old word for `NumericWordKey::compound`'s
-    // bucket lookup; dies with `MachineOperandView::Old`.
-    pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
-        let mut pending = vec![(self, word)];
-        while let Some((key, word)) = pending.pop() {
-            match (&key.0.shape, word) {
-                (ScalarShape::Atom(atom), word) => {
-                    if ScalarAtom::native(word).as_ref() != Some(atom) {
-                        return false;
+    fn word_arguments(&self, name: &str, arity: usize) -> Option<&[Self]> {
+        let ScalarShape::Application(stored, keys) = &self.0.shape else {
+            return None;
+        };
+        (stored == name && keys.len() == arity).then_some(keys)
+    }
+
+    /// Compare a prepared source to the supplied slots in argument order.
+    /// Keep only the outstanding siblings at each level. A mismatch never
+    /// builds a key for the remaining subtrees.
+    pub(in crate::kernel) fn matches_written_call(
+        &self,
+        name: &str,
+        slots: &[WrittenWordSlot],
+    ) -> Option<bool> {
+        let Some(keys) = self.word_arguments(name, slots.len()) else {
+            return Some(false);
+        };
+        let mut pending = vec![keys.iter().zip(slots)];
+        while let Some(frame) = pending.last_mut() {
+            let Some((key, slot)) = frame.next() else {
+                pending.pop();
+                continue;
+            };
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return None;
+            }
+            match slot {
+                WrittenWordSlot::Call(call) => {
+                    let (name, slots) = call.parts();
+                    let Some(keys) = key.word_arguments(name, slots.len()) else {
+                        return Some(false);
+                    };
+                    pending.push(keys.iter().zip(slots));
+                }
+                WrittenWordSlot::MixedCall(call) => {
+                    let (name, slots) = call.parts();
+                    if !key.matches_call(name, slots.iter().map(ApplicationSlot::view)) {
+                        return Some(false);
                     }
                 }
-                (
-                    ScalarShape::WordBinary(op, format, children),
-                    OldMachineTerm::RetainedBinary {
-                        op: written_op,
-                        format: written_format,
-                        left,
-                        right,
-                    },
-                ) if op == written_op && format == written_format => {
-                    if &children[0] != left.key() || &children[1] != right.key() {
-                        return false;
-                    }
-                }
-                (ScalarShape::WordUnary(..), OldMachineTerm::RetainedUnary(unary)) => {
-                    if key != unary.storage_key() {
-                        return false;
-                    }
-                }
-                (
-                    ScalarShape::Cast(spelling, child, from, to),
-                    OldMachineTerm::Cast {
-                        spelling: written_spelling,
-                        value,
-                        from: written_from,
-                        to: written_to,
-                    },
-                ) if (spelling, from, to) == (written_spelling, written_from, written_to) => {
-                    pending.push((child, value));
-                }
-                (
-                    ScalarShape::Match(scrutinee, arms),
-                    OldMachineTerm::AlgebraicMatch {
-                        scrutinee: written,
-                        arms: written_arms,
-                    },
-                ) if arms.len() == written_arms.len() => {
-                    if !scrutinee.matches_native_term(written) {
-                        return false;
-                    }
-                    for (arm, written_arm) in arms.iter().zip(written_arms).rev() {
-                        if arm.variant != written_arm.variant
-                            || arm.bindings.len() != written_arm.bindings.len()
-                            || !arm
-                                .bindings
-                                .iter()
-                                .zip(&written_arm.bindings)
-                                .all(|(binding, word)| binding.matches_native_field(word))
-                        {
-                            return false;
-                        }
-                        pending.push((&arm.body, &written_arm.body));
-                    }
-                }
-                (
-                    ScalarShape::Fold(children, acc, index),
-                    OldMachineTerm::RangeFold {
-                        start,
-                        end,
-                        initial,
-                        accumulator,
-                        item,
-                        body,
-                    },
-                ) if (acc, index) == (accumulator, item) => {
-                    pending.extend(
-                        children
-                            .iter()
-                            .zip([start, end, initial, body].map(Box::as_ref))
-                            .rev(),
-                    );
-                }
-                (
-                    ScalarShape::If(condition, children),
-                    OldMachineTerm::If {
-                        condition: written,
-                        then_term,
-                        else_term,
-                    },
-                ) if *condition == ConditionStorageKey::stored(written) => {
-                    pending.extend([
-                        (&children[1], else_term.as_ref()),
-                        (&children[0], then_term.as_ref()),
-                    ]);
-                }
-                (
-                    ScalarShape::Application(name, keys),
-                    OldMachineTerm::PureFunctionApplication {
-                        name: written,
-                        arguments,
-                    },
-                ) if name == written && keys.len() == arguments.len() => {
-                    pending.extend(keys.iter().zip(arguments).rev());
-                }
-                (
-                    _,
-                    OldMachineTerm::ClickFunctionApplication {
-                        name, arguments, ..
-                    },
-                ) => {
-                    if !key.matches_call(name, arguments) {
-                        return false;
-                    }
-                }
-                _ => {
-                    if *key != Self::native(word) {
-                        return false;
-                    }
-                }
+                _ if key != &Self::for_written_slot(slot) => return Some(false),
+                _ => {}
             }
         }
-        true
+        Some(true)
     }
 
     // TODO(M5-delete): keys an old word for `MachineOperandView::Old`,

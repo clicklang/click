@@ -94,7 +94,7 @@ impl<'a> MachineSourceMatcher<'a> {
     #[cfg(test)]
     pub(super) fn same_roots(source: &'a KernelTerm, other: &KernelTerm) -> Option<bool> {
         let mut matcher = Self::new(MachineOperandView::Shared(source));
-        Some(matcher.key(source)? == matcher.key(other)?)
+        matcher.matches_roots(source, other)
     }
 
     pub(in crate::kernel) fn matches(
@@ -107,7 +107,31 @@ impl<'a> MachineSourceMatcher<'a> {
             .entry(format)
             .or_insert_with(|| KernelTerm::retained_machine_operand(format, self.source))
             .clone();
-        Some(self.key(&source)? == self.key(term)?)
+        self.matches_roots(&source, term)
+    }
+
+    fn written_call(root: &KernelTerm) -> Option<(&str, &[WrittenWordSlot])> {
+        match root.node() {
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                observation.written_call_parts()
+            }
+            node @ KernelTermNode::WrittenMachine(_) => node.written_word_slots(),
+            _ => None,
+        }
+    }
+
+    fn matches_roots(&mut self, source: &KernelTerm, other: &KernelTerm) -> Option<bool> {
+        if Self::written_call(source).is_some()
+            && let Some((name, slots)) = Self::written_call(other)
+        {
+            if source.ty() != other.ty() {
+                return Some(false);
+            }
+            return source
+                .scalar_storage_key()
+                .matches_written_call(name, slots);
+        }
+        Some(self.key(source)? == self.key(other)?)
     }
 
     fn key(&mut self, root: &KernelTerm) -> Option<usize> {
@@ -207,14 +231,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::Application(application.identity())
                 }
-                KernelTermNode::MachineObservationInput { observation, .. }
-                    if let Some((name, slots)) = observation.written_call_parts() =>
-                {
-                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
-                }
-                node @ KernelTermNode::WrittenMachine(_)
-                    if let Some((name, slots)) = node.written_word_slots() =>
-                {
+                _ if let Some((name, slots)) = Self::written_call(&term) => {
                     Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
                 }
                 node if let Some(WrittenWordSlot::Read(read, _)) = node.written_word_slot() => {
@@ -467,6 +484,46 @@ mod tests {
             KernelTermExport::algebraic_export_count(),
             algebraic_exports
         );
+    }
+
+    #[test]
+    fn nested_word_call_matches_the_selected_scalar_slots_in_order() {
+        use crate::kernel::test_terms as roots;
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = |name: &str, values: [u32; 2]| {
+            roots::word_call_with_mixed_argument(
+                format,
+                "outer",
+                name,
+                values
+                    .into_iter()
+                    .map(|bits| PureFunctionArgument::Value(roots::int32_literal_value(bits)))
+                    .collect(),
+                DeclaredResultType::int32(),
+            )
+        };
+        let source = call("inner", [4, 7]);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
+        let exports = KernelTermExport::machine_export_count();
+        for (term, expected) in [
+            (call("inner", [4, 7]), true),
+            (call("inner", [7, 4]), false),
+            (call("sibling", [4, 7]), false),
+        ] {
+            assert_eq!(matcher.matches(format, &term), Some(expected));
+            let (_, [WrittenWordSlot::MixedCall(nested)]) =
+                term.node().written_word_slots().unwrap()
+            else {
+                panic!("mixed argument");
+            };
+            assert!(!term.node().written_call_has_native_output());
+            assert!(!nested.has_native_output());
+            assert!(nested.parts().1.iter().all(|slot| matches!(slot,
+                crate::kernel::primitives::ApplicationSlot::Scalar {output, ..} if output.get().is_none()
+            )));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

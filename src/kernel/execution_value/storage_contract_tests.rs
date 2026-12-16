@@ -32,18 +32,25 @@ fn boxed_float_call_keys_leave_the_legacy_word_cold() {
         .unwrap();
         let reversed =
             KernelTerm::float_binary(format, FloatBinaryOperator::Subtract, [right, left]).unwrap();
-        let call = |operand| OldMachineTerm::ClickFunctionApplication {
-            name: "boxed_float_storage_input".into(),
-            arguments: vec![PureFunctionArgument::Value(format.retain(operand))],
-            declared: crate::kernel::DeclaredResultType::int32(),
+        let call = |operand| {
+            SharedPureApplication::intern_fixture(
+                "boxed_float_storage_input".into(),
+                vec![PureFunctionArgument::Value(format.retain(operand))],
+            )
         };
         let written = call(producer);
         let reversed = call(reversed);
         let exports = KernelTermExport::float_export_count();
-        let key = ScalarStorageKey::native(&written);
+        let key = ScalarStorageKey::captured_call(&written);
         assert_eq!(KernelTermExport::float_export_count(), exports);
-        assert!(key.matches_native(&written));
-        assert!(!key.matches_native(&reversed));
+        for (call, expected) in [(&written, true), (&reversed, false)] {
+            assert_eq!(
+                key.matches_call(call.name(), call.argument_views()),
+                expected
+            );
+            assert!(!call.has_written_scalar_argument_output(0));
+            assert!(!call.has_native_call_output());
+        }
         assert_eq!(KernelTermExport::float_export_count(), exports);
     }
 }
