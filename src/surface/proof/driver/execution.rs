@@ -3098,7 +3098,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     then_branch,
                     else_branch,
                     ensuring.is_none(),
-                ) && matches!(continuation.as_ref(), InternalProofNode::Done);
+                ) && ends_after_split(continuation);
                 let expanded_steps = if branch_prefix || ensuring.is_none() {
                     match expanded_execution_if_steps(then_branch, else_branch) {
                         Ok(steps) => steps,
