@@ -42,7 +42,11 @@ fn exact_zero_count_member(goal: &SyntaxProposition) -> Option<&ResourceClause> 
             {
                 &arguments[0]
             }
-            SyntaxTerm::IntegerContext(inner) => inner,
+            SyntaxTerm::IntegerContext(inner) => operand(inner),
+            // A count raised at a state whose population is the entry's is
+            // spelled `old(count(..))`; the theorem's conclusion lowers to
+            // the same kernel count when nothing changed it since entry.
+            SyntaxTerm::Old(inner) => operand(inner),
             _ => term,
         }
     }
@@ -589,7 +593,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let mut regions = Vec::new();
-        let Some(target) = input.surface_goal() else {
+        let goal_spelling = input.goal_spelling();
+        let Some(target) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         match target {
@@ -947,7 +952,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !search_input.goal().is_some_and(has_product) {
             return Ok(None);
         }
-        let Some(surface) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(surface) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let Some(canonical) = super::integer_composition::canonical_surface(surface) else {
@@ -1216,8 +1222,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_interval_using");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let pairs = premises
@@ -1280,8 +1286,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_integer_composition_using");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         // Plan the same Integer observation that the ordinary emitter checks.
@@ -1449,7 +1455,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(proof) = Self::try_linked_pointer_viewability(input)? {
             return Ok(Some(proof));
         }
-        if let Some(target) = input.surface_goal()
+        let goal_spelling = input.goal_spelling();
+        if let Some(target) = goal_spelling.as_ref()
             && let Some(proof) = Self::try_indexed_read_preservation(
                 input,
                 target,
@@ -1502,9 +1509,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // and inject it with `close()`, just as the general structural
             // search does. Recursion only visits smaller goal disjuncts; a
             // miss never invokes general solve.
+            let goal_spelling = proof.goal_spelling();
             if matches!(proof.goal(), Some(Proposition::Or(_, _)))
-                && let Some((left, right)) = proof
-                    .surface_goal()
+                && let Some((left, right)) = goal_spelling
+                    .as_ref()
                     .and_then(|goal| surface_logical_children(goal, false))
             {
                 for disjunct in [left, right] {
@@ -1550,7 +1558,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // An antecedent that context-free normalization refutes, such as
             // `to_integer(i) == to_integer(i) + 1`, closes the implication
             // once introduced and its negation has been proved.
-            let refuted = match (proof.goal(), proof.surface_goal()) {
+            let goal_spelling = proof.goal_spelling();
+            let refuted = match (proof.goal(), goal_spelling.as_ref()) {
                 (
                     Some(Proposition::Implies(antecedent, _)),
                     Some(SyntaxProposition::Implies(surface, _)),
@@ -1591,7 +1600,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_discharged_consequent_closure");
-        let (Some(goal), Some(surface)) = (search_input.goal(), search_input.surface_goal()) else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if !search_input
@@ -1744,7 +1754,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let binder = match search_input.surface_goal() {
+        let goal_spelling = search_input.goal_spelling();
+        let binder = match goal_spelling.as_ref() {
             Some(SyntaxProposition::ForAll { name, .. }) => name.clone(),
             Some(SyntaxProposition::RangeAll { item, .. }) => item.clone(),
             _ => return Ok(None),
@@ -2347,7 +2358,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Prove their Integer spelling in an ordinary have, then use that
         // established fact to close the original obligation. Native carrier
         // representations need not be alpha-identical to their source reading.
-        if search_input.surface_goal().is_none()
+        let goal_spelling = search_input.goal_spelling();
+        if goal_spelling.as_ref().is_none()
             && let Some(goal) = search_input.goal()
             && integer_affine_claim(goal).is_some()
         {
@@ -2384,8 +2396,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_native_goal_by_integer_reading");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         // A plain 32-bit equality reads as an Integer equality, which
@@ -2439,7 +2451,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_direct_operation_identity");
-        let (Some(goal), Some(surface)) = (search_input.goal(), search_input.surface_goal()) else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         fn integer_equation(
@@ -2500,8 +2513,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("selected_arithmetic");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         // A native goal is refuted as its Integer reading, so the certificate
@@ -3371,10 +3384,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_zero_witness_closure");
+        let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Exists {
             click_type: ClickType::Program(crate::languages::interface::InterfaceType::Int32),
             ..
-        }) = search_input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -3397,8 +3411,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_entry_existential_closure");
+        let goal_spelling = search_input.goal_spelling();
         if !matches!(
-            search_input.surface_goal(),
+            goal_spelling.as_ref(),
             Some(SyntaxProposition::Exists { .. })
         ) {
             return Ok(None);
@@ -3555,7 +3570,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .iter()
             .map(|leaf| leaf.surface.clone())
             .collect::<Vec<_>>();
-        let Some(SyntaxProposition::Exists { .. }) = chosen.surface_goal() else {
+        let goal_spelling = chosen.goal_spelling();
+        let Some(SyntaxProposition::Exists { .. }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let Some(witnessed) = attempt::candidate_outcome(chosen.driver().apply_step(
@@ -3584,7 +3600,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // The leaves hold at function entry. Establish the conjuncts that
         // still need a proof at this frontier before closing the whole goal.
-        let Some(goal) = proof.surface_goal().cloned() else {
+        let goal_spelling = proof.goal_spelling();
+        let Some(goal) = goal_spelling.as_ref().cloned() else {
             return Ok(None);
         };
         let mut conjuncts = Vec::new();
@@ -3776,7 +3793,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             scope.succeed();
             return Ok(Some(proof));
         }
-        if let Some(goal) = search_input.surface_goal() {
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(goal) = goal_spelling.as_ref() {
             for premises in quotient_shifts::guard_candidates(goal) {
                 let premises = search_input.cite_premises(&premises, "quotient guard")?;
                 if let Some(proof) = Self::try_quotient_shift_using(search_input, &premises)? {
@@ -3840,17 +3858,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             scope.succeed();
             return Ok(Some(proof));
         }
+        let goal_spelling = search_input.goal_spelling();
         if matches!(search_input.context.as_ref(), ProofContext::Pure(_))
-            && let Some(surface) = search_input.surface_goal()
+            && let Some(surface) = goal_spelling.as_ref()
             && let Ok(proof) = Self::publish_selected_fact(search_input, &(surface.clone()))
             && proof.focused_discharged()
         {
             scope.succeed();
             return Ok(Some(proof));
         }
+        let goal_spelling = search_input.goal_spelling();
         if let Some(execution) = search_input.execution()
             && let Some(anchor) = frontier_premise_anchor(execution)
-            && let Some(surface_goal) = search_input.surface_goal()
+            && let Some(surface_goal) = goal_spelling.as_ref()
             && let Ok(source) =
                 surface_at_program_point(surface_goal, &ProgramPointSelector::ProgramPoint(anchor))
             && let Ok(proof) = Self::publish_selected_fact(search_input, &(source))
@@ -3957,8 +3977,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 _ => None,
             }
         }
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if denied(goal).is_none() {
@@ -4075,8 +4095,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             Some(base)
         }
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let Some((left, right, format)) =
@@ -4305,11 +4325,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }) else {
             return Ok(None);
         };
+        let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::LessEqual,
             right,
-        }) = search_input.surface_goal().cloned()
+        }) = goal_spelling.as_ref().cloned()
         else {
             return Ok(None);
         };
@@ -5652,10 +5673,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
-        if let Some(member) = search_input
-            .surface_goal()
-            .and_then(exact_zero_count_member)
-        {
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(member) = goal_spelling.as_ref().and_then(exact_zero_count_member) {
             let premise =
                 crate::surface::proof::theorem_application::empty_population_premise(member);
             if let Some(closed) = Self::apply_discovered_theorem(
@@ -5675,8 +5694,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(proof));
         }
-        if let (Some(surface_goal), Some(goal)) = (search_input.surface_goal(), search_input.goal())
-        {
+        let goal_spelling = search_input.goal_spelling();
+        if let (Some(surface_goal), Some(goal)) = (goal_spelling.as_ref(), search_input.goal()) {
             // A stated positive bound refutes equality to zero. Use the
             // same checked split and rewrite as disjunctive word bounds.
             if let SyntaxProposition::Comparison {
@@ -5759,7 +5778,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A separating conjunction already states its structural proof tree.
         // Decompose it before selecting ambient arithmetic/history candidates;
         // each child still runs ordinary solve and emits ordinary library steps.
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(proof) = Self::try_resource_star_separation_closure(
                 search_input,
                 surface_goal,
@@ -5776,7 +5796,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Restrict a current separation fact before trying historical
         // transport. The library application records both containment
         // premises for replay.
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(proof) = Self::try_resource_separation_restriction_closure(
                 search_input,
                 surface_goal,
@@ -5793,7 +5814,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Plain solve and recursive logical closure share the same memory
         // strategies. A structural child must not lose read-over-write or
         // explicit frame transport merely because it was reached by `both`.
-        if let Some(surface) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface) = goal_spelling.as_ref()
             && let Some(proof) =
                 crate::kernel::search::ProofSearch::try_cell_frame_transport_closure(
                     search_input,
@@ -5826,8 +5848,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // spelling historical aliases, including terminal outcomes with
         // many earlier clauses. Simple terminal comparisons retain their
         // result-aware rewrites and named-rule routes first.
+        let goal_spelling = search_input.goal_spelling();
         let population_count_comparison = matches!(
-            search_input.surface_goal(),
+            goal_spelling.as_ref(),
             Some(
                 SyntaxProposition::Comparison {
                     left: SyntaxTerm::ResourceCount(_),
@@ -5851,9 +5874,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 _,
             ))
         );
+        let goal_spelling = search_input.goal_spelling();
         let compound_signed_order = word_order
             && matches!(
-                search_input.surface_goal(),
+                goal_spelling.as_ref(),
                 Some(SyntaxProposition::Comparison { left, right, .. })
                     if [left, right].into_iter().any(|term| matches!(
                         term,
@@ -5923,7 +5947,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 || Self::try_connected_goal_equality_chain_closure(search_input, allow_unfold),
             )
         };
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(proof) =
                 crate::kernel::search::ProofSearch::try_selected_unchanged_load_forall_goal(
                     search_input,
@@ -5937,6 +5962,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // iteration-entry bound and a separately proved pointwise equality.
         // Construct only this certificate and let the ordinary driver check
         // every introduction, instantiation, and rewrite.
+        let goal_spelling = search_input.goal_spelling();
         if let Some(context) = search_input.execution_context()
             && let Some(loop_context) = &context.constants.invariant_body_context
             && let Some(selector) = &loop_context.iteration_entry_selector
@@ -5947,7 +5973,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     written_name,
                     body,
                 },
-            ) = search_input.surface_goal()
+            ) = goal_spelling.as_ref()
             && let SyntaxProposition::Implies(guard, bounded) = body.as_ref()
             && let SyntaxProposition::And(lower, upper) = bounded.as_ref()
             && let (
@@ -6027,7 +6053,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         )? {
             return Ok(Some(flat));
         }
-        let structural_tried = if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        let structural_tried = if let Some(surface_goal) = goal_spelling.as_ref()
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
             && surface_logical_children(surface_goal, true).is_some()
         {
@@ -6117,6 +6144,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             // The same derivation already failed to check over the premises
             // it cites; the wider context does not translate it either.
+            let goal_spelling = search_input.goal_spelling();
             let typed_atomic =
                 match crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
                     search_input,
@@ -6167,7 +6195,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     )
                 })
                 .or_else(|| {
-                    search_input.surface_goal().and_then(|surface_goal| {
+                    goal_spelling.as_ref().and_then(|surface_goal| {
                         crate::kernel::search::ProofSearch::try_selected_unchanged_load_forall_goal(
                             search_input,
                             surface_goal,
@@ -6222,7 +6250,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             }
         }
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(goal) = search_input.goal()
             && !anchored_pairs.is_empty()
         {
@@ -6315,8 +6344,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(rewritten));
         }
+        let goal_spelling = search_input.goal_spelling();
         if !super::selected_arithmetic::machine_equality_bridge_active()
-            && let Some(target) = search_input.surface_goal()
+            && let Some(target) = goal_spelling.as_ref()
             && let Some(proof) = Self::try_store_read_rewrite(search_input, target)?
         {
             return Ok(Some(proof));
@@ -6326,7 +6356,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(proof));
         }
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(proof) = crate::kernel::search::ProofSearch::try_state_transport_closure(
                 search_input,
                 surface_goal,
@@ -6361,7 +6392,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // as `Option`; surface a deadline that fired inside them here rather
         // than continuing into structural search with it exceeded.
         check_verification_deadline()?;
-        if search_input.surface_goal().is_none()
+        let goal_spelling = search_input.goal_spelling();
+        if goal_spelling.as_ref().is_none()
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
         {
             return crate::kernel::search::ProofSearch::try_structural_and_solve_closure(
@@ -6369,7 +6401,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 introduced_surfaces,
             );
         }
-        let Some(surface_goal) = search_input.surface_goal().cloned() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(surface_goal) = goal_spelling.as_ref().cloned() else {
             return Ok(None);
         };
         if let Some(enumerated) = crate::kernel::search::ProofSearch::try_finite_forall_enumeration(
@@ -6430,12 +6463,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(unfolded));
         }
+        if let Some(appended) =
+            crate::kernel::search::ProofSearch::try_range_fold_append_closure(search_input)?
+        {
+            return Ok(Some(appended));
+        }
         // A Special fact such as `aligned(p + i, 8)` is not generally a
         // solve-derivation: the kernel's pointer rule consumes a matching
         // alignment/relation fact directly. Use the selected pairs when
         // `deduce` supplied them; otherwise recover only typed Special
         // candidates from the recorded Surface map for generic `close()`.
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(goal) = search_input.goal()
         {
             let special_pairs = if !anchored_pairs.is_empty() {
@@ -6512,7 +6551,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // their selected proof steps remain visible in expansion. Population
         // comparisons already tried indexed bounds before memory rewriting;
         // pure arithmetic ran ahead of the case split it would hide behind.
-        if let Some(surface_goal) = search_input.surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(goal) = search_input.goal()
             && !anchored_pairs.is_empty()
             && let Some(plan) = plan_arithmetic(
@@ -6683,7 +6723,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(spelled) = spelled {
-                if search_input.surface_goal().is_none() {
+                let goal_spelling = search_input.goal_spelling();
+                if goal_spelling.as_ref().is_none() {
                     // The order law's written operands also name its equality
                     // conclusion, even for a generated outcome obligation.
                     let SyntaxProposition::Comparison { left, right, .. } =
@@ -6850,7 +6891,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_indexed_signed_arithmetic");
         let goal = search_input.goal()?;
-        let surface_goal = search_input.surface_goal()?;
+        let goal_spelling = search_input.goal_spelling();
+        let surface_goal = goal_spelling.as_ref()?;
         let is_pure = matches!(search_input.context.as_ref(), ProofContext::Pure(_));
         // A `uint32` order chain is an atomic derivation over the goal
         // variables' `uint32` bounds (`x <u n`, `n <=u 4`): its recorded
@@ -7009,8 +7051,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // After ordinary arm rewrites, ambient solve can select the arithmetic
         // bounds of the newly exposed operands. `deduce` keeps
         // its original explicit source list throughout the same rewrite prefix.
-        if let Some(SyntaxProposition::Comparison { left, right, .. }) = search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(SyntaxProposition::Comparison { left, right, .. }) = goal_spelling
+            .as_ref()
             .and_then(integer_composition::canonical_surface)
         {
             let mathematical = search_input
@@ -7098,7 +7141,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // scalar execution expression can spell only as a lowered index.
         // Cite its own conditional guards before reconstructing a premise
         // from execution syntax, so printing preserves that field's type.
-        let written_guards = match search_input.surface_goal() {
+        let goal_spelling = search_input.goal_spelling();
+        let written_guards = match goal_spelling.as_ref() {
             Some(SyntaxProposition::Comparison { left, right, .. }) => [left, right]
                 .into_iter()
                 .filter_map(|expression| match expression {
@@ -7178,7 +7222,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Selecting an arm and proving arithmetic in it are separate simple
         // steps. Check the arm equation from its stated guard, then
         // rewrite the goal before ordinary arithmetic composes its proof.
-        let SyntaxProposition::Comparison { left, right, .. } = search_input.surface_goal()? else {
+        let goal_spelling = search_input.goal_spelling();
+        let SyntaxProposition::Comparison { left, right, .. } = goal_spelling.as_ref()? else {
             return None;
         };
         for expression in [left, right] {
@@ -7237,11 +7282,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     fn try_conditional_disequality_cases(input: &Proof<'a>) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_disequality_cases");
+        let goal_spelling = input.goal_spelling();
         let SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::NotEqual,
             right,
-        } = input.surface_goal()?
+        } = goal_spelling.as_ref()?
         else {
             return None;
         };
@@ -7397,6 +7443,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(Self::try_rewrite_revealed_equation(&revealed)?.or(Some(revealed)))
     }
 
+    /// A goal over an Integer fold `(s..n + 1).fold(init, step)` closes
+    /// through the append law at `s..n`, `fold(s..n + 1) ==
+    /// step(fold(s..n), n)` given `s <= n`. The fold is the one in the goal,
+    /// whatever function elaborated to it, so a goal stated through a
+    /// function and one stated as its fold behave alike.
+    pub(in crate::surface::proof) fn try_range_fold_append_closure(
+        proof: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_range_fold_append_closure");
+        let Some(goal) = proof.goal_spelling() else {
+            return Ok(None);
+        };
+        let mut predecessors = Vec::new();
+        appended_range_fold_predecessors(&goal, &mut predecessors);
+        for predecessor in predecessors {
+            let Some(applied) = attempt::candidate_outcome(proof.driver().apply_step(
+                ProofStep::ApplyTheorem(TheoremApplication {
+                    name: "integer_range_fold_append".into(),
+                    arguments: vec![predecessor],
+                }),
+            ))?
+            else {
+                continue;
+            };
+            if let Some(closed) =
+                crate::kernel::search::ProofSearch::try_direct_logical_closure(&applied)?
+            {
+                return Ok(Some(closed));
+            }
+        }
+        Ok(None)
+    }
+
     fn try_rewrite_revealed_equation(proof: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_rewrite_revealed_equation");
@@ -7436,7 +7516,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::FunctionUnfold) else {
             return Ok(None);
         };
-        let Some(surface_goal) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(surface_goal) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let applications =
@@ -7519,7 +7600,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let functions = search_input.spec_functions();
-        let Some(surface_goal) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(surface_goal) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         // The goal and the facts connected to it, where a postcondition names
@@ -7783,7 +7865,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // is `try_ground_recursion_closure`'s, one level at a time.
         for _ in 0..CONSTRUCTOR_EVALUATION_FUEL {
             check_verification_deadline()?;
-            let Some(surface_goal) = proof.surface_goal() else {
+            let goal_spelling = proof.goal_spelling();
+            let Some(surface_goal) = goal_spelling.as_ref() else {
                 return Ok(None);
             };
             let mut next = None;
@@ -8166,6 +8249,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let else_branch = equality_done.join()?;
             else_surfaces.push(equality.clone());
+            let goal_spelling = else_branch.goal_spelling();
             let rewritten_surface_goal =
                 surface_strict_parts(&condition).and_then(|(left, right)| {
                     let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -8175,19 +8259,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         return None;
                     };
                     substitute_click_proposition(
-                        else_branch.surface_goal()?,
+                        goal_spelling.as_ref()?,
                         &std::iter::once((name, right)).collect::<BTreeMap<_, _>>(),
                     )
                     .ok()
                 });
-            let transported_else = else_branch
-                .surface_goal()
+            let transported_else = goal_spelling
+                .as_ref()
                 .and_then(old_reflexive_transport_source)
                 .and_then(|source| {
                     crate::kernel::search::ProofSearch::try_execution_proposition_read_preservation(
                         &(else_branch),
                         &source,
-                        else_branch.surface_goal()?,
+                        goal_spelling.as_ref()?,
                         MAX_TRANSPORT_SOURCE_POINTS,
                     )
                     .ok()
@@ -8332,7 +8416,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }),
             _ => None,
         };
-        let surface_goal = search_input.surface_goal()?.clone();
+        let goal_spelling = search_input.goal_spelling();
+        let surface_goal = goal_spelling.as_ref()?.clone();
         let SyntaxProposition::Comparison {
             left,
             operator,
@@ -8461,7 +8546,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_load_equality_bridge");
-        let (Some(goal), Some(target)) = (search_input.goal(), search_input.surface_goal()) else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(target)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         let facts = search_input.facts();
@@ -8513,20 +8599,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_struct_field_equalities");
-        if let Some(goal @ SyntaxProposition::And(..)) = search_input.surface_goal() {
+        let goal_spelling = search_input.goal_spelling();
+        if let Some(goal @ SyntaxProposition::And(..)) = goal_spelling.as_ref() {
             return Self::try_written_field_equalities(search_input, goal);
         }
         // One written field equality is a conjunction's single field: the
         // unchanged source, or the store bridge from the copy that wrote it.
         // Not through `try_written_field_equalities`, whose field proof
         // comes back here.
+        let goal_spelling = search_input.goal_spelling();
         if let Some(
             goal @ SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::Equal,
                 right: right @ SyntaxTerm::Field { .. },
             },
-        ) = search_input.surface_goal()
+        ) = goal_spelling.as_ref()
             && is_field_observation(left)
         {
             if let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)? {
@@ -8534,6 +8622,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             return Self::try_struct_field_store_bridge(search_input, goal, true);
         }
+        let goal_spelling = search_input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left:
                 SyntaxTerm::AlgebraicConstructor {
@@ -8548,7 +8637,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     arguments: right_fields,
                     ..
                 },
-        }) = search_input.surface_goal()
+        }) = goal_spelling.as_ref()
         else {
             return Ok(None);
         };
@@ -9373,15 +9462,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             )?
         {
             let mut closed = introduced.is_complete().then(|| introduced.clone());
+            let goal_spelling = introduced.goal_spelling();
             if closed.is_none()
                 && search_input.focused_outcome_data().is_some()
-                && let Some(goal) = introduced.surface_goal()
+                && let Some(goal) = goal_spelling.as_ref()
                 && let Some(source) = old_reflexive_transport_source(goal)
             {
                 closed = Self::try_history_indexed_equalities(&introduced, &source, goal)?;
             }
+            let goal_spelling = introduced.goal_spelling();
             if closed.is_none()
-                && let Some(target) = introduced.surface_goal()
+                && let Some(target) = goal_spelling.as_ref()
             {
                 closed = Self::try_indexed_read_preservation(
                     &introduced,
@@ -9677,8 +9768,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) {
             return Ok(None);
         }
-        let Some(antecedent) = search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        let Some(antecedent) = goal_spelling
+            .as_ref()
             .and_then(surface_implication_antecedent)
         else {
             return Ok(None);
@@ -9812,8 +9904,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     current = consequent;
                 }
             }
+            let goal_spelling = introduced.goal_spelling();
             if !conjuncts.is_empty()
-                && let Some(surface_goal) = introduced.surface_goal()
+                && let Some(surface_goal) = goal_spelling.as_ref()
                 && let Some(source) = old_reflexive_transport_source(surface_goal)
             {
                 match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
@@ -9840,9 +9933,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 break closed;
             }
+            let goal_spelling = introduced.goal_spelling();
             if matches!(introduced.goal(), Some(Proposition::Implies(_, _)))
-                && let Some(next) = introduced
-                    .surface_goal()
+                && let Some(next) = goal_spelling
+                    .as_ref()
                     .and_then(surface_implication_antecedent)
             {
                 base = introduced;
@@ -9871,7 +9965,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_resource_descriptor_rewrite_closure");
-        let Some(target @ SyntaxProposition::Separate { .. }) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(target @ SyntaxProposition::Separate { .. }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let Some(surfaces) = search_input.context_surface_propositions() else {
@@ -10563,8 +10658,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(_guard) = PredicateSearchGuard::enter(name) else {
             return Ok(None);
         };
-        let target = search_input
-            .surface_goal()
+        let goal_spelling = search_input.goal_spelling();
+        let target = goal_spelling
+            .as_ref()
             .expect("predicate goal has a Surface form")
             .clone();
         let Some(unfolded) = attempt::candidate_outcome(
@@ -11389,11 +11485,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<(SyntaxProposition, Proof<'a>)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_goal_operand_constant_equality");
+        let goal_spelling = search_input.goal_spelling();
         let SyntaxProposition::Comparison {
             left: source_left,
             right: source_right,
             ..
-        } = search_input.surface_goal()?
+        } = goal_spelling.as_ref()?
         else {
             return None;
         };
@@ -11483,7 +11580,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })
             })
         }
-        let target = proof.surface_goal()?;
+        let goal_spelling = proof.goal_spelling();
+        let target = goal_spelling.as_ref()?;
         let read = masked_read(target)?;
         // The proposed address may use today's spelling of an entry argument.
         // The child rewrite still cites the equality at its original point.
@@ -11811,7 +11909,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_constant_bound_weakening");
-        let surface_goal = search_input.surface_goal()?.clone();
+        let goal_spelling = search_input.goal_spelling();
+        let surface_goal = goal_spelling.as_ref()?.clone();
         let (MachineIntegerType::Int32, relation, [goal_value, goal_bound], true) =
             goal.machine_comparison_operands()?
         else {
@@ -12354,8 +12453,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_word_order_exclusion_case");
         use crate::kernel::machine_integer::comparison::comparison_field_view;
 
-        let goal = input
-            .surface_goal()
+        let goal_spelling = input.goal_spelling();
+        let goal = goal_spelling
+            .as_ref()
             .cloned()
             .or_else(|| input.structural_proposition_candidate(input.goal()?))?;
         let SyntaxProposition::Comparison {
@@ -12485,8 +12585,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .flatten()
                     })
                     .or_else(|| {
+                        let goal_spelling = focused_branch.goal_spelling();
                         let (goal_left, goal_right) =
-                            surface_logical_children(focused_branch.surface_goal()?, false)?;
+                            surface_logical_children(goal_spelling.as_ref()?, false)?;
                         let selected_goal = if index == 0 { goal_left } else { goal_right };
                         let scope = focused_branch.driver().open_have(selected_goal).ok()?;
                         let rewritten = scope
@@ -12533,7 +12634,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 conclusion: None,
             })
             .or_else(|| {
-                let surface_goal = search_input.surface_goal()?;
+                let goal_spelling = search_input.goal_spelling();
+                let surface_goal = goal_spelling.as_ref()?;
                 let extra_arguments = search_input
                     .proposition_obligation()
                     .into_iter()
@@ -13275,7 +13377,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         };
                     }
                     transport_surfaces.insert(0, source.clone());
-                    let target = search_input.surface_goal()?.clone();
+                    let goal_spelling = search_input.goal_spelling();
+                    let target = goal_spelling.as_ref()?.clone();
                     match crate::kernel::search::ProofSearch::try_fact_transport_from_candidates(
                         &(instantiated_proof),
                         &source,
@@ -13336,7 +13439,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // The guard is read from the goal `intro` left, which names each
         // binder as `intro` bound it; the written goal may name a binder a
         // capture-avoiding substitution freshened, which nothing binds.
-        let SyntaxProposition::Implies(antecedent, _) = proof.surface_goal()?.clone() else {
+        let goal_spelling = proof.goal_spelling();
+        let SyntaxProposition::Implies(antecedent, _) = goal_spelling.as_ref()?.clone() else {
             return None;
         };
         let introduced = proof.driver().apply_step(ProofStep::Intro).ok()?;
@@ -13347,7 +13451,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for guard in &guard_surfaces {
             proof = Self::publish_selected_fact(&proof, &(guard.clone())).ok()?;
         }
-        let target = proof.surface_goal()?.clone();
+        let goal_spelling = proof.goal_spelling();
+        let target = goal_spelling.as_ref()?.clone();
         let source = old_reflexive_transport_source(&target)?;
         let source_pairs = proof
             .lower_surface_proposition(&source, "unchanged-load transport source")
@@ -13740,7 +13845,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         use attempt::SearchFailureKind;
         let mut scope = attempt::search_scope("theorem discovery");
         let mut matched = false;
-        let Some(goal) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(goal) = goal_spelling.as_ref() else {
             attempt::record_theorem_discovery_note(
                 SearchFailureKind::Unsupported,
                 "no surface goal is available for theorem discovery".into(),
@@ -13907,8 +14013,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_cited_operation_identities");
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
         if integer_affine_claim(goal).is_none() {
@@ -13965,7 +14071,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let Some(SyntaxProposition::Loadable { segment }) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(SyntaxProposition::Loadable { segment }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let ContractSegmentSurface::Range {
@@ -14050,7 +14157,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(Proposition::MemoryLoadable { wide, .. }) = search_input.goal() else {
             return None;
         };
-        let target = search_input.surface_goal()?;
+        let goal_spelling = search_input.goal_spelling();
+        let target = goal_spelling.as_ref()?;
         // Reject other goal shapes before selecting any ambient premises.
         let SyntaxProposition::Loadable { segment } = target else {
             return None;
@@ -14176,9 +14284,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_selected_viewability_containment");
+        let goal_spelling = search_input.goal_spelling();
         let SyntaxProposition::Loadable {
             segment: target_segment,
-        } = search_input.surface_goal()?
+        } = goal_spelling.as_ref()?
         else {
             return None;
         };
@@ -14362,9 +14471,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_joined_viewability_ranges");
+        let goal_spelling = search_input.goal_spelling();
         let SyntaxProposition::Loadable {
             segment: target_segment,
-        } = search_input.surface_goal()?
+        } = goal_spelling.as_ref()?
         else {
             return None;
         };
@@ -14542,11 +14652,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(proof) = Self::try_selected_viewability_containment(search_input, surfaces) {
             return Some(proof);
         }
+        let goal_spelling = search_input.goal_spelling();
         if search_input.has_conjunctive_goal()
-            && !matches!(
-                search_input.surface_goal(),
-                Some(SyntaxProposition::And(..))
-            )
+            && !matches!(goal_spelling.as_ref(), Some(SyntaxProposition::And(..)))
             && !search_input.goal().is_some_and(|goal| {
                 crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
                     .is_some()
@@ -14572,8 +14680,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A conjunction is proved one conjunct at a time, each as a checked
         // `have` from the same listed premises, and then closed from the
         // conjuncts it added.
+        let goal_spelling = search_input.goal_spelling();
         if let (Some(Proposition::And(_, _)), Some(SyntaxProposition::And(left, right))) =
-            (search_input.goal(), search_input.surface_goal())
+            (search_input.goal(), goal_spelling.as_ref())
         {
             let mut proof = search_input.clone();
             for conjunct in [left, right] {
@@ -14726,8 +14835,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // Try interval proofs early for scalar word observations. Retained
         // reads and history use their own checked proofs.
-        let scalar_observation = proof
-            .surface_goal()
+        let goal_spelling = proof.goal_spelling();
+        let scalar_observation = goal_spelling
+            .as_ref()
             .is_some_and(|surface| !signed_intervals::has_retained_read_source(surface))
             && !surfaces
                 .iter()
@@ -14744,12 +14854,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // A selected alias or index equality can expose the actual
         // cited read. Retain those substitutions and the exact closing fact.
+        let goal_spelling = proof.goal_spelling();
         if let Some(
             surface @ SyntaxProposition::Comparison {
                 operator: ComparisonOperator::Equal,
                 ..
             },
-        ) = proof.surface_goal()
+        ) = goal_spelling.as_ref()
             && signed_intervals::has_retained_read_source(surface)
             && let Ok(Some(closed)) = Self::try_premise_equality_chain_closure(
                 &proof,
@@ -14852,7 +14963,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A definedness goal is left to the typed candidates and the
         // `int32_defined` / `int64_defined` closer below, so an
         // operand-specific theorem application keeps its priority.
-        if let Some(surface_goal) = proof.surface_goal()
+        let goal_spelling = proof.goal_spelling();
+        if let Some(surface_goal) = goal_spelling.as_ref()
             && !arithmetic_domain
             && let Some(plan) = plan_arithmetic(ArithmeticEngine::Special, goal, &restricted)
                 .and_then(ArithmeticPlan::special)
@@ -15012,8 +15124,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return None;
         };
-        let surface_goal @ SyntaxProposition::Loadable { segment } = search_input.surface_goal()?
-        else {
+        let goal_spelling = search_input.goal_spelling();
+        let surface_goal @ SyntaxProposition::Loadable { segment } = goal_spelling.as_ref()? else {
             return None;
         };
         if segment.state != ContractSegmentState::Current {
@@ -15109,7 +15221,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             || derivation
                 .int32_nonnegative_add_within_max_premises()
                 .is_some();
-        if search_input.surface_goal().is_none()
+        let goal_spelling = search_input.goal_spelling();
+        if goal_spelling.as_ref().is_none()
             && !has_direct_definedness_theorem
             && crate::kernel::proof::arithmetic_special::signed_definedness_query(goal).is_some()
             && let Some(spelled) = spell_signed_goal(goal, premise_pairs)
@@ -15440,7 +15553,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .cloned()
                 })
                 .collect::<Option<Vec<_>>>()?;
-            let Some(surface_goal) = base.surface_goal() else {
+            let goal_spelling = base.goal_spelling();
+            let Some(surface_goal) = goal_spelling.as_ref() else {
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = base.driver().open_have(spelled).ok()?;
                 let closed = scope.driver().try_deduce(listed)?;
@@ -15987,4 +16101,67 @@ fn is_struct_value_type(search_input: &Proof<'_>, name: &str) -> bool {
         .algebraic_type_definitions
         .get(name)
         .is_some_and(|definition| definition.struct_value().is_some())
+}
+
+/// The fold over `s..n` for each Integer fold over `s..n + 1` in `goal`'s
+/// comparisons and arithmetic, the argument of its append law.
+fn appended_range_fold_predecessors(goal: &SyntaxProposition, found: &mut Vec<SyntaxTerm>) {
+    fn term(value: &SyntaxTerm, found: &mut Vec<SyntaxTerm>) {
+        match value {
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                // A computed machine endpoint is raised at the index's
+                // type, `(n + 1) as int32`; its `n` already is.
+                let successor = match end.as_ref() {
+                    SyntaxTerm::CUnary {
+                        op: crate::surface::CUnaryOp::Cast(_),
+                        operand,
+                    } => operand.as_ref(),
+                    end => end,
+                };
+                if let SyntaxTerm::Add(predecessor, one) = successor
+                    && matches!(
+                        crate::surface::proof::surface_synthesis::unsuffixed_int32_literal(one)
+                            .as_ref()
+                            .unwrap_or(one),
+                        SyntaxTerm::IntegerLiteral(text) if text == "1"
+                    )
+                {
+                    found.push(SyntaxTerm::RangeFold {
+                        start: start.clone(),
+                        end: predecessor.clone(),
+                        initial: initial.clone(),
+                        accumulator: accumulator.clone(),
+                        item: item.clone(),
+                        body: body.clone(),
+                    });
+                }
+            }
+            SyntaxTerm::IntegerContext(inner) | SyntaxTerm::Negate(inner) => term(inner, found),
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => {
+                term(left, found);
+                term(right, found);
+            }
+            _ => {}
+        }
+    }
+    match goal {
+        SyntaxProposition::Comparison { left, right, .. } => {
+            term(left, found);
+            term(right, found);
+        }
+        SyntaxProposition::And(left, right) => {
+            appended_range_fold_predecessors(left, found);
+            appended_range_fold_predecessors(right, found);
+        }
+        _ => {}
+    }
 }

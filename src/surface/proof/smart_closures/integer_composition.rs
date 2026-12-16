@@ -1332,11 +1332,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_interval_exclusion_using");
+        let goal_spelling = input.goal_spelling();
         let Some(SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::NotEqual,
             right,
-        }) = input.surface_goal().and_then(canonical_surface)
+        }) = goal_spelling.as_ref().and_then(canonical_surface)
         else {
             return Ok(None);
         };

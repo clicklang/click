@@ -2221,21 +2221,22 @@ fn saved_footprint_index_raises_the_selected_read_without_export() {
             .expect("a saved footprint's selected index");
     assert_eq!(
         diagnostics::describe_contract_expression(&raised),
-        "at(before_write.entry, load<int32>(index_cell))"
+        "at(before_write.entry, index_cell[0])"
     );
-    assert_eq!(
-        raised,
-        SyntaxTerm::At {
-            selector,
-            expression: Box::new(SyntaxTerm::MemoryLoad {
-                pointer: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    "index_cell".into(),
-                ))),
-                value_type: ProgramType::Int32,
-                volatile: false,
-                pointee_constant: false,
-            }),
-        }
+    assert!(
+        matches!(
+            &raised,
+            SyntaxTerm::At { selector: at, expression }
+                if *at == selector
+                    && matches!(
+                        expression.as_ref(),
+                        SyntaxTerm::Index(pointer, _)
+                            if **pointer == SyntaxTerm::ProgramExpression(
+                                ProgramExpression::Variable("index_cell".into())
+                            )
+                    )
+        ),
+        "{raised:?}"
     );
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!read.root().unwrap().has_cached_machine_leaf());
@@ -6974,8 +6975,9 @@ fn string_literal_pointer_raising_names_the_exact_source_occurrence() {
 fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
     use crate::kernel::{IntegerTerm, Pointer};
     for (format, name) in [
-        (MachineIntegerType::Int64, "load<int64>"),
-        (MachineIntegerType::UInt64, "load<uint64>"),
+        // `p` points to `uint64`, so only the unsigned read is its element.
+        (MachineIntegerType::Int64, "load<int64>(p)"),
+        (MachineIntegerType::UInt64, "p[0]"),
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(981_200));
@@ -13318,12 +13320,8 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
         panic!("`len` reads the application: {arguments:?}");
     };
     assert_eq!(slice, "bytes_of");
-    assert_eq!(
-        values.as_slice(),
-        &[SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::test_terms::int32_literal_value(3),
-        ))]
-    );
+    // An `int32` literal argument is written bare, as source writes it.
+    assert_eq!(values.as_slice(), &[SyntaxTerm::IntegerLiteral("3".into())]);
     let value = crate::kernel::pure_slice_application_value(
         &application,
         crate::kernel::SliceElement::UInt8,
@@ -15105,7 +15103,7 @@ mod wide_written_holdings {
     }
 
     /// Function entry with `value` pointing at the argument cell, whose read
-    /// spells as `load<int32>(value)` when no holding names it.
+    /// spells as `value[0]` when no holding names it.
     fn entry_with(_block: &str) -> ExecutionState {
         ExecutionState::new()
             .with_local(
@@ -15227,10 +15225,7 @@ mod wide_written_holdings {
         let cell = argument_cell();
         let state = entry_with("wide-unheld");
         let (_, root) = wide_read(&state, &cell);
-        assert_eq!(
-            raise_at(&root, &state).as_deref(),
-            Some("load<int32>(value)")
-        );
+        assert_eq!(raise_at(&root, &state).as_deref(), Some("value[0]"));
     }
 }
 

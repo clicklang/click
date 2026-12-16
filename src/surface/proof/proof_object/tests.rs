@@ -7116,10 +7116,9 @@ fn fixed_state_predecessor_solve_builds_checked_scope_with_logarithmic_local_upd
     check_fixed_state_predecessor_solve(&[16, 64, 256, 1024, 4096]);
 }
 
-/// The predecessor closer once cited a bridge lemma; with `arithmetic()
-/// using` in its place it needed a goal source form the fixed state lacks,
-/// failed silently, and solve fell through to a costlier search. One small
-/// context keeps its certificate in the gate.
+/// A fixed-state predecessor goal closes with one ordinary arithmetic
+/// certificate over the facts it needs. One small context keeps that
+/// certificate in the gate.
 #[test]
 fn fixed_state_predecessor_solve_closes_with_one_arithmetic_step() {
     check_fixed_state_predecessor_solve(&[16]);
@@ -7149,13 +7148,6 @@ fn check_fixed_state_predecessor_solve(sizes: &[u32]) {
         left: expression(value.clone()),
         operator: ComparisonOperator::LessEqual,
         right: expression(upper.clone()),
-    };
-    let nonnegative = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::test_terms::int32_literal_value(0),
-        )),
-        operator: ComparisonOperator::LessEqual,
-        right: expression(value.clone()),
     };
     let goal_surface = SyntaxProposition::Comparison {
         left: expression(int32_binary(
@@ -7221,15 +7213,11 @@ fn check_fixed_state_predecessor_solve(sizes: &[u32]) {
             "size {size} fixed-state predecessor solve allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(closed.is_complete());
-        // `have 0 <= x` by rewriting with `x == 1`, then one arithmetic
-        // certificate over exactly that fact and the upper bound.
+        // The goal raises from its kernel form, so the signed-arithmetic
+        // closer plans it from `x == 1` and the upper bound before the
+        // predecessor rule: one ordinary arithmetic certificate.
         assert!(
-            matches!(
-                closed.certificate().steps(),
-                [ProofStep::Have { proposition, .. }, rest @ ..]
-                    if *proposition == nonnegative
-                        && ordinary_arithmetic_work_size(rest).is_some()
-            ),
+            ordinary_arithmetic_work_size(closed.certificate().steps()).is_some(),
             "{:?}",
             closed.certificate().steps()
         );

@@ -2020,7 +2020,10 @@ fn failed_generated_loop_closer_reports_a_short_summary_at_the_loop_tactic() {
     let error = verify_c_sources(click_source, &[("settle.c", c_source)])
         .expect_err("a loop whose measure does not decrease is refused");
     let (report, context) = error.concise_report_parts();
-    assert!(report.contains("`state < state` remained open"), "{report}");
+    assert!(
+        report.contains("`state < at(statement(0).statement(0).entry, state)` remained open"),
+        "{report}"
+    );
     assert!(report.lines().count() <= 4, "{report}");
     for internal in ["stage", "search candidates", "18446744073709551615"] {
         assert!(!report.contains(internal), "{report}");

@@ -1481,11 +1481,15 @@ pub(super) struct OutcomeEvidence {
 type Obligation = KernelBranchObligation<PropositionPresentation, Arc<OutcomeProofData>>;
 
 type KernelProofHandle = KernelProofObject<ProofLocals, Obligation, ExecutionProofState>;
+type GoalSpellingState =
+    std::sync::Weak<crate::kernel::proof::ProofState<ProofLocals, Obligation, ExecutionProofState>>;
 
 thread_local! {
-    /// The last goal spelling raised, for [`Proof::goal_spelling`]. Holding
-    /// the state keeps its identity from being reused while remembered.
-    static GOAL_SPELLING: std::cell::RefCell<Option<(KernelProofHandle, bool, Option<SyntaxProposition>)>> =
+    /// The last goal spelling raised, for [`Proof::goal_spelling`], with the
+    /// state and branch it was raised in. The state is held weakly: its
+    /// identity is not reused while remembered, and a finished verification's
+    /// facts are not kept alive by the memo.
+    static GOAL_SPELLING: std::cell::RefCell<Option<(GoalSpellingState, BranchId, bool, Option<SyntaxProposition>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -3580,12 +3584,14 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn goal_spelling(&self) -> Option<SyntaxProposition> {
         let smart = crate::instrumentation::smart_tactic_active();
         let remembered = GOAL_SPELLING.with(|memo| {
-            memo.borrow().as_ref().and_then(|(state, mode, spelling)| {
-                (state.shares_state_with(&self.state)
-                    && state.focused_branch() == self.state.focused_branch()
-                    && *mode == smart)
-                    .then(|| spelling.clone())
-            })
+            memo.borrow()
+                .as_ref()
+                .and_then(|(state, branch, mode, spelling)| {
+                    (self.state.has_state(state)
+                        && *branch == self.state.focused_branch()
+                        && *mode == smart)
+                        .then(|| spelling.clone())
+                })
         });
         if let Some(spelling) = remembered {
             return spelling;
@@ -3595,7 +3601,12 @@ impl<'a> Proof<'a> {
             .spelled_goal(goal)
             .or_else(|| self.structural_goal_spelling(goal));
         GOAL_SPELLING.with(|memo| {
-            *memo.borrow_mut() = Some((self.state.clone(), smart, spelling.clone()));
+            *memo.borrow_mut() = Some((
+                self.state.state_reference(),
+                self.state.focused_branch(),
+                smart,
+                spelling.clone(),
+            ));
         });
         spelling
     }
@@ -3715,9 +3726,11 @@ impl<'a> Proof<'a> {
                 // A returned 8- or 16-bit machine operation, which a Rust
                 // function computes at its own width, has no Surface
                 // spelling: contract arithmetic promotes narrow operands to
-                // `int`. It is named `result` by its identity, where it was
-                // introduced. Every other returned term keeps its own
-                // spelling.
+                // `int`. A returned memory read is a value of the cell at a
+                // past statement, `at(statement(k).exit, local)`, which the
+                // contract spells `result`. Both are named `result` by their
+                // identity, where they were introduced. Every other returned
+                // term keeps its own spelling.
                 let result_term = if result_variable.is_some() {
                     None
                 } else {
@@ -3741,7 +3754,7 @@ impl<'a> Proof<'a> {
                                         | crate::kernel::MachineIntegerType::UInt8
                                         | crate::kernel::MachineIntegerType::UInt16,
                                     ..
-                                }
+                                } | crate::kernel::KernelTermNode::MemoryLoad { .. }
                             )
                         })
                 };
