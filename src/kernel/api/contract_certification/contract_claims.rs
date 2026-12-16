@@ -2726,7 +2726,7 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
             }
             KernelTermNode::ImportedScalar(input) => {
                 let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =
-                    crate::kernel::MachineOperandView::Old(input.value()).written_leaf()
+                    crate::kernel::MachineOperandView::Shared(root).written_leaf()
                 else {
                     return None;
                 };
@@ -2745,6 +2745,61 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
         native_literal_completion_key(value.native_payload()?)?
     };
     Some((exceptional, literal))
+}
+
+#[cfg(test)]
+#[test]
+fn completion_literals_keep_the_imported_carrier_and_written_bits_without_output() {
+    use crate::kernel::{ExecutionValue, KernelTermExport, WrittenWordSlot, test_terms};
+    let _session = crate::kernel::VerificationSession::enter();
+    let exports = KernelTermExport::machine_export_count();
+    // StoredExecutionValue keeps imported floating-point operands as shared roots.
+    // The same spelling can supply two carriers and must stay distinct in the index.
+    for carrier in [ProgramType::Float32, ProgramType::Float64] {
+        let root = |word| {
+            KernelTerm::owned_imported_scalar(
+                carrier,
+                WrittenWordSlot::rewritten_argument(word).unwrap(),
+            )
+        };
+        let literal = root(test_terms::uint32_literal(17));
+        let variable = root(test_terms::int32_variable(1_099_397));
+        for (selected, expected) in [
+            (
+                &literal,
+                Some(CompletionLiteral::Word(
+                    carrier,
+                    MachineIntegerType::UInt32,
+                    17,
+                )),
+            ),
+            (&variable, None),
+        ] {
+            for exceptional in [false, true] {
+                let value: crate::kernel::StoredExecutionValue =
+                    ExecutionValue::Shared(selected.clone()).into();
+                assert_eq!(value.shared(), Some(selected));
+                let state = Box::new(ExecutionState::new());
+                let outcome = if exceptional {
+                    FunctionOutcome::Throw { value, state }
+                } else {
+                    FunctionOutcome::Return { value, state }
+                };
+                assert_eq!(
+                    literal_completion_key(&outcome)
+                        .as_ref()
+                        .map(|(threw, key)| (*threw, key)),
+                    expected.as_ref().map(|key| (exceptional, key)),
+                );
+            }
+            assert!(matches!(
+                selected.node().written_word_slot(),
+                Some(WrittenWordSlot::Leaf(_,output)) if output.get().is_none()
+            ));
+            assert!(!selected.has_cached_native_argument());
+        }
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {

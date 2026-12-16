@@ -679,6 +679,15 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         Self(WideWordProducer::Atom(root, key))
     }
 
+    /// A mixed call's declared arguments were keyed before its slots were
+    /// selected. Share the root only when those slots give back the same key.
+    pub(in crate::kernel) fn preserves_mixed_call_key(&self) -> bool {
+        let WideWordProducer::Atom(root, original @ ExactWrittenKey::MixedCall(_)) = &self.0 else {
+            return true;
+        };
+        root.exact_written_scalar_atom().as_ref() == Some(original)
+    }
+
     pub(crate) fn from_written_operator(root: KernelTerm) -> Result<Self, KernelTerm> {
         if root.ty() != &KernelType::Program(Self::FORMAT.program_type()) {
             return Err(root);

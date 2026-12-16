@@ -5792,16 +5792,30 @@ impl std::hash::Hash for PureFunctionArgument {
 }
 
 impl SharedMachineIntegerTerm {
+    // An address observation has a numeric identity but no shared_operand().
+    // Keep its selected producer for structural import. Application identity
+    // then observes it just as it would a direct address argument.
+    fn call_operand(&self) -> Option<KernelTerm> {
+        if matches!(
+            self.ty(),
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) && self.observed_address().is_some()
+        {
+            return Some(self.producer().with_machine_observation_type(self.ty()));
+        }
+        self.shared_operand().cloned()
+    }
+
     pub(in crate::kernel) fn argument_identity(&self) -> Self {
-        match self.shared_operand() {
+        match self.call_operand() {
             // A Click call root is keyed by its application identity,
             // kept on the root: no walk over its arguments.
             Some(root) if root.call_application_identity().is_some() => {
-                SharedMachineIntegerTerm::from_shared(self.ty(), root.clone())
-                    .expect("typed shared machine argument")
+                Self::from_shared(self.ty(), root).expect("typed shared machine argument")
             }
-            Some(root) => SharedMachineIntegerTerm::observe_shared(self.ty(), root.clone())
-                .expect("typed shared machine argument"),
+            Some(root) => {
+                Self::observe_shared(self.ty(), root).expect("typed shared machine argument")
+            }
             None => self.clone(),
         }
     }

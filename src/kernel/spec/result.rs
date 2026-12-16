@@ -936,16 +936,11 @@ impl SpecCallArgument {
     /// Keep the written producer until a consumer asks for its observation.
     /// A registered name is still a name here, even when used as a fold bound.
     fn integer_argument(value: &ProgramValue) -> Option<Self> {
-        let (format, root) = value.written_integer_root()?;
-        // Mixed 64-bit calls own a separate key built before slot projection.
-        // A projected address still needs its descriptor on structural import.
-        if format.format().bits() == 64
-            && (matches!(
-                root.node(),
-                KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
-            ) || root.node().written_word_mixed_call().is_some())
-        {
-            return None;
+        let (_, root) = value.written_integer_root()?;
+        match value {
+            ProgramValue::Int64(word) if !word.preserves_mixed_call_key() => return None,
+            ProgramValue::UInt64(word) if !word.preserves_mixed_call_key() => return None,
+            _ => {}
         }
         root.is_shared_machine_operand()
             .then(|| Self::Shared(root.clone()))
@@ -957,29 +952,6 @@ impl SpecCallArgument {
                 .unwrap_or_else(|| Self::Native(PureFunctionArgument::Value(value))),
             SpecValue::Shared(root) if matches!(root.ty(), KernelType::Algebraic(_)) => {
                 Self::Shared(KernelTerm::program_parameter(root))
-            }
-            SpecValue::Shared(value)
-                if matches!(value.node(), KernelTermNode::IntegerAddress { .. }) =>
-            {
-                let KernelType::Program(ty) = value.ty() else {
-                    unreachable!()
-                };
-                let format =
-                    MachineIntegerType::from_program_type(*ty).expect("address observation type");
-                if format == MachineIntegerType::UInt64 {
-                    return match RetainedUInt64::from_operator_result(value) {
-                        Ok(word) => {
-                            Self::Native(PureFunctionArgument::Value(ProgramValue::UInt64(word)))
-                        }
-                        Err(root) => Self::Shared(root),
-                    };
-                }
-                match crate::kernel::RetainedInt64::from_operator_result(value) {
-                    Ok(word) => {
-                        Self::Native(PureFunctionArgument::Value(ProgramValue::Int64(word)))
-                    }
-                    Err(root) => Self::Shared(root),
-                }
             }
             SpecValue::Shared(value) => Self::Shared(value),
         }
@@ -1196,11 +1168,23 @@ mod pointer_observation_tests {
             KernelTermNode::IntegerAddress { .. }
         ));
         assert_eq!(projected.clone().into_native(), numeric);
+        let opaque = SpecCallArgument::from_value(complete.clone());
         assert_eq!(
-            SpecCallArgument::from_value(projected.clone()).pointer_result_descriptor(),
-            Some(&PureFunctionArgument::Value(numeric.clone())),
-            "opaque call arguments keep their exact native descriptor"
+            opaque.pointer_result_descriptor(),
+            Some(&PureFunctionArgument::Value(value.clone()))
         );
+        let argument = SpecCallArgument::from_value(projected.clone());
+        // A numeric projection cannot supply pointer-result evidence. Its explicit
+        // descriptor still has the selected address, including the object class.
+        assert!(argument.pointer_result_descriptor().is_none());
+        let (root, selected) = argument.into_typed_call_operand();
+        assert_eq!(selected.unwrap().producer(), &root);
+        let PureFunctionArgument::Value(actual) =
+            KernelTermExport::default().argument(&root).unwrap()
+        else {
+            panic!("explicit numeric descriptor")
+        };
+        assert_eq!(actual, numeric);
         let other = SpecValue::Native(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::from_declared_variable(Variable(1024902))
                 .expect("declared variable"),

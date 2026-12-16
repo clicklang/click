@@ -2955,8 +2955,7 @@ impl KernelTermImport {
             },
             PureFunctionArgument::Integer(value) => self.integer(value),
             PureFunctionArgument::SharedMachine(value) => value
-                .shared_operand()
-                .cloned()
+                .call_operand()
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
             PureFunctionArgument::Value(value) => match value {
                 ProgramValue::Int64(word) => word.operand_root().clone(),

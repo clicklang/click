@@ -497,6 +497,120 @@ fn word64_arguments_keep_written_literal_keys_and_selected_read_sites() {
 }
 
 #[test]
+fn word64_mixed_spec_arguments_keep_exact_keys_through_selected_slots() {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let _session = VerificationSession::enter();
+    let fingerprint = |value: &ProgramValue| {
+        let mut hash = DefaultHasher::new();
+        value.hash(&mut hash);
+        hash.finish()
+    };
+    for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+        let make = |bits| {
+            ProgramValue::machine_call(
+                format,
+                "selected_wide_input".into(),
+                vec![
+                    PureFunctionArgument::Value(roots::int32_literal_value(bits)),
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(37).into()),
+                    PureFunctionArgument::Value(roots::machine_literal_value(
+                        MachineIntegerType::UInt64,
+                        9,
+                    )),
+                ],
+            )
+            .unwrap()
+        };
+        let selected = make(11);
+        let other = make(12);
+        let (_, root) = selected.written_integer_root().unwrap();
+        let call = root.node().written_word_mixed_call().unwrap();
+        assert!(!call.has_native_output());
+        let exports = KernelTermExport::machine_export_count();
+        check_call_argument(selected.clone(), root);
+        let argument = SpecCallArgument::from_value(SpecValue::Native(selected.clone()));
+        let payload = call_arguments(vec![argument]).pop().unwrap();
+        let expected = PureFunctionArgument::Value(selected.clone());
+        assert_eq!(
+            ArgumentKey::native(&payload),
+            ArgumentKey::native(&expected)
+        );
+        let imported = KernelTermImport::default().argument(&payload);
+        assert_eq!(imported.id(), root.id());
+        assert!(!call.has_native_output());
+        let PureFunctionArgument::Value(output) =
+            KernelTermExport::default().argument(&imported).unwrap()
+        else {
+            panic!("explicit mixed call output")
+        };
+        assert_eq!(output, selected);
+        assert_eq!(fingerprint(&output), fingerprint(&selected));
+        assert_ne!(selected, other);
+        assert_eq!(output.cmp(&other), selected.cmp(&other));
+        assert!(!call.has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn word64_mixed_spec_arguments_check_the_selected_key_before_dropping_a_descriptor() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let direct = call(format, "direct_keyed_argument");
+    let value = ProgramValue::from_wide_call_result(&direct).unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    let arg = SpecCallArgument::from_value(SpecValue::Native(value.clone()));
+    let payload = call_arguments(vec![arg]).pop().unwrap();
+    let PureFunctionArgument::SharedMachine(selected) = &payload else {
+        panic!("selected direct call");
+    };
+    assert_eq!(selected.producer().id(), direct.id());
+    let PureFunctionArgument::Value(output) = KernelTermExport::default()
+        .argument(selected.producer())
+        .unwrap()
+    else {
+        panic!("exact direct call output")
+    };
+    assert_eq!(output, value);
+    assert!(!selected.has_boxed_operand());
+
+    // A selected load in the slot has no arithmetic leaf spelling. The
+    // original descriptor must survive when the root cannot supply that key.
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let read = roots::read_root(
+        MachineIntegerType::Int32,
+        point.for_exact_read(),
+        Address::symbolic(Variable(1_099_393)),
+        LoadKind::Int32,
+    );
+    let selected = ProgramValue::machine_call(
+        format,
+        "read_keyed_argument".into(),
+        vec![PureFunctionArgument::Value(roots::machine_value(
+            MachineIntegerType::Int32,
+            read.clone(),
+        ))],
+    )
+    .unwrap();
+    let (_, root) = selected.written_integer_root().unwrap();
+    let arg = SpecCallArgument::from_value(SpecValue::Native(selected.clone()));
+    let payload = call_arguments(vec![arg]).pop().unwrap();
+    assert!(matches!(payload, PureFunctionArgument::Value(ref actual) if actual == &selected));
+    assert!(
+        !root
+            .node()
+            .written_word_mixed_call()
+            .unwrap()
+            .has_native_output()
+    );
+    assert!(!read.has_exported_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn word64_spec_arguments_preserve_address_metadata_and_complete_word_refusals() {
     use crate::kernel::effective_type::{CAccessClass, CScalarClass};
     let _session = VerificationSession::enter();
@@ -510,9 +624,27 @@ fn word64_spec_arguments_preserve_address_metadata_and_complete_word_refusals() 
                 Some(CAccessClass::Scalar(class)),
             );
             let numeric = roots::machine_value(format, root.clone());
+            check_call_argument(numeric.clone(), &root);
+            let descriptor = PureFunctionArgument::Value(numeric.clone());
             for input in [SpecValue::Native(numeric), SpecValue::Shared(root.clone())] {
                 let argument = SpecCallArgument::from_value(input);
-                assert_eq!(argument.into_typed_call_operand().0, root);
+                let (operand, selected) = argument.clone().into_typed_call_operand();
+                assert_eq!(operand, root);
+                assert_eq!(selected.unwrap().producer().id(), root.id());
+                let payload = call_arguments(vec![argument]).pop().unwrap();
+                let PureFunctionArgument::SharedMachine(word) = &payload else {
+                    panic!("projected address argument")
+                };
+                assert_eq!(payload, descriptor);
+                assert_eq!(payload.machine_identity(), descriptor.machine_identity());
+                let imported = KernelTermImport::default().argument(&payload);
+                assert_eq!(imported.id(), root.id());
+                let KernelTermNode::IntegerAddress { object_class, .. } = imported.node() else {
+                    panic!("selected address")
+                };
+                assert_eq!(object_class.as_ref(), Some(&CAccessClass::Scalar(class)));
+                assert!(!word.has_boxed_operand());
+                assert!(!root.has_cached_native_argument());
             }
         }
         let complete = roots::machine_literal_value(format, 7).complete_word(address.clone());
