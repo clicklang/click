@@ -2486,13 +2486,7 @@ impl KernelTerm {
                 right,
             }) => {
                 let root = Self::from_stored_binary(format, *operator_format, *op, [left, right]);
-                import
-                    .import_written_operator(
-                        &root,
-                        format,
-                        written_unary::WrittenOperatorImport::Retained,
-                    )
-                    .expect("written binary operands")
+                import.retained_operator_input(&root, format)
             }
             MachineOperandView::Old(OldMachineTerm::RetainedUnary(unary)) => {
                 unary.root().with_machine_observation_type(format)

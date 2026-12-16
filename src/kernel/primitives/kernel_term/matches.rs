@@ -799,6 +799,62 @@ mod tests {
     }
 
     #[test]
+    fn operator_import_distinguishes_a_numeric_child_from_a_retained_arm_or_fold_body() {
+        use crate::kernel::test_terms::{int32_literal, int32_var};
+        use written_unary::WrittenOperatorImport;
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let name = crate::kernel::eval::load_variable_for_cell_with_origin(
+            &point,
+            &Address::symbolic(Variable(996_104)),
+            LoadKind::Int32,
+            4,
+            &point,
+        );
+        let child =
+            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, int32_var(name));
+        let matched = numeric_match(format, child.clone()).into_term();
+        let folded = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(996_105),
+            Variable(996_106),
+            [
+                int32_literal(0),
+                int32_literal(3),
+                int32_literal(1),
+                child.clone(),
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let exports = KernelTermExport::machine_export_count();
+        for retained in [matched, folded] {
+            for first in [false, true] {
+                let index = usize::from(first);
+                let mut args = [child.clone(), retained.clone()];
+                args.swap(0, index);
+                let root = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, args);
+                let numeric = KernelTermImport::default()
+                    .import_written_operator(&root, format, WrittenOperatorImport::Arithmetic)
+                    .unwrap();
+                assert_eq!(numeric.children()[1 - index], retained);
+                assert!(matches!(
+                    numeric.children()[index].children()[0].node(),
+                    KernelTermNode::MemoryLoad { .. }
+                ));
+                assert_eq!(
+                    KernelTermImport::for_exact_field_inputs()
+                        .import_written_operator(&root, format, WrittenOperatorImport::Machine)
+                        .unwrap(),
+                    root
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn numeric_match_roots_preserve_observation_identity_and_typed_arms() {
         use crate::kernel::test_terms as t;
         let _session = crate::kernel::VerificationSession::enter();

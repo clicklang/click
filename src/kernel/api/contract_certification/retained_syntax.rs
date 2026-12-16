@@ -16,6 +16,7 @@ enum CallArgument<'a> {
 
 enum CallArguments<'a> {
     Native(&'a [A]),
+    Stored(&'a [crate::kernel::ApplicationSlot]),
     Shared(&'a [KernelTerm]),
     // A float value preserves which machine arguments were already
     // observations. Other scalar arguments follow value admission rules.
@@ -27,22 +28,24 @@ impl<'a> CallArguments<'a> {
     fn len(&self) -> usize {
         match self {
             Self::Native(arguments) => arguments.len(),
+            Self::Stored(slots) => slots.len(),
             Self::Shared(arguments) | Self::FloatValues(arguments, _) => arguments.len(),
             Self::Captured(application) => application.arity(),
         }
     }
 
-    fn argument(&self, index: usize) -> CallArgument<'a> {
-        match self {
+    fn argument(&self, index: usize) -> Option<CallArgument<'a>> {
+        Some(match self {
+            Self::Stored(slots) => return CallArgument::from_input(slots[index].view()),
             Self::Native(arguments) => CallArgument::Native(&arguments[index]),
             Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
             Self::FloatValues(arguments, observations) => {
                 if let Some(machine) = &observations[index] {
-                    return CallArgument::Shared(machine.arithmetic_root());
+                    return Some(CallArgument::Shared(machine.arithmetic_root()));
                 }
                 let root = &arguments[index];
                 if let Some(argument) = root.written_argument() {
-                    return CallArgument::Native(argument);
+                    return Some(CallArgument::Native(argument));
                 }
                 match root.ty() {
                     KernelType::Program(ty)
@@ -58,14 +61,14 @@ impl<'a> CallArguments<'a> {
                 if let Some(source) = application.written_machine_argument(index)
                     && let Some(argument) = CallArgument::retained_uint64(source)
                 {
-                    return argument;
+                    return Some(argument);
                 }
                 application.retained_match_argument(index).map_or_else(
                     || CallArgument::Native(application.argument(index)),
                     CallArgument::Shared,
                 )
             }
-        }
+        })
     }
 
     fn uses_retained_width_rules(&self) -> bool {
@@ -74,6 +77,23 @@ impl<'a> CallArguments<'a> {
 }
 
 impl<'a> CallArgument<'a> {
+    fn from_input(input: crate::kernel::ApplicationArgumentView<'a>) -> Option<Self> {
+        use crate::kernel::ApplicationArgumentView;
+        match input {
+            ApplicationArgumentView::Descriptor(argument) => Some(Self::Native(argument)),
+            ApplicationArgumentView::Scalar(source) => {
+                if source.is_pointer_integer() {
+                    return None;
+                }
+                let operand = match source.value() {
+                    crate::kernel::ExecutionValue::Shared(root) => Operand::Shared(root),
+                    crate::kernel::ExecutionValue::Native(value) => scalar(value)?,
+                };
+                Some(Self::Scalar(source.program_type(), operand))
+            }
+        }
+    }
+
     fn retained_uint64(source: &'a crate::kernel::RetainedProgramValue) -> Option<Self> {
         if source.program_type() != ProgramType::UInt64 || source.is_pointer_integer() {
             return None;
@@ -118,6 +138,11 @@ impl<'a> CallArgument<'a> {
         };
         match root.node() {
             N::ObservedPointer(value) => Self::Shared(value.source()).retained(),
+            N::ImportedScalar(input)
+                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
+            {
+                Self::Scalar(input.carrier(), Operand::Shared(root))
+            }
             N::ImportedScalar(input) => Self::Scalar(input.carrier(), Operand::Old(input.value())),
             _ => root.written_argument().map_or(self, Self::Native),
         }
@@ -290,6 +315,14 @@ impl Comparison {
             // A stored float was certified as a value all the way through
             // its conversions and choices. Equal root IDs alone cannot admit
             // unsupported syntax below one of those operators.
+            let (left, right) = if width {
+                let (Some(a), Some(b)) = (width_operand(left), width_operand(right)) else {
+                    return false;
+                };
+                (a, b)
+            } else {
+                (left, right)
+            };
             let float_value = |boxed: bool, operand| {
                 boxed
                     && matches!(operand, Operand::Shared(root)
@@ -354,8 +387,8 @@ impl Comparison {
             };
             if (observed_call(left) || observed_call(right))
                 && let (Some(a), Some(b)) = (
-                    numeric_call(left, floats[0]),
-                    numeric_call(right, floats[1]),
+                    numeric_call(left, floats[0], width),
+                    numeric_call(right, floats[1], width),
                 )
             {
                 if !self.numeric_calls_equal(a, b, width) {
@@ -394,22 +427,36 @@ impl Comparison {
             }
             // A machine export reads the explicitly stored input at these
             // wrappers. In particular it does not turn a raw variable into a read.
-            let written = |operand| match operand {
-                Operand::Shared(root) if width => match root.node() {
-                    N::WrittenMachine(_) | N::MachineObservationInput { .. } => Operand::Old(
-                        root.retained_machine_input()
-                            .expect("written machine input"),
-                    ),
-                    N::ImportedScalar(_) | N::ObservedArgument(_) | N::CallArgument(_) => {
-                        Operand::Old(root.written_machine_input().expect("machine width input"))
-                    }
-                    _ => operand,
-                },
-                _ => operand,
+            // A stored mixed call has the same argument policy as a
+            // descriptor call. Typed calls below still apply their own
+            // width rules to each selected argument.
+            let stored = |view| {
+                matches!(view, Operand::Old(_))
+                    || matches!(view, Operand::Shared(root) if
+                        root.node().written_word_mixed_call().is_some()
+                        || matches!(root.node(), N::MachineObservationInput { .. }))
             };
-            let (left, right) = (written(left), written(right));
-            if width && let (Operand::Old(a), Operand::Old(b)) = (left, right) {
-                if !self.machine(Operand::Old(a), Operand::Old(b)) {
+            if stored(left)
+                && stored(right)
+                && let (Some((an, aa)), Some((bn, ba))) = (left.mixed_call(), right.mixed_call())
+            {
+                if an != bn || aa.len() != ba.len() {
+                    return false;
+                }
+                for (a, b) in aa.zip(ba) {
+                    let (Some(a), Some(b)) =
+                        (CallArgument::from_input(a), CallArgument::from_input(b))
+                    else {
+                        return false;
+                    };
+                    if !self.call_argument(a, b) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            if width && has_stored_spelling(left) && has_stored_spelling(right) {
+                if !self.machine_operands_at_boundary(left, right, false, [true; 2]) {
                     return false;
                 }
                 continue;
@@ -460,8 +507,8 @@ impl Comparison {
             };
             if retained_call(left) || retained_call(right) {
                 let (Some(a), Some(b)) = (
-                    numeric_call(left, floats[0]),
-                    numeric_call(right, floats[1]),
+                    numeric_call(left, floats[0], width),
+                    numeric_call(right, floats[1], width),
                 ) else {
                     return false;
                 };
@@ -578,43 +625,6 @@ impl Comparison {
             }
             // Only a written input or the selected read can reach these last
             // two syntax cases. Reading the descriptor keeps its cache empty.
-            let selected = |view| match view {
-                Operand::Shared(root) => {
-                    root.retained_machine_input().map(Operand::Old).or_else(|| {
-                        (matches!(root.node(), N::MemoryLoad { .. } | N::FloatRead(_))
-                            || matches!(
-                                root.node().written_word_slot(),
-                                Some(WrittenWordSlot::Read(..))
-                            ))
-                        .then_some(view)
-                    })
-                }
-                Operand::Old(_) => Some(view),
-            };
-            let (Some(a), Some(b)) = (selected(left), selected(right)) else {
-                return false;
-            };
-            if let (
-                Operand::Old(OldMachineTerm::ClickFunctionApplication {
-                    name: an,
-                    arguments: aa,
-                    ..
-                }),
-                Operand::Old(OldMachineTerm::ClickFunctionApplication {
-                    name: bn,
-                    arguments: ba,
-                    ..
-                }),
-            ) = (a, b)
-            {
-                if an != bn
-                    || aa.len() != ba.len()
-                    || !aa.iter().zip(ba).all(|(a, b)| self.argument(a, b))
-                {
-                    return false;
-                }
-                continue;
-            }
             let descriptor = |view| {
                 if let Operand::Shared(root) = view
                     && let N::FloatRead(read) = root.node()
@@ -623,9 +633,23 @@ impl Comparison {
                     let format = crate::kernel::FloatOperandView::from_shared(root)?.format();
                     return Some((point, address.export().ok()?, format.load_kind()));
                 }
+                if let Operand::Shared(root) = view
+                    && !matches!(
+                        root.node(),
+                        N::MemoryLoad { .. }
+                            | N::MachineObservationInput { .. }
+                            | N::WrittenMachine(_)
+                    )
+                    && !matches!(
+                        root.node().written_word_slot(),
+                        Some(WrittenWordSlot::Read(..))
+                    )
+                {
+                    return None;
+                }
                 view.written_read_point()
             };
-            let (Some(a), Some(b)) = (descriptor(a), descriptor(b)) else {
+            let (Some(a), Some(b)) = (descriptor(left), descriptor(right)) else {
                 return false;
             };
             if !self.same_read(a, b) {
@@ -646,7 +670,9 @@ impl Comparison {
         left == right
             && a.len() == b.len()
             && (0..a.len()).all(|index| {
-                let (a, b) = (a.argument(index), b.argument(index));
+                let (Some(a), Some(b)) = (a.argument(index), b.argument(index)) else {
+                    return false;
+                };
                 if retained_width {
                     self.width_call_argument(a, b)
                 } else {
@@ -678,8 +704,10 @@ impl Comparison {
         );
         fn program_word(arg: CallArgument<'_>) -> Option<(ProgramType, Operand<'_>)> {
             match arg {
-                CallArgument::Scalar(ProgramType::UInt64, word) => {
-                    Some((ProgramType::UInt64, word))
+                CallArgument::Scalar(ty, word)
+                    if MachineIntegerType::from_program_type(ty).is_some() =>
+                {
+                    Some((ty, word))
                 }
                 CallArgument::Native(A::Value(value)) => {
                     let (format, word) = value.written_integer_operand()?;
@@ -958,9 +986,53 @@ fn boolean_argument_byte(root: &KernelTerm) -> Option<crate::kernel::RetainedBoo
     None
 }
 
-fn numeric_call(view: Operand<'_>, float_value: bool) -> Option<(&str, CallArguments<'_>)> {
+/// Read the selected machine producer of a stored argument. Opaque
+/// projections cannot supply an integer spelling.
+fn width_operand(view: Operand<'_>) -> Option<Operand<'_>> {
+    let Operand::Shared(root) = view else {
+        return Some(view);
+    };
+    if !matches!(root.node(), N::ObservedArgument(_) | N::CallArgument(_)) {
+        return Some(view);
+    }
+    if let Some(source) = root.written_scalar_slot() {
+        if source.is_pointer_integer() {
+            return None;
+        }
+        MachineIntegerType::from_program_type(source.program_type())?;
+        return Some(Operand::Shared(source.written_operand_root()?));
+    }
+    match root.written_argument()? {
+        A::Value(value) => Some(value.written_integer_operand()?.1),
+        A::SharedMachine(observation) => Some(observation.operand_view()),
+        _ => None,
+    }
+}
+
+fn has_stored_spelling(view: Operand<'_>) -> bool {
+    match view {
+        Operand::Old(_) => true,
+        Operand::Shared(root) => match root.node() {
+            N::WrittenMachine(_) | N::MachineObservationInput { .. } => true,
+            N::ImportedScalar(input) => {
+                MachineIntegerType::from_program_type(input.carrier()).is_some()
+            }
+            _ => false,
+        },
+    }
+}
+
+fn numeric_call(
+    view: Operand<'_>,
+    float_value: bool,
+    width: bool,
+) -> Option<(&str, CallArguments<'_>)> {
     match view {
         Operand::Shared(root) => match root.node() {
+            node if width && let Some(call) = node.written_word_mixed_call() => {
+                let (name, slots) = call.parts();
+                Some((name, CallArguments::Stored(slots)))
+            }
             N::FloatCall(call) if float_value => Some((
                 &call.name,
                 CallArguments::FloatValues(&call.arguments, &call.shared_machine_arguments),
@@ -1015,6 +1087,83 @@ mod tests {
     use crate::kernel::{KernelTermImport, MachineCastSpelling, test_terms as roots};
 
     #[test]
+    fn width_certification_selects_argument_roots_and_keeps_imported_casts_cold() {
+        use MachineIntegerType::{Int32, UInt64};
+        let _session = VerificationSession::enter();
+        let held =
+            KernelTerm::observed_written_argument_for_test(A::Value(roots::int32_literal_value(9)));
+        let opaque = KernelTerm::observed_written_argument_for_test(A::Value(ProgramValue::Void));
+        let literal = roots::int32_literal(9);
+        let other = roots::int32_literal(10);
+        let cast = KernelTerm::fixture_written_cast(Int32, UInt64, literal.clone());
+        let direct = cast.opened_written_machine().unwrap();
+        let changed = KernelTerm::fixture_written_cast(Int32, UInt64, other.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for (first, second, expected) in [
+            (&held, &literal, true),
+            (&held, &other, false),
+            (&opaque, &literal, false),
+            (&cast, &direct, true),
+            (&cast, &changed, false),
+        ] {
+            for (a, b) in [(first, second), (second, first)] {
+                assert_eq!(
+                    Comparison::default().machine_operands(
+                        Operand::Shared(a),
+                        Operand::Shared(b),
+                        true,
+                    ),
+                    expected
+                );
+            }
+        }
+        assert!(!cast.written_compound_has_native_output());
+        assert!(!changed.written_compound_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn certifying_mixed_calls_borrows_the_selected_scalar_slots() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = |name: &str, value| {
+            roots::written_mixed_call(
+                format,
+                name,
+                vec![
+                    A::Value(roots::int32_literal_value(value)),
+                    A::Value(roots::int32_literal_value(7)),
+                ],
+                DeclaredResultType::int32(),
+            )
+        };
+        let first = call("attached", 5);
+        let exports = KernelTermExport::machine_export_count();
+        for (candidate, expected) in [
+            (call("attached", 5), true),
+            (call("changed", 5), false),
+            (call("attached", 7), false),
+        ] {
+            for (a, b) in [(&first, &candidate), (&candidate, &first)] {
+                assert_eq!(
+                    Comparison::default().machine_operands(
+                        Operand::Shared(a),
+                        Operand::Shared(b),
+                        true,
+                    ),
+                    expected
+                );
+                let call = a.node().written_word_mixed_call().unwrap();
+                assert!(!call.has_native_output());
+                assert!(call.parts().1.iter().all(|slot| matches!(
+                    slot, crate::kernel::ApplicationSlot::Scalar { output, .. } if output.get().is_none()
+                )));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn captured_uint64_certification_does_not_assemble_the_boxed_read() {
         use crate::kernel::{
             Address, ExecutionState, LoadKind, RetainedUInt64, WrittenMachineRead,
@@ -1038,7 +1187,7 @@ mod tests {
             "certificate_boxed_word".into(),
             vec![boxed(selected)],
         );
-        let slot = CallArguments::Captured(&application).argument(0);
+        let slot = CallArguments::Captured(&application).argument(0).unwrap();
         let native = boxed(exact);
         assert!(!application.has_written_scalar_argument_output(0));
         let exports = KernelTermExport::machine_export_count();

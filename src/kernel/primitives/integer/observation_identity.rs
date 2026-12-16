@@ -24,12 +24,16 @@ pub(super) fn clear() {
     OFFSET_ROOTS.with(|roots| roots.borrow_mut().clear());
 }
 
-fn machine_payload(term: &KernelTerm) -> Option<&OldMachineTerm> {
+fn machine_source(term: &KernelTerm) -> Option<&KernelTerm> {
+    let KernelType::Program(ty) = term.ty() else {
+        return None;
+    };
+    MachineIntegerType::from_program_type(*ty)?;
     match term.node() {
-        KernelTermNode::ImportedScalar(_) => term.written_machine_input(),
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-            term.retained_machine_input()
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            Some(observation.written_producer())
         }
+        KernelTermNode::ImportedScalar(_) | KernelTermNode::WrittenMachine(_) => Some(term),
         _ => None,
     }
 }
@@ -39,6 +43,15 @@ fn normalize_slot(format: MachineIntegerType, slot: &WrittenWordSlot) -> Option<
     use WrittenWordSlot as Slot;
 
     let root = match slot {
+        Slot::Produced(value)
+            if let KernelTermNode::ApplicationCount(count) = value.operand_root().node() =>
+        {
+            return Some(KernelTerm::count_for_observation(
+                format,
+                &count.application,
+                true,
+            ));
+        }
         Slot::MixedCall(call) => {
             let observation =
                 SharedMachineIntegerTerm::from_click_application(format, call.application());
@@ -69,6 +82,58 @@ fn normalize_slot(format: MachineIntegerType, slot: &WrittenWordSlot) -> Option<
     };
     let identity = SharedMachineIntegerTerm::opaque_identity(format, root);
     Some(KernelTerm::machine_observation_leaf(format, identity))
+}
+
+/// Normalize the selected operator and its children in the same worklist
+/// as a directly supplied expression. A fold is an opaque input here.
+fn retained_operation(term: &KernelTerm, format: MachineIntegerType) -> Option<KernelTerm> {
+    let source = machine_source(term)?;
+    let root = match source.node().written_word_slot() {
+        Some(WrittenWordSlot::Produced(value)) => value.operand_root(),
+        Some(WrittenWordSlot::Compound(word)) => word.argument_root(),
+        Some(WrittenWordSlot::Read(read, _)) => return Some(read.producer(format)),
+        _ => source,
+    };
+    match root.node() {
+        KernelTermNode::MemoryLoad { .. } => Some(root.with_machine_observation_type(format)),
+        KernelTermNode::MachineBinary { .. }
+        | KernelTermNode::MachineUnary { .. }
+        | KernelTermNode::MachineCast { .. }
+        | KernelTermNode::If { .. }
+        | KernelTermNode::Match(_) => {
+            Some(KernelTermImport::default().retained_operator_input(root, format))
+        }
+        _ => None,
+    }
+}
+
+/// Remaining opaque operands include unsized word calls and folds. Retain
+/// the supplied spelling while computing the numeric identity separately.
+fn opaque_input(source: &KernelTerm, format: MachineIntegerType) -> KernelTerm {
+    let producer = source.written_machine_producer();
+    match producer.node() {
+        KernelTermNode::ApplicationCount(count) => {
+            return KernelTerm::count_for_observation(format, &count.application, true);
+        }
+        KernelTermNode::IntegerAddress {
+            address,
+            object_class,
+            ..
+        } => {
+            let class = AddressObjectClass::new(object_class.clone());
+            let identity = SharedMachineIntegerTerm::address_identity(format, address, &class);
+            return KernelTerm::machine_observation_leaf(format, identity);
+        }
+        KernelTermNode::Call { .. }
+            if let Some(application) = producer.captured_machine_application() =>
+        {
+            return SharedMachineIntegerTerm::application_observation(format, application);
+        }
+        _ => {}
+    }
+    let root = KernelTermImport::default().retained_operator_input(source, format);
+    let identity = SharedMachineIntegerTerm::opaque_identity(format, root);
+    KernelTerm::machine_observation_leaf(format, identity)
 }
 
 /// The cell and version determine a numeric read. Its producer still owns
@@ -157,37 +222,11 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     let (point, address, kind) = read.written_read_parts();
                     KernelTerm::scalar_read_descriptor(format, point, address, kind)
                 };
-                if let Some(replacement) = retained.or_else(read)
+                if let Some(replacement) = retained.or_else(read).or_else(|| retained_operation(&term, format))
                     && replacement != term
                 {
                     // Normalize the numeric observation while leaving the written
                     // slot and its selected point on the original producer.
-                    expanded.insert(term.id(), replacement.clone());
-                    pending.push((term, true));
-                    pending.push((replacement, false));
-                    continue;
-                }
-            }
-            if !finish && let Some(value) = machine_payload(&term) {
-                let view = MachineOperandView::Old(value);
-                if let OldMachineTerm::MemoryLoad(read) = value {
-                let read = read.producer(format);
-                // A written arithmetic slot and a directly selected cell have
-                    // the same numeric endpoint. Keep the exact slot on the producer.
-                    expanded.insert(term.id(), read.clone());
-                    pending.push((term, true));
-                    pending.push((read, false));
-                    continue;
-                }
-                if view.binary().is_some()
-                    || view.unary().is_some()
-                    || view.cast().is_some()
-                    || matches!(
-                        value,
-                        OldMachineTerm::If { .. } | OldMachineTerm::AlgebraicMatch { .. }
-                    )
-                {
-                    let replacement = KernelTerm::retained_machine_operand(format, view);
                     expanded.insert(term.id(), replacement.clone());
                     pending.push((term, true));
                     pending.push((replacement, false));
@@ -266,29 +305,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     let identity = SharedMachineIntegerTerm::address_identity(format, address, &class);
                     KernelTerm::machine_observation_leaf(format, identity)
                 }
-                _ if let Some(value) = machine_payload(&term) => {
-                    match value {
-                        OldMachineTerm::PureApplicationCount(application) => KernelTerm::count_for_observation(format, application, true),
-                        // A Click call is observed as its call root.
-                        call @ OldMachineTerm::ClickFunctionApplication { .. }
-                            if let Some(call) = SharedMachineIntegerTerm::click_call(format, call) =>
-                        {
-                            call.identity_root().expect("a Click call is its root").clone()
-                        }
-                        OldMachineTerm::IntegerAddress(address, class) => {
-                            let identity = SharedMachineIntegerTerm::address_identity(format, address.shared(), class);
-                            KernelTerm::machine_observation_leaf(format, identity)
-                        }
-                        _ => {
-                            let root = match value {
-                                OldMachineTerm::FloatArithmetic(_) => KernelTerm::written_machine_operand(format, value),
-                                _ => KernelTermImport::default().machine(format, value),
-                            };
-                            let identity = SharedMachineIntegerTerm::opaque_identity(format, root);
-                            KernelTerm::machine_observation_leaf(format, identity)
-                        }
-                    }
-                }
+                _ if let Some(source) = machine_source(&term) => opaque_input(source, format),
                 KernelTermNode::ImportedScalar(input) => term.observe_imported_scalar(input),
                 KernelTermNode::NativeDescriptor(_) | KernelTermNode::CallArgument(_) => {
                     KernelTerm::observe_written_argument(&term)
@@ -603,6 +620,75 @@ mod recursive_call_tests {
         };
         assert!(output.get().is_none());
         assert_eq!(KernelTerm::from_written_word_slot(format, slot), address);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn observation_normalizes_stored_operations_without_exporting_their_sources() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let var = t::int32_variable(995_017);
+        let sum = t::int32_add(var.clone(), t::int32_literal(8));
+        let inverse = KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, sum.clone());
+        let cast = KernelTerm::fixture_written_cast(ty, MachineIntegerType::UInt64, var.clone());
+        let choice = KernelTerm::fixture_written_choice(
+            ty,
+            StoredConditionTerm::variable(Variable(995_018)),
+            [var, t::int32_literal(3)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for producer in [sum, inverse] {
+            let held = t::written_slot(ty, producer.clone());
+            assert_eq!(normalize(&held), normalize(&producer));
+            assert_eq!(normalize(&held), producer);
+        }
+        for held in [cast, choice] {
+            let expected = held.opened_written_machine().unwrap();
+            assert_eq!(normalize(&held), normalize(&expected));
+            assert!(!held.written_compound_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn opaque_wide_call_observations_leave_unsized_word_arguments_attached() {
+        use MachineIntegerType::{Int64, UInt64, UInt128};
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for format in [Int64, UInt64, UInt128] {
+            let call = |id| {
+                KernelTerm::written_word_call(
+                    format,
+                    "opaque_wide".into(),
+                    [WrittenWordSlot::rewritten_argument(t::int32_variable(id)).unwrap()],
+                )
+            };
+            let a = call(995_019);
+            let b = call(995_020);
+            let value = normalize(&a);
+            assert_eq!(value, normalize(&call(995_019)));
+            assert_ne!(value, normalize(&b));
+            let KernelTermNode::MachineObservationInput {
+                format: observed,
+                observation,
+                ..
+            } = value.node()
+            else {
+                panic!("expected a wide call observation")
+            };
+            assert_eq!(*observed, format);
+            let (name, [WrittenWordSlot::Leaf(leaf, output)]) =
+                observation.written_call_parts().unwrap()
+            else {
+                panic!("missing unsized call argument");
+            };
+            assert_eq!(name, "opaque_wide");
+            assert_eq!(leaf.argument().0, None);
+            assert_eq!(leaf.argument().1.variable(), Some(&Variable(995_019)));
+            assert!(output.get().is_none());
+            assert!(!a.node().written_call_has_native_output());
+            assert!(!b.node().written_call_has_native_output());
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
