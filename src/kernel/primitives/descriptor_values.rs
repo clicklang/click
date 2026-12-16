@@ -1351,15 +1351,7 @@ impl RetainedUInt64 {
         if let Some(variable) = word.variable() {
             return Some(Self::variable_atom(*variable));
         }
-        let root = match word {
-            // TODO(M5-delete): a written word keeps its old admission.
-            MachineOperandView::Old(word) => {
-                return Self::from_numeric_address_old_word(word.clone());
-            }
-            MachineOperandView::Shared(root) => {
-                root.with_machine_observation_type(MachineIntegerType::UInt64)
-            }
-        };
+        let root = KernelTerm::written_machine_operand_view(MachineIntegerType::UInt64, word);
         if matches!(
             root.node(),
             KernelTermNode::MachineBinary {
@@ -1374,24 +1366,6 @@ impl RetainedUInt64 {
             };
         }
         Self::from_operator_result(root).ok()
-    }
-
-    fn from_numeric_address_old_word(word: OldMachineTerm) -> Option<Self> {
-        if matches!(
-            &word,
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                ..
-            }
-        ) {
-            let root = KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
-            return match RetainedArithmeticWord::from_numeric_address_addition(root) {
-                Ok(address) => Some(Self(WideWordProducer::Arithmetic(address))),
-                Err(root) => Self::from_operator_result(root).ok(),
-            };
-        }
-        Self::from_exact_word(word)
     }
 }
 
@@ -2911,11 +2885,10 @@ impl StoredConditionTerm {
             PointerEqualityKind::Address => {
                 return Self::address_equal(left.address(), right.address());
             }
-            PointerEqualityKind::IntegerAddress => KernelTermImport::for_exact_field_inputs()
-                .integer_address_equality(
-                    MachineIntegerType::Int64,
-                    [left.address().shared(), right.address().shared()],
-                ),
+            PointerEqualityKind::IntegerAddress => KernelTerm::integer_address_equality(
+                MachineIntegerType::Int64,
+                [left.address().shared(), right.address().shared()],
+            ),
         };
         Self(root)
     }
@@ -5154,32 +5127,23 @@ mod checked_uint64_constructor_tests {
         let carrier = MachineIntegerType::UInt64;
         let kind = LoadKind::of_type(carrier.program_type()).unwrap();
         let read = KernelMemoryRead::at(site.clone(), &address).written_read(kind);
-        let word = read.clone().into_word();
         let exports = KernelTermExport::machine_export_count();
-        let ProgramValue::UInt64(value) =
-            crate::kernel::uint64(StoredMachineTerm::from_written_word(carrier, word.clone()))
-                .unwrap()
-        else {
+        let stored = StoredMachineTerm::from_written_read(carrier, read.clone());
+        let ProgramValue::UInt64(value) = crate::kernel::uint64(stored.clone()).unwrap() else {
             panic!("UInt64 admission");
         };
         assert_eq!(value.written_read().unwrap().identity(), read.identity());
-        let decoded =
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word)).unwrap();
+        let decoded = Address::from_integer_address(stored.operand_view()).unwrap();
         assert_eq!(decoded, Address::from_registered_word_address(value));
+        let zero = KernelTerm::machine_word(carrier, 0);
         assert_eq!(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::uint64_constant(0)
-            )),
+            Address::from_integer_address(MachineOperandView::Shared(&zero)),
             Some(Address::null())
         );
         let float_read = KernelMemoryRead::at(site, &address).written_read(LoadKind::Float64);
-        let unsupported = float_read.into_word();
-        let stored = StoredMachineTerm::from_written_word(carrier, unsupported.clone());
-        assert_eq!(crate::kernel::uint64(stored.clone()), Err(stored));
-        assert!(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&unsupported))
-                .is_none()
-        );
+        let unsupported = StoredMachineTerm::from_written_read(carrier, float_read);
+        assert!(Address::from_integer_address(unsupported.operand_view()).is_none());
+        assert_eq!(crate::kernel::uint64(unsupported.clone()), Err(unsupported));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -5190,12 +5154,12 @@ mod checked_uint64_constructor_tests {
         let point = ExecutionState::new().program_point().for_exact_read();
         let variable =
             crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, LoadKind::Bits64, 8);
-        let word = OldMachineTerm::var(variable);
-        let stored = StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, word.clone());
+        let word = crate::kernel::test_terms::uint64_var(variable);
+        let stored = StoredMachineTerm::from_root(word.clone()).unwrap();
         assert_eq!(crate::kernel::uint64(stored.clone()), Err(stored));
 
         let exports = KernelTermExport::machine_export_count();
-        let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+        let decoded = Address::from_integer_address(MachineOperandView::Shared(&word))
             .expect("raw numeric address");
         let root = KernelTerm::integer_pointer_word(&decoded);
         let operand = MachineOperandView::Shared(&root);
@@ -5203,7 +5167,14 @@ mod checked_uint64_constructor_tests {
         assert!(operand.written_read_point().is_none());
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(decoded.integer_address_bits(), Some(&word));
+        assert_eq!(
+            decoded
+                .shared()
+                .integer_address_operand()
+                .unwrap()
+                .written_operand_root(),
+            Some(&word)
+        );
     }
 
     #[test]

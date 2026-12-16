@@ -103,8 +103,8 @@ mod tests {
                 &memory,
                 &crate::kernel::SymbolicMemory::global_pointer("raw-pointer"),
             ),
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
-                &OldMachineTerm::var(Variable(999002)),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Shared(
+                &crate::kernel::test_terms::uint64_var(Variable(999002)),
             ))
             .expect("test value reconstructs a numeric address"),
             Address::new(
@@ -244,12 +244,13 @@ mod tests {
         let roots = [CScalarClass::Int, CScalarClass::Char].map(|class| {
             let block = AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "raw_pointer_metadata".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(999020))),
+                vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::uint64_value(KernelTerm::numeric_address_term(
+                        MachineIntegerType::UInt64,
+                        &Address::symbolic(Variable(999020)),
                         AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                     )),
-                ))],
+                )],
             ));
             let source = StoredConditionTerm::written_address_equal(
                 &Address::new(block, AddressOffset::constant(0)),
@@ -262,10 +263,8 @@ mod tests {
             BooleanOperandView::Shared(&roots[0])
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
-        let one = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
-        let zero = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(0));
+        let one = KernelTerm::int32_literal(1);
+        let zero = KernelTerm::int32_literal(0);
         let observations = roots.map(|guard| {
             SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,

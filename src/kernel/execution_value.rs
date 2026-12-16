@@ -2706,8 +2706,7 @@ impl RetainedProgramValue {
 
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
-    // TODO(M5-delete): the export behind `StoredMachineTerm::old_form` and
-    // `SharedPureApplication::integer_address_bits`; dies with them.
+    // TODO(M5-delete): remove with `StoredMachineTerm::old_form`.
     pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
         matches!(
             self.program_type(),
