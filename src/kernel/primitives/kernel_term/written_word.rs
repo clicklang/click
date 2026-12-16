@@ -1232,7 +1232,7 @@ mod tests {
             ),
         ];
         let arguments = vec![
-            PureFunctionArgument::Value(t::int32_value(&t::int32_variable(997_608))),
+            PureFunctionArgument::Value(t::int32_value(t::int32_variable(997_608))),
             PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::observe_shared(
                     Ty::UInt32,

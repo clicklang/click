@@ -406,7 +406,7 @@ fn check_call_argument(value: ProgramValue, expected: &KernelTerm) {
     assert_eq!(carrier.unwrap().producer(), expected);
     assert_eq!(
         SpecCallArgument::call_operands(vec![argument.clone()]),
-        [expected.clone()]
+        std::slice::from_ref(expected)
     );
     let payload = call_arguments(vec![argument]).pop().unwrap();
     for slot in [payload, stored.pure_call_argument()] {

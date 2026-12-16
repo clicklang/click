@@ -568,6 +568,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 close();
             }
             have parent == node_parent;
+            have rb_parent_is(t.model, parent) == 1 by {
+                rewrite(t.model, RbTree::Node(identity, node_parent, color, left_model, right_model));
+                rewrite(parent, node_parent);
+                apply(rb_parent_is_node_of(identity, node_parent, color, left_model, right_model));
+            }
             loop {
                 owns c: ctx_at(node, root);
                 owns t: rb_at(node);

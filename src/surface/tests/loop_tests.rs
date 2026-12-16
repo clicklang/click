@@ -1060,12 +1060,14 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
                     }}
                     let before_swap = loop(0).head;
                     if p[j + 1] < p[j] {{
+                        finish();
                         step(); step();
                         {cell_alias}
                         step(); step();
                         {entry_bounds}
                         step();
                     }} else {{
+                        finish();
                         step(); step(); step();
                     }}
                 }}

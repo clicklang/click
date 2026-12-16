@@ -519,11 +519,6 @@ impl OldMachineTerm {
     }
 
     #[cfg(test)]
-    pub(crate) fn uint32_constant(bits: u32) -> Self {
-        Self::literal_word(MachineIntegerType::UInt32, bits.into())
-    }
-
-    #[cfg(test)]
     pub(crate) fn int64_constant(value: i64) -> Self {
         Self::literal_word(MachineIntegerType::Int64, value as u64 as u128)
     }
