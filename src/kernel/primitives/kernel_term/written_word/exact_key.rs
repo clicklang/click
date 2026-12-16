@@ -303,8 +303,17 @@ impl ExactLeaf {
             OldMachineTerm::ClickFunctionApplication {
                 name, arguments, ..
             } => ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall),
-            OldMachineTerm::RetainedBinary { format, .. } => {
-                let root = KernelTerm::owned_written_machine_operand(*format, word.clone());
+            OldMachineTerm::RetainedBinary {
+                format,
+                op,
+                left,
+                right,
+            } => {
+                let root = KernelTerm::machine_binary_shared(
+                    *format,
+                    *op,
+                    [left.root().clone(), right.root().clone()],
+                );
                 RetainedArithmeticWord::from_cast_source(root)
                     .ok()
                     .map(Self::Arithmetic)

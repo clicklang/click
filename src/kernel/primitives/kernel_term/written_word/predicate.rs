@@ -90,22 +90,41 @@ impl<'a> PredicateWord<'a> {
             Self::Root(root) if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) => {
                 owned_atom_from_root(root).or_else(|| Self::exported_read_key(root))
             }
-            // The single identity of a promotion in both forms: a typed cast
-            // root and its written cast word project to one exact cast key,
-            // each from its own fields, so they order and hash alike by
-            // construction. Once the Native promotion path is removed, the
-            // Native-side projection goes with it.
+            // A retained cast records the original encoding and formats,
+            // even when its input could be converted to a constant. Read
+            // the terminal producer without normalizing the cast.
             Self::Root(root)
-                if Self::is_cast_of_variable(root)
-                    || matches!(root.node(), KernelTermNode::IntegerToMachine { .. }) =>
+                if matches!(
+                    root.node(),
+                    KernelTermNode::MachineLiteral(_)
+                        | KernelTermNode::Variable(_)
+                        | KernelTermNode::ThreadHandle(_)
+                        | KernelTermNode::IntegerToMachine { .. }
+                ) || Self::has_keyed_cast_source(root) =>
             {
                 owned_atom_from_root(root)
             }
-            // A literal, a variable, and a cast chain over a read export as
-            // themselves: their written word is the leaf or cast of the read.
-            Self::Root(root) if Self::is_exact_leaf_chain(root) => owned_atom_from_root(root),
             _ => None,
         }
+        .or_else(|| {
+            // Use the same head fields for a slot, an observed occurrence and
+            // a direct producer. In particular a pointer's access class is
+            // evidence, not a component of its written address key.
+            let operand = match self {
+                Self::Root(root) => MachineOperandView::Shared(root),
+                Self::Native(word) => MachineOperandView::Old(word),
+                _ => return None,
+            };
+            if let Some((destination, guard)) = operand.boolean_conversion() {
+                return Some(ExactWrittenKey::BooleanCast(destination, guard));
+            }
+            if let Some((destination, value)) = operand.stored_integer_conversion() {
+                return Some(ExactWrittenKey::IntegerConversion(value, destination));
+            }
+            Some(ExactWrittenKey::ProjectedAddress(
+                operand.written_integer_address()?.clone(),
+            ))
+        })
     }
 
     /// The read a typed read root's written word names: the registered read
@@ -131,32 +150,25 @@ impl<'a> PredicateWord<'a> {
         Some(ExactWrittenKey::Read(load.clone(), kind))
     }
 
-    /// A root whose written word is its exact key's word, so it orders and
-    /// hashes without export: a literal, a machine variable, a read, or a
-    /// cast chain over a variable or a read. A cast of a literal is not one:
-    /// its written word may fold to the converted literal.
-    pub(in crate::kernel) fn is_exact_leaf_chain(root: &KernelTerm) -> bool {
-        let (mut leaf, mut cast) = (root, false);
-        while let KernelTermNode::MachineCast { operand, .. } = leaf.node() {
-            (leaf, cast) = (operand, true);
+    fn has_keyed_cast_source(root: &KernelTerm) -> bool {
+        let KernelTermNode::MachineCast { operand, .. } = root.node() else {
+            return false;
+        };
+        let mut operand = operand;
+        while let KernelTermNode::MachineCast { operand: child, .. } = operand.node() {
+            operand = child;
         }
-        match leaf.node() {
-            KernelTermNode::MachineLiteral(_) => !cast,
-            KernelTermNode::Variable(_) => leaf.is_machine_variable(),
-            KernelTermNode::MemoryLoad { .. } => true,
-            _ => false,
-        }
-    }
-
-    /// A cast chain over a variable: a promotion, or a promotion's operand
-    /// once a 32-bit equality reads it through its sign cast.
-    fn is_cast_of_variable(mut root: &KernelTerm) -> bool {
-        let mut casts = 0;
-        while let KernelTermNode::MachineCast { operand, .. } = root.node() {
-            casts += 1;
-            root = operand;
-        }
-        casts > 0 && matches!(root.node(), KernelTermNode::Variable(_))
+        matches!(
+            operand.node(),
+            KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::Variable(_)
+                | KernelTermNode::ThreadHandle(_)
+                | KernelTermNode::IntegerAddress { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::MemoryLoad { .. }
+                | KernelTermNode::MachineBinary { .. }
+                | KernelTermNode::MachineUnary { .. }
+        )
     }
 
     /// The rank the derived order of this word's written form reads first.
@@ -362,6 +374,100 @@ impl Hash for PredicateWord<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn predicate_keys_keep_address_and_conversion_fields_without_export() {
+        use crate::kernel::{
+            Address, AddressObjectClass, IntegerTerm, SharedIntegerTerm, WrittenWordSlot as Slot,
+        };
+        use std::hash::DefaultHasher;
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let address = Address::symbolic(Variable(1_048_201));
+        let flag = StoredConditionTerm::variable(Variable(1_048_202));
+        let integer: SharedIntegerTerm = IntegerTerm::constant_i64(47).into();
+        let direct = [
+            KernelTerm::numeric_address_term(format, &address, AddressObjectClass::NONE),
+            KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap(),
+            KernelTerm::bool_cast(format, flag.kernel_operand()).unwrap(),
+        ];
+        let slots = [
+            Slot::Address(
+                Box::new(address.clone()),
+                AddressObjectClass::NONE,
+                Default::default(),
+            ),
+            Slot::IntegerConversion(integer.clone(), format, Default::default()),
+            Slot::BoolCast(format, flag.clone(), Default::default()),
+        ]
+        .map(|slot| KernelTerm::from_written_word_slot(format, slot));
+        let keys = [
+            ExactWrittenKey::ProjectedAddress(address),
+            ExactWrittenKey::IntegerConversion(integer, format),
+            ExactWrittenKey::BooleanCast(format, flag),
+        ];
+        let hash = |word: PredicateWord<'_>| {
+            let mut state = DefaultHasher::new();
+            word.hash(&mut state);
+            state.finish()
+        };
+        let before = crate::omt_census::conversion_count();
+        for (i, root) in direct.iter().enumerate() {
+            let word = PredicateWord::from_operand(MachineOperandView::Shared(root));
+            for (j, slot) in slots.iter().enumerate() {
+                let other = PredicateWord::from_operand(MachineOperandView::Shared(slot));
+                assert_eq!(word.cmp(&other), keys[i].cmp(&keys[j]));
+                assert_eq!(word.same_without_export(other), i == j);
+                if i == j {
+                    let mut state = DefaultHasher::new();
+                    keys[i].hash(&mut state);
+                    assert_eq!(hash(word), state.finish());
+                    assert_eq!(hash(other), state.finish());
+                }
+            }
+            assert!(!root.has_exported_machine_leaf());
+        }
+        assert_eq!(crate::omt_census::conversion_count(), before);
+    }
+
+    #[test]
+    fn predicate_casts_preserve_literal_and_operator_spelling_without_folding() {
+        use crate::kernel::{KernelTermExport, MachineCastSpelling, test_terms as t};
+        use MachineIntegerType::{Int32, UInt32, UInt64};
+        use std::hash::DefaultHasher;
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = t::int32_variable(1_048_208);
+        let literal = t::int32_literal(19);
+        let negative =
+            KernelTerm::machine_unary_shared(Int32, MachineUnaryOp::BitwiseNot, x.clone());
+        let sum = t::int32_add(x, literal.clone());
+        let roots = [literal, negative, sum].map(|child| {
+            let cast =
+                KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, Int32, UInt32, child);
+            KernelTerm::machine_cast_shared(MachineCastSpelling::UInt64From32, UInt32, UInt64, cast)
+        });
+        let originals = roots
+            .each_ref()
+            .map(|root| KernelTermExport::machine(root).unwrap());
+        let words = roots
+            .each_ref()
+            .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
+        let hash = |word: PredicateWord<'_>| {
+            let mut hasher = DefaultHasher::new();
+            word.hash(&mut hasher);
+            hasher.finish()
+        };
+        let before = crate::omt_census::conversion_count();
+        for (i, word) in words.iter().enumerate() {
+            assert_eq!(hash(*word), hash(PredicateWord::Native(&originals[i])));
+            for (j, other) in words.iter().enumerate() {
+                let order = originals[i].cmp(&originals[j]);
+                assert_eq!(word.cmp(other), order);
+                assert_eq!(word.cmp(&PredicateWord::Native(&originals[j])), order);
+            }
+        }
+        assert_eq!(crate::omt_census::conversion_count(), before);
+    }
 
     #[test]
     fn retained_predicate_arithmetic_matches_written_order_and_hash() {
