@@ -215,14 +215,34 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         use crate::kernel::{AddressOffset, CompareRelation};
 
-        let Some(SyntaxProposition::Comparison {
-            left: indexed @ SyntaxTerm::Index(base, index),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::Old(saved),
-        }) = search_input.surface_goal()
+        let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() else {
+            return Ok(None);
+        };
+        let Some((
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            CompareRelation::Equal,
+            [left_operand, right_operand],
+        )) = condition.producer_view().comparison()
         else {
             return Ok(None);
         };
+        // The current read, raised on demand, names the pointer field its
+        // array base is read from; the kernel read gives the element index.
+        let Some(SyntaxTerm::MemoryLoad { pointer, .. }) =
+            search_input.machine_operand_spelling(left_operand)
+        else {
+            return Ok(None);
+        };
+        let field = match *pointer {
+            SyntaxTerm::Add(field, _) => *field,
+            field => field,
+        };
+        if !matches!(
+            search_input.machine_operand_spelling(right_operand),
+            Some(SyntaxTerm::Old(_))
+        ) {
+            return Ok(None);
+        }
         let SyntaxTerm::Field {
             lowered:
                 ProgramExpression::TypedLoad {
@@ -230,26 +250,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ..
                 },
             ..
-        } = base.as_ref()
+        } = &field
         else {
             return Ok(None);
         };
-        if !matches!(index.as_ref(), SyntaxTerm::IntegerLiteral(_)) || indexed != saved.as_ref() {
-            return Ok(None);
-        }
-        let field = base.as_ref().clone();
-        let index = index.as_ref().clone();
-        let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() else {
-            return Ok(None);
-        };
-        let Some((
-            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            CompareRelation::Equal,
-            [left, right],
-        )) = condition.producer_view().comparison()
-        else {
-            return Ok(None);
-        };
+        let field_type = field_type.clone();
         let value_type = format.program_type();
         if field_type.pointee_type() != Some(value_type) {
             return Ok(None);
@@ -258,8 +263,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let (Some(left), Some(right)) = (
-            crate::kernel::written_read_operand(left),
-            crate::kernel::written_read_operand(right),
+            crate::kernel::written_read_operand(left_operand),
+            crate::kernel::written_read_operand(right_operand),
         ) else {
             return Ok(None);
         };
@@ -281,6 +286,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(None);
         }
+        let Some(displacement) = current_read.displacement.shared().as_const() else {
+            return Ok(None);
+        };
+        let width_bytes = i64::try_from(width).unwrap_or(i64::MAX);
+        if displacement < 0 || displacement % width_bytes != 0 {
+            return Ok(None);
+        }
+        let index = SyntaxTerm::IntegerLiteral((displacement / width_bytes).to_string());
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };

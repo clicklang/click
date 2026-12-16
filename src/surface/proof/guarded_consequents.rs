@@ -107,8 +107,8 @@ impl<'a> Proof<'a> {
             .outcome_fixed_state_view()
             .or_else(|| self.execution_fixed_state_view())?;
         let mut accesses = Vec::new();
-        if let Some(surface_goal) = self.surface_goal() {
-            collect_goal_field_accesses(surface_goal, &mut accesses);
+        if let Some(goal_spelling) = self.goal_spelling() {
+            collect_goal_field_accesses(&goal_spelling, &mut accesses);
         }
         let bound = self
             .proposition_obligation()
