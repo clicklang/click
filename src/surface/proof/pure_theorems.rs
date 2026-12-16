@@ -1115,74 +1115,19 @@ fn theorem_parameter_pointer_shape(interface_type: InterfaceType) -> Option<(Pro
         InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
             (interface_type.to_kernel_type(), 1)
         }
-        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => (ProgramType::Int8Pointer, 1),
-        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => {
-            (ProgramType::Int16Pointer, 2)
+        // Plain char parameters always use unsigned bytes at this boundary.
+        InterfaceType::CharPointer(_) | InterfaceType::CharArray(_, _) => {
+            (ProgramType::UInt8Pointer, 1)
         }
-        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
-            (ProgramType::UInt16Pointer, 2)
-        }
-        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => {
-            (ProgramType::Int32Pointer, 4)
-        }
-        InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => (ProgramType::UInt8Pointer, 1),
-        InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => {
-            (ProgramType::UInt32Pointer, 4)
-        }
-        InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => {
-            (ProgramType::Int64Pointer, 8)
-        }
-        InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => {
-            (ProgramType::Int128Pointer, 16)
-        }
-        InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => {
-            (ProgramType::UInt64Pointer, 8)
-        }
-        InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => {
-            (ProgramType::UInt128Pointer, 16)
-        }
-        InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => {
-            (ProgramType::Float32Pointer, 4)
-        }
-        InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => {
-            (ProgramType::Float64Pointer, 8)
-        }
-        InterfaceType::Int8PointerPointer => (
-            interface_type.to_kernel_type(),
-            i64::from(
-                interface_type
-                    .pointee_type()
-                    .expect("pointer-to-pointer parameter has a pointee")
-                    .to_kernel_type()
-                    .byte_width(),
-            ),
-        ),
-        InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer => (
-            interface_type.to_kernel_type(),
-            i64::from(
-                interface_type
-                    .pointee_type()
-                    .expect("pointer-to-pointer parameter has a pointee")
-                    .to_kernel_type()
-                    .byte_width(),
-            ),
-        ),
         InterfaceType::PointerArray(_, _, _) => (interface_type.to_kernel_type(), 8),
-        _ => return None,
+        InterfaceType::ParameterPointer(_) => return None,
+        _ => {
+            let element = interface_type.pointee_type()?;
+            (
+                element.pointer_type()?.to_kernel_type(),
+                i64::from(element.to_kernel_type().byte_width()),
+            )
+        }
     })
 }
 

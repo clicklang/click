@@ -376,7 +376,7 @@ impl Parser {
             .collect();
         let supports_local_objects = !qualified_scalar
             && storage.fields.values().all(|field| {
-                is_arithmetic_type(field.interface_type)
+                field.interface_type.is_c_arithmetic()
                     && field.enum_name.is_none()
                     && field.struct_name.is_none()
                     && field.union_name.is_none()
@@ -754,8 +754,8 @@ impl Parser {
                 if !self
                     .source_expression_type(&value)
                     .is_some_and(|ty| match field {
-                        Member::Bits(_) => is_integer_type(ty),
-                        Member::Scalar { .. } => is_arithmetic_type(ty),
+                        Member::Bits(_) => ty.is_c_integer(),
+                        Member::Scalar { .. } => ty.is_c_arithmetic(),
                     })
                     || self.expression_has_runtime_effect(&value)
                 {
