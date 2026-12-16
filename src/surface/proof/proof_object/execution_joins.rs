@@ -1787,28 +1787,7 @@ impl<'a> Proof<'a> {
         record: &ExecutionProofCaseSplit<'a>,
         assertions: Vec<ProofAssertion>,
     ) -> Result<Self, ClickError> {
-        let [then_steps, else_steps] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
-        let then_view = self.sibling_execution_arm_view_from_bases(
-            "then",
-            record.split,
-            record.arm_branches[0],
-            then_steps,
-            &record.base_facts[0],
-            &record.common_facts,
-            &record.base_executions[0],
-            None,
-        )?;
-        let else_view = self.sibling_execution_arm_view_from_bases(
-            "else",
-            record.split,
-            record.arm_branches[1],
-            else_steps,
-            &record.base_facts[1],
-            &record.common_facts,
-            &record.base_executions[1],
-            None,
-        )?;
+        let arms = self.proof_case_arm_views(record)?;
         let statement_index = record.parent_execution.core.frontier.next_statement_index;
         let parts = self.merge_interface_execution_join(
             &record.common_facts,
@@ -1821,7 +1800,7 @@ impl<'a> Proof<'a> {
             Some(&record.case_condition),
             None,
             assertions,
-            [then_view, else_view],
+            arms,
         )?;
         self.resume_parent_after_sibling_join_from_marker(
             &record.marker,
@@ -2997,6 +2976,29 @@ impl<'a> Proof<'a> {
         &self,
         record: &ExecutionProofCaseSplit<'a>,
     ) -> Result<Self, ClickError> {
+        let arms = self.proof_case_arm_views(record)?;
+        let parts = self.merge_terminal_execution_join(
+            &record.common_facts,
+            &record.parent_execution,
+            record.parent_execution.core.frontier.next_statement_index,
+            record.execution_start_state.clone(),
+            Some(record.case_condition.clone()),
+            None,
+            Some(record.route),
+            arms,
+        )?;
+        self.resume_parent_after_sibling_join_from_marker(
+            &record.marker,
+            record.split,
+            record.arm_branches,
+            parts,
+        )
+    }
+
+    fn proof_case_arm_views<'v>(
+        &'v self,
+        record: &'v ExecutionProofCaseSplit<'a>,
+    ) -> Result<[CheckedExecutionJoinArm<'v>; 2], ClickError> {
         let [then_steps, else_steps] =
             self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
         let then_view = self.sibling_execution_arm_view_from_bases(
@@ -3019,22 +3021,7 @@ impl<'a> Proof<'a> {
             &record.base_executions[1],
             None,
         )?;
-        let parts = self.merge_terminal_execution_join(
-            &record.common_facts,
-            &record.parent_execution,
-            record.parent_execution.core.frontier.next_statement_index,
-            record.execution_start_state.clone(),
-            Some(record.case_condition.clone()),
-            None,
-            Some(record.route),
-            [then_view, else_view],
-        )?;
-        self.resume_parent_after_sibling_join_from_marker(
-            &record.marker,
-            record.split,
-            record.arm_branches,
-            parts,
-        )
+        Ok([then_view, else_view])
     }
 
     /// Reduces the two sibling arms of an in-`Proof` execution split to the
