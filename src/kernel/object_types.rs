@@ -493,11 +493,71 @@ mod tests {
             classes: Default::default(),
             arguments: BTreeSet::from([0, 1]),
         };
-        let (_, evidence) = pure_pointer_result_class(Some(&summary), &values);
+        let (_, evidence) = pure_pointer_result_class(Some(&summary), |index| values.get(index));
         let evidence = evidence.unwrap();
         assert!(evidence.has_class(&class()));
         assert_eq!(evidence.premises.len(), 2);
     }
+
+    #[test]
+    fn pointer_result_uses_only_selected_native_and_descriptor_positions() {
+        let pointer = |index: usize, origin: CAccessClass| {
+            ProgramValue::typed_pointer(
+                Address::symbolic(Variable(900_020 + index as u64)),
+                ProgramType::Int32Pointer,
+            )
+            .with_contract_pointer_object_class(
+                Some(origin.clone()),
+                Some(origin),
+                index,
+                44,
+            )
+        };
+        let native = [
+            crate::kernel::test_terms::int32_literal_value(7),
+            pointer(1, class()),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            pointer(3, class()),
+            pointer(4, CAccessClass::Struct(CStructClass::opaque("other"))),
+        ];
+        let mut descriptors = native.clone().map(PureFunctionArgument::Value);
+        descriptors[1] = PureFunctionArgument::ArrayRef {
+            point: None,
+            pointer: native[1].clone(),
+            element_type: ProgramType::Int32,
+        };
+        let check = |positions: &[usize], all_null: bool, premises: Option<usize>| {
+            let summary = PurePointerResult {
+                classes: Default::default(),
+                arguments: positions.iter().copied().collect(),
+            };
+            for (null, evidence) in [
+                pure_pointer_result_class_from(Some(&summary), |index| {
+                    assert!(positions.contains(&index));
+                    native.get(index)
+                }),
+                pure_pointer_result_class(Some(&summary), |index| {
+                    assert!(positions.contains(&index));
+                    descriptors.get(index)
+                }),
+            ] {
+                assert_eq!(null, all_null);
+                assert_eq!(
+                    evidence.map(|e| {
+                        assert!(e.has_class(&class()));
+                        e.premises.len()
+                    }),
+                    premises
+                );
+            }
+        };
+        check(&[1, 2, 3], false, Some(2));
+        check(&[2], true, None);
+        check(&[1, 4], false, None);
+        check(&[0, 1], false, None);
+        check(&[1, 5], false, None);
+    }
+
     mod scaling_tests {
         include!("../scaling_tests/kernel/object_types/tests.rs");
     }

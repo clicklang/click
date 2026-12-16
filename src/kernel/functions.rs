@@ -4233,15 +4233,10 @@ fn execute_verified_function_applications_with_suspension(
                 })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
-                let arguments = argument_values
-                    .native_values()
-                    .unwrap_or_default()
-                    .iter()
-                    .cloned()
-                    .map(PureFunctionArgument::Value)
-                    .collect::<Vec<_>>();
-                let (all_null, evidence) =
-                    super::spec::pure_pointer_result_class(application.pointer_result, &arguments);
+                let (all_null, evidence) = super::spec::pure_pointer_result_class_from(
+                    application.pointer_result,
+                    |index| argument_values.native_values()?.get(index),
+                );
                 if all_null {
                     pointer.replace_pointer(Address::null());
                 }
