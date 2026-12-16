@@ -433,9 +433,8 @@ fn spec_integer_arguments_keep_signedness_and_argument_order_in_both_call_paths(
     let _session = VerificationSession::enter();
     let mut arguments = Vec::new();
     let mut expected = Vec::new();
-    for (i, format) in FORMATS[..6]
-        .iter()
-        .copied()
+    for (i, format) in FORMATS
+        .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
         .enumerate()
     {
@@ -457,6 +456,77 @@ fn spec_integer_arguments_keep_signedness_and_argument_order_in_both_call_paths(
         assert_eq!(format, MachineIntegerType::Int32);
         assert_eq!(call.children(), expected.as_slice());
         assert!(path.facts.is_empty() && path.obligations.is_empty());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn word64_arguments_keep_written_literal_keys_and_selected_read_sites() {
+    use crate::kernel::execution_value::storage_keys::{ArgumentKey, ProgramStorageKey};
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let cell = Address::symbolic(Variable(995880));
+    for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+        let mut keys = Vec::new();
+        for root in [
+            roots::uint32_literal(7).with_machine_observation_type(format),
+            roots::machine_literal(format, 7),
+            roots::read_root(
+                format,
+                point.clone().for_exact_read(),
+                cell.clone(),
+                LoadKind::Bits64,
+            ),
+            roots::read_root(
+                format,
+                point.clone().for_indexed_cell_read(),
+                cell.clone(),
+                LoadKind::Bits64,
+            ),
+        ] {
+            let value = roots::machine_value(format, root.clone());
+            check_call_argument(value.clone(), &root);
+            let expected = ArgumentKey::Program(ProgramStorageKey::native(&value));
+            let argument = SpecCallArgument::from_value(SpecValue::Native(value));
+            let payload = call_arguments(vec![argument]);
+            let key = ArgumentKey::native(&payload[0]);
+            assert_eq!(key, expected);
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1], "different written literal widths");
+        assert_eq!(keys[2], keys[3], "same selected cell and version");
+    }
+}
+
+#[test]
+fn word64_spec_arguments_preserve_address_metadata_and_complete_word_refusals() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(995881));
+    let exports = KernelTermExport::machine_export_count();
+    for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+        for class in [CScalarClass::Int, CScalarClass::Char] {
+            let root = KernelTerm::rewritten_integer_address(
+                format,
+                &address,
+                Some(CAccessClass::Scalar(class)),
+            );
+            let numeric = roots::machine_value(format, root.clone());
+            for input in [SpecValue::Native(numeric), SpecValue::Shared(root.clone())] {
+                let argument = SpecCallArgument::from_value(input);
+                assert_eq!(argument.into_typed_call_operand().0, root);
+            }
+        }
+        let complete = roots::machine_literal_value(format, 7).complete_word(address.clone());
+        let payload = call_arguments(vec![SpecCallArgument::from_value(SpecValue::Native(
+            complete.clone(),
+        ))]);
+        assert!(matches!(&payload[0], PureFunctionArgument::Value(value) if value == &complete));
+        assert!(
+            ProgramValue::machine_call(format, "reject_pointer_word".into(), payload).is_none()
+        );
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
