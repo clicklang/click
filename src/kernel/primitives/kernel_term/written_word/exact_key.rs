@@ -646,24 +646,7 @@ mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
 
-    #[derive(Default)]
-    struct HashWrites(Vec<Vec<u8>>);
-
-    impl Hasher for HashWrites {
-        fn write(&mut self, bytes: &[u8]) {
-            self.0.push(bytes.to_vec());
-        }
-
-        fn finish(&self) -> u64 {
-            0
-        }
-    }
-
-    fn hash_writes(value: &impl Hash) -> Vec<Vec<u8>> {
-        let mut writes = HashWrites::default();
-        value.hash(&mut writes);
-        writes.0
-    }
+    use crate::kernel::test_terms::hash_writes;
 
     #[test]
     fn predicate_word_calls_keep_nested_cast_and_fold_hash_fields() {
