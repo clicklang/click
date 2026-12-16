@@ -4163,13 +4163,7 @@ fn raise_narrow_literal_comparison(
     };
     let comparison = SyntaxProposition::Comparison {
         left: operand(left)?,
-        operator: match relation {
-            CompareRelation::Equal => ComparisonOperator::Equal,
-            CompareRelation::LessThan => ComparisonOperator::LessThan,
-            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-        },
+        operator: relation.into(),
         right: operand(right)?,
     };
     Some(if truth {
@@ -5004,13 +4998,7 @@ fn synthesize_surface_atomic_proposition(
             )
         )
     })?;
-    let operator = match relation {
-        CompareRelation::Equal => ComparisonOperator::Equal,
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-        CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-    };
+    let operator = ComparisonOperator::from(relation);
     if let Some([left, right]) =
         crate::kernel::machine_integer::comparison::int32_fold_equality_operands(
             format, relation, operands,
@@ -7945,22 +7933,12 @@ fn raise_kernel_term_dispatch(
         Node::IntegerCompare {
             operator,
             arguments,
-        } => {
-            use crate::kernel::IntegerComparisonOperator as C;
-            noted_bool_value(SyntaxProposition::Comparison {
-                left: integer_typed_expression(recurse(&arguments[0])?),
-                operator: match operator {
-                    C::Equal => ComparisonOperator::Equal,
-                    C::NotEqual => ComparisonOperator::NotEqual,
-                    C::LessThan => ComparisonOperator::LessThan,
-                    C::LessEqual => ComparisonOperator::LessEqual,
-                    C::GreaterThan => ComparisonOperator::GreaterThan,
-                    C::GreaterEqual => ComparisonOperator::GreaterEqual,
-                },
-                right: recurse(&arguments[1])?,
-            })
-            .ok()?
-        }
+        } => noted_bool_value(SyntaxProposition::Comparison {
+            left: integer_typed_expression(recurse(&arguments[0])?),
+            operator: (*operator).into(),
+            right: recurse(&arguments[1])?,
+        })
+        .ok()?,
         Node::BoolCompare {
             format,
             relation,
@@ -8064,13 +8042,7 @@ fn raise_kernel_term_dispatch(
                     Some(literal) => literal,
                     None => operand(&arguments[0])?,
                 },
-                operator: match relation {
-                    CompareRelation::Equal => ComparisonOperator::Equal,
-                    CompareRelation::LessThan => ComparisonOperator::LessThan,
-                    CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-                    CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-                    CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-                },
+                operator: (*relation).into(),
                 right: match right_literal {
                     Some(literal) => literal,
                     None => operand(&arguments[1])?,
