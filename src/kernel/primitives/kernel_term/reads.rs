@@ -137,6 +137,31 @@ impl KernelMemoryRead {
     }
 }
 
+impl WrittenMachineRead {
+    /// Load equality compares the selected origin even when no arithmetic
+    /// operand exists. Preserve the cell and point that supplied this read.
+    pub(in crate::kernel) fn load_atom_operand(&self) -> KernelTerm {
+        // An origin can predate read-version selection. Constructing
+        // a new float read there would select a point a second time.
+        let selected_float = |carrier| {
+            KernelTerm::exact_scalar_input(
+                carrier,
+                WrittenWordInput::Word(WrittenWordSlot::Read(self.clone(), OnceLock::new())),
+            )
+        };
+        match self.kind() {
+            LoadKind::Float32 => selected_float(ProgramType::Float32),
+            LoadKind::Float64 => selected_float(ProgramType::Float64),
+            // Algebraic memory loads use an opaque Int32 carrier. Their
+            // algebraic load kind remains part of the key.
+            LoadKind::Algebraic(_) => {
+                KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, self.clone())
+            }
+            _ => self.integer_operand().expect("integer load kind"),
+        }
+    }
+}
+
 impl KernelTermImport {
     // An exact field preserves the written name. Its registered read has a
     // separate reader scope and cannot share the field's output slot.

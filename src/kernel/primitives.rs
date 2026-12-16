@@ -4946,19 +4946,15 @@ impl AlgebraicTermNode {
             .written_read(LoadKind::of_algebraic(algebraic_type))
     }
 
-    /// The written algebraic read as a native term for load comparisons and
-    /// walkers that still consume one.
-    /// Machine visitors need the cell, read point and algebraic decoding.
+    /// Load comparisons and machine visitors need the selected cell, read
+    /// point and algebraic decoding.
     /// The carrier width never changes the load kind or the access width.
     pub(crate) fn memory_load_carrier(
         point: &ProgramPoint,
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> KernelTerm {
-        KernelTerm::from_owned_machine_read(
-            MachineIntegerType::Int32,
-            Self::written_memory_read(point, pointer, algebraic_type),
-        )
+        Self::written_memory_read(point, pointer, algebraic_type).load_atom_operand()
     }
 
     /// Decode a rewritten descriptor at the same algebraic type. Reads of

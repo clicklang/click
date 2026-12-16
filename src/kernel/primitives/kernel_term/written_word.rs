@@ -473,6 +473,18 @@ impl WrittenWordSlot {
         match self {
             Self::Produced(producer) => (Some(producer.format()), producer.operand_view()),
             Self::Leaf(leaf, _) => leaf.argument(),
+            Self::Compound(operation) => {
+                // A cast declares its result. A fold, match or choice can still
+                // use a typed root for inspection without declaring a slot width.
+                let width = match operation.parts().first() {
+                    Some(WrittenCompoundPart::Cast(_, _, destination)) => Some(*destination),
+                    _ => None,
+                };
+                (width, MachineOperandView::Shared(operation.argument_root()))
+            }
+            Self::Float(root) if self.is_float_arithmetic() => {
+                (None, MachineOperandView::Shared(root))
+            }
             _ => MachineOperandView::from(self.written()).word_argument(),
         }
     }
@@ -1027,6 +1039,53 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    #[test]
+    fn floating_word_arguments_borrow_arithmetic_before_export() {
+        use crate::kernel::FloatBinaryOperator;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, carrier) in [
+            (KernelFloatType::Float32, MachineIntegerType::UInt32),
+            (KernelFloatType::Float64, MachineIntegerType::UInt64),
+        ] {
+            let value = format.written_literal(carrier, 37);
+            let negative = KernelTerm::float_negate(format, value.clone()).unwrap();
+            let sum = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Add,
+                [value.clone(), negative.clone()],
+            )
+            .unwrap();
+            let call = KernelTerm::written_word_call(
+                MachineIntegerType::UInt8,
+                "float_arguments".into(),
+                [negative.clone(), sum.clone()].map(WrittenWordSlot::Float),
+            );
+            let before = (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count(),
+            );
+            let (_, words) = MachineOperandView::Shared(&call).word_call().unwrap();
+            for (index, expected) in [&negative, &sum].into_iter().enumerate() {
+                let (None, view) = words.argument(index).unwrap() else {
+                    panic!("arithmetic argument has no integer declaration")
+                };
+                assert!(
+                    matches!(view.float_operation(), Some(FloatOperandView::Shared(root)) if root == expected)
+                );
+                assert!(!expected.has_cached_machine_leaf());
+            }
+            assert!(!value.has_cached_machine_leaf());
+            assert!(!call.node().written_call_has_native_output());
+            assert_eq!(
+                (
+                    KernelTermExport::machine_export_count(),
+                    KernelTermExport::float_export_count()
+                ),
+                before
+            );
+        }
+    }
 
     /// Each slot opens to exactly the root its written word imports to.
     #[test]
@@ -1610,6 +1669,11 @@ mod tests {
             let roots = [exact_first, !exact_first].map(|exact| make(exact, item, 1));
             let key = roots[0].scalar_storage_key();
             assert_eq!(key, roots[1].scalar_storage_key());
+            assert!(
+                roots
+                    .iter()
+                    .all(|root| MachineOperandView::Shared(root).is_written_match())
+            );
             assert_ne!(
                 key,
                 make(exact_first, Variable(997560), 1).scalar_storage_key()

@@ -674,7 +674,13 @@ impl<'a> MachineCallWords<'a> {
         Some(match self {
             Self::Written(slots) => slots.get(index)?.argument(),
             Self::Native(words) => MachineOperandView::Old(words.get(index)?).word_argument(),
-            Self::Shared(words) => MachineOperandView::Shared(words.get(index)?).word_argument(),
+            Self::Shared(words) => {
+                let root = words.get(index)?;
+                (
+                    MachineOperandView::declared_format(root),
+                    MachineOperandView::Shared(root),
+                )
+            }
         })
     }
 
@@ -840,14 +846,21 @@ impl<'a> MachineOperandView<'a> {
             })
     }
 
+    fn declared_format(root: &KernelTerm) -> Option<MachineIntegerType> {
+        match root.ty() {
+            KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
+            _ => None,
+        }
+    }
+
     /// Only inspect the selected producer. Untagged calls and conditionals expose
     /// their children through word_call and conditional_view without a guessed carrier.
     pub(in crate::kernel) fn word_argument(self) -> (Option<MachineIntegerType>, Self) {
         let format = match self {
-            Self::Shared(root) => match root.ty() {
-                KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
-                _ => None,
-            },
+            // A bare name in a written argument has no width of its own.
+            // Its enclosing conditional may be opened at a temporary width.
+            Self::Shared(root) if matches!(root.node(), KernelTermNode::Variable(_)) => None,
+            Self::Shared(root) => Self::declared_format(root),
             Self::Old(OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf)) => {
                 return leaf.word_argument();
             }
@@ -1093,6 +1106,12 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// The selected scrutinee alone; equality-premise selection does not need arms.
+    pub(crate) fn is_written_match(self) -> bool {
+        self.is_match()
+            || matches!(self, Self::Shared(root) if root.node().written_word_slot()
+                .is_some_and(|slot| slot.match_scrutinee().is_some()))
+    }
+
     pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
             Self::Old(_) => Some(self.written_match()?.0),
@@ -1328,6 +1347,19 @@ impl<'a> MachineOperandView<'a> {
     /// Inspect the original word inside a generic scalar or call argument.
     /// A produced word slot retains the whole written operand, even if the
     /// enclosing predicate observes it at a different width.
+    /// Inspect one argument without projecting its containing call or sibling slots.
+    pub(crate) fn written_argument_operand(self) -> Option<Self> {
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        if let Some(slot) = root.written_machine_slot() {
+            return slot.written_operand_root().map(Self::Shared);
+        }
+        Some(Self::Shared(
+            root.captured_machine_argument()?.written_producer(),
+        ))
+    }
+
     pub(crate) fn written_input_view(self) -> Self {
         if let Self::Shared(root) = self
             && let Some(producer) = root.written_machine_slot()
@@ -1563,6 +1595,7 @@ impl<'a> MachineOperandView<'a> {
             return format;
         }
         let written = match self {
+            Self::Shared(root) => Self::declared_format(root),
             Self::Old(OldMachineTerm::MemoryLoad(read)) => read.kind().written_integer_format(),
             Self::Old(OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::SharedLeaf(_)) => {
                 self.written_literal_bits().map(|(written, _)| written)

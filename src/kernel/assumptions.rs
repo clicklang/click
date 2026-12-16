@@ -339,11 +339,69 @@ fn with_load_atom_operand<T>(
     read: &WrittenMachineRead,
     use_operand: impl FnOnce(MachineOperandView<'_>) -> T,
 ) -> T {
-    if let Some(root) = read.integer_operand() {
-        use_operand(MachineOperandView::Shared(&root))
-    } else {
-        use_operand(MachineOperandView::Old(&read.clone().into_word()))
+    use_operand(MachineOperandView::Shared(&read.load_atom_operand()))
+}
+
+#[cfg(test)]
+#[test]
+fn load_atom_operands_retain_noninteger_origins_without_selecting_a_new_read() {
+    use crate::kernel::{
+        AlgebraicType, ExecutionState, KernelMemoryRead, KernelTermExport, KernelType,
+        WrittenWordSlot,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(1_099_421));
+    let opaque = AlgebraicType::parameter("load_atoms::T".into());
+    let exports = KernelTermExport::machine_export_count();
+    for site in [
+        point.clone(),
+        point.clone().for_exact_read(),
+        point.for_indexed_cell_read(),
+    ] {
+        let cell = KernelMemoryRead::at(site, &address);
+        let mut keys = std::collections::HashSet::new();
+        for kind in [
+            LoadKind::Float32,
+            LoadKind::Float64,
+            LoadKind::of_algebraic(&opaque),
+        ] {
+            let read = cell.written_read(kind);
+            assert!(read.integer_operand().is_none());
+            with_load_atom_operand(&read, |view| {
+                let MachineOperandView::Shared(root) = view else {
+                    panic!("retained load atom")
+                };
+                let carrier = match kind {
+                    LoadKind::Float32 => ProgramType::Float32,
+                    LoadKind::Float64 => ProgramType::Float64,
+                    LoadKind::Algebraic(_) => ProgramType::Int32,
+                    _ => unreachable!(),
+                };
+                assert_eq!(root.ty(), &KernelType::Program(carrier));
+                assert_eq!(view.read_kind(), Some(kind));
+                let (selected, pointer, selected_kind) = view.written_read_parts().unwrap();
+                assert_eq!(selected.read_version_id(), read.point().read_version_id());
+                assert_eq!(selected.is_exact_read(), read.point().is_exact_read());
+                assert_eq!((pointer, selected_kind), (&address, kind));
+                let held = crate::kernel::eval::written_read_operand(view).unwrap();
+                assert_eq!(held.borrowed_identity(), read.borrowed_identity());
+                let (load, kind) = read.identity();
+                let key = view.written_scalar_key();
+                assert_eq!(
+                    key,
+                    ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
+                );
+                assert!(keys.insert(key));
+                assert!(
+                    matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(_,output)) if output.get().is_none())
+                );
+            });
+        }
     }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 fn compare_load_atoms(
