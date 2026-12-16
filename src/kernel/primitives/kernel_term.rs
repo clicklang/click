@@ -3507,24 +3507,23 @@ mod tests {
                 .unwrap();
             assert_eq!(held.identity(), read.identity());
             assert!(held.written_read_parts().0.written_read_key() == selected.written_read_key());
-            let legacy = read.clone().into_word();
-            assert!(prepared.scalar_storage_key().matches_native(&legacy));
-            let old_call = OldMachineTerm::ClickFunctionApplication {
-                name: "read_argument".into(),
-                arguments: vec![direct],
-                declared: crate::kernel::DeclaredResultType::int32(),
+            assert!(prepared.scalar_storage_key().matches_written_read(&read));
+            let call_key = |value| {
+                KernelTerm::written_mixed_call(
+                    MachineIntegerType::Int32,
+                    "read_argument".into(),
+                    vec![value],
+                    DeclaredResultType::int32(),
+                )
+                .scalar_storage_key()
             };
             let key = ScalarStorageKey::mixed_call(&application);
-            assert_eq!(key, ScalarStorageKey::native(&old_call));
-            assert!(key.matches_native(&old_call));
-            let wrong_carrier = OldMachineTerm::ClickFunctionApplication {
-                name: "read_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(legacy),
-                ))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
-            assert!(!key.matches_native(&wrong_carrier));
+            assert_eq!(key, call_key(direct));
+            let signed = crate::kernel::RetainedInt64::from_read(read).expect("registered Int64");
+            assert_ne!(
+                key,
+                call_key(PureFunctionArgument::Value(ProgramValue::Int64(signed)))
+            );
             keys.push(key);
             assert!(!application.has_written_scalar_argument_output(0));
             assert!(

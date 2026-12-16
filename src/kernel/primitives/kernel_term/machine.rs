@@ -2191,15 +2191,15 @@ mod tests {
 
     #[test]
     fn machine_cast_bridge_keeps_source_and_destination_without_evaluation() {
-        let source = PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: MachineIntegerType::Int32,
-                to: MachineIntegerType::UInt64,
-                value: Box::new(OldMachineTerm::constant(u32::MAX)),
-            }),
-        ));
+        use crate::kernel::test_terms as t;
+        let cast = t::machine_cast(
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            t::int32_literal(u32::MAX),
+        );
+        let source = PureFunctionArgument::Value(t::uint64_value(cast.clone()));
         let term = KernelTermImport::default().argument(&source);
+        assert_eq!(term, cast);
         assert_eq!(
             term.children()[0].ty(),
             &KernelType::Program(ProgramType::Int32)

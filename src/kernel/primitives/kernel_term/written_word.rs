@@ -119,14 +119,11 @@ impl WrittenMixedCall {
 
     /// The selected application whose call root this slot opens to. Its
     /// arguments are the slots' written arguments, as the native word holds them.
-    fn application(&self) -> SharedPureApplication {
+    pub(in crate::kernel::primitives) fn application(&self) -> SharedPureApplication {
         crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
-        SharedPureApplication::intern_carried(
+        SharedPureApplication::from_written_slots(
             self.name.clone(),
-            self.slots
-                .iter()
-                .map(|slot| slot.written().clone())
-                .collect(),
+            &self.slots,
             self.declared.clone(),
         )
     }
@@ -689,17 +686,7 @@ impl WrittenWordSlot {
                     call.with_slots(
                         call.slots
                             .iter()
-                            .map(|arg| match arg {
-                                ApplicationSlot::Input(value) => {
-                                    ApplicationSlot::Input(value.clone())
-                                }
-                                ApplicationSlot::Scalar { producer, .. } => {
-                                    ApplicationSlot::Scalar {
-                                        producer: producer.clone(),
-                                        output: OnceLock::new(),
-                                    }
-                                }
-                            })
+                            .map(ApplicationSlot::retained_input)
                             .collect(),
                     ),
                 )

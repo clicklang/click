@@ -248,6 +248,16 @@ impl ApplicationSlot {
         )
     }
 
+    pub(in crate::kernel::primitives) fn retained_input(&self) -> Self {
+        match self {
+            Self::Input(argument) => Self::Input(argument.clone()),
+            Self::Scalar { producer, .. } => Self::Scalar {
+                producer: producer.clone(),
+                output: OnceLock::new(),
+            },
+        }
+    }
+
     pub(in crate::kernel) fn written(&self) -> &PureFunctionArgument {
         match self {
             Self::Scalar { producer, output } => {
@@ -735,6 +745,22 @@ impl SharedPureApplication {
         arguments: &[PureFunctionArgument],
     ) -> Arc<PureApplicationIdentity> {
         Self::intern_identity(name, application_argument_keys(arguments))
+    }
+
+    /// Keep the selected scalar producers when a written call becomes an application.
+    pub(in crate::kernel::primitives) fn from_written_slots(
+        name: String,
+        slots: &[ApplicationSlot],
+        declared: DeclaredResultType,
+    ) -> Self {
+        debug_assert!(declared.get().is_some(), "missing result type for {name}");
+        let identity = Self::identity_for_written_slots(&name, slots);
+        let arguments = ApplicationArguments::Slots {
+            slots: slots.iter().map(ApplicationSlot::retained_input).collect(),
+            written: OnceLock::new(),
+            rebuilt: false,
+        };
+        Self::with_arguments(identity, name, arguments, declared)
     }
 
     pub(in crate::kernel) fn identity_for_written_slots(
@@ -1517,6 +1543,10 @@ impl SharedMachineIntegerTerm {
             arguments.clone(),
             declared.clone(),
         );
+        Some(Self::from_click_application(ty, producer))
+    }
+
+    fn from_click_application(ty: MachineIntegerType, producer: SharedPureApplication) -> Self {
         let root = KernelTermImport::click_call_root(ty, &producer);
         let call = Self::from_shared(ty, root).expect("a Click call root is a shared operand");
         let spelled = match &call.0.operand {
@@ -1528,14 +1558,14 @@ impl SharedMachineIntegerTerm {
                 root, structural, ..
             } = &spelled.0.operand
             else {
-                return Some(call);
+                return call;
             };
             let spelling =
                 structural.get_or_init(|| MachineWordSpelling::Application(producer.clone()));
             if matches!(spelling, MachineWordSpelling::Application(stored)
                 if stored.payload_id() == producer.payload_id())
             {
-                return Some(call);
+                return call;
             }
             root.source.clone()
         };
@@ -1557,10 +1587,10 @@ impl SharedMachineIntegerTerm {
             native_source: OnceLock::new(),
             structural: OnceLock::from(MachineWordSpelling::Application(producer)),
         });
-        Some(node(MachineIntegerOperand::ExactShared {
+        node(MachineIntegerOperand::ExactShared {
             producer: spelled,
             _identity: call,
-        }))
+        })
     }
 
     fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {

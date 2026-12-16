@@ -12176,6 +12176,7 @@ mod stated_requirement_tests {
 #[cfg(test)]
 mod dynamic_current_load_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     fn pointer() -> Address {
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
@@ -12186,15 +12187,17 @@ mod dynamic_current_load_tests {
         let pointer = pointer();
         let memory = SymbolicMemory::new();
         let retained_state = crate::kernel::intern_memory_ref(&memory);
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = t::int32_read(
             ProgramPoint::at(&retained_state).for_exact_read(),
             pointer.clone(),
-            crate::kernel::LoadKind::Int32,
         );
-        let widened = crate::kernel::OldMachineTerm::int64_from_32(load.clone());
-        let value = Term::ProgramValue(
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(widened)).into(),
+        let widened = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Int64From32,
+            MachineIntegerType::Int32,
+            MachineIntegerType::Int64,
+            load.clone(),
         );
+        let value = Term::ProgramValue(ProgramValue::Int64(t::retained_int64(widened)).into());
         // A read named at a point reads its own kind's bytes, including
         // when a signed widening consumes it.
         assert_eq!(
@@ -12202,9 +12205,10 @@ mod dynamic_current_load_tests {
             vec![(pointer.clone(), 4)]
         );
 
-        let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, load),
-        ));
+        let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(t::shared_machine(
+            MachineIntegerType::Int64,
+            load,
+        )));
         let condition = Term::Condition(crate::kernel::IntegerComparisonOperator::Equal.written(
             integer,
             SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
@@ -12230,12 +12234,11 @@ mod dynamic_current_load_tests {
     }
 
     fn load_payload(memory: &SymbolicMemory, format: MachineIntegerType) -> SharedIntegerTerm {
-        let load = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        let load = IntegerTerm::Machine(t::shared_machine(
             format,
-            crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+            t::int32_read(
+                ProgramPoint::at(&crate::kernel::intern_memory_ref(memory)),
                 pointer(),
-                crate::kernel::LoadKind::Int32,
             ),
         ))
         .into();
@@ -12262,10 +12265,9 @@ mod dynamic_current_load_tests {
         ] {
             let _session = VerificationSession::enter();
             let memory = SymbolicMemory::new();
-            let other = memory.clone().store(
-                pointer(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
-            );
+            let other = memory
+                .clone()
+                .store(pointer(), ProgramValue::int32_literal(1));
             let root = conversion_root(load_payload(&memory, format), MachineIntegerType::Int32);
             let root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
@@ -12385,14 +12387,12 @@ mod dynamic_current_load_tests {
     #[test]
     fn opaque_click_function_carrier_is_rejected() {
         let memory = SymbolicMemory::new();
-        let term = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "opaque".into(),
-                arguments: Vec::new(),
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        ));
+        let term = Term::Bitvector32(t::stored(t::written_mixed_call(
+            MachineIntegerType::Int32,
+            "opaque",
+            Vec::new(),
+            crate::kernel::DeclaredResultType::int32(),
+        )));
         assert!(current_memory_loads_in_term(&term, &memory).is_err());
     }
 }

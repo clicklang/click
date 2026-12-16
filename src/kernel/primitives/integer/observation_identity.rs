@@ -82,6 +82,15 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 roots.borrow_mut().insert(term.id(), normalized);
                 continue;
             }
+            if let KernelType::Program(ty) = term.ty()
+                && let Some(carrier) = MachineIntegerType::from_program_type(*ty)
+                && let Some(call) = term.node().written_word_mixed_call()
+            {
+                let observation = SharedMachineIntegerTerm::from_click_application(carrier, call.application());
+                let normalized = observation.identity_root().expect("a Click call is its root").clone();
+                roots.borrow_mut().insert(term.id(), normalized);
+                continue;
+            }
             if format == MachineIntegerType::UInt64
                 && let Some(crate::kernel::WrittenWordSlot::Leaf(leaf, _)) =
                     term.node().written_word_slot()
@@ -539,28 +548,35 @@ fn normalize_offset(root: &SharedAddressOffset) -> SharedAddressOffset {
 #[cfg(test)]
 mod recursive_call_tests {
     use super::*;
+    use crate::kernel::test_terms as t;
 
     #[test]
     fn mathematical_guards_normalize_nested_call_argument_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let argument = OldMachineTerm::constant(7);
-        let shared = SharedMachineIntegerTerm::intern(format, argument.clone());
-        let call = |argument| OldMachineTerm::ClickFunctionApplication {
-            name: "math_guard_length".into(),
-            arguments: vec![argument],
-            declared: crate::kernel::DeclaredResultType::int32(),
+        let exports = KernelTermExport::machine_export_count();
+        let shared = t::shared_machine(format, t::int32_literal(7));
+        let call = |argument| {
+            t::written_mixed_call(
+                format,
+                "math_guard_length",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
+            )
         };
-        let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(argument),
-        )));
+        let boxed = |bits| {
+            PureFunctionArgument::Value(ProgramValue::UInt64(t::retained_uint64(t::int32_literal(
+                bits,
+            ))))
+        };
+        let native = call(boxed(7));
         let retained = call(PureFunctionArgument::SharedMachine(shared));
-        let guard = |call: &OldMachineTerm| {
+        let guard = |call: &KernelTerm| {
             let observation = KernelTerm::intern(
                 KernelType::Integer,
                 KernelTermNode::MachineObservation {
                     format,
-                    operand: KernelTermImport::default().machine(format, call),
+                    operand: call.clone(),
                 },
             );
             let difference = KernelTerm::integer_operation(
@@ -596,19 +612,33 @@ mod recursive_call_tests {
             let KernelTermNode::MachineObservation { operand, .. } = arguments[0].node() else {
                 panic!("expected the written call observation");
             };
-            KernelTermExport::machine(operand).unwrap()
+            let call = operand
+                .node()
+                .written_word_mixed_call()
+                .expect("the original mixed call");
+            assert!(!call.has_native_output());
+            let ("math_guard_length", [argument]) = call.parts() else {
+                panic!("one argument");
+            };
+            match argument {
+                ApplicationSlot::Scalar { output, .. } => {
+                    assert!(output.get().is_none());
+                    false
+                }
+                ApplicationSlot::Input(PureFunctionArgument::SharedMachine(_)) => true,
+                _ => panic!("unexpected carrier"),
+            }
         };
-        let native_written = written_call(&native_guard);
-        let shared_written = written_call(&shared_guard);
-        let exports = KernelTermExport::machine_export_count();
+        assert!(!written_call(&native_guard));
+        assert!(written_call(&shared_guard));
         assert_eq!(normalize(&native_guard), normalize(&shared_guard));
         let conditional = |guard| {
             KernelTerm::machine_if_shared(
                 format,
                 [
                     guard,
-                    KernelTermImport::default().machine(format, &OldMachineTerm::constant(48)),
-                    KernelTermImport::default().machine(format, &OldMachineTerm::constant(49)),
+                    t::int32_literal(48).with_machine_observation_type(format),
+                    t::int32_literal(49).with_machine_observation_type(format),
                 ],
             )
         };
@@ -617,80 +647,77 @@ mod recursive_call_tests {
         let b = SharedMachineIntegerTerm::observe_shared(format, conditional(shared_guard.clone()))
             .unwrap();
         assert_eq!(a, b);
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(written_call(&native_guard), native_written);
-        assert_eq!(written_call(&shared_guard), shared_written);
-        let different = guard(&call(PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::constant(8)),
-        ))));
+        assert!(!written_call(&native_guard));
+        assert!(written_call(&shared_guard));
+        let different = guard(&call(boxed(8)));
         assert_ne!(normalize(&native_guard), normalize(&different));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn observation_identity_allows_nested_shared_opaque_call_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let call = |name: &str, arguments| OldMachineTerm::ClickFunctionApplication {
-            name: name.into(),
-            arguments,
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let inner = call("opaque_nested_argument", vec![]);
-        let inner_root = KernelTerm::retained_native_machine_operand(format, &inner);
+        let exports = KernelTermExport::machine_export_count();
+        let inner = SharedPureApplication::intern_fixture("opaque_nested_argument".into(), vec![]);
+        let inner_root = KernelTermImport::click_call_root(format, &inner);
         let inner_argument = SharedMachineIntegerTerm::from_shared(format, inner_root).unwrap();
-        let outer = call(
-            "opaque_outer_application",
+        let outer = SharedPureApplication::intern_fixture(
+            "opaque_outer_application".into(),
             vec![PureFunctionArgument::SharedMachine(inner_argument)],
         );
-        let root = KernelTerm::retained_native_machine_operand(format, &outer);
-        let exports = KernelTermExport::machine_export_count();
+        let root = KernelTermImport::click_call_root(format, &outer);
         let first = SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap();
         let repeated = SharedMachineIntegerTerm::observe_shared(format, root).unwrap();
         assert_eq!(first, repeated);
+        let captured = SharedMachineIntegerTerm::from_click_application(format, outer.clone());
+        assert_eq!(first, captured);
+        assert_eq!(
+            captured
+                .captured_machine_application()
+                .unwrap()
+                .payload_id(),
+            outer.payload_id()
+        );
+        assert!(!inner.has_native_call_output());
+        assert!(!outer.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let native = SharedMachineIntegerTerm::intern(format, outer.clone());
-        assert_eq!(first, native);
-        assert_eq!(native.retained_written_operand(), Some(&outer));
     }
 
     #[test]
     fn opaque_call_identity_preserves_format_order_and_exact_argument_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let argument = OldMachineTerm::constant(7);
-        let retained = SharedMachineIntegerTerm::intern(format, argument.clone());
-        let call = |arguments| OldMachineTerm::ClickFunctionApplication {
-            name: "exact_call_carriers".into(),
-            arguments,
-            declared: crate::kernel::DeclaredResultType::int32(),
+        let exports = KernelTermExport::machine_export_count();
+        let retained = t::shared_machine(format, t::int32_literal(7));
+        let call = |arguments| {
+            SharedPureApplication::intern_fixture("exact_call_carriers".into(), arguments)
         };
-        let native_argument = PureFunctionArgument::Value(crate::kernel::int32(argument));
+        let native_argument = PureFunctionArgument::Value(ProgramValue::int32_literal(7));
         let shared_argument = PureFunctionArgument::SharedMachine(retained);
         let marker = PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into());
         let native = call(vec![native_argument.clone(), marker.clone()]);
         let shared = call(vec![shared_argument.clone(), marker.clone()]);
-        let a = SharedMachineIntegerTerm::intern(format, native.clone());
-        let b = SharedMachineIntegerTerm::intern(format, shared.clone());
+        let observe = SharedMachineIntegerTerm::from_click_application;
+        let a = observe(format, native.clone());
+        let b = observe(format, shared.clone());
         assert_eq!(a, b);
-        assert_eq!(a.retained_written_operand(), Some(&native));
-        assert_eq!(b.retained_written_operand(), Some(&shared));
-        assert_ne!(
-            a,
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, native)
-        );
-        assert_ne!(
-            a,
-            SharedMachineIntegerTerm::intern(format, call(vec![marker, shared_argument]))
-        );
+        for (actual, written) in [(&a, &native), (&b, &shared)] {
+            assert_eq!(
+                actual.captured_machine_application().unwrap().payload_id(),
+                written.payload_id()
+            );
+            assert!(!written.has_native_call_output());
+        }
+        assert_ne!(a, observe(MachineIntegerType::UInt32, native));
+        assert_ne!(a, observe(format, call(vec![marker, shared_argument])));
         let different_argument_sort = call(vec![
-            PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7)),
-            )),
+            PureFunctionArgument::Value(ProgramValue::UInt32(t::retained_uint32(
+                t::int32_literal(7),
+            ))),
             PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into()),
         ]);
-        assert_ne!(
-            a,
-            SharedMachineIntegerTerm::intern(format, different_argument_sort)
-        );
+        assert_ne!(a, observe(format, different_argument_sort));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
