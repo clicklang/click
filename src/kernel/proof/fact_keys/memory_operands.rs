@@ -358,10 +358,12 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
                         retained_scalar(producer).expect("scalar argument").1
                     } else {
                         match root.written_argument().expect("written scalar argument") {
-                            PureFunctionArgument::Value(value) => {
+                            crate::kernel::program_argument!(value) => {
                                 program_scalar(value).expect("scalar value").1
                             }
-                            PureFunctionArgument::SharedMachine(value) => value.operand_view(),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(value),
+                            ) => value.operand_view(),
                             _ => unreachable!("scalar argument"),
                         }
                     };

@@ -724,7 +724,8 @@ mod tests {
                 panic!("call address")
             };
             assert_eq!(call.payload_id(), payload);
-            let [PureFunctionArgument::Value(ProgramValue::Pointer(argument))] = call.arguments()
+            let [crate::kernel::program_argument!(ProgramValue::Pointer(argument))] =
+                call.arguments()
             else {
                 panic!("pointer argument")
             };

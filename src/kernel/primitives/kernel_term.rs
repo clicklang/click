@@ -2715,10 +2715,7 @@ impl KernelTerm {
         if let Some(slot) = self.written_scalar_slot() {
             return Some(slot.old_form());
         }
-        match self.written_argument()? {
-            PureFunctionArgument::Value(value) => Some(value),
-            _ => None,
-        }
+        self.written_argument()?.program_input()
     }
 
     pub(crate) fn written_argument(&self) -> Option<&PureFunctionArgument> {
@@ -2740,9 +2737,7 @@ impl KernelTerm {
         {
             return None;
         }
-        let PureFunctionArgument::SharedMachine(operand) = self.written_argument()? else {
-            return None;
-        };
+        let operand = self.written_argument()?.machine_input()?;
         (self.ty() == &KernelType::Program(operand.ty().program_type())).then_some(operand)
     }
 
@@ -2759,8 +2754,8 @@ impl KernelTerm {
     fn native_argument_type(argument: &PureFunctionArgument) -> KernelType {
         match argument {
             PureFunctionArgument::Integer(_) => KernelType::Integer,
-            PureFunctionArgument::Value(value) => KernelType::Program(value.program_type()),
-            PureFunctionArgument::SharedMachine(value) => {
+            crate::kernel::program_argument!(value) => KernelType::Program(value.program_type()),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 KernelType::Program(value.ty().program_type())
             }
             PureFunctionArgument::Algebraic(value) => {
@@ -2844,7 +2839,7 @@ impl KernelTermImport {
             return root;
         }
         let descriptor = match argument {
-            PureFunctionArgument::Value(
+            crate::kernel::program_argument!(
                 ProgramValue::Void | ProgramValue::PointerInteger(_) | ProgramValue::Bool(_),
             )
             | PureFunctionArgument::ArrayRef { .. } => argument.clone(),
@@ -2863,15 +2858,17 @@ impl KernelTermImport {
                 None => self.algebraic(value),
             },
             PureFunctionArgument::Integer(value) => self.integer(value),
-            PureFunctionArgument::SharedMachine(value) => match value.call_operand() {
-                Some(root) => root,
-                // Exact word calls keep their slots until the argument is
-                // imported. Use this importer's read selection on those slots.
-                None => self
-                    .machine_operator_input(value.producer(), value.ty())
-                    .expect("retained machine call argument"),
-            },
-            PureFunctionArgument::Value(value) => return self.structural_program_value(value),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+                match value.call_operand() {
+                    Some(root) => root,
+                    // Exact word calls keep their slots until the argument is
+                    // imported. Use this importer's read selection on those slots.
+                    None => self
+                        .machine_operator_input(value.producer(), value.ty())
+                        .expect("retained machine call argument"),
+                }
+            }
+            crate::kernel::program_argument!(value) => return self.structural_program_value(value),
             PureFunctionArgument::ArrayRef {
                 point,
                 pointer,
@@ -3417,16 +3414,16 @@ mod tests {
                     _ => KernelType::Program(value.program_type()),
                 };
                 assert_eq!(root.ty(), &ty);
-                assert_eq!(root, import.argument(&PureFunctionArgument::Value(value)));
+                assert_eq!(root, import.argument(&PureFunctionArgument::from(value)));
                 assert!(root.written_argument().is_none());
             }
             assert!(matches!(
                 import.program_value(&ProgramValue::Void).written_argument(),
-                Some(PureFunctionArgument::Value(ProgramValue::Void))
+                Some(crate::kernel::program_argument!(ProgramValue::Void))
             ));
             let descriptor = import.program_value(&complete);
             assert!(matches!(descriptor.written_argument(),
-                Some(PureFunctionArgument::Value(value @ ProgramValue::PointerInteger(_))) if value == &complete));
+                Some(crate::kernel::program_argument!(value @ ProgramValue::PointerInteger(_))) if value == &complete));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -3600,7 +3597,10 @@ mod tests {
                 assert!(!application.has_written_scalar_argument_output(0));
                 let exports = KernelTermExport::machine_export_count();
                 let typed = KernelTermExport::default().argument(&root).unwrap();
-                let PureFunctionArgument::SharedMachine(argument) = &typed else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                    argument,
+                )) = &typed
+                else {
                     panic!("expected a machine argument for {format:?}");
                 };
                 assert_eq!(argument.ty(), format);
@@ -3609,7 +3609,10 @@ mod tests {
                 assert!(!application.has_written_scalar_argument_output(0));
                 let selected = application.argument(0);
                 assert_eq!(selected, &typed);
-                let PureFunctionArgument::SharedMachine(selected) = selected else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                    selected,
+                )) = selected
+                else {
                     panic!("expected a selected producer for {format:?}");
                 };
                 assert_eq!(selected.ty(), format);
@@ -3959,13 +3962,13 @@ mod tests {
         let plain = import.argument(&PureFunctionArgument::from(ProgramValue::Pointer(pointer)));
         let qualified =
             import.argument(&PureFunctionArgument::from(ProgramValue::Pointer(constant)));
-        let PureFunctionArgument::Value(ProgramValue::Pointer(restored)) =
+        let crate::kernel::program_argument!(ProgramValue::Pointer(restored)) =
             KernelTermExport::default().argument(&qualified).unwrap()
         else {
             panic!("pointer")
         };
         assert!(restored.object_class().is_some());
-        let PureFunctionArgument::Value(ProgramValue::Pointer(restored)) =
+        let crate::kernel::program_argument!(ProgramValue::Pointer(restored)) =
             KernelTermExport::default().argument(&plain).unwrap()
         else {
             panic!("pointer")
@@ -4164,6 +4167,8 @@ impl KernelTermExport {
             }
             // Keep the result admission checks (including UInt64 refusals)
             // before selecting the argument's producer.
+            // A root alone does not establish the read required by a program
+            // argument. In particular a UInt64 cell must already be registered.
             return Self::machine_program_value(format, term).map(PureFunctionArgument::from);
         }
         let _conversion =

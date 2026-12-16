@@ -126,7 +126,8 @@ mod tests {
             .producer_root()
             .unwrap();
         assert_eq!(MachineOperandView::Shared(&boxed).variable(), Some(&item));
-        let Some(PureFunctionArgument::SharedMachine(bound)) = rewritten.descriptor_argument(1)
+        let Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(bound))) =
+            rewritten.descriptor_argument(1)
         else {
             panic!("shared machine argument at original index");
         };

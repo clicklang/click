@@ -127,7 +127,7 @@ impl<'a> CallArgument<'a> {
     fn is_boxed_word(self) -> bool {
         matches!(
             self,
-            Self::Native(A::Value(_)) | Self::Scalar(_, Operand::Shared(_))
+            Self::Native(crate::kernel::program_argument!(_)) | Self::Scalar(_, Operand::Shared(_))
         )
     }
 
@@ -189,8 +189,10 @@ impl<'a> CallArgument<'a> {
     fn scalar_operand(self) -> Option<(ProgramType, Operand<'a>)> {
         match self {
             Self::Scalar(ty, word) => Some((ty, word)),
-            Self::Native(A::Value(value)) => Some((value.program_type(), scalar(value)?)),
-            Self::Native(A::SharedMachine(value)) => {
+            Self::Native(crate::kernel::program_argument!(value)) => {
+                Some((value.program_type(), scalar(value)?))
+            }
+            Self::Native(A::SharedMachine(crate::kernel::MachineCallArgument(value))) => {
                 Some((value.ty().program_type(), value.operand_view()))
             }
             Self::Shared(root) => match root.ty() {
@@ -704,7 +706,7 @@ impl Comparison {
                 {
                     Some((ty, word))
                 }
-                CallArgument::Native(A::Value(value)) => {
+                CallArgument::Native(crate::kernel::program_argument!(value)) => {
                     let (format, word) = value.written_integer_operand()?;
                     Some((format.program_type(), word))
                 }
@@ -844,11 +846,13 @@ impl Comparison {
             {
                 self.machine(Operand::Shared(a), Operand::Shared(b))
             }
-            (Shared(a), Native(A::SharedMachine(b))) | (Native(A::SharedMachine(b)), Shared(a)) => {
+            (Shared(a), Native(A::SharedMachine(crate::kernel::MachineCallArgument(b))))
+            | (Native(A::SharedMachine(crate::kernel::MachineCallArgument(b))), Shared(a)) => {
                 a.ty() == &KernelType::Program(b.ty().program_type())
                     && self.machine(Operand::Shared(a), b.operand_view())
             }
-            (Shared(a), Native(A::Value(b))) | (Native(A::Value(b)), Shared(a))
+            (Shared(a), Native(crate::kernel::program_argument!(b)))
+            | (Native(crate::kernel::program_argument!(b)), Shared(a))
                 if a.ty() == &KernelType::Program(b.program_type()) =>
             {
                 scalar(b).is_some_and(|word| {
@@ -933,7 +937,10 @@ impl Comparison {
 
     fn argument(&mut self, left: &A, right: &A) -> bool {
         match (left, right) {
-            (A::SharedMachine(a), A::SharedMachine(b)) => {
+            (
+                A::SharedMachine(crate::kernel::MachineCallArgument(a)),
+                A::SharedMachine(crate::kernel::MachineCallArgument(b)),
+            ) => {
                 // Written arguments still cross a certification boundary.
                 // Sharing their producer does not certify an unsupported cast.
                 a.ty() == b.ty()
@@ -944,13 +951,22 @@ impl Comparison {
                         [true; 2],
                     )
             }
-            (A::SharedMachine(a), A::Value(b)) | (A::Value(b), A::SharedMachine(a)) => {
+            (
+                A::SharedMachine(crate::kernel::MachineCallArgument(a)),
+                crate::kernel::program_argument!(b),
+            )
+            | (
+                crate::kernel::program_argument!(b),
+                A::SharedMachine(crate::kernel::MachineCallArgument(a)),
+            ) => {
                 a.ty().program_type() == b.program_type()
                     && scalar(b).is_some_and(|b| {
                         self.machine_operands_at_boundary(a.operand_view(), b, false, [false, true])
                     })
             }
-            (A::Value(a), A::Value(b)) => self.program_inputs(a, b),
+            (crate::kernel::program_argument!(a), crate::kernel::program_argument!(b)) => {
+                self.program_inputs(a, b)
+            }
             (
                 A::ArrayRef {
                     point: am,
@@ -1004,8 +1020,10 @@ fn width_operand(view: Operand<'_>) -> Option<Operand<'_>> {
         return Some(Operand::Shared(source.written_operand_root()?));
     }
     match root.written_argument()? {
-        A::Value(value) => Some(value.written_integer_operand()?.1),
-        A::SharedMachine(observation) => Some(observation.operand_view()),
+        crate::kernel::program_argument!(value) => Some(value.written_integer_operand()?.1),
+        A::SharedMachine(crate::kernel::MachineCallArgument(observation)) => {
+            Some(observation.operand_view())
+        }
         _ => None,
     }
 }
@@ -2048,7 +2066,7 @@ mod tests {
                 assert_eq!(Comparison::default().call_argument(left, right), expected);
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let A::Value(ProgramValue::Bool(byte)) = native else {
+            let crate::kernel::program_argument!(ProgramValue::Bool(byte)) = native else {
                 panic!("Boolean argument");
             };
             assert!(!byte.operand_root().has_exported_machine_leaf());
@@ -2068,7 +2086,7 @@ mod tests {
             },
         };
         let converted = roots::integer_to_machine(format, IntegerTerm::Variable(Variable(999982)));
-        let program = call(A::Value(roots::int32_value(converted.clone())));
+        let program = call(A::from(roots::int32_value(converted.clone())));
         let typed = call(A::from(roots::shared_machine(format, converted)));
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         // A written argument must be admitted even when both calls reference
@@ -2107,7 +2125,7 @@ mod tests {
         let call = |argument| {
             let application = SharedPureApplication::intern_carried(
                 "numeric_boundary".into(),
-                vec![A::Value(argument)],
+                vec![A::from(argument)],
                 crate::kernel::DeclaredResultType::int32(),
             );
             KernelTermImport::click_call_root(format, &application)

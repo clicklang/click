@@ -317,9 +317,9 @@ impl WrittenWordSlot {
                     .enumerate()
                     .map(|(index, slot)| {
                         let carrier = match slot {
-                            ApplicationSlot::Input(PureFunctionArgument::SharedMachine(value)) => {
-                                Some(value.clone())
-                            }
+                            ApplicationSlot::Input(PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(value),
+                            )) => Some(value.clone()),
                             _ => None,
                         };
                         (call.argument(index, &mut import), carrier)

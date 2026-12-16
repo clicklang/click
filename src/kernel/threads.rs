@@ -829,7 +829,10 @@ mod handle_tests {
         );
         assert!(shared.is_shared_machine_operand());
         let argument = stored.pure_call_argument();
-        let super::super::PureFunctionArgument::SharedMachine(held) = &argument else {
+        let super::super::PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+            held,
+        )) = &argument
+        else {
             panic!("typed thread handle");
         };
         assert_eq!(held, &observed);

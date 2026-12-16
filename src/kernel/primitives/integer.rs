@@ -236,10 +236,12 @@ impl ApplicationSlot {
 
     pub(in crate::kernel) fn new(argument: PureFunctionArgument) -> Self {
         match argument {
-            PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
-                producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
-                output: OnceLock::new(),
-            },
+            crate::kernel::program_argument!(value) if Self::retains_scalar(&value) => {
+                Self::Scalar {
+                    producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
+                    output: OnceLock::new(),
+                }
+            }
             other => Self::Input(other),
         }
     }
@@ -247,10 +249,7 @@ impl ApplicationSlot {
     fn retains_scalar(value: &ProgramValue) -> bool {
         matches!(
             value,
-            integer_c_value!(_)
-                | ProgramValue::Float32(_)
-                | ProgramValue::Float64(_)
-                | ProgramValue::PointerInteger(_)
+            ProgramValue::Float32(_) | ProgramValue::Float64(_) | ProgramValue::PointerInteger(_)
         )
     }
 
@@ -435,7 +434,7 @@ impl PureApplicationArgumentKey {
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
-        if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument
+        if let crate::kernel::program_argument!(ProgramValue::Bool(word)) = argument
             && let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
             && let Some(identity) = BooleanOperandView::Shared(condition).call_identity()
         {
@@ -455,7 +454,7 @@ impl PureApplicationArgumentKey {
                 ),
             );
         }
-        if let PureFunctionArgument::Value(value) = argument
+        if let crate::kernel::program_argument!(value) = argument
             && let Some(crate::kernel::FloatOperandView::Shared(root)) =
                 crate::kernel::FloatOperandView::from_value(value)
         {
@@ -601,7 +600,7 @@ impl SharedPureApplication {
         // Calls with retained scalar producers assemble a slice on request.
         let arguments = if arguments
             .iter()
-            .any(|argument| matches!(argument, PureFunctionArgument::Value(value) if ApplicationSlot::retains_scalar(value)))
+            .any(|argument| matches!(argument, crate::kernel::program_argument!(value) if ApplicationSlot::retains_scalar(value)))
         {
             ApplicationArguments::Slots {
                 slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
@@ -677,8 +676,12 @@ impl SharedPureApplication {
                     match (self.descriptor_argument(index)?, &replacement) {
                         (PureFunctionArgument::Integer(_), PureFunctionArgument::Integer(_)) => {}
                         (
-                            PureFunctionArgument::SharedMachine(before),
-                            PureFunctionArgument::SharedMachine(after),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(before),
+                            ),
+                            PureFunctionArgument::SharedMachine(
+                                crate::kernel::MachineCallArgument(after),
+                            ),
                         ) if before.ty() == after.ty() => {}
                         _ => return None,
                     }
@@ -906,8 +909,9 @@ impl SharedPureApplication {
                 // selects its application identity. Admission just computed it
                 // for this exact producer. Captured applications keep their
                 // own arguments and still go through the ordinary reader.
-                if let Some(PureFunctionArgument::SharedMachine(word)) =
-                    inputs.and_then(|inputs| inputs.get(root))
+                if let Some(PureFunctionArgument::SharedMachine(
+                    crate::kernel::MachineCallArgument(word),
+                )) = inputs.and_then(|inputs| inputs.get(root))
                     && matches!(root.node(), KernelTermNode::Call { .. })
                     && !root.mentions_binder()
                     && root.captured_machine_application().is_none()
@@ -4387,7 +4391,7 @@ mod tests {
                 assert!(!application.has_native_call_output());
             }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
-                let PureFunctionArgument::Value(ProgramValue::Float32(read)) =
+                let crate::kernel::program_argument!(ProgramValue::Float32(read)) =
                     application.argument(0)
                 else {
                     panic!("written float argument")
@@ -4472,8 +4476,9 @@ mod tests {
         assert_eq!(pointer.address(), &address);
         assert_eq!(pointer.object_class(), Some(class));
         assert!(at.written_read_key() == point.written_read_key());
-        let Some(ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))) =
-            call.argument_slot(0)
+        let Some(ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(
+            crate::kernel::MachineCallArgument(word),
+        ))) = call.argument_slot(0)
         else {
             panic!("selected machine descriptor")
         };

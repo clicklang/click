@@ -4122,7 +4122,7 @@ impl ExecutionValue {
         let input = match &self {
             Self::Native(value) => Some(value),
             Self::Shared(root) => match root.written_argument() {
-                Some(PureFunctionArgument::Value(value)) => Some(value),
+                Some(crate::kernel::program_argument!(value)) => Some(value),
                 _ => None,
             },
         };

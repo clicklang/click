@@ -837,7 +837,7 @@ mod recursive_call_tests {
         let call = |arguments| {
             SharedPureApplication::intern_fixture("exact_call_carriers".into(), arguments)
         };
-        let native_argument = PureFunctionArgument::Value(ProgramValue::int32_literal(7));
+        let native_argument = PureFunctionArgument::from(ProgramValue::int32_literal(7));
         let shared_argument = PureFunctionArgument::from(retained);
         let marker = PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into());
         let native = call(vec![native_argument.clone(), marker.clone()]);
@@ -857,9 +857,9 @@ mod recursive_call_tests {
         assert_ne!(a, observe(MachineIntegerType::UInt32, native));
         assert_ne!(a, observe(format, call(vec![marker, shared_argument])));
         let different_argument_sort = call(vec![
-            PureFunctionArgument::Value(ProgramValue::UInt32(t::retained_uint32(
-                t::int32_literal(7),
-            ))),
+            PureFunctionArgument::from(ProgramValue::UInt32(t::retained_uint32(t::int32_literal(
+                7,
+            )))),
             PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into()),
         ]);
         assert_ne!(a, observe(format, different_argument_sort.clone()));

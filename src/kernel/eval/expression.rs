@@ -2633,7 +2633,7 @@ fn retained_enum_field_value(
                 ) =>
             {
                 match root.written_argument() {
-                    Some(PureFunctionArgument::Value(value)) => Some(value),
+                    Some(crate::kernel::program_argument!(value)) => Some(value),
                     _ => None,
                 }
             }
@@ -2762,9 +2762,11 @@ pub(super) fn evaluate_program_enum_field_paths(
                                 operand.algebraic_native_term()
                             }
                             _ => match root.written_argument() {
-                                Some(PureFunctionArgument::Value(ProgramValue::Parameter(
-                                    term,
-                                ))) => Some(term.as_ref()),
+                                Some(
+                                    crate::kernel::program_argument!(
+                                        ProgramValue::Parameter(term,)
+                                    ),
+                                ) => Some(term.as_ref()),
                                 _ => None,
                             },
                         },

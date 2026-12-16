@@ -1333,7 +1333,9 @@ mod tests {
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);
                 let argument = KernelTermExport::default().argument(&term).unwrap();
-                let PureFunctionArgument::SharedMachine(word) = &argument else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                    &argument
+                else {
                     panic!("expected a shared Boolean conversion")
                 };
                 assert_eq!(word.ty(), destination);

@@ -7922,7 +7922,7 @@ pub fn integer_range_fold_predecessor_application(
     };
     let mut arguments = applied.arguments().to_vec();
     arguments[position] = match arguments.get(position)? {
-        PureFunctionArgument::SharedMachine(endpoint)
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(endpoint))
             if matches!(
                 endpoint.ty(),
                 MachineIntegerType::Int32 | MachineIntegerType::UInt64
@@ -7941,31 +7941,6 @@ pub fn integer_range_fold_predecessor_application(
                 &node, &operands,
             )?;
             PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(format, node)?)
-        }
-        PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            let previous = KernelTerm::machine_binary_folded(
-                MachineIntegerType::Int32,
-                MachineBinaryOp::Subtract,
-                [
-                    MachineOperandView::Shared(endpoint.operand_root()),
-                    MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
-                ],
-            );
-            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(
-                MachineIntegerType::Int32,
-                previous,
-            )?)
-        }
-        PureFunctionArgument::Value(ProgramValue::UInt64(endpoint)) => {
-            let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
-            let previous = endpoint
-                .clone()
-                .operator_binary(MachineBinaryOp::Subtract, one)
-                .ok()?;
-            PureFunctionArgument::from(SharedMachineIntegerTerm::from_shared(
-                MachineIntegerType::UInt64,
-                previous.into_operator_root(),
-            )?)
         }
         PureFunctionArgument::Integer(endpoint) => {
             PureFunctionArgument::Integer(integer_fold_predecessor(endpoint.as_ref()).into())
@@ -8002,7 +7977,7 @@ fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms()
         (UInt64, variable.clone(), uint64_value(variable), difference),
     ] {
         for endpoint in [
-            PureFunctionArgument::Value(boxed),
+            PureFunctionArgument::from(boxed),
             PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
             ),
@@ -8019,7 +7994,9 @@ fn fold_predecessors_keep_the_written_machine_producer_for_both_argument_forms()
             assert_eq!(call.name(), "prefix");
             assert_eq!(call.arity(), 2);
             assert_eq!(call.argument(0), &other);
-            let PureFunctionArgument::SharedMachine(word) = call.argument(1) else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                call.argument(1)
+            else {
                 panic!()
             };
             assert_eq!(word.ty(), format);

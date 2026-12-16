@@ -1139,10 +1139,10 @@ fn collect_algebraic_term_bitvector_variables(
         AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
                 match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
-                        collect_machine_bitvector_variables(value, variables)
-                    }
-                    PureFunctionArgument::Value(value) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => collect_machine_bitvector_variables(value, variables),
+                    crate::kernel::program_argument!(value) => {
                         collect_program_value_bitvector_variables(value, variables)
                     }
                     PureFunctionArgument::Algebraic(value) => {
@@ -1177,10 +1177,10 @@ fn collect_argument_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_machine_bitvector_variables(value, variables)
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             collect_program_value_bitvector_variables(value, variables)
         }
         PureFunctionArgument::Algebraic(value) => match value.root() {
@@ -1816,10 +1816,10 @@ fn collect_pure_argument_bound_identities(
     integer_seen: &mut SeenTerms,
 ) {
     match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_bitvector_integer_variables(value.operand_view(), variables);
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             collect_program_value_bound_identities(value, variables, integer_seen);
         }
         PureFunctionArgument::Integer(value) => {
@@ -2804,10 +2804,10 @@ fn collect_application_connection_variables(
     }
     for argument in arguments {
         match argument {
-            PureFunctionArgument::SharedMachine(value) => {
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 collect_machine_bitvector_variables(value, variables)
             }
-            PureFunctionArgument::Value(value) => {
+            crate::kernel::program_argument!(value) => {
                 collect_program_value_bitvector_variables(value, variables)
             }
             PureFunctionArgument::Algebraic(value) => match value.root() {
@@ -3083,12 +3083,12 @@ fn collect_free_integer_arguments(
             PureFunctionArgument::Algebraic(value) => {
                 collect_algebraic_free_integer_variables(value, variables, seen)
             }
-            PureFunctionArgument::SharedMachine(value) => {
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 visit_machine_carrier_leaves(value, |leaf| {
                     collect_operand_integer_variables_seen(leaf, variables, seen);
                 });
             }
-            PureFunctionArgument::Value(value) => {
+            crate::kernel::program_argument!(value) => {
                 collect_program_value_integer_variables(value, variables, seen)
             }
             PureFunctionArgument::ArrayRef { pointer, .. } => {
@@ -3314,12 +3314,14 @@ fn collect_algebraic_free_integer_variables(
                     return;
                 }
                 match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => {
                         visit_machine_carrier_leaves(value, |leaf| {
                             collect_operand_integer_variables_seen(leaf, variables, seen);
                         });
                     }
-                    PureFunctionArgument::Value(value) => {
+                    crate::kernel::program_argument!(value) => {
                         collect_program_value_integer_variables(value, variables, seen)
                     }
                     PureFunctionArgument::Integer(value) => {
@@ -3373,12 +3375,12 @@ fn collect_pure_argument_integer_variables(
         PureFunctionArgument::Algebraic(value) => {
             collect_algebraic_integer_variables(value, variables, seen)
         }
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             visit_machine_carrier_leaves(value, |leaf| {
                 collect_operand_integer_variables_seen(leaf, variables, seen);
             });
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             collect_program_value_integer_variables(value, variables, seen)
         }
         PureFunctionArgument::ArrayRef { pointer, .. } => {
@@ -3636,10 +3638,10 @@ fn collect_integer_call_argument_variables(
 ) {
     for argument in arguments {
         match argument {
-            PureFunctionArgument::SharedMachine(value) => {
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 collect_machine_bitvector_variables(value, variables)
             }
-            PureFunctionArgument::Value(value) => {
+            crate::kernel::program_argument!(value) => {
                 collect_program_value_bitvector_variables(value, variables)
             }
             PureFunctionArgument::Integer(value) => {
@@ -4765,14 +4767,14 @@ fn collect_capture_variables_in_pure_argument(
         return;
     }
     match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_integer_bitvector_capture_variables(
                 &IntegerTerm::Machine(value.clone()),
                 variables,
                 integer_seen,
             );
         }
-        PureFunctionArgument::Value(value) => {
+        crate::kernel::program_argument!(value) => {
             collect_capture_variables_in_program_value(value, variables, integer_seen)
         }
         PureFunctionArgument::Integer(value) => {
@@ -5658,10 +5660,12 @@ fn collect_scope_summary_in_argument(
         return IntegerScopeSummary::default();
     }
     match argument {
-        PureFunctionArgument::SharedMachine(value) => {
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             collect_machine_scope_summary(value, summaries)
         }
-        PureFunctionArgument::Value(value) => collect_program_value_scope_summary(value, summaries),
+        crate::kernel::program_argument!(value) => {
+            collect_program_value_scope_summary(value, summaries)
+        }
         PureFunctionArgument::Integer(value) => {
             collect_integer_scope_summary_shared(value, summaries)
         }
@@ -6246,8 +6250,10 @@ impl BinderVariables<'_> {
             return;
         }
         match argument {
-            PureFunctionArgument::SharedMachine(value) => self.machine(value.operand_view()),
-            PureFunctionArgument::Value(value) => self.program_value(value),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+                self.machine(value.operand_view())
+            }
+            crate::kernel::program_argument!(value) => self.program_value(value),
             PureFunctionArgument::Integer(value) => self.shared_integer(value),
             PureFunctionArgument::Algebraic(value) => self.algebraic_term(value),
             PureFunctionArgument::ArrayRef { pointer, .. } => self.program_value(pointer),

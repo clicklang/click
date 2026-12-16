@@ -626,20 +626,6 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             && point.read_version_id().is_some()
     }
 
-    pub(in crate::kernel) fn written_numeric_leaf_producer(&self) -> Option<&KernelTerm> {
-        match &self.0 {
-            WideWordProducer::Atom(
-                _,
-                ExactWrittenKey::Word(WrittenOperandLeaf::Literal(literal)),
-            ) => Some(literal.root()),
-            WideWordProducer::Atom(
-                _,
-                ExactWrittenKey::Word(WrittenOperandLeaf::Variable(variable)),
-            ) => Some(variable.root()),
-            _ => None,
-        }
-    }
-
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match &self.0 {
             WideWordProducer::Atom(_, ExactWrittenKey::Word(leaf)) => Some(leaf.leaf()),
@@ -5452,7 +5438,7 @@ mod leaf_identity_tests {
                 [&wide, &t::int64_literal(7)],
             )
         };
-        let boxed = bound(call(PureFunctionArgument::Value(t::int32_value(
+        let boxed = bound(call(PureFunctionArgument::from(t::int32_value(
             sum.clone(),
         ))));
         let signed = bound(call(observed(Ty::Int32)));

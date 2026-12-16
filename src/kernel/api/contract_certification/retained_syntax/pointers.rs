@@ -134,9 +134,9 @@ enum Value<'a> {
 impl<'a> Value<'a> {
     fn argument(argument: CallArgument<'a>) -> Option<Self> {
         match argument {
-            CallArgument::Native(A::Value(ProgramValue::Pointer(value))) => {
-                Some(Self::Native(value))
-            }
+            CallArgument::Native(
+                crate::kernel::program_argument!(ProgramValue::Pointer(value)),
+            ) => Some(Self::Native(value)),
             CallArgument::Shared(root) => root.pointer_payload().map(Self::Shared),
             _ => None,
         }

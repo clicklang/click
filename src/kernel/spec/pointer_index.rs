@@ -24,7 +24,7 @@ pub(super) fn pointer_index_displacement(
                     .bool_word_truth(),
             ),
             _ => match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(word.truth()),
+                crate::kernel::program_argument!(ProgramValue::Bool(word)) => Some(word.truth()),
                 _ => None,
             },
         }

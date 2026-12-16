@@ -6940,7 +6940,7 @@ fn common_pointer_calls_round_trip_nested_source_calls() {
                 .arguments()
                 .iter()
                 .map(|argument| match argument {
-                    PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) => {
+                    crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) => {
                         Some(common(pointer))
                     }
                     PureFunctionArgument::ArrayRef {
@@ -13470,7 +13470,7 @@ fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments
     let _session = crate::kernel::VerificationSession::enter();
     let word = int32_literal(3);
     let descriptors = [
-        PureFunctionArgument::Value(int32_value(word.clone())),
+        PureFunctionArgument::from(int32_value(word.clone())),
         PureFunctionArgument::from(shared_machine(MachineIntegerType::Int32, word)),
     ];
     let [first, second] = descriptors

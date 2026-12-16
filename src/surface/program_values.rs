@@ -221,7 +221,7 @@ mod tests {
                 crate::kernel::DeclaredResultType::int32(),
             ))
         };
-        let a = call(PureFunctionArgument::Value(t::uint32_value(word.clone())));
+        let a = call(PureFunctionArgument::from(t::uint32_value(word.clone())));
         let b = call(PureFunctionArgument::from(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, word).unwrap(),
         ));

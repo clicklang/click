@@ -1632,8 +1632,10 @@ fn collect_argument_carriers(
         return;
     }
     match argument {
-        PureFunctionArgument::Value(value) => collect_program_value_carriers(value, variables),
-        PureFunctionArgument::SharedMachine(value) => collect_machine_carriers(value, variables),
+        crate::kernel::program_argument!(value) => collect_program_value_carriers(value, variables),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+            collect_machine_carriers(value, variables)
+        }
         PureFunctionArgument::Integer(value) => {
             collect_integer_shared_carriers(value, variables, seen)
         }
@@ -2714,8 +2716,10 @@ fn exhausted_program_argument(value: &ProgramValue) -> PureFunctionArgument {
 
 fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
     match argument {
-        PureFunctionArgument::Value(value) => exhausted_program_argument(value),
-        PureFunctionArgument::SharedMachine(value) => exhausted_machine_argument(value.ty()),
+        crate::kernel::program_argument!(value) => exhausted_program_argument(value),
+        PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+            exhausted_machine_argument(value.ty())
+        }
         PureFunctionArgument::Integer(value) => {
             PureFunctionArgument::Integer(exhausted_integer(value.as_ref()).into())
         }
@@ -5421,8 +5425,8 @@ impl<'a> TermRewrite<'a> {
                 left.root().id() == right.root().id()
             }
             (
-                PureFunctionArgument::SharedMachine(left),
-                PureFunctionArgument::SharedMachine(right),
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(left)),
+                PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(right)),
             ) => left.producer().id() == right.producer().id(),
             _ => before == after,
         }
@@ -5452,10 +5456,11 @@ impl<'a> TermRewrite<'a> {
                 } else {
                     match application.descriptor_argument(index)? {
                         PureFunctionArgument::Integer(_) => {}
-                        PureFunctionArgument::SharedMachine(word)
-                            if word
-                                .shared_operand()
-                                .is_some_and(|shared| shared.id() == word.producer().id()) => {}
+                        PureFunctionArgument::SharedMachine(
+                            crate::kernel::MachineCallArgument(word),
+                        ) if word
+                            .shared_operand()
+                            .is_some_and(|shared| shared.id() == word.producer().id()) => {}
                         _ => return None,
                     }
                     descriptors = true;
@@ -5507,10 +5512,8 @@ impl<'a> TermRewrite<'a> {
             // Callers requesting a written argument (including binder
             // renaming) require the original envelope. Only a slot rewrite
             // can carry a typed replacement and still emit a boxed value.
-            PureFunctionArgument::Value(v) => {
-                PureFunctionArgument::rewritten_program_value(v, self.value(v))
-            }
-            PureFunctionArgument::SharedMachine(v) => {
+            crate::kernel::program_argument!(v) => PureFunctionArgument::from(self.value(v)),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(v)) => {
                 PureFunctionArgument::from(self.index_bits(v))
             }
             PureFunctionArgument::Integer(v) => {
@@ -13761,7 +13764,8 @@ mod tests {
             assert!(!input.has_written_scalar_argument_output(index));
             assert!(!result.has_written_scalar_argument_output(index));
         }
-        let Some(PureFunctionArgument::SharedMachine(shared)) = result.descriptor_argument(3)
+        let Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(shared))) =
+            result.descriptor_argument(3)
         else {
             panic!("shared argument")
         };
@@ -13780,7 +13784,9 @@ mod tests {
         let published = result.argument(0).machine_input().unwrap();
         assert_eq!(published.ty(), MachineIntegerType::Int32);
         assert_eq!(published.producer(), &to);
-        let PureFunctionArgument::SharedMachine(raw) = rewrite.argument(input.argument(0)) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(raw)) =
+            rewrite.argument(input.argument(0))
+        else {
             panic!("rewriting the explicit C argument selects the new producer")
         };
         assert_eq!(raw.ty(), MachineIntegerType::Int32);
@@ -13830,7 +13836,9 @@ mod tests {
                 exhausted_program_argument(&value),
                 exhausted_argument(&PureFunctionArgument::from(word)),
             ] {
-                let PureFunctionArgument::SharedMachine(zero) = output else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(zero)) =
+                    output
+                else {
                     panic!("machine argument");
                 };
                 assert_eq!(zero.ty(), format);

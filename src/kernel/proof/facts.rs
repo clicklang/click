@@ -484,7 +484,7 @@ mod call_payload_tests {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "payload".into(),
-                arguments: vec![PureFunctionArgument::Value(
+                arguments: vec![PureFunctionArgument::from(
                     crate::kernel::test_terms::uint32_value(
                         crate::kernel::test_terms::int32_literal(argument),
                     ),

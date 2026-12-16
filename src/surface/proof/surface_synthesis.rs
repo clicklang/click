@@ -12619,7 +12619,7 @@ fn synthesize_legacy_call_argument(
 ) -> Option<SyntaxTerm> {
     // The returned value is `result` wherever it is passed, as the contract
     // writes it.
-    if let crate::kernel::PureFunctionArgument::Value(_)
+    if let crate::kernel::program_argument!(_)
     | crate::kernel::PureFunctionArgument::SharedMachine(_) = value
     {
         let root = crate::kernel::KernelTermImport::default().argument(value);
@@ -12634,7 +12634,7 @@ fn synthesize_legacy_call_argument(
     Some(match value {
         // As `raise_call_argument`: a proof name, the literal `0` for null,
         // or else the pointer itself.
-        crate::kernel::PureFunctionArgument::Value(value @ ProgramValue::Pointer(pointer)) => {
+        crate::kernel::program_argument!(value @ ProgramValue::Pointer(pointer)) => {
             if let Some(name) = pointer_names::native_name(value) {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
             } else if pointer.address() == &Address::null() {
@@ -12643,10 +12643,10 @@ fn synthesize_legacy_call_argument(
                 synthesize_surface_value_in_scope(value, parameter_binding, state, bound_variables)?
             }
         }
-        crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
+        crate::kernel::program_argument!(ProgramValue::Bool(word)) => {
             synthesize_retained_bool(word, parameter_binding, state, bound_variables)?
         }
-        crate::kernel::PureFunctionArgument::Value(
+        crate::kernel::program_argument!(
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)),
         ) if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() => {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
@@ -12654,7 +12654,7 @@ fn synthesize_legacy_call_argument(
         // A word carries its own width. A computed pointer address or tag
         // lowers from its numeric operand. A complete pointer word has an
         // independent identity that a spelling of the number would lose.
-        crate::kernel::PureFunctionArgument::Value(value)
+        crate::kernel::program_argument!(value)
             if !matches!(value, ProgramValue::PointerInteger(record) if record.is_opaque_word())
                 && let Some((_, word)) = value.numeric_value().written_integer_operand() =>
         {
@@ -12662,7 +12662,9 @@ fn synthesize_legacy_call_argument(
             // As `raise_call`: an `int32` literal argument is written bare.
             unsuffixed_int32_literal(&raised).unwrap_or(raised)
         }
-        crate::kernel::PureFunctionArgument::SharedMachine(value) => raise_operand_word(
+        crate::kernel::PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+            value,
+        )) => raise_operand_word(
             Some(value.ty()),
             MachineOperandView::Shared(value.written_producer()),
             parameter_binding,
@@ -16838,9 +16840,7 @@ fn synthesize_surface_algebraic_unaudited(
                 return Some(name.reference());
             }
             let matches_variable = |value: &crate::kernel::ExecutionValue| {
-                use crate::kernel::{
-                    ExecutionValue, KernelTermNode, KernelType, PureFunctionArgument,
-                };
+                use crate::kernel::{ExecutionValue, KernelTermNode, KernelType};
                 if !matches!(value.program_type(), ProgramType::Parameter(_)) {
                     return false;
                 }
@@ -16859,7 +16859,7 @@ fn synthesize_surface_algebraic_unaudited(
                         }
                         matches!(
                             root.written_argument(),
-                            Some(PureFunctionArgument::Value(held)) if matches_written(held)
+                            Some(crate::kernel::program_argument!(held)) if matches_written(held)
                         )
                     }
                 }

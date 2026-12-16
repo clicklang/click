@@ -97,7 +97,9 @@ impl SequenceValues {
                 (value.is_pointer_integer()
                     || matches!(
                         value.root().and_then(KernelTerm::written_argument),
-                        Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                        Some(crate::kernel::program_argument!(
+                            ProgramValue::PointerInteger(_)
+                        ))
                     ))
                 .then(|| value.numeric_value())
             }

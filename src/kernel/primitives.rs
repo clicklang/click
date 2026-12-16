@@ -1866,6 +1866,20 @@ macro_rules! integer_c_value {
 }
 pub(crate) use integer_c_value;
 
+/// Borrow the original value in either non-machine argument form.
+macro_rules! program_argument {
+    ($value:pat $(,)?) => {
+        $crate::kernel::PureFunctionArgument::Descriptor($crate::kernel::ArgumentDescriptor {
+            value: $value,
+            ..
+        }) | $crate::kernel::PureFunctionArgument::Expression($crate::kernel::ArgumentExpression {
+            value: $value,
+            ..
+        })
+    };
+}
+pub(crate) use program_argument;
+
 /// The encoding of a machine conversion. The generic conversion and the six
 /// per-pair conversions retain the written formats. Part of a conversion's
 /// identity, so the legacy and generic spellings of one pair of formats stay
@@ -4794,15 +4808,57 @@ impl AlgebraicTermNode {
     }
 }
 
-/// Equality, order and hashing are written out below: a machine word is the
-/// same argument whether it is a `Value` or a `SharedMachine`.
+/// A program argument whose value may require a descriptor on import.
+/// Construction goes through the program value's declared form.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ArgumentDescriptor {
+    pub(crate) value: ProgramValue,
+    _sealed: (),
+}
+
+/// Floats, pointers and parameters always supply an expression.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct ArgumentExpression {
+    pub(crate) value: ProgramValue,
+    _sealed: (),
+}
+
+/// The producer stays with the argument. Its call key uses storage order,
+/// independent of the order in which observations were interned.
 #[derive(Clone, Debug)]
+pub struct MachineCallArgument(pub(crate) SharedMachineIntegerTerm);
+
+impl MachineCallArgument {
+    fn key(&self) -> crate::kernel::execution_value::storage_keys::ProgramStorageKey {
+        use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+        ProgramStorageKey::machine(self.0.ty(), self.0.arithmetic_root())
+    }
+}
+
+impl PartialEq for MachineCallArgument {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+impl Eq for MachineCallArgument {}
+impl PartialOrd for MachineCallArgument {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for MachineCallArgument {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+// Keep the relative order of ProgramValue. Machine words occur between
+// the values that may need a descriptor and the remaining expressions.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PureFunctionArgument {
-    Value(ProgramValue),
-    /// A typed word argument whose expression remains in the common DAG.
-    /// Its signedness is the argument's declared value sort, not an inferred
-    /// mathematical observation. Readers borrow its operand view.
-    SharedMachine(SharedMachineIntegerTerm),
+    Descriptor(ArgumentDescriptor),
+    SharedMachine(MachineCallArgument),
+    Expression(ArgumentExpression),
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicArgument),
     ArrayRef {
@@ -5032,10 +5088,11 @@ impl AlgebraicTerm {
         mut visit: impl FnMut(&KernelTerm),
     ) {
         let start = match argument {
-            PureFunctionArgument::Value(v) | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
-                OperandNode::Value(v)
+            crate::kernel::program_argument!(v)
+            | PureFunctionArgument::ArrayRef { pointer: v, .. } => OperandNode::Value(v),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(v)) => {
+                return visit(v.producer());
             }
-            PureFunctionArgument::SharedMachine(v) => return visit(v.producer()),
             PureFunctionArgument::Algebraic(v) => OperandNode::Algebraic(v),
             PureFunctionArgument::Integer(_) => return,
         };
@@ -5078,11 +5135,13 @@ impl AlgebraicTerm {
                     AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
                         for argument in arguments {
                             pending.push(match argument {
-                                PureFunctionArgument::Value(v)
+                                crate::kernel::program_argument!(v)
                                 | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
                                     Node::Value(v)
                                 }
-                                PureFunctionArgument::SharedMachine(v) => {
+                                PureFunctionArgument::SharedMachine(
+                                    crate::kernel::MachineCallArgument(v),
+                                ) => {
                                     visit(v.producer());
                                     continue;
                                 }
@@ -5436,60 +5495,14 @@ impl AlgebraicValue {
     }
 }
 
-/// The derived identity of an argument, by reference.
-#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum PureFunctionArgumentIdentity<'a> {
-    Value(&'a ProgramValue),
-    SharedMachine(&'a SharedMachineIntegerTerm),
-    Integer(&'a SharedIntegerTerm),
-    Algebraic(&'a AlgebraicArgument),
-    ArrayRef {
-        point: &'a Option<ProgramPoint>,
-        pointer: &'a ProgramValue,
-        element_type: &'a ProgramType,
-    },
-}
-
+// Scalar slots and published arguments must contribute the same hash fields.
 impl PureFunctionArgument {
-    fn identity(&self) -> PureFunctionArgumentIdentity<'_> {
-        match self {
-            Self::Value(value) => PureFunctionArgumentIdentity::Value(value),
-            Self::SharedMachine(value) => PureFunctionArgumentIdentity::SharedMachine(value),
-            Self::Integer(value) => PureFunctionArgumentIdentity::Integer(value),
-            Self::Algebraic(value) => PureFunctionArgumentIdentity::Algebraic(value),
-            Self::ArrayRef {
-                point,
-                pointer,
-                element_type,
-            } => PureFunctionArgumentIdentity::ArrayRef {
-                point,
-                pointer,
-                element_type,
-            },
-        }
-    }
-
-    /// Transitional: integer words have two argument forms while
-    /// `SharedMachine` cannot carry exact producer payloads. A machine word
-    /// compares and hashes by the storage key both forms share; every other
-    /// argument keeps its derived identity. This goes when `Value` stops
-    /// carrying machine-integer words (roadmap/kernel-term-split.md).
-    fn is_machine_word(&self) -> bool {
-        match self {
-            Self::SharedMachine(_) => true,
-            Self::Value(value) => value.written_integer_root().is_some(),
-            _ => false,
-        }
-    }
-
-    /// Hash the fields of a scalar argument without allocating a descriptor
-    /// or cloning a retained program value. Machine carriers use the storage
-    /// key of their written operand, including its declared format.
     pub(in crate::kernel) fn hash_program_input(value: &ProgramValue, state: &mut impl Hasher) {
         if let Some((format, root)) = value.written_integer_root() {
             Self::hash_machine_input(format, root, state);
         } else {
-            PureFunctionArgumentIdentity::Value(value).hash(state);
+            0isize.hash(state);
+            value.hash(state);
         }
     }
 
@@ -5503,44 +5516,32 @@ impl PureFunctionArgument {
     }
 }
 
-impl PartialEq for PureFunctionArgument {
-    /// Agrees with [`Ord`], without its structural walk: a SharedMachine
-    /// word equals only a machine word with the same storage key, whose
-    /// comparison is a pointer comparison for interned keys. No other
-    /// argument's key has a machine-integer scalar type.
-    fn eq(&self, other: &Self) -> bool {
-        use crate::kernel::execution_value::storage_keys::ArgumentKey;
-        if matches!(self, Self::SharedMachine(_)) || matches!(other, Self::SharedMachine(_)) {
-            return self.is_machine_word()
-                && other.is_machine_word()
-                && ArgumentKey::native(self) == ArgumentKey::native(other);
-        }
-        self.identity() == other.identity()
-    }
-}
-impl Eq for PureFunctionArgument {}
-impl PartialOrd for PureFunctionArgument {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for PureFunctionArgument {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        use crate::kernel::execution_value::storage_keys::ArgumentKey;
-        if matches!(self, Self::SharedMachine(_)) || matches!(other, Self::SharedMachine(_)) {
-            return ArgumentKey::native(self).cmp(&ArgumentKey::native(other));
-        }
-        self.identity().cmp(&other.identity())
-    }
-}
 impl Hash for PureFunctionArgument {
     fn hash<H: Hasher>(&self, state: &mut H) {
+        // Preserve the written field sequence shared by call and proof keys.
         match self {
-            Self::Value(value) => Self::hash_program_input(value, state),
-            Self::SharedMachine(word) => {
+            program_argument!(value) => Self::hash_program_input(value, state),
+            Self::SharedMachine(MachineCallArgument(word)) => {
                 Self::hash_machine_input(word.ty(), word.arithmetic_root(), state)
             }
-            _ => self.identity().hash(state),
+            Self::Integer(value) => {
+                2isize.hash(state);
+                value.hash(state);
+            }
+            Self::Algebraic(value) => {
+                3isize.hash(state);
+                value.hash(state);
+            }
+            Self::ArrayRef {
+                point,
+                pointer,
+                element_type,
+            } => {
+                4isize.hash(state);
+                point.hash(state);
+                pointer.hash(state);
+                element_type.hash(state);
+            }
         }
     }
 }
@@ -5576,19 +5577,31 @@ impl SharedMachineIntegerTerm {
 }
 
 impl From<ProgramValue> for PureFunctionArgument {
+    #[track_caller]
     fn from(value: ProgramValue) -> Self {
-        if let Some((format, root)) = value.shared_call_root()
-            && let Some(argument) = Self::selected_machine_input(format, root)
-        {
-            return argument;
+        match value {
+            ProgramValue::Bool(_) | ProgramValue::Void | ProgramValue::PointerInteger(_) => {
+                Self::Descriptor(ArgumentDescriptor { value, _sealed: () })
+            }
+            ProgramValue::Float32(_)
+            | ProgramValue::Float64(_)
+            | ProgramValue::Pointer(_)
+            | ProgramValue::Parameter(_) => {
+                Self::Expression(ArgumentExpression { value, _sealed: () })
+            }
+            integer_c_value!(_) => {
+                let (format, root) = value
+                    .shared_call_root()
+                    .expect("admitted program word keeps an exact argument");
+                Self::selected_machine_input(format, root).expect("preserve the selected operand")
+            }
         }
-        Self::Value(value)
     }
 }
 
 impl From<SharedMachineIntegerTerm> for PureFunctionArgument {
     fn from(word: SharedMachineIntegerTerm) -> Self {
-        Self::SharedMachine(word)
+        Self::SharedMachine(MachineCallArgument(word))
     }
 }
 
@@ -5619,28 +5632,19 @@ impl PureFunctionArgument {
         (word.producer() == root).then_some(Self::from(word))
     }
 
-    /// Rewriting a program argument must preserve an unchanged producer.
-    /// A changed machine can use its shared root when that root also keeps
-    /// the exact key and the selected read or address.
-    pub(in crate::kernel) fn rewritten_program_value(
-        original: &ProgramValue,
-        next: ProgramValue,
-    ) -> Self {
-        if let Some((format, root)) = next.written_integer_root()
-            && original.written_integer_root() == Some((format, root))
-        {
-            Self::Value(original.clone())
-        } else {
-            Self::from(next)
+    /// Borrow an argument outside the machine integer formats. A pointer
+    /// integer retains both its numeric value and its pointer evidence.
+    pub fn program_input(&self) -> Option<&ProgramValue> {
+        match self {
+            program_argument!(value) => Some(value),
+            _ => None,
         }
     }
 
-    /// An algebraic argument from its written form.
-    #[cfg(test)]
-    /// Borrow the selected machine argument without constructing an output.
-    pub(in crate::kernel) fn machine_input(&self) -> Option<&SharedMachineIntegerTerm> {
+    /// Borrow the exact machine argument without constructing an output.
+    pub fn machine_input(&self) -> Option<&SharedMachineIntegerTerm> {
         match self {
-            Self::SharedMachine(word) => Some(word),
+            Self::SharedMachine(MachineCallArgument(word)) => Some(word),
             _ => None,
         }
     }
@@ -5652,32 +5656,13 @@ impl PureFunctionArgument {
     /// Numeric identity for typed argument matching. The stored argument keeps
     /// its exact producer payload; only checking asks for this observation.
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {
-        match self {
-            Self::SharedMachine(value) => Some(value.argument_identity()),
-            Self::Value(value) => {
-                let (format, bits) = value.written_integer_root()?;
-                if let ProgramValue::UInt64(word) = value {
-                    if let Some(read) = word.written_read() {
-                        return Some(SharedMachineIntegerTerm::registered_read_observation(
-                            format, read,
-                        ));
-                    }
-                    if let Some(leaf) = word.written_numeric_leaf_producer() {
-                        return SharedMachineIntegerTerm::from_shared(
-                            format,
-                            leaf.with_machine_observation_type(format),
-                        );
-                    }
-                }
-                SharedMachineIntegerTerm::observe_shared(format, bits.clone())
-            }
-            _ => None,
-        }
+        self.machine_input()
+            .map(SharedMachineIntegerTerm::argument_identity)
     }
 
     fn is_well_formed(&self) -> bool {
         match self {
-            Self::Value(_) | Self::SharedMachine(_) => true,
+            Self::Descriptor(_) | Self::Expression(_) | Self::SharedMachine(_) => true,
             Self::Integer(_) => true,
             Self::Algebraic(term) => term.is_well_formed(),
             Self::ArrayRef {

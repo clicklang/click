@@ -267,8 +267,8 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
             };
             assert_eq!(application.name(), "pair");
             let [
-                PureFunctionArgument::Value(ProgramValue::Pointer(left)),
-                PureFunctionArgument::Value(ProgramValue::Pointer(right)),
+                crate::kernel::program_argument!(ProgramValue::Pointer(left)),
+                crate::kernel::program_argument!(ProgramValue::Pointer(right)),
             ] = application.arguments()
             else {
                 panic!("lost pointer arguments")

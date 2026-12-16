@@ -50,7 +50,7 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
         )))
     };
     let inputs = vec![
-        call(PureFunctionArgument::Value(roots::uint32_value(
+        call(PureFunctionArgument::from(roots::uint32_value(
             word.clone(),
         ))),
         call(PureFunctionArgument::from(roots::shared_machine(

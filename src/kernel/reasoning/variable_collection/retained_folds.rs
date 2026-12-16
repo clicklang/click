@@ -627,10 +627,10 @@ pub(super) fn collect_argument(
             PureFunctionArgument::Integer(value) => {
                 collect_shared_integer_variables(value, variables, native_seen)
             }
-            PureFunctionArgument::SharedMachine(value) => {
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 collect_machine_bitvector_variables(value, variables)
             }
-            PureFunctionArgument::Value(value) => {
+            crate::kernel::program_argument!(value) => {
                 collect_program_value_bitvector_variables(value, variables)
             }
             PureFunctionArgument::Algebraic(value) => {
@@ -1903,7 +1903,7 @@ mod float_call_tests {
                 .iter()
                 .map(|argument| {
                     let root = match argument {
-                        PureFunctionArgument::Value(value)
+                        crate::kernel::program_argument!(value)
                             if let Some(float) =
                                 crate::kernel::FloatOperandView::from_value(value) =>
                         {

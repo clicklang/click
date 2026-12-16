@@ -2797,7 +2797,7 @@ impl RankingMachineTerm {
                 let written = match value {
                     ExecutionValue::Native(value) => value,
                     ExecutionValue::Shared(root) => match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
+                        crate::kernel::program_argument!(value) => value,
                         _ => return None,
                     },
                 };

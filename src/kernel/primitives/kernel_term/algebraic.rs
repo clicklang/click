@@ -103,7 +103,8 @@ impl KernelTermImport {
                     pending.push(Task::Term(term))
                 }
                 Task::Field(AlgebraicValue::Program(ProgramValue::Parameter(term)))
-                | Task::Argument(PureFunctionArgument::Value(ProgramValue::Parameter(term))) => {
+                | Task::Argument(crate::kernel::program_argument!(ProgramValue::Parameter(term))) =>
+                {
                     pending.push(Task::ProgramParameter);
                     pending.push(Task::Term(term));
                 }
@@ -120,7 +121,9 @@ impl KernelTermImport {
                         roots
                             .into_iter()
                             .zip(arguments.iter().map(|arg| match arg {
-                                PureFunctionArgument::SharedMachine(value) => Some(value.clone()),
+                                PureFunctionArgument::SharedMachine(
+                                    crate::kernel::MachineCallArgument(value),
+                                ) => Some(value.clone()),
                                 _ => None,
                             }))
                             .collect(),
@@ -173,7 +176,7 @@ impl KernelTerm {
             self.0.argument_leaf.get().is_none(),
             "algebraic_native_value",
         );
-        let PureFunctionArgument::Value(value) = self
+        let crate::kernel::program_argument!(value) = self
             .0
             .argument_leaf
             .get_or_init(|| {
@@ -210,8 +213,8 @@ impl KernelTermExport {
         unsupported: &'static str,
     ) -> Result<AlgebraicValue, &'static str> {
         match argument {
-            PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
-            PureFunctionArgument::SharedMachine(word) => {
+            crate::kernel::program_argument!(value) => Ok(AlgebraicValue::Program(value)),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) => {
                 Self::machine_program_value(word.ty(), word.producer()).map(AlgebraicValue::Program)
             }
             PureFunctionArgument::Integer(value) => {
@@ -242,7 +245,6 @@ impl KernelTermExport {
             Constructor(&'a KernelConstructor),
             Call(&'a KernelAlgebraicCall),
             SharedMachine(&'a SharedMachineIntegerTerm),
-            ProgramWord(MachineIntegerType, &'a KernelTerm),
         }
         fn algebraic(value: PureFunctionArgument) -> Result<AlgebraicTerm, &'static str> {
             match value {
@@ -296,13 +298,6 @@ impl KernelTermExport {
                                 .map(|(arg, shared)| {
                                     if let Some(value) = shared {
                                         Task::SharedMachine(value)
-                                    } else if let KernelType::Program(ty) = arg.ty()
-                                        && let Some(format) =
-                                            MachineIntegerType::from_program_type(*ty)
-                                    {
-                                        // This call retained a program argument. Keep its exact
-                                        // syntax even when the word also admits a shared input.
-                                        Task::ProgramWord(format, arg)
                                     } else {
                                         Task::Enter(arg)
                                     }
@@ -344,11 +339,6 @@ impl KernelTermExport {
                     values.push(PureFunctionArgument::from(ProgramValue::Parameter(
                         Box::new(operand),
                     )));
-                }
-                Task::ProgramWord(format, root) => {
-                    values.push(PureFunctionArgument::Value(Self::machine_program_value(
-                        format, root,
-                    )?));
                 }
                 Task::SharedMachine(value) => {
                     values.push(PureFunctionArgument::from(value.clone()));
@@ -753,7 +743,9 @@ mod algebraic_root_walk_tests {
         assert_eq!(constructor.fields.len(), formats.len());
         for (field, format) in constructor.fields.iter().zip(formats) {
             let arg = KernelTermExport::default().argument(field).unwrap();
-            let PureFunctionArgument::SharedMachine(word) = &arg else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                &arg
+            else {
                 panic!("shared {format:?}")
             };
             assert_eq!(word.ty(), format);

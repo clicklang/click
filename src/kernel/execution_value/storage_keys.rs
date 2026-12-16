@@ -33,7 +33,7 @@ impl BooleanStorageKey {
                 KernelTermNode::NativeDescriptor(_)
                 | KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::CallArgument(_) => {
-                    let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+                    let Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) =
                         root.written_argument()
                     else {
                         unreachable!("raw Boolean argument");

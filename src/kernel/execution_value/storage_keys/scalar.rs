@@ -173,10 +173,15 @@ impl ArgumentKey {
     /// carrying machine-integer words (roadmap/kernel-term-split.md).
     pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
-            PureFunctionArgument::Value(value) => Self::Program(ProgramStorageKey::native(value)),
-            PureFunctionArgument::SharedMachine(value) => Self::Program(
-                ProgramStorageKey::machine(value.ty(), value.arithmetic_root()),
-            ),
+            crate::kernel::program_argument!(value) => {
+                Self::Program(ProgramStorageKey::native(value))
+            }
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+                Self::Program(ProgramStorageKey::machine(
+                    value.ty(),
+                    value.arithmetic_root(),
+                ))
+            }
             PureFunctionArgument::Integer(value) => Self::Integer(value.clone()),
             PureFunctionArgument::Algebraic(value) => {
                 Self::Algebraic(AlgebraicStorageKey::argument_native(value))
@@ -202,7 +207,7 @@ impl ArgumentKey {
         };
         if let (
             Self::Program(ProgramStorageKey::Scalar(carrier, _)),
-            PureFunctionArgument::Value(value),
+            crate::kernel::program_argument!(value),
         ) = (self, value)
             && *carrier != value.program_type()
         {

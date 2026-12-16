@@ -71,7 +71,7 @@ impl KernelTerm {
                     _ => None,
                 },
                 |body| {
-                    if let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+                    if let Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) =
                         body.written_argument()
                     {
                         return Ok(Self::retained_machine_operand(byte, word.operand_view()));

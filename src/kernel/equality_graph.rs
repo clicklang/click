@@ -2077,10 +2077,12 @@ impl EqualityGraph {
                     _ => {}
                 },
                 Work::Argument(argument) => match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => {
                         pending.push(Work::SharedMachine(value.producer()));
                     }
-                    PureFunctionArgument::Value(value)
+                    crate::kernel::program_argument!(value)
                     | PureFunctionArgument::ArrayRef { pointer: value, .. } => {
                         pending.push(Work::Value(value))
                     }

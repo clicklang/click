@@ -863,7 +863,9 @@ fn calls_with_a_pointer_word(root: &KernelTerm) -> bool {
         && arguments.iter().any(|argument| {
             matches!(
                 argument.written_argument(),
-                Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                Some(crate::kernel::program_argument!(
+                    ProgramValue::PointerInteger(_)
+                ))
             )
         })
 }
@@ -913,15 +915,13 @@ pub(super) enum SpecCallArgument {
 }
 
 impl SpecCallArgument {
-    fn integer_argument(value: &ProgramValue) -> Option<Self> {
-        let (_, root) = value.shared_call_root()?;
-        Some(Self::Shared(root.clone()))
-    }
-
     pub(super) fn from_value(value: SpecValue) -> Self {
         match value {
-            SpecValue::Native(value) => Self::integer_argument(&value)
-                .unwrap_or_else(|| Self::Native(PureFunctionArgument::Value(value))),
+            SpecValue::Native(value @ crate::kernel::integer_c_value!(_)) => {
+                let (_, root) = value.shared_call_root().expect("exact spec argument");
+                Self::Shared(root.clone())
+            }
+            SpecValue::Native(value) => Self::Native(PureFunctionArgument::from(value)),
             SpecValue::Shared(root) if matches!(root.ty(), KernelType::Algebraic(_)) => {
                 Self::Shared(KernelTerm::program_parameter(root))
             }
@@ -953,7 +953,9 @@ impl SpecCallArgument {
             value => {
                 let argument = value.into_payload();
                 let shared = match &argument {
-                    PureFunctionArgument::SharedMachine(value) => Some(value.clone()),
+                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        value,
+                    )) => Some(value.clone()),
                     _ => None,
                 };
                 (KernelTermImport::default().argument(&argument), shared)
@@ -1022,11 +1024,6 @@ impl crate::kernel::StoredProgramValue {
         if let Some(root) = self.root()
             && let Some(argument) = root.written_argument()
         {
-            if let PureFunctionArgument::Value(value) = argument
-                && let Some(integer) = SpecCallArgument::integer_argument(value)
-            {
-                return integer.into_payload();
-            }
             return argument.clone();
         }
         if self.value().written_machine().is_some() {
@@ -1054,7 +1051,7 @@ mod pointer_observation_tests {
         let child = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
         let call = KernelTerm::fixture_call(KernelType::Bool, "cast_payload".into(), vec![child]);
         let argument = SpecCallArgument::Shared(call.clone()).into_payload();
-        let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
+        let crate::kernel::program_argument!(ProgramValue::Bool(word)) = &argument else {
             panic!("expected a C Boolean argument");
         };
         assert_eq!(
@@ -1143,7 +1140,7 @@ mod pointer_observation_tests {
         let opaque = SpecCallArgument::from_value(complete.clone());
         assert_eq!(
             opaque.pointer_result_descriptor(),
-            Some(&PureFunctionArgument::Value(value.clone()))
+            Some(&PureFunctionArgument::from(value.clone()))
         );
         let argument = SpecCallArgument::from_value(projected.clone());
         // A numeric projection cannot supply pointer-result evidence. Its explicit
@@ -1153,7 +1150,7 @@ mod pointer_observation_tests {
         assert_eq!(selected.unwrap().producer(), &root);
         assert_eq!(
             KernelTermExport::default().argument(&root).unwrap(),
-            PureFunctionArgument::Value(numeric.clone())
+            PureFunctionArgument::from(numeric.clone())
         );
         let actual =
             KernelTermExport::machine_program_value(MachineIntegerType::UInt64, &root).unwrap();

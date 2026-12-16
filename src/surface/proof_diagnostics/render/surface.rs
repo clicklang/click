@@ -3561,13 +3561,13 @@ impl Printer<'_> {
             return elided;
         }
         match argument {
-            PureFunctionArgument::Value(value) => self.cvalue(value, depth + 1),
-            PureFunctionArgument::SharedMachine(value)
+            crate::kernel::program_argument!(value) => self.cvalue(value, depth + 1),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value))
                 if let Some(leaf) = value.operand_view().written_leaf() =>
             {
                 self.machine_argument_leaf(value.ty(), leaf, depth + 1)
             }
-            PureFunctionArgument::SharedMachine(value) => {
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 if let Err(elided) = self.enter(depth + 1) {
                     return elided;
                 }

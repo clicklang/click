@@ -14092,7 +14092,7 @@ mod local_variable_spelling_tests {
         use crate::kernel::test_terms as t;
         let word = t::int32_variable(971_030);
         let applications = [
-            PureFunctionArgument::Value(t::int32_value(word.clone())),
+            PureFunctionArgument::from(t::int32_value(word.clone())),
             PureFunctionArgument::from(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, word).unwrap(),
             ),
@@ -15100,9 +15100,7 @@ fn step_result_algebraic_variable(value: &StoredExecutionValue) -> Option<&Varia
             return Some(held);
         }
         return match root.written_argument() {
-            Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Parameter(term))) => {
-                variable(term)
-            }
+            Some(crate::kernel::program_argument!(ProgramValue::Parameter(term))) => variable(term),
             _ => None,
         };
     }

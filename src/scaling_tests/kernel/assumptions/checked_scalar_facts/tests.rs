@@ -141,7 +141,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         };
         roots::machine_cast(source, T::Int32, operand)
     };
-    let value = |bits| PureFunctionArgument::Value(ProgramValue::uint64_literal(bits));
+    let value = |bits| PureFunctionArgument::from(ProgramValue::uint64_literal(bits));
     let shared =
         || PureFunctionArgument::from(roots::shared_machine(T::UInt64, roots::uint64_literal(7)));
     let native = call(T::UInt8, value(7), true);

@@ -64,7 +64,9 @@ fn rewrite_integer_application(
     let actions = application
         .argument_views()
         .map(|slot| match slot {
-            Slot::Descriptor(PureFunctionArgument::SharedMachine(value)) => {
+            Slot::Descriptor(PureFunctionArgument::SharedMachine(
+                crate::kernel::MachineCallArgument(value),
+            )) => {
                 let next = rewrite_pointer_index(value, from, to);
                 if next.producer() == value.producer() {
                     Action::Keep
@@ -2046,16 +2048,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         .iter()
                         .map(|argument| {
                             Ok(match argument {
-                                PureFunctionArgument::SharedMachine(value) => {
-                                    PureFunctionArgument::from(
-                                        rewrite_shared_pointer_reads(value, scope, rewrite_pointer)
-                                            .ok_or(POINTER_REWRITE_REFUSAL)?,
-                                    )
-                                }
-                                PureFunctionArgument::Value(value) => {
+                                PureFunctionArgument::SharedMachine(
+                                    crate::kernel::MachineCallArgument(value),
+                                ) => PureFunctionArgument::from(
+                                    rewrite_shared_pointer_reads(value, scope, rewrite_pointer)
+                                        .ok_or(POINTER_REWRITE_REFUSAL)?,
+                                ),
+                                crate::kernel::program_argument!(value) => {
                                     let next =
                                         rewrite_program_value(value, rewrite_pointer, scope)?;
-                                    PureFunctionArgument::rewritten_program_value(value, next)
+                                    PureFunctionArgument::from(next)
                                 }
                                 PureFunctionArgument::Algebraic(value) => {
                                     PureFunctionArgument::algebraic(rewrite_algebraic(

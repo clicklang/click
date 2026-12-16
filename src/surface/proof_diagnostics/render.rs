@@ -2649,8 +2649,8 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         match argument {
-            PureFunctionArgument::Value(value) => self.cvalue(value),
-            PureFunctionArgument::SharedMachine(value) => {
+            crate::kernel::program_argument!(value) => self.cvalue(value),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                 self.fmt(format_args!("{}(", value.ty().name()));
                 self.bitvector_operand(value.operand_view());
                 self.push(")");

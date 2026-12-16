@@ -184,7 +184,7 @@ mod storage_tests {
                 crate::kernel::DeclaredResultType::int32(),
             ))
         };
-        let a = AlgebraicValue::Program(call(PureFunctionArgument::Value(roots::uint32_value(
+        let a = AlgebraicValue::Program(call(PureFunctionArgument::from(roots::uint32_value(
             word.clone(),
         ))));
         let b = AlgebraicValue::Program(call(PureFunctionArgument::from(roots::shared_machine(

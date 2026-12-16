@@ -2680,7 +2680,9 @@ mod call_tests {
                         producer: selected,
                         output: b,
                     },
-                    ApplicationSlot::Input(PureFunctionArgument::SharedMachine(shared)),
+                    ApplicationSlot::Input(PureFunctionArgument::SharedMachine(
+                        crate::kernel::MachineCallArgument(shared),
+                    )),
                 ],
             ) = inner.parts()
             else {
@@ -3310,7 +3312,9 @@ mod call_tests {
         let result = result.captured_machine_application().unwrap();
         assert_eq!(result.name(), name);
         assert_eq!(result.arity(), 2);
-        let PureFunctionArgument::SharedMachine(word) = result.argument(0) else {
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+            result.argument(0)
+        else {
             panic!("machine argument sort");
         };
         assert_eq!(word.ty(), format);

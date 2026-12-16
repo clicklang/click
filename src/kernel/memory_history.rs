@@ -721,10 +721,10 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
                 );
             }
             match term.written_argument() {
-                Some(PureFunctionArgument::SharedMachine(value)) => {
-                    RootPlan::Input(value.producer().clone())
-                }
-                Some(PureFunctionArgument::Value(value))
+                Some(PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                    value,
+                ))) => RootPlan::Input(value.producer().clone()),
+                Some(crate::kernel::program_argument!(value))
                     if let Some((_, root)) = value.written_integer_root() =>
                 {
                     RootPlan::Input(root.clone())

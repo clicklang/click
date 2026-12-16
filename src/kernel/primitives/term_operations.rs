@@ -2672,11 +2672,9 @@ impl SharedPureApplication {
             return None;
         }
         match self.argument_slot(0)? {
-            ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))
-                if word.ty() == MachineIntegerType::UInt64 =>
-            {
-                Some(word.written_producer())
-            }
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(
+                crate::kernel::MachineCallArgument(word),
+            )) if word.ty() == MachineIntegerType::UInt64 => Some(word.written_producer()),
             ApplicationArgumentView::Scalar(word)
                 if word.program_type() == ProgramType::UInt64 && !word.is_pointer_integer() =>
             {

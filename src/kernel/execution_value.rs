@@ -203,7 +203,9 @@ impl ExecutionValue {
                 }
                 matches!(
                     root.written_argument(),
-                    Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                    Some(crate::kernel::program_argument!(
+                        ProgramValue::PointerInteger(_)
+                    ))
                 )
             }
         }
@@ -333,7 +335,7 @@ impl ExecutionValue {
         let Self::Shared(root) = self else {
             return None;
         };
-        let Some(PureFunctionArgument::Value(ProgramValue::Pointer(pointer))) =
+        let Some(crate::kernel::program_argument!(ProgramValue::Pointer(pointer))) =
             root.written_argument()
         else {
             return None;
@@ -676,7 +678,7 @@ impl ExecutionValue {
                 {
                     return KernelTermExport::machine_program_value(format, &term);
                 }
-                let PureFunctionArgument::Value(value) =
+                let crate::kernel::program_argument!(value) =
                     KernelTermExport::default().argument(&term)?
                 else {
                     unreachable!()
@@ -1792,7 +1794,7 @@ mod tests {
                 crate::kernel::DeclaredResultType::int32(),
             )))
         };
-        let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
+        let native_argument = call(PureFunctionArgument::from(ProgramValue::UInt32(
             retained_uint32(argument.clone()),
         )));
         let shared_argument = call(PureFunctionArgument::from(shared_machine(
@@ -2671,7 +2673,7 @@ impl RetainedProgramValue {
         use std::hash::Hash;
         match &self.0.value {
             StoredProgramPayload::PointerInteger { word, .. } => {
-                // PureFunctionArgumentIdentity::Value, including pointer evidence.
+                // Hash the entire program descriptor, including pointer evidence.
                 0isize.hash(state);
                 word.hash_native(state);
             }
@@ -2823,7 +2825,7 @@ mod owned_integer_tests {
                     "selected local read"
                 );
 
-                let boxed = PureFunctionArgument::Value(value);
+                let boxed = PureFunctionArgument::from(value);
                 let plain_identity =
                     SharedMachineIntegerTerm::registered_read_observation(format, &reads[index]);
                 assert_eq!(boxed.machine_identity(), Some(plain_identity));

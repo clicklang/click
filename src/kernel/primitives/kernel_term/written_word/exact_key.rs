@@ -46,7 +46,7 @@ impl ExactMixedCallKey {
         // A complete pointer word still needs its separate checked carrier.
         !matches!(
             argument,
-            PureFunctionArgument::Value(ProgramValue::PointerInteger(_))
+            crate::kernel::program_argument!(ProgramValue::PointerInteger(_))
         )
     }
 
@@ -1157,7 +1157,9 @@ mod tests {
                 let ExactWrittenKey::MixedCall(key) = &selected else {
                     panic!("mixed key")
                 };
-                let [PureFunctionArgument::SharedMachine(word)] = key.arguments.as_ref() else {
+                let [PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word))] =
+                    key.arguments.as_ref()
+                else {
                     panic!("shared read argument for {format:?}");
                 };
                 assert_eq!(word.ty(), format);
@@ -1198,7 +1200,9 @@ mod tests {
         .unwrap();
         assert_eq!(nested.call_application_identity(), Some(&from_roots));
         for (argument, original) in key.arguments.iter().zip(&inputs) {
-            let PureFunctionArgument::SharedMachine(word) = argument else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                argument
+            else {
                 panic!("expected a UInt64 producer");
             };
             assert_eq!(word.ty(), format);
@@ -1231,7 +1235,9 @@ mod tests {
         let key = ExactMixedCallKey::for_roots("boxed", &[sum.clone(), name.clone(), sum.clone()])
             .unwrap();
         for (argument, original) in key.arguments.iter().zip([&sum, &name, &sum]) {
-            let PureFunctionArgument::SharedMachine(word) = argument else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) =
+                argument
+            else {
                 panic!("retained Int32 argument");
             };
             assert_eq!(word.ty(), MachineIntegerType::Int32);

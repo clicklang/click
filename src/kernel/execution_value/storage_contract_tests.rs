@@ -443,7 +443,7 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
                 .expect("complete argument");
             assert_eq!(argument.storage_key(), cell.identity());
             assert!(application.written_machine_argument(0).is_none());
-            let PureFunctionArgument::Value(written) = application.argument(0) else {
+            let crate::kernel::program_argument!(written) = application.argument(0) else {
                 panic!("complete written argument");
             };
             let (ProgramValue::UInt64(selected), ProgramValue::UInt64(original)) =
@@ -1791,7 +1791,7 @@ fn program_bool_storage_keys_use_the_written_call_slots() {
     let call = KernelTerm::written_word_call(byte, "boolean_storage_input".into(), slots);
     let value = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(call.clone()));
     let root = KernelTermImport::default().argument(&PureFunctionArgument::from(value.clone()));
-    let Some(PureFunctionArgument::Value(ProgramValue::Bool(stored_word))) =
+    let Some(crate::kernel::program_argument!(ProgramValue::Bool(stored_word))) =
         root.written_argument()
     else {
         panic!("Boolean call descriptor")
@@ -2164,7 +2164,7 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
             panic!("expected a symbolic machine conditional");
         };
         assert_eq!(&arguments[0], root);
-        let PureFunctionArgument::Value(ProgramValue::Bool(word)) =
+        let crate::kernel::program_argument!(ProgramValue::Bool(word)) =
             KernelTermExport::default().argument(root).unwrap()
         else {
             panic!("expected a symbolic Boolean argument");
@@ -2192,7 +2192,7 @@ fn boolean_address_predicate_owners_keep_the_root_after_rendering() {
             let execution = ExecutionValue::Shared(root.clone());
             let local = StoredExecutionValue::from(execution.clone());
             let memory = StoredMemoryValue::from(execution);
-            let PureFunctionArgument::Value(argument) =
+            let crate::kernel::program_argument!(argument) =
                 KernelTermExport::default().argument(&root).unwrap()
             else {
                 panic!("expected a Boolean argument");
@@ -2241,7 +2241,7 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
             let local = StoredExecutionValue::from(execution.clone());
             let memory = StoredMemoryValue::from(execution);
             let descriptor = KernelTermExport::default().argument(&root).unwrap();
-            let PureFunctionArgument::Value(argument) = descriptor else {
+            let crate::kernel::program_argument!(argument) = descriptor else {
                 panic!("Boolean argument");
             };
             for value in [local.native_payload().unwrap(), memory.native(), &argument] {
@@ -2402,7 +2402,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     }
     let word = int32_var(Variable(998735));
     for arg in [
-        PureFunctionArgument::Value(int32_value(word.clone())),
+        PureFunctionArgument::from(int32_value(word.clone())),
         PureFunctionArgument::from(shared_machine(MachineIntegerType::Int32, word)),
         PureFunctionArgument::algebraic(variable.clone()),
         PureFunctionArgument::from(ProgramValue::Parameter(Box::new(variable.clone()))),
@@ -2696,7 +2696,7 @@ fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
             crate::kernel::DeclaredResultType::int32(),
         ))
     };
-    let a = call(PureFunctionArgument::Value(uint32_value(word.clone())));
+    let a = call(PureFunctionArgument::from(uint32_value(word.clone())));
     let b = call(PureFunctionArgument::from(shared_machine(format, word)));
     assert_eq!(a, b);
     assert_eq!(
@@ -2710,7 +2710,7 @@ fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
     assert_eq!(cells[0], cells[1]);
     assert_eq!(hash(&cells[0]), hash(&cells[1]));
     assert_eq!(cells[0].cmp(&cells[1]), a.cmp(&b));
-    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(b));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::from(b));
     let retained = StoredMemoryValue::from(ExecutionValue::Shared(root));
     assert_eq!(cells[1], retained);
     assert_eq!(hash(&cells[1]), hash(&retained));
@@ -3130,7 +3130,10 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
                     let word = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                     let expected = ArgumentKey::Program(ProgramStorageKey::native(value));
                     let converted = PureFunctionArgument::from(value.clone());
-                    let PureFunctionArgument::SharedMachine(selected) = &converted else {
+                    let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
+                        selected,
+                    )) = &converted
+                    else {
                         panic!("expected a machine argument for {format:?}");
                     };
                     assert_eq!(selected.ty(), format);
@@ -3199,7 +3202,9 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
             let machine = shared_machine(format, machine_variable(format, Variable(variable)));
             let value = PureFunctionArgument::from(input.clone());
             let shared = PureFunctionArgument::from(machine.clone());
-            let PureFunctionArgument::SharedMachine(selected) = &value else {
+            let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(selected)) =
+                &value
+            else {
                 panic!("expected a shared word at {format:?}");
             };
             assert_eq!(selected.ty(), format);

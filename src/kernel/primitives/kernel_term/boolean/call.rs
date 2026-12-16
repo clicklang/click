@@ -212,7 +212,8 @@ mod tests {
                 vec![guard.clone()],
             );
             let application = outer.boolean_call_application().unwrap();
-            let [PureFunctionArgument::Value(ProgramValue::Bool(word))] = application.arguments()
+            let [crate::kernel::program_argument!(ProgramValue::Bool(word))] =
+                application.arguments()
             else {
                 panic!("expected a Boolean word argument");
             };
@@ -328,7 +329,7 @@ mod tests {
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {
             panic!("expected Boolean call");
         };
-        let PureFunctionArgument::SharedMachine(mapped) =
+        let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(mapped)) =
             KernelTermExport::default().argument(&arguments[0]).unwrap()
         else {
             panic!("expected an opaque shared word");

@@ -493,7 +493,7 @@ impl KernelTerm {
 
     /// Explicit native compatibility view; common handoffs retain only the root.
     pub(crate) fn old_pointer_value(&self) -> Option<&ProgramValue> {
-        let PureFunctionArgument::Value(value) = self.old_pointer_argument()? else {
+        let crate::kernel::program_argument!(value) = self.old_pointer_argument()? else {
             return None;
         };
         Some(value)

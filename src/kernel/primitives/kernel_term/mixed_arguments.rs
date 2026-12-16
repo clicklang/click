@@ -146,7 +146,7 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
     ] {
         let source = PureFunctionArgument::from(value);
         let root = KernelTermImport::default().argument(&source);
-        let Some(PureFunctionArgument::Value(ProgramValue::Bool(retained))) =
+        let Some(crate::kernel::program_argument!(ProgramValue::Bool(retained))) =
             root.written_argument()
         else {
             panic!("exact Boolean argument")
@@ -363,7 +363,7 @@ fn opaque_call_observation_borrows_the_written_argument_slot() {
     assert_ne!(direct, first);
     assert_eq!(observe(&direct), key);
     assert_eq!(KernelTermExport::default().argument(&key).unwrap(), native);
-    let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &native else {
+    let crate::kernel::program_argument!(ProgramValue::Bool(word)) = &native else {
         panic!("Boolean input")
     };
     for root in [first, second, direct, key] {

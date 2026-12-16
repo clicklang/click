@@ -31,7 +31,9 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
             for _ in 0..size {
                 let native = root.boolean_call_application().unwrap();
 
-                let PureFunctionArgument::SharedMachine(value) = &native.arguments()[0] else {
+                let PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) =
+                    &native.arguments()[0]
+                else {
                     panic!();
                 };
                 assert_eq!(value.shared_operand(), Some(&operand));
