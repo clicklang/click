@@ -76,9 +76,11 @@ correspondence using ordinary bounds:
 
 ```sh
 cd /tmp/click-adler32-demo
+click verify design/adler32/project/zlib/arithmetic.click
 click verify design/adler32/project/zlib/canonical-demo.click
 click verify design/adler32/project/zlib/incremental-demo.click
 click verify design/adler32/project/zlib/reset-demo.click
+click verify design/adler32/project/adler2/arithmetic.click
 click verify design/adler32/project/adler2/public-demo.click
 click verify design/adler32/project/adler2/incremental-demo.click
 click verify design/adler32/project/adler2/resumed-demo.click
@@ -89,8 +91,9 @@ Verification uses the committed locks offline; it needs neither GCC, Charon,
 rustc, Python nor the original checkout. Do not run `click capture` over the C
 fixtures without their recorded compiler setup. Rust refresh is a separate
 operation through the installed bundle. Importing a theorem or function contract
-does not verify its body: the assembled producer sidecars include those bodies,
-and the correspondence theorem is checked separately. This remains composition
+does not verify its body. Verify both arithmetic libraries as shown above.
+The producer sidecars include all function bodies. The last command checks
+the correspondence theorem. This remains composition
 through a shared specification, with the matched-input and length conditions
 above, rather than verification of an FFI boundary.
 
