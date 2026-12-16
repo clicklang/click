@@ -3444,6 +3444,13 @@ fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // Plain machine values cannot introduce binders. Avoid allocating a
+    // collector and a worklist for each unchanged local and stored word.
+    if let ExecutionValue::Shared(root) = value
+        && machine_word_has_no_binders(root)
+    {
+        return;
+    }
     match value {
         ExecutionValue::Native(value) => collect_program_value_bound_variables(value, variables),
         ExecutionValue::Shared(root) if matches!(root.ty(), KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer()) =>
@@ -4207,18 +4214,21 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
     collect_root_bound_variables(vec![root], variables);
 }
 
+fn machine_word_has_no_binders(root: &KernelTerm) -> bool {
+    root.is_shared_machine_operand()
+        && !root.has_machine_reads()
+        && !root.has_machine_conversions()
+        && !root.has_machine_folds()
+        && !root.has_machine_matches()
+}
+
 fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut BTreeSet<Variable>) {
     let mut seen = std::collections::HashSet::new();
     while let Some(root) = pending.pop() {
         if super::variable_collection::checked_collection_checkpoint() {
             return;
         }
-        if root.is_shared_machine_operand()
-            && !root.has_machine_reads()
-            && !root.has_machine_conversions()
-            && !root.has_machine_folds()
-            && !root.has_machine_matches()
-        {
+        if machine_word_has_no_binders(root) {
             continue;
         }
         if !seen.insert(root.id()) {
