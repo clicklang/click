@@ -11792,7 +11792,7 @@ mod shared_fold_operand_tests {
             let ProgramValue::Bool(word) = &boolean else {
                 unreachable!()
             };
-            assert!(!word.has_compatibility_word());
+            assert!(!word.operand_root().has_exported_machine_leaf());
         }
 
         let sum = KernelTerm::machine_binary_shared(

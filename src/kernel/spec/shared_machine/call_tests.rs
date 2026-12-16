@@ -1034,8 +1034,8 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
     let ProgramValue::Bool(byte) = &mixed else {
         unreachable!()
     };
-    assert!(!byte.has_compatibility_word());
-    assert!(!carrier.has_compatibility_word());
+    assert!(!byte.operand_root().has_exported_machine_leaf());
+    assert!(!carrier.operand_root().has_exported_machine_leaf());
     assert_eq!(
         crate::kernel::KernelTermExport::machine_export_count(),
         exports

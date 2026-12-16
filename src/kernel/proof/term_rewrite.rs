@@ -13176,7 +13176,10 @@ mod tests {
             let ProgramValue::Bool(value) = &program_value else {
                 unreachable!()
             };
-            assert!(!value.has_compatibility_word(), "the walk built the word");
+            assert!(
+                !value.operand_root().has_exported_machine_leaf(),
+                "the walk built the word"
+            );
         }
     }
 

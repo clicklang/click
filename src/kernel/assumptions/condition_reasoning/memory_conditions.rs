@@ -691,7 +691,7 @@ mod tests {
         };
         assert_eq!(&root, byte.operand_root());
         assert!(facts.memory_load_operands_proven_equal(view(&load), view(&root)));
-        assert!(!byte.has_compatibility_word());
+        assert!(!byte.operand_root().has_exported_machine_leaf());
         assert!(!load.has_cached_machine_leaf());
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(

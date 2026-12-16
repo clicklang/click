@@ -146,7 +146,7 @@ fn boolean_fold_dependencies_use_the_written_carrier_and_read_point() {
         }
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert!(!argument.has_compatibility_word());
+    assert!(!argument.operand_root().has_exported_machine_leaf());
     assert!(!root.has_cached_native_argument());
 }
 

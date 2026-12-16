@@ -1760,7 +1760,7 @@ mod tests {
             let A::Value(ProgramValue::Bool(byte)) = native else {
                 panic!("Boolean argument");
             };
-            assert!(!byte.has_compatibility_word());
+            assert!(!byte.operand_root().has_exported_machine_leaf());
         }
     }
 

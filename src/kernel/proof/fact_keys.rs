@@ -5176,7 +5176,7 @@ mod memory_state_alpha_tests {
         let PureFunctionArgument::Value(ProgramValue::Bool(boolean)) = &arguments[3] else {
             unreachable!()
         };
-        assert!(!boolean.has_compatibility_word());
+        assert!(!boolean.operand_root().has_exported_machine_leaf());
         let application = SharedPureApplication::intern(name.into(), arguments);
         assert_eq!(
             alpha_application_count_key::<false>(&application, &mut fold_keys::bindings(), &mut 0),
