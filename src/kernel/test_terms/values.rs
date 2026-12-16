@@ -26,7 +26,7 @@ pub(crate) fn float_read_with_kind(
 ) -> KernelTerm {
     use crate::kernel::primitives::{WrittenMachineRead, WrittenWordSlot};
     let read = WrittenMachineRead::named(point.clone(), Box::new(cell.clone()), kind);
-    WrittenWordSlot::Read(read, Default::default()).into_numeric_operand(format.program_type())
+    WrittenWordSlot::Read(read, Default::default()).numeric_operand(format.program_type())
 }
 
 /// Keep the supplied integer expression as an opaque floating input.

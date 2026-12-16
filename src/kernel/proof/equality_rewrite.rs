@@ -1447,7 +1447,7 @@ fn rewrite_pointer_reads(
             // The raw bits may have come from an integer load. Preserve
             // its selected kind even when this call observes it as a float.
             crate::kernel::primitives::WrittenWordSlot::Read(read, std::sync::OnceLock::new())
-                .into_numeric_operand(ty)
+                .numeric_operand(ty)
         }
     }
 

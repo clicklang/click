@@ -9135,7 +9135,7 @@ impl<'a> TermRewrite<'a> {
                             mapped.insert(
                                 term.id(),
                                 if changed {
-                                    result.into_numeric_operand(format.program_type())
+                                    result.numeric_operand(format.program_type())
                                 } else {
                                     term.clone()
                                 },

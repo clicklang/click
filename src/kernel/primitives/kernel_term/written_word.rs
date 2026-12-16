@@ -23,7 +23,7 @@ pub(super) enum WrittenWordInput {
 #[derive(Debug)]
 pub(crate) struct WrittenWordCall {
     name: String,
-    slots: Box<[WrittenWordSlot]>,
+    slots: Arc<[WrittenWordSlot]>,
     native: OnceLock<OldMachineTerm>,
     exact_key: OnceLock<Option<exact_call::ExactCallKey>>,
 }
@@ -33,6 +33,17 @@ impl WrittenWordCall {
         Self {
             name,
             slots: slots.into_iter().collect(),
+            native: OnceLock::new(),
+            exact_key: OnceLock::new(),
+        }
+    }
+
+    // Reuse the ordered arguments at a new observation width. The call's
+    // own output and key stay local to the new use.
+    fn retained_input(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            slots: self.slots.clone(),
             native: OnceLock::new(),
             exact_key: OnceLock::new(),
         }
@@ -273,95 +284,74 @@ impl KernelTerm {
     pub(in crate::kernel) fn rebuilt_machine_word_call(
         format: MachineIntegerType,
         name: String,
-        mut arguments: Vec<WrittenWordSlot>,
+        arguments: Vec<WrittenWordSlot>,
     ) -> Self {
-        use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
-        if arguments.len() == 1
-            && let Some((source, target)) = numeric_float_conversion_types(&name)
-            && MachineIntegerType::from_program_type(target).is_some()
-        {
-            let input = arguments
-                .pop()
-                .expect("conversion argument")
-                .into_numeric_operand(source);
-            return Self::numeric_float_convert(target, source, input)
-                .expect("conversion signature")
-                .with_machine_observation_type(format);
+        if let Some(conversion) = Self::word_call_conversion(format, &name, &arguments) {
+            return conversion;
         }
         Self::written_word_call(format, name, arguments)
+    }
+
+    fn word_call_conversion(
+        format: MachineIntegerType,
+        name: &str,
+        arguments: &[WrittenWordSlot],
+    ) -> Option<Self> {
+        use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
+        let [argument] = arguments else {
+            return None;
+        };
+        let (source, target) = numeric_float_conversion_types(name)?;
+        MachineIntegerType::from_program_type(target)?;
+        let input = argument.numeric_operand(source);
+        Some(
+            Self::numeric_float_convert(target, source, input)
+                .expect("conversion signature")
+                .with_machine_observation_type(format),
+        )
     }
 }
 
 impl WrittenWordSlot {
-    /// Consume a conversion's retained operand. Nested signatures determine
+    /// Borrow a conversion's retained operand. Nested signatures determine
     /// their own source types, independently of the outer observation.
-    pub(in crate::kernel) fn into_numeric_operand(self, mut ty: ProgramType) -> KernelTerm {
-        use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
-        let mut conversions = Vec::new();
-        let mut slot = self;
-        let mut value = loop {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Self::Call(call) = slot {
-                if call.slots.len() == 1
-                    && let Some((source, target)) = numeric_float_conversion_types(&call.name)
-                    && target == ty
-                {
-                    conversions.push((source, target));
-                    slot = call.slots.into_vec().pop().expect("conversion argument");
-                    ty = source;
-                    continue;
-                }
-                break if let Some(machine) = MachineIntegerType::from_program_type(ty) {
-                    KernelTerm::written_word_call(machine, call.name, call.slots)
-                } else {
-                    KernelTerm::exact_scalar_input(ty, WrittenWordInput::Call(call))
-                };
+    fn float_input(&self, format: KernelFloatType) -> KernelTerm {
+        let ty = format.program_type();
+        match self.written_leaf() {
+            Some(WrittenMachineLeaf::Variable(name)) => {
+                return KernelTerm::variable(KernelType::Program(ty), name);
             }
-            if let Some(machine) = MachineIntegerType::from_program_type(ty) {
-                break slot.opened(machine);
+            Some(WrittenMachineLeaf::Literal(carrier, bits)) => {
+                return format.written_literal(carrier, bits);
             }
-            let format = KernelFloatType::from_program_type(ty).expect("numeric source");
-            match slot.written_leaf() {
-                Some(WrittenMachineLeaf::Variable(name)) => {
-                    break KernelTerm::variable(KernelType::Program(ty), name);
-                }
-                Some(WrittenMachineLeaf::Literal(carrier, bits)) => {
-                    break format.written_literal(carrier, bits);
-                }
-                _ => {}
-            }
-            break match slot {
-                Self::Read(ref read, _) if read.written_read_parts().2 == format.load_kind() => {
-                    let (point, address, _) = read.written_read_parts();
-                    KernelTerm::float_read(format, point.clone(), address.shared().clone())
-                }
-                Self::Float(root) if root.ty() == &KernelType::Program(ty) => root,
-                Self::MixedCall(call) => {
-                    let mut import = KernelTermImport::for_exact_field_inputs();
-                    let arguments = call
-                        .slots
-                        .iter()
-                        .enumerate()
-                        .map(|(index, slot)| {
-                            let carrier = match slot {
-                                ApplicationSlot::Input(PureFunctionArgument::SharedMachine(
-                                    value,
-                                )) => Some(value.clone()),
-                                _ => None,
-                            };
-                            (call.argument(index, &mut import), carrier)
-                        })
-                        .collect();
-                    KernelTerm::float_call(format, call.name, arguments)
-                }
-                _ => KernelTerm::exact_scalar_input(ty, WrittenWordInput::Word(slot)),
-            };
-        };
-        for (source, target) in conversions.into_iter().rev() {
-            value = KernelTerm::numeric_float_convert(target, source, value)
-                .expect("conversion signature");
+            _ => {}
         }
-        value
+        match self {
+            Self::Read(read, _) if read.written_read_parts().2 == format.load_kind() => {
+                let (point, address, _) = read.written_read_parts();
+                KernelTerm::float_read(format, point.clone(), address.shared().clone())
+            }
+            Self::Float(root) if root.ty() == &KernelType::Program(ty) => root.clone(),
+            Self::MixedCall(call) => {
+                let mut import = KernelTermImport::for_exact_field_inputs();
+                let arguments = call
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .map(|(index, slot)| {
+                        let carrier = match slot {
+                            ApplicationSlot::Input(PureFunctionArgument::SharedMachine(value)) => {
+                                Some(value.clone())
+                            }
+                            _ => None,
+                        };
+                        (call.argument(index, &mut import), carrier)
+                    })
+                    .collect();
+                KernelTerm::float_call(format, call.name.clone(), arguments)
+            }
+            _ => KernelTerm::exact_scalar_input(ty, WrittenWordInput::Word(self.retained_input())),
+        }
     }
 }
 
@@ -670,7 +660,7 @@ impl KernelTerm {
             }
         }
         Some(if changed {
-            values.pop()?.into_numeric_operand(*ty)
+            values.pop()?.numeric_operand(*ty)
         } else {
             self.clone()
         })
@@ -679,12 +669,12 @@ impl KernelTerm {
 
 impl WrittenWordSlot {
     // Keep the producer of an unchanged input when another argument changes.
-    // Calls are rebuilt by the worklist, so copying a sibling never traverses
-    // a nested word call or fills a native cache.
+    // Copying a sibling reuses its nested argument list without filling
+    // any native output caches.
     pub(in crate::kernel) fn retained_input(&self) -> Self {
         match self {
             Self::Produced(producer) => Self::Produced(producer.clone()),
-            Self::Call(_) => unreachable!("built in postorder"),
+            Self::Call(call) => Self::Call(call.retained_input()),
             Self::MixedCall(call) => {
                 crate::instrumentation::record_deterministic_work(call.slots.len());
                 Self::MixedCall(
@@ -725,21 +715,82 @@ impl KernelTerm {
         let result = written.format;
         Some(match written.source.as_ref() {
             WrittenWordInput::Word(slot) => slot.opened(result),
-            // Deletion blocker: an untyped word call imports its
-            // arguments' written words until its slots open directly.
-            WrittenWordInput::Call(call) => transitional_written_import(result, call.word()),
+            WrittenWordInput::Call(call) => call.opened(result),
         })
     }
 }
 
-/// The written form of a slot whose producers do not yet build their own
-/// root. Each caller names the slot kind it waits on.
-fn transitional_written_import(result: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
-    KernelTermImport::for_exact_field_inputs().machine(result, word)
+impl WrittenWordCall {
+    fn opened(&self, result: MachineIntegerType) -> KernelTerm {
+        if let Some(conversion) = KernelTerm::word_call_conversion(result, &self.name, &self.slots)
+        {
+            return conversion;
+        }
+        // A call with a bare argument has no complete argument signature.
+        // Keep its selected slots, including the spelling of nested calls.
+        match KernelTermImport::for_exact_field_inputs().machine_word_call(
+            result,
+            &self.name,
+            MachineCallWords::Written(&self.slots),
+        ) {
+            Some(call) => call,
+            None => KernelTerm::from_written_word_input(
+                result,
+                WrittenWordInput::Call(self.retained_input()),
+            ),
+        }
+    }
 }
 
 impl WrittenWordSlot {
-    /// This slot's root observed as `result`, as importing its written form builds it.
+    /// Only arguments with a known format enter an arithmetic call. The
+    /// result's observation width says nothing about an unsized operand.
+    pub(super) fn arithmetic_call_argument(&self) -> Option<KernelTerm> {
+        crate::instrumentation::record_deterministic_work(1);
+        let root = match self {
+            Self::Leaf(leaf, _) => {
+                let (format, MachineOperandView::Shared(root)) = leaf.argument() else {
+                    unreachable!("retained leaf")
+                };
+                return Some(root.with_machine_observation_type(format?));
+            }
+            Self::Produced(producer) => {
+                // This is the argument of a word-only call. Its written
+                // operator can have a different width from the field that
+                // stored it. A bare name supplies no argument width.
+                let root = producer.operand_root();
+                let format = match root.node() {
+                    KernelTermNode::ApplicationCount(_) => {
+                        return Some(
+                            root.with_machine_observation_type(MachineIntegerType::UInt64),
+                        );
+                    }
+                    KernelTermNode::ThreadHandle(_) => return Some(root.clone()),
+                    KernelTermNode::MachineLiteral(literal) => literal.written_bits().0,
+                    KernelTermNode::MachineUnary { format, .. }
+                    | KernelTermNode::MachineBinary { format, .. } => *format,
+                    KernelTermNode::MachineCast { destination, .. } => *destination,
+                    _ => return None,
+                };
+                root.with_machine_observation_type(format)
+            }
+            Self::Compound(compound) => {
+                let WrittenCompoundPart::Cast(_, _, destination) = compound.parts().first()? else {
+                    return None;
+                };
+                compound.opened(*destination)
+            }
+            Self::Call(_)
+            | Self::MixedCall(_)
+            | Self::Read(..)
+            | Self::Address(..)
+            | Self::IntegerConversion(..)
+            | Self::BoolCast(..)
+            | Self::Float(_) => return None,
+        };
+        (!root.has_machine_conversions()).then_some(root)
+    }
+
     pub(in crate::kernel) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
         let carrier = KernelType::Program(result.program_type());
         match self {
@@ -803,7 +854,7 @@ impl WrittenWordSlot {
             ),
             // TODO(M5-delete): a borrowed call still needs its argument slots
             // when opened at the observation width.
-            Self::Call(_) => transitional_written_import(result, self.written()),
+            Self::Call(call) => call.opened(result),
         }
     }
 }
@@ -931,6 +982,75 @@ mod tests {
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
     /// Each slot opens to exactly the root its written word imports to.
+    #[test]
+    fn opening_word_calls_preserves_widths_and_unsized_arguments_without_native_output() {
+        use crate::kernel::test_terms::{int32_variable, uint64_literal};
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = |root| WrittenWordSlot::rewritten_argument(root).expect("word input");
+        let bare = int32_variable(997_609);
+        let literal = uint64_literal(11);
+        let x = KernelTerm::written_machine_literal(T::UInt8, 19);
+        let field =
+            StoredMachineTerm::from_root(x.with_machine_observation_type(T::Int64)).unwrap();
+        let typed = KernelTerm::written_word_call(
+            T::Int32,
+            "sized".into(),
+            [field.into(), slot(literal.clone())],
+        );
+        let opaque = KernelTerm::written_word_call(
+            T::Int32,
+            "outer".into(),
+            [
+                WrittenWordSlot::untyped_call("inner".into(), [slot(bare.clone())]),
+                slot(literal.clone()),
+            ],
+        );
+        let conversion = KernelTerm::written_word_call(
+            T::Int64,
+            "c_float32_to_uint32".into(),
+            [WrittenWordSlot::untyped_call(
+                "c_int32_to_float32".into(),
+                [slot(bare.clone())],
+            )],
+        );
+
+        let exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        let opened = typed.opened_written_machine().unwrap();
+        assert_eq!(
+            opened,
+            KernelTerm::machine_word_call(T::Int32, "sized".into(), vec![x, literal])
+        );
+        let unchanged = opaque.opened_written_machine().unwrap();
+        assert_eq!(unchanged, opaque);
+        let (_, [WrittenWordSlot::Call(inner), _]) = unchanged.node().written_word_slots().unwrap()
+        else {
+            panic!("nested call");
+        };
+        assert_eq!(inner.parts().0, "inner");
+        let (format, argument) = inner.parts().1[0].argument();
+        assert_eq!(format, None);
+        assert_eq!(argument.variable(), Some(&Variable(997_609)));
+        assert!(!inner.has_native_output());
+
+        let float =
+            KernelTerm::numeric_float_convert(ProgramType::Float32, ProgramType::Int32, bare)
+                .unwrap();
+        let converted =
+            KernelTerm::numeric_float_convert(ProgramType::UInt32, ProgramType::Float32, float)
+                .unwrap();
+        assert_eq!(
+            conversion.opened_written_machine().unwrap(),
+            converted.with_machine_observation_type(T::Int64)
+        );
+        for root in [&typed, &opaque, &conversion] {
+            assert!(!root.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
+    }
+
     #[test]
     fn written_machine_slots_open_to_the_root_their_written_word_imports() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};

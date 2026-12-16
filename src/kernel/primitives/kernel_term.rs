@@ -2794,7 +2794,7 @@ impl KernelTerm {
     ) -> Option<Self> {
         Some(
             WrittenWordSlot::rewritten_argument(replacement.clone())?
-                .into_numeric_operand(format.program_type()),
+                .numeric_operand(format.program_type()),
         )
     }
 
