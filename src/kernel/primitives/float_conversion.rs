@@ -263,23 +263,41 @@ pub(in crate::kernel) fn float64_to_integer_value(
     )?)
 }
 
-fn conversion_type(name: &str) -> Option<ProgramType> {
-    Some(match name {
-        "int8" => ProgramType::Int8,
-        "uint8" => ProgramType::UInt8,
-        "int16" => ProgramType::Int16,
-        "uint16" => ProgramType::UInt16,
-        "int32" => ProgramType::Int32,
-        "uint32" => ProgramType::UInt32,
-        "int64" => ProgramType::Int64,
-        "uint64" => ProgramType::UInt64,
-        "float32" => ProgramType::Float32,
-        "float64" => ProgramType::Float64,
-        _ => return None,
-    })
+// Use the same spellings in both directions. A reader of an observed
+// conversion can borrow its call name without constructing a call tree.
+macro_rules! conversion_formats {
+    ($($integer:ident => $name:literal),+ $(,)?) => {
+        fn conversion_type(name: &str) -> Option<ProgramType> {
+            Some(match name {
+                $($name => ProgramType::$integer,)+
+                "float32" => ProgramType::Float32,
+                "float64" => ProgramType::Float64,
+                _ => return None,
+            })
+        }
+
+        pub(in crate::kernel) fn numeric_float_conversion_name(source: ProgramType, target: ProgramType) -> Option<&'static str> {
+            use ProgramType as P;
+            Some(match (source, target) {
+                $(
+                    (P::$integer, P::Float32) => concat!("c_", $name, "_to_float32"),
+                    (P::$integer, P::Float64) => concat!("c_", $name, "_to_float64"),
+                    (P::Float32, P::$integer) => concat!("c_float32_to_", $name),
+                    (P::Float64, P::$integer) => concat!("c_float64_to_", $name),
+                )+
+                (P::Float32, P::Float64) => "c_float32_to_float64",
+                (P::Float64, P::Float32) => "c_float64_to_float32",
+                _ => return None,
+            })
+        }
+    };
 }
 
-/// The existing native conversion namespace, with no evaluation or allocation.
+conversion_formats! {
+    Int8 => "int8", UInt8 => "uint8", Int16 => "int16", UInt16 => "uint16",
+    Int32 => "int32", UInt32 => "uint32", Int64 => "int64", UInt64 => "uint64",
+}
+
 pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType, ProgramType)> {
     if name.len() > "c_float64_to_float64".len() {
         return None;
@@ -287,12 +305,7 @@ pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType,
     let (source, target) = name.strip_prefix("c_")?.split_once("_to_")?;
     let source = conversion_type(source)?;
     let target = conversion_type(target)?;
-    if source == target
-        || !matches!(source, ProgramType::Float32 | ProgramType::Float64)
-            && !matches!(target, ProgramType::Float32 | ProgramType::Float64)
-    {
-        return None;
-    }
+    numeric_float_conversion_name(source, target)?;
     Some((source, target))
 }
 
@@ -404,6 +417,51 @@ fn folded_numeric_conversion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_conversion_names_reverse_exactly_the_supported_float_pairs() {
+        use ProgramType as P;
+        let types = [
+            P::Int8,
+            P::UInt8,
+            P::Int16,
+            P::UInt16,
+            P::Int32,
+            P::UInt32,
+            P::Int64,
+            P::UInt64,
+            P::Int128,
+            P::UInt128,
+            P::Bool,
+            P::Float32,
+            P::Float64,
+        ];
+        let mut admitted = 0;
+        for source in types {
+            for target in types {
+                let name = format!(
+                    "c_{}_to_{}",
+                    crate::kernel::program_type_spelling(source),
+                    crate::kernel::program_type_spelling(target)
+                );
+                let written = numeric_float_conversion_name(source, target);
+                let expected = source != target
+                    && ![source, target]
+                        .iter()
+                        .any(|ty| matches!(ty, P::Bool | P::Int128 | P::UInt128))
+                    && [source, target]
+                        .iter()
+                        .any(|ty| matches!(ty, P::Float32 | P::Float64));
+                assert_eq!(written, expected.then_some(name.as_str()));
+                assert_eq!(
+                    numeric_float_conversion_types(&name),
+                    expected.then_some((source, target))
+                );
+                admitted += usize::from(expected);
+            }
+        }
+        assert_eq!(admitted, 34);
+    }
 
     #[test]
     fn unsized_conversion_literals_use_the_source_carrier() {

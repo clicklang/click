@@ -722,15 +722,6 @@ impl OldMachineTerm {
     }
 
     #[cfg(test)]
-    /// The range an `int64` term has from its own root constructor alone: a
-    /// constant is itself, and a value widened from a 32-bit source lies in
-    /// that source type's range. This inspects only the root, never
-    /// assumptions or subterms, so a constructor may call it for free.
-    pub(in crate::kernel) fn int64_width_interval(&self) -> Option<(i64, i64)> {
-        crate::kernel::MachineOperandView::Old(self).int64_width_interval()
-    }
-
-    #[cfg(test)]
     pub(crate) fn opaque_conversion(name: impl Into<String>, value: Self) -> Self {
         let name = name.into();
         if let Some((carrier, bits)) = value.written_literal_bits()

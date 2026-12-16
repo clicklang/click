@@ -8,7 +8,7 @@ use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOp
 /// A two-operand arithmetic operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorBinaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::RetainedBinary`]).
+    /// The machine operator and its evaluation format.
     Machine(MachineIntegerType, MachineBinaryOp),
     Float32(FloatBinaryOperator),
     Float64(FloatBinaryOperator),
@@ -17,9 +17,9 @@ pub(crate) enum BitvectorBinaryOp {
 /// A one-operand arithmetic operator or conversion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum BitvectorUnaryOp {
-    /// A format-carrying machine operator ([`OldMachineTerm::RetainedUnary`]).
+    /// The machine operator and its evaluation format.
     Machine(MachineIntegerType, MachineUnaryOp),
-    /// A conversion ([`OldMachineTerm::Cast`]): its spelling and formats.
+    /// The written conversion and its source and destination formats.
     Cast {
         spelling: MachineCastSpelling,
         from: MachineIntegerType,
@@ -30,20 +30,18 @@ pub(crate) enum BitvectorUnaryOp {
 }
 
 impl<'a> MachineOperandView<'a> {
-    /// Keep retained arithmetic children on their producer roots. Floating
-    /// operations still supply the words expected by load comparisons.
+    /// Load comparisons inspect the selected children at each operator's format.
     pub(in crate::kernel) fn bitvector_binary(self) -> Option<(BitvectorBinaryOp, [Self; 2])> {
         if let Some((format, op, operands)) = self.binary() {
             return Some((BitvectorBinaryOp::Machine(format, op), operands));
         }
-        // TODO(M5-delete): pass float operands directly once load matching accepts float reads.
-        let crate::kernel::FloatOperandView::Native(_, OldMachineTerm::FloatArithmetic(operation)) =
-            self.float_operation()?
-        else {
-            return None;
+        let float = self.float_operation()?;
+        let (operator, operands) = float.binary_roots()?;
+        let op = match float.format() {
+            KernelFloatType::Float32 => BitvectorBinaryOp::Float32(operator),
+            KernelFloatType::Float64 => BitvectorBinaryOp::Float64(operator),
         };
-        let (op, left, right) = operation.binary_spelling()?;
-        Some((op, [Self::Old(left), Self::Old(right)]))
+        Some((op, operands.map(Self::Shared)))
     }
 
     pub(in crate::kernel) fn bitvector_unary(self) -> Option<(BitvectorUnaryOp, Self)> {
@@ -53,13 +51,12 @@ impl<'a> MachineOperandView<'a> {
         if let Some((spelling, from, to, operand)) = self.cast() {
             return Some((BitvectorUnaryOp::Cast { spelling, from, to }, operand));
         }
-        let crate::kernel::FloatOperandView::Native(_, OldMachineTerm::FloatArithmetic(operation)) =
-            self.float_operation()?
-        else {
-            return None;
+        let float = self.float_operation()?;
+        let op = match float.format() {
+            KernelFloatType::Float32 => BitvectorUnaryOp::Float32Negate,
+            KernelFloatType::Float64 => BitvectorUnaryOp::Float64Negate,
         };
-        let (op, operand) = operation.unary_spelling()?;
-        Some((op, Self::Old(operand)))
+        Some((op, Self::Shared(float.negated_root()?)))
     }
 }
 
@@ -161,16 +158,25 @@ impl BitvectorBinaryOp {
     }
 
     #[cfg(test)]
-    fn on_variables(self, left: Variable, right: Variable) -> OldMachineTerm {
-        let [left, right] = [left, right].map(OldMachineTerm::var);
+    fn on_variables(self, left: Variable, right: Variable) -> KernelTerm {
+        let arguments =
+            |ty| [left, right].map(|v| KernelTerm::variable(KernelType::Program(ty), v));
         match self {
-            Self::Machine(format, op) => OldMachineTerm::written_binary(format, op, left, right),
-            Self::Float32(operator) => {
-                crate::kernel::KernelFloatType::Float32.written_binary(operator, [&left, &right])
+            Self::Machine(format, op) => {
+                KernelTerm::machine_binary_shared(format, op, arguments(format.program_type()))
             }
-            Self::Float64(operator) => {
-                crate::kernel::KernelFloatType::Float64.written_binary(operator, [&left, &right])
-            }
+            Self::Float32(op) => KernelTerm::float_binary(
+                KernelFloatType::Float32,
+                op,
+                arguments(ProgramType::Float32),
+            )
+            .unwrap(),
+            Self::Float64(op) => KernelTerm::float_binary(
+                KernelFloatType::Float64,
+                op,
+                arguments(ProgramType::Float64),
+            )
+            .unwrap(),
         }
     }
 }
@@ -182,18 +188,23 @@ impl BitvectorUnaryOp {
     }
 
     #[cfg(test)]
-    pub(crate) fn on_variable(self, variable: Variable) -> OldMachineTerm {
-        let value = OldMachineTerm::var(variable);
+    pub(crate) fn on_variable(self, variable: Variable) -> KernelTerm {
+        let value = |ty| KernelTerm::variable(KernelType::Program(ty), variable);
         match self {
-            Self::Machine(format, op) => OldMachineTerm::written_unary(format, op, value),
-            Self::Cast { spelling, from, to } => OldMachineTerm::Cast {
-                spelling,
-                value: Box::new(value),
-                from,
-                to,
-            },
-            Self::Float32Negate => crate::kernel::KernelFloatType::Float32.written_negate(&value),
-            Self::Float64Negate => crate::kernel::KernelFloatType::Float64.written_negate(&value),
+            Self::Machine(format, op) => {
+                KernelTerm::machine_unary_shared(format, op, value(format.program_type()))
+            }
+            Self::Cast { spelling, from, to } => {
+                KernelTerm::machine_cast_shared(spelling, from, to, value(from.program_type()))
+            }
+            Self::Float32Negate => {
+                KernelTerm::float_negate(KernelFloatType::Float32, value(ProgramType::Float32))
+                    .unwrap()
+            }
+            Self::Float64Negate => {
+                KernelTerm::float_negate(KernelFloatType::Float64, value(ProgramType::Float64))
+                    .unwrap()
+            }
         }
     }
 }
@@ -531,15 +542,16 @@ mod tests {
         ]
     }
 
-    fn variable(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
-    }
-
     #[test]
     fn every_binary_operator_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
         for op in binary_ops() {
             let node = op.on_variables(Variable(1), Variable(2));
-            let view = MachineOperandView::Old(&node);
+            let view = MachineOperandView::Shared(&node);
             let (found, children) = view.bitvector_binary().expect("binary operation");
             assert_eq!(found, op);
             assert_eq!(
@@ -549,18 +561,37 @@ mod tests {
             );
             assert!(view.bitvector_unary().is_none(), "{op:?}");
         }
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
     }
 
     #[test]
     fn every_unary_operator_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::float_export_count(),
+        );
         for op in unary_ops() {
             let node = op.on_variable(Variable(1));
-            let view = MachineOperandView::Old(&node);
+            let view = MachineOperandView::Shared(&node);
             let (found, child) = view.bitvector_unary().expect("unary operation");
             assert_eq!(found, op);
             assert_eq!(child.variable(), Some(&Variable(1)), "{op:?}");
             assert!(view.bitvector_binary().is_none(), "{op:?}");
         }
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::float_export_count()
+            ),
+            exports
+        );
     }
 
     /// The split covers exactly the arithmetic variants: one per binary
@@ -569,23 +600,28 @@ mod tests {
     /// own arm.
     #[test]
     fn the_split_covers_exactly_the_arithmetic_variants() {
+        use crate::kernel::test_terms::{
+            int32_literal, int32_variable, int64_literal, uint64_literal,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
         let others = [
-            OldMachineTerm::constant(1),
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::uint64_constant(1),
-            variable(1),
-            OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(true),
-                then_term: Box::new(variable(1)),
-                else_term: Box::new(variable(2)),
-            },
-            OldMachineTerm::PureFunctionApplication {
-                name: "f".to_string(),
-                arguments: vec![variable(1)],
-            },
+            int32_literal(1),
+            int64_literal(1),
+            uint64_literal(1),
+            int32_variable(1),
+            KernelTerm::machine_if_shared(
+                format,
+                [
+                    StoredConditionTerm::constant(true).kernel_operand(),
+                    int32_variable(1),
+                    int32_variable(2),
+                ],
+            ),
+            KernelTerm::machine_word_call(format, "f".into(), vec![int32_variable(1)]),
         ];
         for term in others {
-            let view = MachineOperandView::Old(&term);
+            let view = MachineOperandView::Shared(&term);
             assert!(view.bitvector_binary().is_none(), "{term:?}");
             assert!(view.bitvector_unary().is_none(), "{term:?}");
         }
@@ -644,10 +680,12 @@ mod tests {
 
     #[test]
     fn every_comparison_splits_back_from_its_bare_node() {
+        let _session = crate::kernel::VerificationSession::enter();
         for op in comparison_ops() {
-            let [left, right] = [variable(1), variable(2)];
-            let field =
-                op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old));
+            let ty = KernelType::Program(op.format().program_type());
+            let [left, right] =
+                [Variable(1), Variable(2)].map(|v| KernelTerm::variable(ty.clone(), v));
+            let field = op.build_written([&left, &right].map(MachineOperandView::Shared));
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
             assert_eq!(operator.format(), op.format());
@@ -655,7 +693,7 @@ mod tests {
             for (written, operand) in [left, right].iter().zip(operands) {
                 assert!(
                     crate::kernel::machine_operand_syntax_cmp(
-                        crate::kernel::MachineOperandView::Old(written),
+                        MachineOperandView::Shared(written),
                         operand,
                     )
                     .is_eq()
