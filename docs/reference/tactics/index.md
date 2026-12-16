@@ -3219,8 +3219,14 @@ The arms can use nested logical splits and point aliases. See
 `mdtests/return_join_with_nested_splits_and_alias.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, an arm of `if`, `cases` or `match` can unfold a resource to
-prove `false` and end with `close()`. The resource stays folded on the
+After return, `close()` in a bare `if`, `cases` or `match` arm closes the
+current claim for that arm. For example, after `have false by close();`,
+a further `close();` retires the impossible arm. The siblings that still
+owe the claim rejoin and continue
+([`partial_join_return_bare_close.md`](https://github.com/clicklang/click/blob/master/mdtests/partial_join_return_bare_close.md)).
+
+An arm can also unfold a resource to prove `false` and end with
+`close()`. The resource stays folded on the
 surviving paths. They can rejoin with or without `ensuring`
 (`mdtests/partial_join_return_resource_refutation.md`).
 

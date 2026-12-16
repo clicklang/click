@@ -229,6 +229,7 @@ fn lower_return_script(
 struct ReturnScriptLowering {
     claim: bool,
     borrows_outcome: bool,
+    needs_claim: bool,
 }
 
 impl ReturnScriptLowering {
@@ -236,6 +237,17 @@ impl ReturnScriptLowering {
         Self {
             claim,
             borrows_outcome: false,
+            needs_claim: false,
+        }
+    }
+
+    fn join(self, split: ProofTactic, ensuring: Option<&[ProofAssertion]>) -> PostExecutionTactic {
+        // Keep the actual goal for a bare closer. The proposition runner
+        // retires discharged arms and passes the open ones to the join.
+        if self.needs_claim && ensuring.is_none() {
+            PostExecutionTactic::Leaf(split)
+        } else {
+            return_fact_join(split, ensuring.unwrap_or_default())
         }
     }
 
@@ -263,13 +275,13 @@ impl ReturnScriptLowering {
                             // impossibility. Its proof may itself contain splits.
                             refuting = true;
                             self.borrows_outcome = true;
-                        } else if refuting
-                            && matches!(
-                                step.tactic,
-                                ProofTactic::Close | ProofTactic::CloseUnreachable
-                            )
-                        {
-                            // Close the refuted path, even without an interface.
+                        } else if matches!(
+                            step.tactic,
+                            ProofTactic::Close | ProofTactic::CloseUnreachable
+                        ) {
+                            // A bare closer acts on the enclosing proposition.
+                            // A local resource proof can only close by refutation.
+                            self.needs_claim |= !explicit && !refuting;
                         } else if !SourceContext::admits_return_arm_step(
                             &step.tactic,
                             explicit || self.claim,
@@ -380,17 +392,21 @@ fn return_if_fact_join(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
 ) -> Option<PostExecutionTactic> {
-    let assertions = ensuring.unwrap_or_default();
+    let mut lowering = ReturnScriptLowering::new(false);
     let split = ProofTactic::If(ProofIf {
         condition: condition.clone(),
         ensuring: None,
-        then_tactics: return_proposition_script(then_branch, ensuring.is_some())?,
-        else_tactics: return_proposition_script(else_branch, ensuring.is_some())?,
+        then_tactics: lowering.arm(then_branch, ensuring.is_some(), false)?,
+        else_tactics: lowering.arm(else_branch, ensuring.is_some(), false)?,
     });
-    Some(return_fact_join(split, assertions))
+    Some(lowering.join(split, ensuring))
 }
 
-fn return_cases_fact_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
+fn return_cases_fact_arm(
+    lowering: &mut ReturnScriptLowering,
+    body: &InternalProofNode,
+    explicit: bool,
+) -> Option<Vec<ProofTactic>> {
     if let InternalProofNode::Cases {
         disjunction,
         source_index,
@@ -404,11 +420,11 @@ fn return_cases_fact_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec
     {
         return Some(vec![ProofTactic::Cases(ProofCases::from_binary(
             disjunction,
-            return_cases_fact_arm(then_branch, explicit)?,
-            return_cases_fact_arm(else_branch, explicit)?,
+            return_cases_fact_arm(lowering, then_branch, explicit)?,
+            return_cases_fact_arm(lowering, else_branch, explicit)?,
         ))]);
     }
-    return_proposition_script(body, explicit)
+    lowering.arm(body, explicit, false)
 }
 
 fn cases_ensuring_after_exit_error() -> ClickError {
@@ -425,28 +441,28 @@ fn return_cases_fact_join(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
 ) -> Option<PostExecutionTactic> {
+    let mut lowering = ReturnScriptLowering::new(false);
     let split = ProofCases::from_binary(
         disjunction,
-        return_cases_fact_arm(then_branch, ensuring.is_some())?,
-        return_cases_fact_arm(else_branch, ensuring.is_some())?,
+        return_cases_fact_arm(&mut lowering, then_branch, ensuring.is_some())?,
+        return_cases_fact_arm(&mut lowering, else_branch, ensuring.is_some())?,
     );
-    let assertions = ensuring.unwrap_or_default();
-    Some(return_fact_join(ProofTactic::Cases(split), assertions))
+    Some(lowering.join(ProofTactic::Cases(split), ensuring))
 }
 
 fn return_match_fact_join(
     source: &ProofMatch,
     arms: &[InternalProofNode],
 ) -> Option<PostExecutionTactic> {
-    let assertions = source.ensuring.as_deref().unwrap_or_default();
+    let mut lowering = ReturnScriptLowering::new(false);
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
-        arm.tactics = return_proposition_script(body, source.ensuring.is_some())?;
+        arm.tactics = lowering.arm(body, source.ensuring.is_some(), false)?;
     }
-    Some(return_fact_join(
+    Some(lowering.join(
         ProofTactic::Match(Arc::new(split)),
-        assertions,
+        source.ensuring.as_deref(),
     ))
 }
 
