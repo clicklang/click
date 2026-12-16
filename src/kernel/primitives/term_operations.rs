@@ -4321,11 +4321,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
     let view = condition.producer_view();
     let truth = if let Some((format, relation, [left, right])) = view.comparison() {
         let constant = |term: MachineOperandView<'_>| {
-            match term {
-                MachineOperandView::Old(term) => format.constant_from_term(term),
-                MachineOperandView::Shared(term) => term.machine_literal()?.constant_at(format),
-            }
-            .and_then(MachineIntegerConstant::to_i128)
+            term.constant_at(format)
+                .and_then(MachineIntegerConstant::to_i128)
         };
         match (constant(left), constant(right)) {
             (None, Some(c)) => {
@@ -4545,13 +4542,11 @@ mod integer_equality_citation_tests {
                 format,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(
-                        &crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                            .unwrap(),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::machine_literal(format, 0),
                     ),
-                    crate::kernel::MachineOperandView::Old(
-                        &crate::kernel::machine_integer::range::constant_word(format, &2.into())
-                            .unwrap(),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::machine_literal(format, 2),
                     ),
                 ],
             );

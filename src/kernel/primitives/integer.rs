@@ -3257,8 +3257,11 @@ impl IntegerTerm {
         ty: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Option<Self> {
-        if ty.format().bits() == 128 && !ty.accepts_wide_term(&value) {
-            return None;
+        if ty.format().bits() == 128 {
+            crate::instrumentation::record_deterministic_work(1);
+            if !ty.accepts_wide_operand(MachineOperandView::from(&value)) {
+                return None;
+            }
         }
         use machine_view::CastReading;
         let mut input = &value;
@@ -3289,7 +3292,9 @@ impl IntegerTerm {
         }
         if input.written_literal_bits().is_some() {
             return Some(Self::constant(
-                reading.constant_from_term(input)?.to_integer(),
+                MachineOperandView::from(input)
+                    .constant_at(reading)?
+                    .to_integer(),
             ));
         }
         Some(Self::Machine(SharedMachineIntegerTerm::intern(
@@ -4584,12 +4589,14 @@ mod tests {
                 let ProgramValue::Int32(word) = raised else {
                     panic!("machine call");
                 };
-                let written = word.export_written_word();
-                let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
-                    written.as_ref()
-                else {
-                    panic!("machine call");
+                let exports = KernelTermExport::machine_export_count();
+                let (name, mut arguments) = word.operand_view().mixed_call().expect("machine call");
+                assert_eq!(name, "selected_read");
+                assert_eq!(arguments.len(), 1);
+                let Some(ApplicationArgumentView::Descriptor(selected)) = arguments.next() else {
+                    panic!("array argument")
                 };
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
                 // A Click call observation is its call root, and keeps its
                 // own producer beside the shared identity.
                 let producer = observation
@@ -4598,7 +4605,7 @@ mod tests {
                 assert!(std::ptr::eq(observation.value(), producer.native_call()));
                 for argument in [
                     producer.argument(0),
-                    &arguments[0],
+                    selected,
                     application.argument(0),
                     &KernelTermExport::default().argument(&slot).unwrap(),
                 ] {

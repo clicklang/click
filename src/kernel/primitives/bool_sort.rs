@@ -81,9 +81,7 @@ impl crate::kernel::OldMachineTerm {
     /// A Boolean literal cast to its destination integer format.
     pub(crate) fn bool_literal_word(to: super::MachineIntegerType, value: bool) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        super::MachineIntegerConstant::from_unsigned(to.format(), u128::from(value))
-            .and_then(|constant| to.constant_term(constant))
-            .expect("every format holds 0 and 1")
+        Self::literal_word(to, u128::from(value))
     }
 
     #[cfg(test)]

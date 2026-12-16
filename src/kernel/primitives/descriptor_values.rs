@@ -281,10 +281,6 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         MachineOperandView::Shared(self.operand_root())
     }
 
-    pub(crate) fn export_written_word(&self) -> Option<OldMachineTerm> {
-        KernelTermExport::condition_machine_operand(&self.root).ok()
-    }
-
     /// The owned read this word is, in its written slot or as its typed
     /// descriptor.
     pub(in crate::kernel) fn written_read(
@@ -740,12 +736,6 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
 
     pub(crate) fn operand_root(&self) -> &KernelTerm {
         self.0.operand_root()
-    }
-
-    /// Return the selected written word for APIs that still take native syntax.
-    #[cfg(test)]
-    pub(crate) fn export_written_word(&self) -> Option<OldMachineTerm> {
-        KernelTermExport::condition_machine_operand(self.operand_root()).ok()
     }
 
     pub(crate) fn into_operator_root(self) -> KernelTerm {

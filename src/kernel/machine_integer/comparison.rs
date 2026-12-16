@@ -205,10 +205,7 @@ pub(crate) fn literal_machine_comparison_value(
         if let Some((destination, value)) = operand.checked_literal_integer_conversion() {
             return KernelMachineLiteral::from_term_bits(destination, value.bits()).constant_at(ty);
         }
-        match operand {
-            MachineOperandView::Shared(root) => root.machine_literal()?.constant_at(ty),
-            MachineOperandView::Old(term) => ty.constant_from_term(term),
-        }
+        operand.constant_at(ty)
     };
     if format == MachineIntegerType::Int64 && relation == crate::kernel::CompareRelation::Equal {
         // Wide equality accepts the bits of either signedness, including

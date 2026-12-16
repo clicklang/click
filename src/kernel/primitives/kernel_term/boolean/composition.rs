@@ -16,7 +16,7 @@ impl KernelTermImport {
         if let Some(condition) = word.bool_cast_operand() {
             return self.stored_condition(condition);
         }
-        if let Some(value) = byte.constant_from_term(word) {
+        if let Some(value) = MachineOperandView::from(word).constant_at(byte) {
             return KernelTerm::boolean_literal(value.bits() != 0);
         }
         KernelTerm::nonzero_byte(self.machine(byte, word))

@@ -1049,17 +1049,7 @@ mod tests {
         ] {
             let width = W::of_machine_type(format);
             let variable = |id| T::var(Variable(id));
-            let constant = |n: i32| {
-                format
-                    .constant_term(
-                        crate::kernel::MachineIntegerConstant::from_integer(
-                            format.format(),
-                            &n.into(),
-                        )
-                        .unwrap(),
-                    )
-                    .unwrap()
-            };
+            let constant = |bits| T::literal_word(format, bits);
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,

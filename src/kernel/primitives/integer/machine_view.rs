@@ -1458,14 +1458,21 @@ impl<'a> MachineOperandView<'a> {
             {
                 return LoadKind::of_type(ty.program_type()) == Some(kind);
             }
-            if let Self::Old(value) = self {
-                return ty.accepts_cast_operand(value);
-            }
             if let Some(value) = self.retained_native_input() {
-                return ty.accepts_cast_operand(value);
+                self = Self::Old(value);
+                continue;
+            }
+            if let Self::Old(_) = self {
+                crate::instrumentation::record_deterministic_work(1);
+                // A literal whose high bits did not fit its carrier is not an opaque expression.
+                if self.written_literal_bits().is_some() {
+                    return false;
+                }
             }
             if let Some(destination) = self.integer_conversion_destination() {
-                crate::instrumentation::record_deterministic_work(1);
+                if let Self::Shared(_) = self {
+                    crate::instrumentation::record_deterministic_work(1);
+                }
                 return destination == ty;
             }
             if let Some((MachineCastSpelling::Generic, source, destination, operand)) = self.cast()
@@ -1710,6 +1717,17 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// The literal at this root, keeping its written width and signedness.
+    pub(in crate::kernel) fn constant_at(
+        self,
+        format: MachineIntegerType,
+    ) -> Option<MachineIntegerConstant> {
+        let literal = match self {
+            Self::Shared(root) => root.machine_literal()?,
+            Self::Old(_) => self.written_literal()?,
+        };
+        literal.constant_at(format)
+    }
+
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
             && let KernelTermNode::MachineLiteral(literal) = root.node()

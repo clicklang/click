@@ -524,32 +524,6 @@ impl MachineIntegerType {
         MachineIntegerFormat::new(width, signed)
     }
 
-    /// The constant term of `value` at this format: an 8- or 16-bit value's
-    /// own native constant, a 32- or 64-bit word, or a 128-bit constant.
-    pub(crate) fn constant_term(self, value: MachineIntegerConstant) -> Option<OldMachineTerm> {
-        if value.format != self.format() {
-            return None;
-        }
-        Some(match self {
-            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 => {
-                OldMachineTerm::machine_constant(value)
-            }
-            Self::Int32 => OldMachineTerm::constant(value.to_i128()? as u32),
-            Self::UInt32 => OldMachineTerm::uint32_constant(value.to_u128()? as u32),
-            Self::Int64 => OldMachineTerm::int64_constant(value.to_i128()? as i64),
-            Self::UInt64 => OldMachineTerm::uint64_constant(value.to_u128()? as u64),
-            Self::Int128 | Self::UInt128 => OldMachineTerm::machine_constant(value),
-        })
-    }
-
-    /// Root validation for the bounded wide runtime profile. The term arena
-    /// is shared, but its legacy arithmetic nodes must not acquire a wide
-    /// interpretation merely by changing a value wrapper.
-    pub(crate) fn accepts_wide_term(self, value: &OldMachineTerm) -> bool {
-        crate::instrumentation::record_deterministic_work(1);
-        self.accepts_wide_operand(crate::kernel::MachineOperandView::Old(value))
-    }
-
     pub(crate) fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
         use crate::kernel::WrittenMachineLeaf as Leaf;
         if self.format().bits() != 128 {
@@ -571,45 +545,6 @@ impl MachineIntegerType {
             if destination == self && operand.accepts_cast_operand(source))
     }
 
-    pub(in crate::kernel) fn accepts_cast_operand(self, value: &OldMachineTerm) -> bool {
-        let (mut ty, mut value) = (self, value);
-        loop {
-            crate::instrumentation::record_deterministic_work(1);
-            match value {
-                OldMachineTerm::RetainedLiteral(_) => {
-                    return ty.constant_from_term(value).is_some();
-                }
-                OldMachineTerm::RetainedVariable(_) => return true,
-                OldMachineTerm::MemoryLoad(_, _, kind) if ty.format().bits() == 128 => {
-                    return crate::kernel::LoadKind::of_type(ty.program_type()) == Some(*kind);
-                }
-                OldMachineTerm::IntegerToMachine { destination, .. } => return *destination == ty,
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: operand,
-                    from: source,
-                    to: destination,
-                } => {
-                    if *destination != ty {
-                        return false;
-                    }
-                    // Observation unwraps only strictly widening conversions.
-                    // Validate that same bounded chain; equal-width and narrowing
-                    // nodes stay typed and opaque. There are only five widths.
-                    if ty.format().bits() > source.format().bits()
-                        && ty.format().contains(source.format())
-                    {
-                        ty = *source;
-                        value = operand;
-                    } else {
-                        return true;
-                    }
-                }
-                _ => return ty.format().bits() != 128,
-            }
-        }
-    }
-
     pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
         if self.format() != value.format() {
             return None;
@@ -627,15 +562,6 @@ impl MachineIntegerType {
             Self::Int128 => ProgramValue::Int128(crate::kernel::RetainedInt128::literal(bits)),
             Self::UInt128 => ProgramValue::UInt128(crate::kernel::RetainedUInt128::literal(bits)),
         })
-    }
-
-    pub(crate) fn constant_from_term(
-        self,
-        value: &OldMachineTerm,
-    ) -> Option<MachineIntegerConstant> {
-        super::MachineOperandView::from(value)
-            .written_literal()?
-            .constant_at(self)
     }
 
     pub(crate) fn constant_from_value(
@@ -1009,18 +935,15 @@ mod tests {
         );
     }
 
-    /// Per format: a 32-bit constant at rest takes the `uint32` format at
-    /// `uint32` and `int32` everywhere else (`in_format32`,
-    /// `constant_term`), conversions between `int32` and `uint32` fold a
-    /// constant to the other format, and the word of either is the `int32`
-    /// constant.
+    /// A 32-bit literal has its program carrier at rest, and either signedness
+    /// can read its bits for a comparison.
     #[test]
     fn a_32_bit_constant_takes_its_value_s_format() {
         use crate::kernel::{KernelTerm, MachineBinaryOp, MachineOperandView};
         use MachineIntegerType as M;
         for bits in [0u32, 1, 0x7FFF_FFFF, 0x8000_0000, 4_000_000_000, u32::MAX] {
-            let word = OldMachineTerm::constant(bits);
-            let formatted = OldMachineTerm::uint32_constant(bits);
+            let word = machine_literal(M::Int32, bits.into());
+            let formatted = machine_literal(M::UInt32, bits.into());
             use crate::kernel::KernelMachineLiteral as L;
             for literal in [L::Word32(bits), L::UInt32(bits)] {
                 assert_eq!(literal.word_at(M::UInt32), L::UInt32(bits));
@@ -1033,15 +956,23 @@ mod tests {
                 KernelTerm::int32_literal(bits)
             );
             assert_eq!(
-                crate::kernel::MachineOperandView::from(&formatted).written_word32(),
+                MachineOperandView::Shared(&formatted).written_word32(),
                 Some(bits)
             );
-            assert_eq!(formatted.as_const(), Some(bits));
-            let unsigned = M::UInt32.constant_from_term(&formatted).unwrap();
-            assert_eq!(M::UInt32.constant_term(unsigned), Some(formatted.clone()));
-            assert_eq!(M::UInt32.constant_from_term(&word), Some(unsigned));
-            let signed = M::Int32.constant_from_term(&word).unwrap();
-            assert_eq!(M::Int32.constant_term(signed), Some(word.clone()));
+            assert_eq!(
+                MachineOperandView::Shared(&formatted).word32_constant(),
+                Some(bits)
+            );
+            let literal = word.machine_literal().unwrap();
+            let unsigned = formatted
+                .machine_literal()
+                .unwrap()
+                .constant_at(M::UInt32)
+                .unwrap();
+            assert_eq!(L::constant_term(unsigned), formatted);
+            assert_eq!(literal.constant_at(M::UInt32), Some(unsigned));
+            let signed = literal.constant_at(M::Int32).unwrap();
+            assert_eq!(L::constant_term(signed), word);
             assert_eq!(
                 KernelTerm::machine_binary_folded(
                     M::Int32,
@@ -1067,11 +998,21 @@ mod tests {
         }
         // A narrow constant is a native constant of its own width, and a
         // 32-bit word is not one.
-        let native = OldMachineTerm::narrow_constant(M::UInt8, 200);
-        let byte = M::UInt8.constant_from_term(&native).unwrap();
-        assert_eq!(M::UInt8.constant_term(byte), Some(native));
+        let narrow = machine_literal(M::UInt8, 200);
+        let byte = narrow
+            .machine_literal()
+            .unwrap()
+            .constant_at(M::UInt8)
+            .unwrap();
         assert_eq!(
-            M::UInt8.constant_from_term(&OldMachineTerm::constant(200)),
+            crate::kernel::KernelMachineLiteral::constant_term(byte),
+            narrow
+        );
+        assert_eq!(
+            KernelTerm::int32_literal(200)
+                .machine_literal()
+                .unwrap()
+                .constant_at(M::UInt8),
             None
         );
     }
@@ -1628,39 +1569,44 @@ mod tests {
             let (lo, hi) = ty.format().bounds();
             for value in [lo, hi, 0.into(), 1.into()] {
                 let constant = MachineIntegerConstant::from_integer(ty.format(), &value).unwrap();
-                let term = ty.constant_term(constant).unwrap();
-                assert_eq!(ty.constant_from_term(&term), Some(constant));
+                let term = crate::kernel::KernelMachineLiteral::constant_term(constant);
+                let literal = term.machine_literal().unwrap();
+                assert_eq!(literal.constant_at(ty), Some(constant));
+                assert_eq!(literal.written_bits(), (ty, constant.bits()));
                 let runtime = ty.constant_value(constant).unwrap();
                 assert_eq!(runtime.program_type(), ty.program_type());
                 assert_eq!(ty.constant_from_value(&runtime), Some(constant));
                 for other in types().filter(|other| *other != ty) {
                     assert!(other.constant_value(constant).is_none());
-                    assert!(other.constant_term(constant).is_none());
+                    assert_ne!(
+                        term.ty(),
+                        &crate::kernel::KernelType::Program(other.program_type())
+                    );
+                    assert_eq!(
+                        literal.constant_at(other).is_some(),
+                        ty.format().bits() == 32 && other.format().bits() == 32
+                    );
                     assert!(other.constant_from_value(&runtime).is_none());
                 }
             }
         }
         let ty = MachineIntegerType::Int8;
-        // A narrow signed constant is its own 8 bits; no 32-bit word is
-        // one, whether or not its low bits are the value's.
-        assert!(
-            ty.constant_from_term(&OldMachineTerm::constant(255))
-                .is_none()
-        );
-        assert!(
-            ty.constant_from_term(&OldMachineTerm::constant(u32::MAX))
-                .is_none()
-        );
-        assert_eq!(
-            ty.constant_from_term(&OldMachineTerm::narrow_constant(ty, 0xFF))
+        let read = |carrier, bits, target| {
+            machine_literal(carrier, bits)
+                .machine_literal()
                 .unwrap()
-                .to_i128(),
-            Some(-1)
-        );
-        assert!(
-            MachineIntegerType::Int64
-                .constant_from_term(&OldMachineTerm::uint64_constant(u64::MAX))
-                .is_none()
+                .constant_at(target)
+        };
+        assert_eq!(read(MachineIntegerType::Int32, 255, ty), None);
+        assert_eq!(read(MachineIntegerType::Int32, u32::MAX.into(), ty), None);
+        assert_eq!(read(ty, 0xFF, ty).unwrap().to_i128(), Some(-1));
+        assert_eq!(
+            read(
+                MachineIntegerType::UInt64,
+                u64::MAX.into(),
+                MachineIntegerType::Int64
+            ),
+            None
         );
         for format in formats().filter(|format| format.bits() == 128) {
             let wide = MachineIntegerConstant::from_unsigned(format, 0).unwrap();

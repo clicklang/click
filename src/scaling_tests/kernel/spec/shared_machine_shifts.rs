@@ -59,10 +59,7 @@ fn check_c_shift_prefix_scaling(
         ) else {
             panic!()
         };
-        let one = KernelTermImport::default().machine(
-            b,
-            &crate::kernel::machine_integer::range::constant_word(b, &1.into()).unwrap(),
-        );
+        let one = crate::kernel::test_terms::machine_literal(b, 1);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
