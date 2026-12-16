@@ -297,30 +297,41 @@ impl TermRewrite<'_> {
                 };
                 guards.insert(term.id(), (truth, guard, preserve));
             }
-            let children: Vec<_> = match term.node() {
-                KernelTermNode::If { arguments } => match guards.get(&term.id()) {
-                    Some((Some(value), _, false)) => {
-                        vec![arguments[if *value { 1 } else { 2 }].clone()]
+            if !finish {
+                let children: Vec<_> = match term.node() {
+                    KernelTermNode::If { arguments } => match guards.get(&term.id()) {
+                        Some((Some(value), _, false)) => {
+                            vec![arguments[if *value { 1 } else { 2 }].clone()]
+                        }
+                        _ => arguments[1..].to_vec(),
+                    },
+                    KernelTermNode::Call { arguments, .. } => {
+                        // A captured application replays every slot in order below.
+                        // Prepare each exact child once, in first occurrence order.
+                        // Calls without a payload visit their slots here instead.
+                        let replay = term.captured_machine_application().is_some();
+                        let mut seen = std::collections::HashSet::new();
+                        arguments
+                            .iter()
+                            .filter(|arg| {
+                                arg.is_shared_machine_operand()
+                                    && arg.written_argument().is_none()
+                                    && (!replay || seen.insert(arg.id()))
+                            })
+                            .cloned()
+                            .collect()
                     }
-                    _ => arguments[1..].to_vec(),
-                },
-                KernelTermNode::Call { arguments, .. } => arguments
-                    .iter()
-                    .filter(|arg| {
-                        arg.is_shared_machine_operand() && arg.written_argument().is_none()
-                    })
-                    .cloned()
-                    .collect(),
-                KernelTermNode::MachineWordCall { arguments, .. } => arguments.clone(),
-                KernelTermNode::MachineBinary { arguments, .. } => arguments.to_vec(),
-                KernelTermNode::MachineUnary { operand, .. }
-                | KernelTermNode::MachineCast { operand, .. } => vec![operand.clone()],
-                _ => Vec::new(),
-            };
-            if !finish && !children.is_empty() {
-                pending.push((term.clone(), true));
-                pending.extend(children.into_iter().rev().map(|child| (child, false)));
-                continue;
+                    KernelTermNode::MachineWordCall { arguments, .. } => arguments.clone(),
+                    KernelTermNode::MachineBinary { arguments, .. } => arguments.to_vec(),
+                    KernelTermNode::MachineUnary { operand, .. }
+                    | KernelTermNode::MachineCast { operand, .. } => vec![operand.clone()],
+                    _ => Vec::new(),
+                };
+                if !children.is_empty() {
+                    pending.push((term.clone(), true));
+                    pending.extend(children.into_iter().rev().map(|child| (child, false)));
+                    continue;
+                }
             }
             if !self.source_variables_reserved
                 && matches!(

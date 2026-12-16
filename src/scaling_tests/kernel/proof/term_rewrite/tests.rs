@@ -2630,6 +2630,60 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
 }
 
 #[test]
+fn captured_call_replay_prepares_distinct_producers_and_preserves_slot_order() {
+    let _session = VerificationSession::enter();
+    let guard = StoredConditionTerm::variable(Variable(997_841));
+    let decisions = HashMap::from([(guard.clone(), true)]);
+    let format = MachineIntegerType::Int32;
+    let children = [7, 11].map(|chosen| {
+        PureFunctionArgument::from(shared_machine(
+            format,
+            machine_if(&guard, int32_literal(chosen), int32_literal(0)),
+        ))
+    });
+    let exports = KernelTermExport::machine_export_count();
+    for size in [16, 64, 256] {
+        let input = roots::click_call(
+            "distinct_replay",
+            children.iter().cloned().cycle().take(size).collect(),
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let before = input
+            .captured_machine_application()
+            .expect("captured input");
+        let native = HashMap::new();
+        let mut rewrite = TermRewrite::for_decided_guards(&native, &decisions);
+        let result = rewrite
+            .shared_machine_operand(&input)
+            .expect("rewritten application");
+        // Deciding a guard can select a different arm without a source substitution.
+        assert_ne!(result, input);
+        let application = result
+            .captured_machine_application()
+            .expect("captured result");
+        assert_ne!(application.payload_id(), before.payload_id());
+        assert_eq!(application.name(), before.name());
+        assert_eq!(application.arity(), size);
+        for i in 0..size {
+            assert_eq!(before.argument(i), &children[i % 2]);
+            let PureFunctionArgument::SharedMachine(word) = application.argument(i) else {
+                panic!("expected a shared producer at {i}");
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer(), &int32_literal([7, 11][i % 2]));
+        }
+        assert!(!before.has_native_call_output());
+        assert!(!application.has_native_call_output());
+        assert!(
+            (size..=2 + 2 * size).contains(&rewrite.visits),
+            "size {size}: {} visits",
+            rewrite.visits
+        );
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn conditional_reduction_work_scales_with_selected_expression() {
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(51));
     let conditions = HashMap::from([(condition.clone(), true)]);
