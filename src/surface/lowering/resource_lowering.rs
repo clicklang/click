@@ -1179,21 +1179,7 @@ fn check_segment_base_loadability(
     // An inline array field is addressed by a typed load of the array
     // itself. That reads no cell: the elements are the struct's own storage,
     // and the segment covers them directly.
-    if matches!(
-        value_type,
-        ProgramType::Int32Array(_)
-            | ProgramType::UInt8Array(_)
-            | ProgramType::Int8Array(_)
-            | ProgramType::Int16Array(_)
-            | ProgramType::UInt16Array(_)
-            | ProgramType::UInt32Array(_)
-            | ProgramType::Int128Array(_)
-            | ProgramType::Int64Array(_)
-            | ProgramType::UInt128Array(_)
-            | ProgramType::UInt64Array(_)
-            | ProgramType::Float32Array(_)
-            | ProgramType::Float64Array(_)
-    ) {
+    if value_type.is_non_pointer_array() {
         return Ok(());
     }
     let Ok(values) = parameter_values(parameter_binding) else {

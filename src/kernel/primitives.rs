@@ -4879,23 +4879,10 @@ impl ResourceFieldSchema {
                 return None;
             }
             let valid = match ty {
-                ResourceFieldType::Program(ty) => !matches!(
-                    ty,
-                    ProgramType::Void
-                        | ProgramType::FunctionPointer(_)
-                        | ProgramType::Int8Array(_)
-                        | ProgramType::Int16Array(_)
-                        | ProgramType::Int32Array(_)
-                        | ProgramType::UInt8Array(_)
-                        | ProgramType::UInt16Array(_)
-                        | ProgramType::UInt32Array(_)
-                        | ProgramType::Int128Array(_)
-                        | ProgramType::Int64Array(_)
-                        | ProgramType::UInt128Array(_)
-                        | ProgramType::UInt64Array(_)
-                        | ProgramType::Float32Array(_)
-                        | ProgramType::Float64Array(_)
-                ),
+                ResourceFieldType::Program(ty) => {
+                    !matches!(ty, ProgramType::Void | ProgramType::FunctionPointer(_))
+                        && !ty.is_non_pointer_array()
+                }
                 ResourceFieldType::Integer => true,
                 ResourceFieldType::Algebraic(ty) => ty.has_consistent_root_schema(),
             };

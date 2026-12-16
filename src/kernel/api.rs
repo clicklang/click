@@ -2369,23 +2369,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                     Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
                     *program_type,
                 ),
-                ProgramType::Int8Array(_) => {
+                _ if program_type.is_non_pointer_array() => {
                     unreachable!("array objects use LocalBinding::ArrayObject")
                 }
-                ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_) => {
-                    unreachable!("array objects use LocalBinding::ArrayObject")
-                }
-                // A slice the arms disagree on is a fresh slice binder, its
                 // data pointer and count named by one variable.
                 ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
                     *program_type,

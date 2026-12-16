@@ -3294,21 +3294,8 @@ fn fresh_loop_local_value(
     // An array object is never assigned by name (C forbids it) and binds as
     // an array object rather than a scalar one, and `void` has no value, so
     // neither type takes an identity from the counter at all.
-    match program_type {
-        ProgramType::Int8Array(_) => return Ok(None),
-        ProgramType::Void
-        | ProgramType::Int32Array(_)
-        | ProgramType::UInt8Array(_)
-        | ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::UInt32Array(_)
-        | ProgramType::Int128Array(_)
-        | ProgramType::Int64Array(_)
-        | ProgramType::UInt128Array(_)
-        | ProgramType::UInt64Array(_)
-        | ProgramType::Float32Array(_)
-        | ProgramType::Float64Array(_) => return Ok(None),
-        _ => {}
+    if program_type == ProgramType::Void || program_type.is_non_pointer_array() {
+        return Ok(None);
     }
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {

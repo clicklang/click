@@ -14754,22 +14754,10 @@ impl Parser {
                     // pointer would index the range in four-byte cells. Keep
                     // the typed base so the slice keeps the element width.
                     ProgramExpression::TypedLoad {
-                        value_type:
-                            ProgramType::Int32Array(_)
-                            | ProgramType::UInt8Array(_)
-                            | ProgramType::Float32Array(_)
-                            | ProgramType::Float64Array(_)
-                            | ProgramType::Int8Array(_)
-                            | ProgramType::Int16Array(_)
-                            | ProgramType::UInt16Array(_)
-                            | ProgramType::UInt32Array(_)
-                            | ProgramType::Int128Array(_)
-                            | ProgramType::Int64Array(_)
-                            | ProgramType::UInt128Array(_)
-                            | ProgramType::UInt64Array(_),
+                        pointer,
+                        value_type,
                         ..
-                    } => None,
-                    ProgramExpression::TypedLoad { pointer, .. } => Some((**pointer).clone()),
+                    } if !value_type.is_non_pointer_array() => Some((**pointer).clone()),
                     _ => None,
                 }
             } else {

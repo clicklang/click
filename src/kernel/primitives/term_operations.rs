@@ -2997,6 +2997,10 @@ impl ProgramType {
                     || matches!(self, Self::Float32 | Self::Float64)))
     }
 
+    pub(crate) fn is_non_pointer_array(self) -> bool {
+        !matches!(self, Self::PointerArray(..)) && self.array_elements().is_some()
+    }
+
     pub(crate) fn array_element_type(self) -> Option<Self> {
         self.array_elements().map(|(element, _)| element)
     }

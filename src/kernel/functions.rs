@@ -21187,21 +21187,7 @@ fn resolve_retained_aggregate_fields(
         && let Some((parameter, pointer)) = projection(pointer)
         && let Some(LocalBinding::AggregateObject { slot, .. }) = entry.locals.binding(parameter)
         && !state.memory().has_block(&slot.base)
-        && !matches!(
-            value_type,
-            ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-        )
+        && !value_type.is_non_pointer_array()
     {
         let field = SpecExpression::AggregateFieldValue {
             parameter: parameter.clone(),
