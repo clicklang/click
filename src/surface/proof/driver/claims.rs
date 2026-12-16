@@ -390,27 +390,6 @@ pub(in crate::surface::proof) fn check_return_step<'a>(
     source_index: usize,
 ) -> Result<Proof<'a>, ClickError> {
     Ok(match tactic {
-        PostExecutionTactic::If {
-            condition,
-            disjunction,
-            then_tactics,
-            else_tactics,
-            ensuring,
-            local_join: true,
-            execution_route: None,
-        } => {
-            let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
-                PostExecutionTactic::Ensuring(items) => Some(items.as_ref()),
-                _ => None,
-            });
-            checked_return_join(
-                arm,
-                condition,
-                *disjunction,
-                assertions,
-                [then_tactics, else_tactics],
-            )?
-        }
         PostExecutionTactic::Open { resource, body, .. } => {
             arm.check_return_scope(resource, body)?
         }
@@ -510,7 +489,8 @@ fn checked_return_join<'a>(
     disjunction: bool,
     assertions: Option<&[ProofAssertion]>,
     arms: [&DeferredArm; 2],
-) -> Result<Proof<'a>, ClickError> {
+) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+    let before = root.checkpoint();
     let written = written_return_arms(disjunction, arms);
     let mut partition = root.return_split_arms(condition, disjunction, written.len())?;
     if disjunction && partition.is_none() {
@@ -582,8 +562,12 @@ fn checked_return_join<'a>(
             }
         }
     };
-    root.publish_restored_return_facts(common.into_common())?
-        .record_checked_dispatch(&marker, step)
+    let mut steps = root.certificate_since(&before)?.steps().to_vec();
+    steps.push(step);
+    Ok((
+        root.publish_restored_return_facts(common.into_common())?,
+        ProofCertificate::from_validated_steps(steps),
+    ))
 }
 
 /// Keep proposition steps in the selected arm's own goal scope. A resource
@@ -907,6 +891,28 @@ pub(in crate::surface::proof) fn check_return_operation<'a>(
         &step.tactic,
         statement,
     );
+    if let PostExecutionTactic::If {
+        condition,
+        disjunction,
+        then_tactics,
+        else_tactics,
+        ensuring,
+        local_join: true,
+        execution_route: None,
+    } = &step.tactic
+    {
+        let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
+            PostExecutionTactic::Ensuring(items) => Some(items.as_ref()),
+            _ => None,
+        });
+        return checked_return_join(
+            state.at_source_tactic(step.source_index),
+            condition,
+            *disjunction,
+            assertions,
+            [then_tactics, else_tactics],
+        );
+    }
     let before = state.checkpoint();
     let checked = check_return_step(
         state.at_source_tactic(step.source_index),
@@ -1310,15 +1316,14 @@ fn next_checked_post_execution_tactic<'a>(
                     continue;
                 }
                 if *local_join {
-                    let marker = scoped.checkpoint();
-                    let joined = checked_return_join(
+                    let (joined, certificate) = checked_return_join(
                         scoped,
                         condition,
                         *disjunction,
                         assertions.as_deref(),
                         [then_tactics, else_tactics],
                     )?;
-                    surface_tactics.extend(joined.certificate_since(&marker)?.to_proof_tactics());
+                    surface_tactics.extend(certificate.to_proof_tactics());
                     *proof = Some(joined);
                     continue;
                 }
