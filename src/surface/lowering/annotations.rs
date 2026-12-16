@@ -102,23 +102,10 @@ fn integer_comparison_operator(
 
 /// The scalar cell types supported by `exact`.
 fn exact_readable_type(value_type: ProgramType) -> bool {
-    matches!(
-        value_type,
-        ProgramType::Bool
-            | ProgramType::Int8
-            | ProgramType::UInt8
-            | ProgramType::Int16
-            | ProgramType::UInt16
-            | ProgramType::Int32
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64
-            | ProgramType::Float32
-            | ProgramType::Float64
-            // A value of a type parameter, as a generic record's `T` field:
+    value_type.is_bool_or_numeric_up_to_64_bits()
+        // A value of a type parameter, as a generic record's `T` field:
             // the kernel keys its reads by a point as it does a scalar's.
-            | ProgramType::Parameter(_)
-    ) || value_type.is_pointer()
+        || matches!(value_type, ProgramType::Parameter(_)) || value_type.is_pointer()
 }
 
 fn is_unsuffixed_integer_literal_expression(expression: &SyntaxTerm) -> bool {

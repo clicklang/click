@@ -2907,16 +2907,7 @@ impl ProgramPoint {
         value_type: ProgramType,
     ) -> Option<Self> {
         match value_type {
-            ProgramType::Int8
-            | ProgramType::UInt8
-            | ProgramType::Int16
-            | ProgramType::UInt16
-            | ProgramType::Int32
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64
-            | ProgramType::Int128
-            | ProgramType::UInt128 => self
+            ty if MachineIntegerType::from_program_type(ty).is_some() => self
                 .external_entry_read(pointer, Some(value_type.byte_width()), true)
                 .or_else(|| self.entry_read_through_loaded_pointer(pointer, value_type)),
             value_type if value_type.is_pointer() => {

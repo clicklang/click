@@ -328,17 +328,7 @@ fn execute_program_lvalue_update_paths(
             paths.push(StatementExecutionPath::new(outcome, facts, obligations));
             continue;
         };
-        let supported_integer_update = matches!(
-            lvalue.value_type,
-            ProgramType::Int8
-                | ProgramType::Int16
-                | ProgramType::Int32
-                | ProgramType::UInt8
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        );
+        let supported_integer_update = lvalue.value_type.is_integer_up_to_64_bits();
         let supported_float_update = matches!(
             (lvalue.value_type, operator),
             (
@@ -704,22 +694,10 @@ fn write_program_lvalue_paths_for_initialization(
         )]);
     }
     let value = if value.shared().is_some()
-        && value.program_type() == lvalue.value_type
-        && matches!(
-            value.program_type(),
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        ) {
+        && value
+            .program_type()
+            .can_reuse_shared_value_as(lvalue.value_type)
+    {
         value
     } else {
         let Some(converted) = crate::kernel::eval::coerce_program_value_to_type(
@@ -4645,17 +4623,11 @@ fn execute_execution_statement_leaf_paths(
             ProgramStatement::Declare {
                 name,
                 initializer: None,
-                program_type:
-                    ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::Int64
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::UInt64,
+                program_type,
                 ..
-            } if !pending.protects_local(state, name) => {
+            } if program_type.is_integer_up_to_64_bits()
+                && !pending.protects_local(state, name) =>
+            {
                 let mut bare = state.clone();
                 bare.pending_thread_create = None;
                 let mut paths = execute_statement_paths(

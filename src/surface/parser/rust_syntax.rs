@@ -2370,19 +2370,8 @@ impl Parser {
             // historical `old(...)` and `at(...)` values, or be a value of
             // the Click library such as `iter.len()`. Other targets stay
             // current C expressions.
-            let integer_target = matches!(
-                target_type,
-                ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-            );
+            let integer_target =
+                crate::kernel::MachineIntegerType::from_program_type(target_type).is_some();
             if !integer_target && contract_expression_as_program_expression(&operand).is_none() {
                 return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value"));
             }

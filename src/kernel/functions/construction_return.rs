@@ -42,23 +42,7 @@ fn valid_layout(layout: &AggregateLayout) -> bool {
     for field in layout.fields() {
         crate::instrumentation::record_deterministic_work(1);
         let ty = field.program_type();
-        let scalar = ty.is_pointer()
-            || matches!(
-                ty,
-                ProgramType::Bool
-                    | ProgramType::Int8
-                    | ProgramType::UInt8
-                    | ProgramType::Int16
-                    | ProgramType::UInt16
-                    | ProgramType::Int32
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Int128
-                    | ProgramType::UInt128
-                    | ProgramType::Float32
-                    | ProgramType::Float64
-            );
+        let scalar = ty.is_pointer() || ty.is_bool_or_numeric();
         if !scalar
             || field.offset_bytes() < end
             || !field.offset_bytes().is_multiple_of(ty.abi_alignment())

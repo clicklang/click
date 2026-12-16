@@ -2706,20 +2706,7 @@ impl RetainedProgramValue {
     /// The cache belongs to the boundary, outside the typed producer DAG.
     // TODO(M5-delete): remove with `StoredMachineTerm::old_form`.
     pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
-        matches!(
-            self.program_type(),
-            ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Int128
-                | ProgramType::UInt128
-        )
-        .then_some(())?;
+        MachineIntegerType::from_program_type(self.program_type())?;
         self.0
             .legacy_word64_output
             .get_or_init(|| {

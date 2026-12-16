@@ -501,22 +501,9 @@ pub(in crate::kernel) fn coerce_retained_function_return_value(
     assumptions: &PureFactContext,
 ) -> Option<StoredExecutionValue> {
     if value.shared().is_some()
-        && matches!(
-            value.program_type(),
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        )
-        && value.program_type() == function.return_type()
+        && value
+            .program_type()
+            .can_reuse_shared_value_as(function.return_type())
     {
         return Some(value);
     }

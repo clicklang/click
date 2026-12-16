@@ -70,22 +70,8 @@ pub(super) fn assign_call_result(
             None => (value.program_type(), false, false, false),
         };
     let value = if value.shared().is_some()
-        && value.program_type() == program_type
-        && matches!(
-            program_type,
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Parameter(_)
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        ) {
+        && value.program_type().can_reuse_shared_value_as(program_type)
+    {
         value
     } else {
         let converted = super::eval::coerce_program_value_to_type(

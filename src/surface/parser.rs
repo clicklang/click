@@ -14657,19 +14657,8 @@ impl Parser {
                 field_type = field.value_type();
                 let pointer = self.union_member_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
-                scalar_field = field_memory_pointer
-                    && matches!(
-                        field.interface_type,
-                        InterfaceType::Int8
-                            | InterfaceType::Int16
-                            | InterfaceType::Int32
-                            | InterfaceType::Char(_)
-                            | InterfaceType::UInt8
-                            | InterfaceType::UInt16
-                            | InterfaceType::UInt32
-                            | InterfaceType::Int64(_)
-                            | InterfaceType::UInt64(_)
-                    );
+                scalar_field =
+                    field_memory_pointer && syntax::is_non_bool_integer_type(field.interface_type);
                 (
                     lowered_field_expression(pointer, &field),
                     field.struct_name,
@@ -14687,19 +14676,8 @@ impl Parser {
                 field_type = field.value_type();
                 let pointer = self.member_field_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
-                scalar_field = field_memory_pointer
-                    && matches!(
-                        field.interface_type,
-                        InterfaceType::Int8
-                            | InterfaceType::Int16
-                            | InterfaceType::Int32
-                            | InterfaceType::Char(_)
-                            | InterfaceType::UInt8
-                            | InterfaceType::UInt16
-                            | InterfaceType::UInt32
-                            | InterfaceType::Int64(_)
-                            | InterfaceType::UInt64(_)
-                    );
+                scalar_field =
+                    field_memory_pointer && syntax::is_non_bool_integer_type(field.interface_type);
                 indexed_scalar_field = scalar_array_field_element(&field).map(|(_, ty)| ty);
                 (
                     lowered_field_expression(pointer, &field),

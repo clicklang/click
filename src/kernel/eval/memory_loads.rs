@@ -2151,20 +2151,7 @@ fn evaluate_retained_memory_load_case(
     {
         if value.shared().is_some()
             && value.program_type() == value_type
-            && matches!(
-                value_type,
-                ProgramType::Bool
-                    | ProgramType::Int8
-                    | ProgramType::UInt8
-                    | ProgramType::Int16
-                    | ProgramType::UInt16
-                    | ProgramType::Int32
-                    | ProgramType::UInt32
-                    | ProgramType::Int64
-                    | ProgramType::UInt64
-                    | ProgramType::Float32
-                    | ProgramType::Float64
-            )
+            && value_type.is_bool_or_numeric_up_to_64_bits()
         {
             // Same-type reads need no cell conversion.
             return vec![ExpressionPath {

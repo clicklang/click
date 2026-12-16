@@ -1144,22 +1144,29 @@ fn kernel_stored_literal_value(
     Some(ExecutionValue::Shared(root).into())
 }
 
+fn supports_null_aggregate_initializer(ty: InterfaceType) -> bool {
+    matches!(
+        ty,
+        InterfaceType::Int32Pointer
+            | InterfaceType::CharPointer(_)
+            | InterfaceType::UInt8Pointer
+            | InterfaceType::Float32Pointer
+            | InterfaceType::Float64Pointer
+            | InterfaceType::Int32PointerPointer
+            | InterfaceType::CharPointerPointer(_)
+            | InterfaceType::UInt8PointerPointer
+            | InterfaceType::Float32PointerPointer
+            | InterfaceType::Float64PointerPointer
+    )
+}
+
 fn kernel_aggregate_initializer_value(
     interface_type: InterfaceType,
     initializer: &CExpression,
 ) -> Option<crate::kernel::ProgramValue> {
     match interface_type {
-        InterfaceType::Int32Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer
-            if matches!(initializer, CExpression::Int32Literal(0)) =>
+        ty if supports_null_aggregate_initializer(ty)
+            && matches!(initializer, CExpression::Int32Literal(0)) =>
         {
             Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
@@ -1181,18 +1188,7 @@ fn kernel_aggregate_initializer_value(
             )),
             _ => None,
         },
-        InterfaceType::Int8 => kernel_integer_literal_value(interface_type, initializer),
-        InterfaceType::Int16
-        | InterfaceType::Bool
-        | InterfaceType::Int32
-        | InterfaceType::Char(_)
-        | InterfaceType::UInt8
-        | InterfaceType::UInt16
-        | InterfaceType::UInt32
-        | InterfaceType::Int64(_)
-        | InterfaceType::UInt64(_)
-        | InterfaceType::Float32
-        | InterfaceType::Float64 => kernel_integer_literal_value(interface_type, initializer),
+        ty if is_arithmetic_type(ty) => kernel_integer_literal_value(interface_type, initializer),
         _ => None,
     }
 }
@@ -2212,19 +2208,7 @@ impl CAbi {
 }
 
 pub(crate) fn is_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Bool
-            | InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-            | InterfaceType::Char(_)
-    )
+    interface_type == InterfaceType::Bool || is_non_bool_integer_type(interface_type)
 }
 
 fn is_arithmetic_type(interface_type: InterfaceType) -> bool {
@@ -5939,19 +5923,8 @@ enum StaticIntegerKind {
     Unsigned,
 }
 
-fn is_static_integer_type(interface_type: InterfaceType) -> bool {
-    matches!(
-        interface_type,
-        InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int64(_)
-            | InterfaceType::UInt64(_)
-    )
+pub(crate) fn is_non_bool_integer_type(interface_type: InterfaceType) -> bool {
+    static_integer_type_info(interface_type).is_some()
 }
 
 fn static_integer_type_info(interface_type: InterfaceType) -> Option<(StaticIntegerKind, u32)> {
@@ -6527,7 +6500,7 @@ fn normalize_static_initializer(
     initializer: &CExpression,
     storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
-    if !is_static_integer_type(interface_type) {
+    if !is_non_bool_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
             parser.decayed_static_pointer_initializer(initializer)
         } else {
@@ -6620,16 +6593,7 @@ fn validate_aggregate_initializer(
                 ))
             }
         }
-        InterfaceType::Int32Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer => {
+        ty if supports_null_aggregate_initializer(ty) => {
             if matches!(initializer, CExpression::Int32Literal(0)) {
                 Ok(())
             } else {
@@ -13585,18 +13549,7 @@ impl Parser {
         let mut stores = Vec::new();
         for field in layout.aggregate_fields() {
             let (element_type, element_count) = match field.interface_type {
-                InterfaceType::Int8 => (field.interface_type, 1),
-                InterfaceType::Bool
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_)
-                | InterfaceType::Float32
-                | InterfaceType::Float64 => (field.interface_type, 1),
+                ty if is_arithmetic_type(ty) => (field.interface_type, 1),
                 InterfaceType::Int32Array(length) => (InterfaceType::Int32, length),
                 InterfaceType::Int64Array(rank, length) => (InterfaceType::Int64(rank), length),
                 InterfaceType::Int128Array(length) => (InterfaceType::Int128, length),
@@ -13609,19 +13562,7 @@ impl Parser {
                 InterfaceType::PointerArray(element, rank, length) => {
                     (pointer_array_element_type(element, rank), length)
                 }
-                InterfaceType::Int32Pointer
-                | InterfaceType::CharPointer(_)
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::Float32Pointer
-                | InterfaceType::Float64Pointer
-                | InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::Float32PointerPointer
-                | InterfaceType::Float64PointerPointer
-                // A callback field copies as the eight-byte pointer value it
-                // is, keeping the destination's declared signature.
-                | InterfaceType::FunctionPointer(_) => (field.interface_type, 1),
+                // Callback fields also copy as one pointer, preserving the declared signature.
                 pointer if pointer.is_pointer() => (pointer, 1),
                 _ => unreachable!("validated struct value field shape"),
             };
@@ -16292,19 +16233,7 @@ impl Parser {
                 let interface_type = self.variable_types.get(name).copied()?;
                 // Integer and object-pointer values compare exactly; a float
                 // can be NaN, which `==` would refuse spuriously.
-                let integer = matches!(
-                    interface_type,
-                    InterfaceType::Bool
-                        | InterfaceType::Int8
-                        | InterfaceType::Int16
-                        | InterfaceType::Int32
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::UInt16
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                );
+                let integer = is_integer_type(interface_type);
                 if !(integer || interface_type.is_object_pointer()) {
                     return None;
                 }
@@ -18148,19 +18077,7 @@ impl Parser {
             parsed_type.struct_name,
             parsed_type.union_name,
         ) {
-            (
-                InterfaceType::Int8
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_),
-                None,
-                None,
-            ) => (parsed_type.interface_type, None),
+            (ty, None, None) if is_non_bool_integer_type(ty) => (ty, None),
             (InterfaceType::Float32 | InterfaceType::Float64, None, None) => {
                 (parsed_type.interface_type, None)
             }

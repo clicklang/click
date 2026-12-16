@@ -63,21 +63,7 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             KernelType::Integer => BindingCarrier::Integer,
             KernelType::Algebraic(_) => BindingCarrier::Algebraic,
             KernelType::Bool => BindingCarrier::Program,
-            KernelType::Program(
-                ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Int128
-                | ProgramType::UInt128
-                | ProgramType::Float32
-                | ProgramType::Float64,
-            ) => BindingCarrier::Program,
+            KernelType::Program(ty) if ty.is_bool_or_numeric() => BindingCarrier::Program,
             _ => return None,
         };
         return Some((carrier, *variable));
