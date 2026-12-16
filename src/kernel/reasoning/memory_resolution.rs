@@ -2352,10 +2352,9 @@ impl<'a> ResolutionOperand<'a> {
     /// its floating load kind, even at an integer observation.
     fn float_bits(view: crate::kernel::FloatOperandView<'a>) -> Self {
         use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermNode};
-        let root = match view.scalar_operand() {
-            Err(word) => return Self::Operand(word),
-            Ok(FloatOperandView::Shared(root)) => root,
-            Ok(FloatOperandView::Native(..)) => unreachable!("native operand is a word"),
+        let root = match view.producer() {
+            FloatOperandView::Native(_, word) => return Self::Operand(word.into()),
+            FloatOperandView::Shared(root) => root,
         };
         let format = view.format();
         let carrier = match format {
@@ -2363,6 +2362,7 @@ impl<'a> ResolutionOperand<'a> {
             KernelFloatType::Float64 => MachineIntegerType::UInt64,
         };
         match root.node() {
+            KernelTermNode::ImportedScalar(input) => Self::Root(input.retained_word_at(carrier)),
             KernelTermNode::FloatRead(read) => {
                 Self::Root(read.scalar_operand(carrier, format.load_kind()))
             }
@@ -2375,17 +2375,18 @@ impl<'a> ResolutionOperand<'a> {
             )),
             // TODO(M5-delete): float/arithmetic.rs still owns the bit spelling
             // of compound float expressions used by bitvector equality.
-            KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
-                // Floating arithmetic is opaque to the bitvector solver. Retain
-                // its exact operation and width in the selected word slot.
-                Self::Root(KernelTerm::from_written_word_slot(
-                    carrier,
-                    crate::kernel::WrittenWordSlot::Float(root.clone()),
-                ))
-            }
-            _ => Self::Operand(MachineOperandView::Old(
-                view.written_operand().expect("float expression"),
+            // Composite float producers keep their guards, bindings and
+            // argument carriers at the word observation.
+            KernelTermNode::FloatBinary { .. }
+            | KernelTermNode::FloatNegate { .. }
+            | KernelTermNode::FloatCall(_)
+            | KernelTermNode::FloatConvert { .. }
+            | KernelTermNode::If { .. }
+            | KernelTermNode::Match(_) => Self::Root(KernelTerm::from_written_word_slot(
+                carrier,
+                crate::kernel::WrittenWordSlot::Float(root.clone()),
             )),
+            _ => unreachable!("expected a floating producer"),
         }
     }
 
@@ -6054,6 +6055,138 @@ mod operand_equality_view_tests {
             }
             assert_eq!(KernelTermExport::float_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn imported_float_bits_borrow_the_original_call_and_mismatched_read() {
+        use crate::kernel::{
+            FloatOperandView, KernelFloatType, ProgramPoint, WrittenWordSlot, intern_memory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1045013));
+        let memory = intern_memory(SymbolicMemory::new());
+        let read = roots::int32_read(ProgramPoint::at(&memory), cell.clone());
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        for (format, width) in [
+            (KernelFloatType::Float32, Ty::Int32),
+            (KernelFloatType::Float64, Ty::UInt64),
+        ] {
+            let make = |word| {
+                KernelTerm::opaque_float_call(
+                    format,
+                    "float_bits".into(),
+                    vec![WrittenWordSlot::rewritten_argument(word).unwrap()],
+                )
+            };
+            let first = make(roots::int32_literal(1));
+            let second = make(roots::int32_literal(2));
+            let unsigned = make(KernelTerm::written_machine_literal(Ty::UInt32, 1));
+            let wrong_read = KernelTerm::owned_imported_scalar(
+                format.program_type(),
+                WrittenWordSlot::rewritten_argument(read.clone()).unwrap(),
+            );
+            assert_eq!(
+                materialized_cell_source(&cell, &format.retain(wrong_read.clone())),
+                None
+            );
+            for root in [&first, &second, &unsigned, &wrong_read] {
+                let view = FloatOperandView::Shared(root);
+                assert!(
+                    matches!(view.scalar_operand(), Err(MachineOperandView::Shared(borrowed)) if borrowed == root)
+                );
+                let bits = ResolutionOperand::float_bits(view);
+                let MachineOperandView::Shared(word) = bits.view() else {
+                    panic!("retained word")
+                };
+                assert_eq!(word.ty(), &KernelType::Program(width.program_type()));
+                assert_eq!(bits.view().written_scalar_key(), root.scalar_storage_key());
+            }
+            for other in [&second, &unsigned, &wrong_read] {
+                for (a, b) in [(&first, other), (other, &first)] {
+                    assert!(!float_values_equal_for_memory_resolution(
+                        FloatOperandView::Shared(a),
+                        FloatOperandView::Shared(b),
+                        &facts,
+                    ));
+                }
+            }
+            for root in [&first, &second, &unsigned] {
+                assert!(!root.node().written_call_has_native_output());
+            }
+            let Some(WrittenWordSlot::Read(_, native)) = wrong_read.node().written_word_slot()
+            else {
+                panic!("read slot")
+            };
+            assert!(native.get().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+    }
+
+    #[test]
+    fn resolving_float_control_and_application_words_preserves_their_producers() {
+        use crate::kernel::{
+            FloatOperandView, KernelFloatType, KernelMatch, KernelTermImport,
+            SharedMachineIntegerTerm, WrittenWordSlot,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1045014));
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let build = |n| {
+                let integer = roots::int32_literal(n);
+                let observation =
+                    SharedMachineIntegerTerm::from_shared(Ty::Int32, integer.clone()).unwrap();
+                let conversion =
+                    KernelTerm::float_convert(format, Ty::Int32.program_type(), integer.clone())
+                        .unwrap();
+                let call = KernelTerm::float_call(
+                    format,
+                    "choose_float".into(),
+                    vec![(integer, Some(observation)), (conversion.clone(), None)],
+                );
+                let choice = KernelTerm::conditional_raw(
+                    call.ty().clone(),
+                    [guard.clone(), call.clone(), format.literal_from_bits(0)],
+                );
+                let matched = KernelMatch::test_arm(
+                    scrutinee.clone(),
+                    vec![],
+                    Default::default(),
+                    choice.clone(),
+                )
+                .into_term();
+                [conversion, call, choice, matched]
+            };
+            let a = build(21);
+            let b = build(22);
+            for (x, y) in a.iter().zip(&b) {
+                for (left, right) in [(x, y), (y, x)] {
+                    let view = FloatOperandView::Shared(left);
+                    let bits = ResolutionOperand::float_bits(view);
+                    let MachineOperandView::Shared(word) = bits.view() else {
+                        panic!("shared bits")
+                    };
+                    assert!(
+                        matches!(word.node().written_word_slot(), Some(WrittenWordSlot::Float(producer)) if producer == left)
+                    );
+                    assert_eq!(bits.view().written_scalar_key(), view.written_storage_key());
+                    assert!(!float_values_equal_for_memory_resolution(
+                        view,
+                        FloatOperandView::Shared(right),
+                        &facts
+                    ));
+                    assert!(!left.has_cached_machine_leaf());
+                }
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
     }
 
     #[test]

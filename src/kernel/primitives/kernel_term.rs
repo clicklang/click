@@ -320,15 +320,10 @@ impl Hash for KernelApplicationCount {
 #[derive(Clone, Debug)]
 pub struct KernelImportedScalar {
     carrier: ProgramType,
-    source: ImportedScalarSource,
-    /// Prepared before interning so hashing an observed word never opens its producer.
-    machine_key: Option<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
-}
-
-#[derive(Clone, Debug)]
-enum ImportedScalarSource {
-    Exact(ExactWordInput),
-    Observed(ExactWordInput),
+    source: ExactWordInput,
+    /// Exact fields keep the supplied allocation. An observation retains that
+    /// same input and compares its scalar key, prepared before interning.
+    observed_key: Option<ScalarStorageKey>,
 }
 
 /// An exact imported word and its creation number
@@ -367,14 +362,8 @@ impl KernelImportedScalar {
         self.carrier
     }
 
-    fn input(&self) -> &ExactWordInput {
-        match &self.source {
-            ImportedScalarSource::Exact(input) | ImportedScalarSource::Observed(input) => input,
-        }
-    }
-
     pub(crate) fn value(&self) -> &OldMachineTerm {
-        self.input().value()
+        self.source.value()
     }
 
     /// Borrow an owned exact read with its outer machine carrier. The read
@@ -382,10 +371,11 @@ impl KernelImportedScalar {
     pub(in crate::kernel) fn exact_machine_read(
         &self,
     ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
-        let ImportedScalarSource::Exact(input) = &self.source else {
+        if !self.is_exact() {
             return None;
-        };
-        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = input.input.as_ref() else {
+        }
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = self.source.input.as_ref()
+        else {
             return None;
         };
         Some((MachineIntegerType::from_program_type(self.carrier)?, read))
@@ -393,9 +383,9 @@ impl KernelImportedScalar {
 
     #[cfg(test)]
     pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
-        matches!(&self.source, ImportedScalarSource::Exact(input)
-            if matches!(input.input.as_ref(), WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
-                if word.get().is_some()))
+        self.is_exact()
+            && matches!(self.source.input.as_ref(),
+            WrittenWordInput::Word(WrittenWordSlot::Read(_, word)) if word.get().is_some())
     }
 
     /// Open a typed operand, retaining the original argument slots of a
@@ -408,25 +398,33 @@ impl KernelImportedScalar {
 
     pub(in crate::kernel) fn machine_root(&self) -> Option<(MachineIntegerType, KernelTerm)> {
         let format = MachineIntegerType::from_program_type(self.carrier)?;
-        let input = &self.input().input;
-        let root = match input.as_ref() {
+        let root = match self.source.input.as_ref() {
             WrittenWordInput::Call(_)
             | WrittenWordInput::Word(WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Call(_)) => {
-                KernelTerm::intern(
-                    KernelType::Program(self.carrier),
-                    KernelTermNode::WrittenMachine(KernelWrittenMachine {
-                        format,
-                        source: input.clone(),
-                    }),
-                )
+                self.retained_word_at(format)
             }
             WrittenWordInput::Word(slot) => slot.opened(format),
         };
         Some((format, root))
     }
 
+    /// Observe the original slots at a word width without opening a new
+    /// producer or changing the spelling of the input.
+    pub(in crate::kernel) fn retained_word_at(&self, format: MachineIntegerType) -> KernelTerm {
+        KernelTerm::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::WrittenMachine(KernelWrittenMachine {
+                format,
+                source: self.source.input.clone(),
+            }),
+        )
+    }
+
     pub(in crate::kernel) fn stored_word_key(&self) -> ScalarStorageKey {
-        match self.input().input.as_ref() {
+        if let Some(key) = &self.observed_key {
+            return key.clone();
+        }
+        match self.source.input.as_ref() {
             WrittenWordInput::Word(slot) => ScalarStorageKey::for_written_slot(slot),
             WrittenWordInput::Call(call) => {
                 let (name, slots) = call.parts();
@@ -436,7 +434,7 @@ impl KernelImportedScalar {
     }
 
     fn is_exact(&self) -> bool {
-        matches!(self.source, ImportedScalarSource::Exact(_))
+        self.observed_key.is_none()
     }
 }
 
@@ -445,18 +443,9 @@ impl PartialEq for KernelImportedScalar {
         if self.carrier != other.carrier {
             return false;
         }
-        match (&self.machine_key, &other.machine_key) {
-            (Some(left), Some(right)) => return left == right,
-            (None, None) => {}
-            _ => return false,
-        }
-        match (&self.source, &other.source) {
-            (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => {
-                Arc::ptr_eq(&a.input, &b.input)
-            }
-            (ImportedScalarSource::Observed(_), ImportedScalarSource::Observed(_)) => {
-                self.value() == other.value()
-            }
+        match (&self.observed_key, &other.observed_key) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => Arc::ptr_eq(&self.source.input, &other.source.input),
             _ => false,
         }
     }
@@ -466,13 +455,9 @@ impl Hash for KernelImportedScalar {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.carrier.hash(state);
         self.is_exact().hash(state);
-        if let Some(key) = &self.machine_key {
-            key.hash(state);
-            return;
-        }
-        match &self.source {
-            ImportedScalarSource::Exact(value) => value.creation.hash(state),
-            ImportedScalarSource::Observed(_) => hash_written_observation(self.value(), state),
+        match &self.observed_key {
+            Some(key) => key.hash(state),
+            None => self.source.creation.hash(state),
         }
     }
 }
@@ -2792,24 +2777,22 @@ impl KernelTerm {
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
-                machine_key: None,
-                source: ImportedScalarSource::Exact(ExactWordInput::new(input)),
+                observed_key: None,
+                source: ExactWordInput::new(input),
             }),
         )
     }
 
     pub(super) fn observe_imported_scalar(&self, input: &KernelImportedScalar) -> Self {
-        let source = match &input.source {
-            ImportedScalarSource::Exact(value) => ImportedScalarSource::Observed(value.clone()),
-            ImportedScalarSource::Observed(_) => return self.clone(),
-        };
+        if !input.is_exact() {
+            return self.clone();
+        }
         Self::intern(
             self.ty().clone(),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: input.carrier,
-                machine_key: MachineIntegerType::from_program_type(input.carrier)
-                    .map(|_| self.scalar_storage_key()),
-                source,
+                source: input.source.clone(),
+                observed_key: Some(self.scalar_storage_key()),
             }),
         )
     }

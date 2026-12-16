@@ -40,10 +40,12 @@ impl KernelTerm {
             if left == right || !seen.insert((left.id(), right.id())) {
                 continue;
             }
-            if let (KernelTermNode::ImportedScalar(a), KernelTermNode::ImportedScalar(b)) =
+            if let (KernelTermNode::ImportedScalar(_), KernelTermNode::ImportedScalar(_)) =
                 (left.node(), right.node())
             {
-                if a.carrier() != b.carrier() || a.value() != b.value() {
+                // The type check above includes the carrier. Compare the
+                // complete stored spelling independently of allocation.
+                if left.scalar_storage_key() != right.scalar_storage_key() {
                     return Some(false);
                 }
                 continue;

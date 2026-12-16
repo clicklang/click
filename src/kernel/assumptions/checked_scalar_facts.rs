@@ -112,7 +112,7 @@ impl ScalarOperandKey {
         }
         if let MachineOperandView::Shared(root) = view
             && let Some(slot) = root.node().written_word_slot()
-            && slot.is_float_arithmetic()
+            && slot.is_float_expression()
         {
             // This opaque key must also find facts recorded from an explicitly
             // supplied floating operation, independent of the observation width.
