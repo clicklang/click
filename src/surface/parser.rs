@@ -9631,8 +9631,18 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
+    }
+
+    fn bind_named_resource(
+        &mut self,
+        name: String,
+        resource_name: String,
+        identity: crate::kernel::ResourceBinder,
+        resource: ResourceClause,
+    ) -> ResourceClause {
         self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
+            .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
                 unnamed: false,
@@ -9648,7 +9658,7 @@ impl Parser {
             resource: Box::new(resource),
         };
         self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        target
     }
 
     /// Whether every field of `resource` is hidden: it declares none and
@@ -13194,24 +13204,7 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
-        self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
-        let target = ResourceClause::Named {
-            binding: ResourceInstanceBinding {
-                unnamed: false,
-                name: name.clone(),
-                identity,
-                children: vec![],
-                schema: None,
-                fields: None,
-                fold_fields: None,
-                child_bindings: None,
-                from_call: false,
-            },
-            resource: Box::new(resource),
-        };
-        self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
     }
 
     /// An else spine represents successive cases, including sequential C
