@@ -391,7 +391,7 @@ mod tests {
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
-                assert!(field.root().unwrap().cached_predicate_operands().is_none());
+                assert!(!field.root().unwrap().has_cached_machine_leaf());
             }
         }
     }

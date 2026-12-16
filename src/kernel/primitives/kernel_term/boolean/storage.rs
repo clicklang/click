@@ -240,40 +240,8 @@ impl AtomicConditionKey {
     }
 }
 
-#[cfg(test)]
-fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMachineTerm; 2]> {
-    Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned()))
-}
-
-#[cfg(test)]
-impl KernelTerm {
-    pub(in crate::kernel) fn cached_predicate_operands(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        let MachineLeaf::PredicateOperands(operator, operands) = self.0.machine_leaf.0.get()?
-        else {
-            return None;
-        };
-        Some((*operator, operands.each_ref()))
-    }
-}
-
 impl StoredConditionTerm {
-    /// Borrow a machine comparison in its producer's written spelling.
-    #[cfg(test)]
-    pub(crate) fn written_comparison_operands(
-        &self,
-    ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        self.producer_view().comparison()?;
-        let (operator, operands) = self.written_machine_predicate_operands()?;
-        let BitvectorComparisonOp::Compare(format, relation) = operator else {
-            return None;
-        };
-        Some((format, relation, operands))
-    }
-
-    /// Borrow exact word32 leaves whose read selection and written carrier
-    /// can be inspected without opening the legacy predicate operands.
+    /// Borrow word32 leaves with a known read selection and written carrier.
     pub(in crate::kernel) fn borrowed_word32_equality_atoms(
         &self,
     ) -> Option<[MachineOperandView<'_>; 2]> {
@@ -329,27 +297,6 @@ impl StoredConditionTerm {
             return None;
         };
         Some(operands)
-    }
-
-    /// Borrow the written operands for worklists over native machine terms.
-    /// A cold shared predicate retains only its operand pair.
-    #[cfg(test)]
-    pub(crate) fn written_machine_predicate_operands(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        if let Some(cached) = self.root().and_then(KernelTerm::cached_predicate_operands) {
-            return Some(cached);
-        }
-        let root = self.root()?;
-        let (op, operands) = BooleanOperandView::Shared(root).machine_predicate()?;
-        let MachineLeaf::PredicateOperands(op, operands) =
-            root.0.machine_leaf.0.get_or_init(|| {
-                MachineLeaf::PredicateOperands(op, export_machine_operands(operands))
-            })
-        else {
-            unreachable!("machine predicate operands");
-        };
-        Some((*op, operands.each_ref()))
     }
 }
 
@@ -551,7 +498,7 @@ mod predicate_key_tests {
             assert_eq!(left, &sum);
             assert_eq!(right, &literal);
             assert!(equal.borrowed_word32_equality_atoms().is_none());
-            assert!(equal.root().unwrap().cached_predicate_operands().is_none());
+            assert!(!equal.root().unwrap().has_cached_machine_leaf());
             assert!(
                 make(CompareRelation::LessThan)
                     .word32_equality_operand_views()
@@ -611,13 +558,7 @@ mod predicate_key_tests {
                     .written_read_parts()
                     .unwrap();
                 assert_eq!(selected.is_exact_read(), point.is_exact_read());
-                assert!(
-                    condition
-                        .root()
-                        .unwrap()
-                        .cached_predicate_operands()
-                        .is_none()
-                );
+                assert!(!condition.root().unwrap().has_cached_machine_leaf());
                 assert_eq!(cell, &address);
                 assert_eq!(kind, LoadKind::Bits64);
                 assert!(selected.written_read_key() == point.written_read_key());

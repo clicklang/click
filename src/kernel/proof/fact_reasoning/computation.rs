@@ -2096,23 +2096,11 @@ fn integer_affine_difference(
 mod tests {
     use super::*;
 
-    /// Reflexivity and literal comparison over the typed operands decide the
-    /// same conditions as they did over the exported written operands.
     #[test]
-    fn typed_trivial_comparisons_match_the_exported_route() {
-        use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
+    fn trivial_comparisons_decide_reflexivity_and_literals_and_refuse_other_operands() {
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
         let _session = VerificationSession::enter();
-        let exported = |field: &StoredConditionTerm| {
-            let (format, relation, [left, right]) = field.written_comparison_operands()?;
-            if left == right {
-                return Some(relation.holds(0, 0));
-            }
-            literal_machine_comparison(
-                format,
-                relation,
-                [left, right].map(MachineOperandView::from),
-            )
-        };
+        let exports = KernelTermExport::machine_export_count();
         let relations = [
             CompareRelation::LessThan,
             CompareRelation::LessEqual,
@@ -2120,7 +2108,6 @@ mod tests {
             CompareRelation::GreaterEqual,
             CompareRelation::Equal,
         ];
-        let mut decided = 0;
         for format in [
             MachineIntegerType::Int8,
             MachineIntegerType::Int32,
@@ -2139,32 +2126,58 @@ mod tests {
                 KernelTerm::machine_word(format, 5),
                 KernelTerm::machine_word(format, format.format().mask()),
             ];
-            for left in &roots {
-                for right in &roots {
+            // All ones is -1 for signed carriers and the maximum for unsigned ones.
+            let high = if format.format().is_signed() {
+                -1
+            } else {
+                format.format().mask() as i128
+            };
+            let values = [None, None, None, Some(0), Some(5), Some(high)];
+            for (i, left) in roots.iter().enumerate() {
+                for (j, right) in roots.iter().enumerate() {
+                    let operands = if i == j {
+                        Some((0, 0))
+                    } else {
+                        values[i].zip(values[j])
+                    };
                     for relation in relations {
+                        let expected = operands.map(|(a, b)| match relation {
+                            CompareRelation::LessThan => a < b,
+                            CompareRelation::LessEqual => a <= b,
+                            CompareRelation::GreaterThan => a > b,
+                            CompareRelation::GreaterEqual => a >= b,
+                            CompareRelation::Equal => a == b,
+                        });
+                        // The raw producer also covers pairs that the ordinary
+                        // constructor decides before making a comparison.
+                        let raw =
+                            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                                format,
+                                relation,
+                                [left.clone(), right.clone()],
+                            ))
+                            .unwrap();
                         let field = StoredConditionTerm::machine_compare_views(
                             format,
                             relation,
-                            [
-                                MachineOperandView::Shared(left),
-                                MachineOperandView::Shared(right),
-                            ],
+                            [left, right].map(MachineOperandView::Shared),
                         );
-                        if field.producer_view().comparison().is_none() {
-                            continue;
+                        let check = |comparison: &StoredConditionTerm| {
+                            assert_eq!(
+                                trivial_condition_value(comparison),
+                                expected,
+                                "{format:?} {relation:?} {left:?} {right:?}"
+                            );
+                        };
+                        check(&raw);
+                        if field.producer_view().comparison().is_some() {
+                            check(&field);
                         }
-                        let expected = exported(&field);
-                        decided += usize::from(expected.is_some());
-                        assert_eq!(
-                            trivial_condition_value(&field),
-                            expected,
-                            "{format:?} {relation:?} {left:?} {right:?}"
-                        );
                     }
                 }
             }
         }
-        assert!(decided > 0);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

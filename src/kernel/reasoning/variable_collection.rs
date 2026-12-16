@@ -532,16 +532,7 @@ pub(in crate::kernel) fn condition_syntax_execution_variable_ceiling(
     condition: &StoredConditionTerm,
 ) -> (Option<Variable>, bool) {
     execution_variable_ceiling(Some(false), |variables| {
-        if let Some((_, operands)) = condition
-            .root()
-            .and_then(KernelTerm::cached_predicate_operands)
-        {
-            for operand in operands {
-                collect_bitvector_variables(operand, variables);
-            }
-        } else {
-            collect_boolean_bitvector_variables(condition.variable_collection_view(), variables);
-        }
+        collect_boolean_bitvector_variables(condition.variable_collection_view(), variables);
     })
 }
 

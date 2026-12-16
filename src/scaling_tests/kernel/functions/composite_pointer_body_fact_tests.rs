@@ -44,7 +44,7 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
     let Proposition::ConditionIs(field, true) = &target else {
         unreachable!()
     };
-    assert!(field.root().unwrap().cached_predicate_operands().is_none());
+    assert!(!field.root().unwrap().has_cached_machine_leaf());
     assert!(!resource_body_fact_is_established(
         &parent,
         &packed(&copied)

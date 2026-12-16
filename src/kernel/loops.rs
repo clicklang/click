@@ -2142,13 +2142,13 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
     ] {
         let condition = equality(&left, other);
         let root = condition.root().unwrap();
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
         let before = KernelTermExport::machine_export_count();
         assert_eq!(
             indexed_loop_exit_load_equality(&context, &left, other),
             expected
         );
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 }

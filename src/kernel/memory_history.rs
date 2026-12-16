@@ -4037,7 +4037,7 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
     };
     assert_eq!(same_id, id);
     assert_eq!(memoized, evidence);
-    assert!(field.root().unwrap().cached_predicate_operands().is_none());
+    assert!(!field.root().unwrap().has_cached_machine_leaf());
 
     for term in [&read, &kept, &changed, &partial, &neighbour, &other_kind] {
         assert!(!term.has_cached_machine_leaf());
@@ -4122,7 +4122,7 @@ fn borrowed_load_address_congruence_replays_only_the_selected_reads() {
     let Proposition::ConditionIs(field, true) = goal else {
         unreachable!()
     };
-    assert!(field.root().unwrap().cached_predicate_operands().is_none());
+    assert!(!field.root().unwrap().has_cached_machine_leaf());
 }
 
 /// Evidence-producing form of

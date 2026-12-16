@@ -501,13 +501,7 @@ mod read_trace_tests {
             Some(selected.written_read_parts())
         );
         assert_eq!(operands[1 - read_side].variable(), Some(&variable));
-        assert!(
-            field
-                .producer_view()
-                .root()
-                .cached_predicate_operands()
-                .is_none()
-        );
+        assert!(!field.producer_view().root().has_cached_machine_leaf());
     }
 
     #[test]

@@ -9567,7 +9567,7 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let keys = bounded_uint64_indices(std::iter::once((&bound, &truth)));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(root.cached_predicate_operands().is_none());
+            assert!(!root.has_cached_machine_leaf());
 
             assert_eq!(keys.len(), usize::from(admitted));
             if admitted {
@@ -9608,7 +9608,7 @@ mod tests {
         assert!(keys.next().is_none());
         assert!(key.retained_written_operand().is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
 
         let expected = index.with_machine_observation_type(MachineIntegerType::Int64);
         assert_eq!(key.shared_operand(), Some(&expected));
@@ -9638,7 +9638,7 @@ mod tests {
         assert_eq!(keys.len(), 1);
         assert!(keys.contains(&BoundedIndexKey::Variable(variable)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
     }
 
     #[test]
@@ -9673,7 +9673,7 @@ mod tests {
                 allowed
             );
             assert_eq!(indices.len(), usize::from(allowed));
-            assert!(root.cached_predicate_operands().is_none());
+            assert!(!root.has_cached_machine_leaf());
         }
         assert!(!read.has_cached_machine_leaf());
         assert!(!index.has_cached_machine_leaf());
@@ -9698,7 +9698,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(bounded_uint64_indices(std::iter::once((&bound, &true))).is_empty());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(root.cached_predicate_operands().is_none());
+        assert!(!root.has_cached_machine_leaf());
     }
 
     #[test]

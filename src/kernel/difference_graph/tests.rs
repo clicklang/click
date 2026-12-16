@@ -1983,13 +1983,7 @@ fn read_equalities_keep_their_cells_and_polarity_without_writing_out_operands() 
             assert_eq!(graph.decide_stored(&other), None, "{format:?}");
             assert_eq!(parent.built().unwrap().decide_stored(&selected), None);
         }
-        assert!(
-            selected
-                .root()
-                .unwrap()
-                .cached_predicate_operands()
-                .is_none()
-        );
+        assert!(!selected.root().unwrap().has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
