@@ -132,6 +132,7 @@ pub(super) struct TraceBranch {
     pub arms: [(BranchId, Vec<TraceFact>); 2],
 }
 
+#[cfg_attr(test, derive(Default))]
 pub(super) struct TraceStep {
     pub header: String,
     pub source_tactic_path: Option<Vec<usize>>,
@@ -1673,8 +1674,6 @@ mod tests {
                 1,
                 TraceStep {
                     header: "\n    source tactic 0: step".into(),
-                    source_tactic_path: None,
-                    call_source: None,
                     facts: vec![
                         TraceFact {
                             kernel: loadable_at(first.clone()),
@@ -1683,11 +1682,6 @@ mod tests {
                             kernel: loadable_at(second.clone()),
                         },
                     ],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
                     transport: Some([
                         TraceFact {
                             kernel: loadable_at(first.clone()),
@@ -1696,11 +1690,7 @@ mod tests {
                             kernel: loadable_at(second.clone()),
                         },
                     ]),
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             let mut labels = MemoryStateLabels::default();
@@ -1770,20 +1760,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |header| TraceStep {
                 header,
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(1, step("\n    source tactic 0: step".into()));
             record(3, step("\n    have body tactic 0: normalize".into()));
@@ -1854,20 +1831,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |name: &str| TraceStep {
                 header: format!("source tactic: {name}"),
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(2, step("then step"));
             record(3, step("else step"));
@@ -1976,19 +1940,8 @@ mod tests {
                 TraceStep {
                     header: "source tactic 2: have x == x".into(),
                     source_tactic_path: Some(vec![2]),
-                    call_source: None,
                     facts: vec![TraceFact { kernel: fact }],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             record(
@@ -1996,19 +1949,7 @@ mod tests {
                 TraceStep {
                     header: "have body tactic 1: normalize()".into(),
                     source_tactic_path: Some(vec![2, 1]),
-                    call_source: None,
-                    facts: Vec::new(),
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             record_body(
@@ -2068,20 +2009,7 @@ mod tests {
         with_proof_trace("f", || {
             let step = |header| TraceStep {
                 header,
-                source_tactic_path: None,
-                call_source: None,
-                facts: Vec::new(),
-                more_facts: 0,
-                frontier: None,
-                load: None,
-                read_equalities: Vec::new(),
-                read_context_changed: false,
-                transport: None,
-                resources: Vec::new(),
-                more_resources: 0,
-                origin: None,
-                chosen: None,
-                forgotten_cells: Vec::new(),
+                ..Default::default()
             };
             record(
                 1,

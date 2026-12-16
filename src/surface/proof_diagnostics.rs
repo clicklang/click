@@ -1032,22 +1032,10 @@ mod tests {
                 1,
                 crate::surface::proof_trace::TraceStep {
                     header: "\n    source tactic 0: step".into(),
-                    source_tactic_path: None,
-                    call_source: None,
                     facts: vec![crate::surface::proof_trace::TraceFact {
                         kernel: at(memory.clone()),
                     }],
-                    more_facts: 0,
-                    frontier: None,
-                    load: None,
-                    read_equalities: Vec::new(),
-                    read_context_changed: false,
-                    transport: None,
-                    resources: Vec::new(),
-                    more_resources: 0,
-                    origin: None,
-                    chosen: None,
-                    forgotten_cells: Vec::new(),
+                    ..Default::default()
                 },
             );
             let diagnostic = ProofFailureDiagnostic {
