@@ -7458,41 +7458,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map(|ty| ty.to_kernel_type())
                 .collect();
             if name == "authority" {
-                let [protected] = resource_type_arguments.as_slice() else {
-                    return Err(ClickError::new(
-                        "authority expects one checked resource type",
-                    ));
-                };
-                let ResourceClause::Declared {
-                    type_schema: Some(schema),
-                    arguments: protected_arguments,
-                    ..
-                } = protected
-                else {
-                    return Err(ClickError::new(
-                        "authority requires a checked resource type",
-                    ));
-                };
-                let mut anchor_clause = protected.clone();
-                let population_arity = if let ResourceClause::Declared {
-                    arguments,
-                    parameter_types,
-                    ..
-                } = &mut anchor_clause
-                {
-                    if arguments.len() > 1 {
-                        let arity = arguments.len();
-                        arguments.truncate(1);
-                        parameter_types.truncate(1);
-                        Some(arity)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                let anchor = crate::surface::AuthorityAnchor::new(resource_type_arguments)?;
                 let protected_spec = resource_clause_to_resource_spec_with_metadata(
-                    &anchor_clause,
+                    &anchor.clause,
                     parameters,
                     result_type,
                     role,
@@ -7500,18 +7468,18 @@ fn resource_clause_to_resource_spec_with_metadata(
                     lower_argument,
                 )?
                 .with_source_arguments(
-                    protected_arguments
-                        .iter()
-                        .take(1)
+                    anchor
+                        .source_argument
+                        .into_iter()
                         .map(crate::surface::diagnostics::describe_contract_expression)
                         .collect(),
                 );
                 return ResourceSpec::new(
                     crate::kernel::ResourceTerm::PopulationAuthority {
-                        population_arity,
+                        population_arity: anchor.population_arity,
                         protected: Box::new(crate::kernel::ResourceTypeSpec {
                             resource: Box::new(protected_spec),
-                            schema: schema.clone(),
+                            schema: anchor.schema.clone(),
                         }),
                         state_source: retained_state,
                     },

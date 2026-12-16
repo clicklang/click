@@ -2434,39 +2434,8 @@ impl ClauseLowering<'_> {
                     });
                 }
                 if name == "authority" {
-                    let [protected] = resource_type_arguments.as_slice() else {
-                        return Err(ClickError::new(
-                            "authority expects one checked resource type",
-                        ));
-                    };
-                    let ResourceClause::Declared {
-                        type_schema: Some(schema),
-                        ..
-                    } = protected
-                    else {
-                        return Err(ClickError::new(
-                            "authority requires a checked resource type",
-                        ));
-                    };
-                    let mut anchor_clause = protected.clone();
-                    let population_arity = if let ResourceClause::Declared {
-                        arguments,
-                        parameter_types,
-                        ..
-                    } = &mut anchor_clause
-                    {
-                        if arguments.len() > 1 {
-                            let arity = arguments.len();
-                            arguments.truncate(1);
-                            parameter_types.truncate(1);
-                            Some(arity)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    let protected_fact = self.single(&anchor_clause)?;
+                    let anchor = crate::surface::AuthorityAnchor::new(resource_type_arguments)?;
+                    let protected_fact = self.single(&anchor.clause)?;
                     let (family, arguments) = match protected_fact.resource() {
                         Resource::Composite { name, arguments }
                         | Resource::Token { name, arguments } => (name, arguments),
@@ -2480,8 +2449,8 @@ impl ClauseLowering<'_> {
                         crate::kernel::ResourceDescription::population_authority(
                             family.clone(),
                             arguments.clone(),
-                            schema.clone(),
-                            population_arity,
+                            anchor.schema.clone(),
+                            anchor.population_arity,
                         )
                         .map_err(ClickError::new)?,
                     ));

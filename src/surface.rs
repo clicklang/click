@@ -2426,6 +2426,51 @@ pub enum ResourceClause {
     Iterated(Box<IteratedResourceClause>),
 }
 
+struct AuthorityAnchor<'a> {
+    clause: ResourceClause,
+    schema: &'a crate::kernel::ResourceFieldSchema,
+    population_arity: Option<usize>,
+    source_argument: Option<&'a SyntaxTerm>,
+}
+
+impl<'a> AuthorityAnchor<'a> {
+    fn new(types: &'a [ResourceClause]) -> Result<Self, ClickError> {
+        let [protected] = types else {
+            return Err(ClickError::new(
+                "authority expects one checked resource type",
+            ));
+        };
+        let ResourceClause::Declared {
+            type_schema: Some(schema),
+            arguments,
+            ..
+        } = protected
+        else {
+            return Err(ClickError::new(
+                "authority requires a checked resource type",
+            ));
+        };
+        let population_arity = (arguments.len() > 1).then_some(arguments.len());
+        let mut clause = protected.clone();
+        if population_arity.is_some()
+            && let ResourceClause::Declared {
+                arguments,
+                parameter_types,
+                ..
+            } = &mut clause
+        {
+            arguments.truncate(1);
+            parameter_types.truncate(1);
+        }
+        Ok(Self {
+            clause,
+            schema,
+            population_arity,
+            source_argument: arguments.first(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct IteratedView {
     index: String,
