@@ -77,6 +77,22 @@ pub(in crate::surface::proof) fn interpret_arms<A, S, E>(
     })
 }
 
+/// The state before a fork belongs to its enclosing block. Advance the
+/// block once and give each successor the resulting state and evidence.
+pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
+    mut state: S,
+    steps: impl IntoIterator<Item = T>,
+    mut advance: impl FnMut(S, T) -> Result<(S, E), ClickError>,
+) -> Result<(S, Vec<E>), ClickError> {
+    let mut evidence = Vec::new();
+    for step in steps {
+        let (next, checked) = advance(state, step)?;
+        state = next;
+        evidence.push(checked);
+    }
+    Ok((state, evidence))
+}
+
 /// A deferred arm can be reached from several checked outcomes. Account for
 /// its continuation once across those visits, independently of its parent.
 /// A split in an unselected arm has no entry and owes no continuation.

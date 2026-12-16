@@ -922,19 +922,33 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_function_outcomes(
         &self,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
-        self.split_published_function_outcomes(None)
+        self.split_published_function_outcomes(None, None)
     }
 
     pub(in crate::surface::proof) fn split_checked_function_outcomes(
         &self,
         execution: &CheckedFunctionExecution,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
-        self.split_published_function_outcomes(Some(execution))
+        self.split_published_function_outcomes(Some(execution), None)
+    }
+
+    /// Open only the common successor. Private departures have their own
+    /// contract proofs and cannot contribute assumptions to this sequence.
+    pub(in crate::surface::proof) fn open_continuing_outcome(
+        &self,
+        index: usize,
+    ) -> Result<Self, ClickError> {
+        let (opened, _, ids) = self.split_published_function_outcomes(None, Some(index))?;
+        let id = ids
+            .get(&index)
+            .ok_or_else(|| self.step_error("missing continuing return outcome"))?;
+        opened.focus_branch(*id)?.project_outcome_resources()
     }
 
     fn split_published_function_outcomes(
         &self,
         publication: Option<&CheckedFunctionExecution>,
+        selected: Option<usize>,
     ) -> Result<(Self, Vec<BranchId>, BTreeMap<usize, BranchId>), ClickError> {
         if !matches!(self.focused_obligation(), Some(Obligation::Frontier(_))) {
             return Err(self.step_error("outcome goals require an open execution frontier"));
@@ -960,7 +974,10 @@ impl<'a> Proof<'a> {
             .and_then(|root| self.facts().introduced_since(root));
         let mut goals = Vec::new();
         let mut path_indices = Vec::new();
-        for (path_index, path) in checked.paths().iter().enumerate() {
+        let paths = checked.paths();
+        let indices = selected.map_or(0..paths.len(), |i| i..i + 1);
+        for path_index in indices {
+            let path = &paths[path_index];
             let outcome_evidence = execution.evidence_for_outcome(path_index);
             let guard = outcome_evidence
                 .loop_return
