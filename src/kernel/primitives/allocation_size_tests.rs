@@ -179,40 +179,40 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
 fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_form() {
     let _session = crate::kernel::VerificationSession::enter();
     let argument = roots::uint32_var(Variable(10993631));
-    // Import each written payload separately. Interning the call root first
-    // would select one spelling for both equal arguments.
-    let inner = |argument| {
-        SharedMachineIntegerTerm::intern(
-            MachineIntegerType::UInt32,
-            OldMachineTerm::ClickFunctionApplication {
-                name: "size_payload".into(),
-                arguments: vec![argument],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
-        )
+    let format = MachineIntegerType::UInt32;
+    let written = SharedPureApplication::slot_fixture(
+        "size_payload".into(),
+        &[crate::kernel::ApplicationSlot::scalar_fixture(
+            roots::uint32_value(argument.clone()),
+        )],
+    );
+    let shared = SharedPureApplication::intern_fixture(
+        "size_payload".into(),
+        vec![PureFunctionArgument::from(roots::shared_machine(
+            format, argument,
+        ))],
+    );
+    assert_eq!(written, shared);
+    assert_ne!(written.payload_id(), shared.payload_id());
+    assert!(written.written_machine_argument(0).is_some());
+    assert!(shared.written_machine_argument(0).is_none());
+
+    // An interned call can have one numeric identity and multiple producers.
+    let inner = |application: &SharedPureApplication| {
+        let observation =
+            SharedMachineIntegerTerm::from_click_application(format, application.clone());
+        let selected = observation.captured_machine_application().unwrap();
+        assert_eq!(selected.payload_id(), application.payload_id());
+        observation
     };
-    let before = inner(PureFunctionArgument::Value(roots::uint32_value(
-        argument.clone(),
-    )));
-    let after = inner(PureFunctionArgument::SharedMachine(roots::shared_machine(
-        MachineIntegerType::UInt32,
-        argument,
-    )));
-    assert_eq!(
-        before, after,
-        "the observations have the same numeric identity"
-    );
-    // The two argument forms are one value; their written payloads still differ.
-    assert_eq!(before.structural_value(), after.structural_value());
-    assert_ne!(
-        format!("{:?}", before.structural_value()),
-        format!("{:?}", after.structural_value()),
-        "producer payloads differ"
-    );
-    let outer = |argument| {
+    let before = inner(&written);
+    let after = inner(&shared);
+    assert_eq!(before, after);
+    assert_eq!(before.producer(), after.producer());
+    let outer = |argument: SharedMachineIntegerTerm| {
         roots::click_call(
             "size_wrapper",
-            vec![PureFunctionArgument::SharedMachine(argument)],
+            vec![PureFunctionArgument::from(argument)],
             crate::kernel::DeclaredResultType::int32(),
         )
     };
@@ -221,8 +221,19 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
     assert_eq!(original, replacement);
     let mapped = roots::int32_allocation_size(original)
         .map_stored_bytes(|_| roots::stored(replacement.clone()));
-    let MachineOperandView::Shared(root) = mapped.byte_operand() else {
-        panic!("call")
+    assert_eq!(mapped.byte_root(), &replacement);
+
+    // An application count retains the argument list. The two roots here
+    // distinguish the mapper output from a reused input with the same call.
+    let original = KernelTerm::application_count(&written);
+    let replacement = KernelTerm::application_count(&shared);
+    assert_ne!(original, replacement);
+    let mapped = AllocationSize::uint64(roots::stored(original))
+        .map_stored_bytes(|_| roots::stored(replacement.clone()));
+    assert_eq!(mapped.byte_root(), &replacement);
+    let KernelTermNode::ApplicationCount(count) = mapped.byte_root().node() else {
+        panic!("expected the returned count")
     };
-    assert_eq!(root, &replacement);
+    assert_eq!(count.application.payload_id(), shared.payload_id());
+    assert!(!written.has_written_scalar_argument_output(0));
 }
