@@ -6565,18 +6565,7 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
                     }),
                 );
             }
-            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                    facts: path.facts,
-                    obligations: path.obligations,
-                })
-            }
-            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(error),
-                facts: path.facts,
-                obligations: path.obligations,
-            }),
+            _ => paths.push(path.into_native()),
         }
     }
 
@@ -6722,36 +6711,19 @@ pub(super) fn evaluate_program_logical_paths(
                                     assumptions,
                                 ))
                             }
-                            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                                paths.push(ExpressionPath {
-                                    outcome: ExpressionOutcome::UndefinedBehavior(
-                                        undefined_behavior,
-                                    ),
+                            _ => paths.push(
+                                ExpressionPath {
                                     facts,
                                     obligations,
-                                })
-                            }
-                            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                                outcome: ExpressionOutcome::RuntimeError(error),
-                                facts,
-                                obligations,
-                            }),
+                                    ..right_path
+                                }
+                                .into_native(),
+                            ),
                         }
                     }
                 }
             }
-            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                    facts: left_path.facts,
-                    obligations: left_path.obligations,
-                })
-            }
-            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(error),
-                facts: left_path.facts,
-                obligations: left_path.obligations,
-            }),
+            _ => paths.push(left_path.into_native()),
         }
     }
 

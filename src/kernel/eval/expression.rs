@@ -1869,18 +1869,7 @@ pub(super) fn evaluate_native_expression_paths(
                         path.facts,
                         path.obligations,
                     )),
-                    ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                        paths.push(ExpressionPath {
-                            outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                            facts: path.facts,
-                            obligations: path.obligations,
-                        })
-                    }
-                    ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                        outcome: ExpressionOutcome::RuntimeError(error),
-                        facts: path.facts,
-                        obligations: path.obligations,
-                    }),
+                    _ => paths.push(path),
                 }
             }
             paths
@@ -2546,16 +2535,7 @@ fn evaluate_program_float_classification_paths(
                 facts: path.facts,
                 obligations: path.obligations,
             }),
-            ExpressionOutcome::UndefinedBehavior(error) => paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(error),
-                facts: path.facts,
-                obligations: path.obligations,
-            }),
-            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(error),
-                facts: path.facts,
-                obligations: path.obligations,
-            }),
+            _ => paths.push(path.into_native()),
         }
     }
     budget.check_path_width(paths.len())?;
