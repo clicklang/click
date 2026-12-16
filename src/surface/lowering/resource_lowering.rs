@@ -3643,23 +3643,9 @@ pub(in crate::surface) fn declared_segment_observation_count(
 ) -> Option<u32> {
     segment.field_element_type()?;
     match &segment.base {
-        ProgramExpression::TypedLoad {
-            value_type:
-                ProgramType::Int8Array(count)
-                | ProgramType::UInt8Array(count)
-                | ProgramType::Int16Array(count)
-                | ProgramType::UInt16Array(count)
-                | ProgramType::Int32Array(count)
-                | ProgramType::UInt32Array(count)
-                | ProgramType::Int64Array(count)
-                | ProgramType::UInt64Array(count)
-                | ProgramType::Int128Array(count)
-                | ProgramType::UInt128Array(count)
-                | ProgramType::Float32Array(count)
-                | ProgramType::Float64Array(count)
-                | ProgramType::PointerArray(_, count),
-            ..
-        } => Some(*count),
+        ProgramExpression::TypedLoad { value_type, .. } => {
+            Some(value_type.array_elements().map_or(1, |(_, count)| count))
+        }
         _ => Some(1),
     }
 }

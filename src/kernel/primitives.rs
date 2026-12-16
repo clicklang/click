@@ -1143,20 +1143,7 @@ impl LoadKind {
             ProgramType::UInt128 => Self::UInt128,
             ProgramType::Float32 => Self::Float32,
             ProgramType::Float64 => Self::Float64,
-            ProgramType::Void
-            | ProgramType::Int8Array(_)
-            | ProgramType::Int16Array(_)
-            | ProgramType::Int32Array(_)
-            | ProgramType::UInt8Array(_)
-            | ProgramType::UInt16Array(_)
-            | ProgramType::UInt32Array(_)
-            | ProgramType::Int128Array(_)
-            | ProgramType::Int64Array(_)
-            | ProgramType::UInt128Array(_)
-            | ProgramType::UInt64Array(_)
-            | ProgramType::Float32Array(_)
-            | ProgramType::Float64Array(_)
-            | ProgramType::PointerArray(_, _) => return None,
+            _ if value_type.array_elements().is_some() => return None,
             _ if value_type.is_pointer() => Self::Int32,
             _ => return None,
         })

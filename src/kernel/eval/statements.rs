@@ -4867,24 +4867,7 @@ fn execute_execution_statement_leaf_paths(
             };
             if let (Some(expression), StatementOutcome::Normal(declared)) = (initializer, &outcome)
             {
-                if zero_fill.is_some()
-                    || matches!(
-                        program_type,
-                        ProgramType::Int8Array(_)
-                            | ProgramType::Int16Array(_)
-                            | ProgramType::UInt16Array(_)
-                            | ProgramType::Int32Array(_)
-                            | ProgramType::UInt8Array(_)
-                            | ProgramType::UInt32Array(_)
-                            | ProgramType::Int64Array(_)
-                            | ProgramType::Int128Array(_)
-                            | ProgramType::UInt128Array(_)
-                            | ProgramType::UInt64Array(_)
-                            | ProgramType::Float32Array(_)
-                            | ProgramType::Float64Array(_)
-                            | ProgramType::PointerArray(_, _)
-                    )
-                {
+                if zero_fill.is_some() || program_type.array_elements().is_some() {
                     return Ok(vec![StatementExecutionPath::new(
                         StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         Vec::new().into(),
