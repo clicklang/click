@@ -635,9 +635,11 @@ fn returned_unfold_witnesses_replay_in_their_written_scope() {
             close();
         }
         if x > 0 {
+            finish();
             fold(r);
             close();
         } else {
+            finish();
             fold(r);
             close();
         }

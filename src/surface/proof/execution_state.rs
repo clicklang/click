@@ -883,7 +883,13 @@ fn match_arm_suffix(
         else_proof
     };
     let mut suffix = Vec::with_capacity(side.steps().len());
-    for next in side.steps() {
+    // The generated selector owns its finish marker. When the enclosing
+    // constructor already selects this path, only its body belongs here.
+    let body = side
+        .steps()
+        .strip_prefix(&[ProofStep::Finish])
+        .unwrap_or(side.steps());
+    for next in body {
         match match_arm_suffix(next, scrutinee, arms, index) {
             Some(nested) => suffix.extend(nested),
             None => suffix.push(next.clone()),
