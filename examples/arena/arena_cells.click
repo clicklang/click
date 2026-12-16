@@ -836,6 +836,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 deduce(to_integer(i) < to_integer(arena->capacity));
             }
             if arena->occupied[i] == 0 {
+                finish();
                 have (to_integer(run_length) + 1) <= to_integer(count) by {
                     deduce(to_integer(run_length) < to_integer(count));
                 }
@@ -1017,6 +1018,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     close();
                 }
             } else {
+                finish();
                 step();
                 step();
                 step();

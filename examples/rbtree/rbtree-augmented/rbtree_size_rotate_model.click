@@ -709,7 +709,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(right_model, SizedTree::Empty);
                                             reveal(sized_value(SizedTree::Empty));
                                             close();
-                                            close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(metadata.value, 1 + lv);
@@ -978,7 +977,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Node(rid, rp, rc, rv, rl, rr));
                                             reveal(sized_value(SizedTree::Node(rid, rp, rc, rv, rl, rr)));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
@@ -1776,7 +1774,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(right_model, SizedTree::Empty);
                                             reveal(sized_value(SizedTree::Empty));
                                             close();
-                                            close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
                                             rewrite(metadata.value, 1 + lv);
@@ -2045,7 +2042,6 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             reveal(sized_value(SizedTree::Node(lid, lp, lc, lv, ll, lr)));
                                             rewrite(right_model, SizedTree::Node(rid, rp, rc, rv, rl, rr));
                                             reveal(sized_value(SizedTree::Node(rid, rp, rc, rv, rl, rr)));
-                                            close();
                                             close();
                                         }
                                         have to_integer(metadata.value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) by {
