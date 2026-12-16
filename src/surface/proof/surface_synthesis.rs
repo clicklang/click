@@ -2805,9 +2805,20 @@ fn synthesize_wide_displaced_loadable_segment(
     let byte_view = (width == 1)
         .then(|| displaced_struct_parameter_byte_view(base, parameter_binding, state))
         .flatten();
+    // A base displaced from a named pointer to elements of this width,
+    // `p + start`, already reads at the element type, as source writes it.
+    // Any other base is viewed through a cast to the element pointer.
+    let element_typed = named_range_bases(parameter_binding, Some(state), state)
+        .iter()
+        .any(|named| named.width == width && named.pointer.address().base == base.base);
     let Some(pointer) = byte_view.or_else(|| {
-        synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
-            .map(|pointer| crate::kernel::program_expression::cast(pointer, element_pointer_type))
+        synthesize_surface_pointer(base, parameter_binding, state, bound_variables).map(|pointer| {
+            if element_typed {
+                pointer
+            } else {
+                crate::kernel::program_expression::cast(pointer, element_pointer_type)
+            }
+        })
     }) else {
         crate::surface::proof::raise_lower_audit::note_reason(|| {
             "loadability: its displaced base pointer has no spelling".to_string()
@@ -5893,7 +5904,7 @@ fn raise_call_argument(
             if let Some(name) = pointer_names::shared_name(value) =>
         {
             Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                name.into(),
+                source_parameter_name(name.into()),
             )))
         }
         // A null pointer argument is the literal `0` the parameter's type
@@ -5974,9 +5985,27 @@ fn raise_call(
         name: generic_instance_source_name(name).into(),
         arguments: arguments
             .iter()
-            .map(|argument| raise_call_argument(argument, inputs))
+            .map(|argument| {
+                // A literal argument is the unsuffixed number the
+                // parameter's type reads, as source writes it.
+                raise_call_argument(argument, inputs)
+                    .map(|raised| unsuffixed_int32_literal(&raised).unwrap_or(raised))
+            })
             .collect::<Option<Vec<_>>>()?,
     })
+}
+
+/// A parameter is named as source writes it, by its plain name; its local
+/// declaration identity is what lowering resolves that name to.
+fn source_parameter_name(name: crate::kernel::BindingName) -> crate::kernel::BindingName {
+    if name
+        .local_id()
+        .is_some_and(crate::kernel::LocalBindingId::is_parameter)
+    {
+        crate::surface::surface_parameter_binding(&name)
+    } else {
+        name
+    }
 }
 
 fn surface_float_comparison(
@@ -8211,13 +8240,20 @@ fn raise_kernel_term_dispatch(
             element_type,
         } => {
             let raise = |selected: &ExecutionState| {
-                let expression = raise_call_argument(
+                let expression = match raise_call_argument(
                     pointer,
                     SynthesisInputs {
                         state: selected,
                         ..inputs
                     },
-                )?;
+                )? {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            source_parameter_name(name),
+                        ))
+                    }
+                    expression => expression,
+                };
                 raise_array_argument_pointer(expression, *element_type)
             };
             match point {
@@ -12023,8 +12059,9 @@ fn synthesize_population_entry_count(
                 )
             })
             .collect::<Option<Vec<_>>>()?;
-        return Some(SyntaxTerm::Old(Box::new(SyntaxTerm::ResourceCount(
-            Box::new(ResourceClause::Declared {
+        return Some(entry_value(
+            state,
+            SyntaxTerm::ResourceCount(Box::new(ResourceClause::Declared {
                 type_schema: None,
                 resource_type_arguments: Vec::new(),
                 resource_arguments: Vec::new(),
@@ -12033,8 +12070,8 @@ fn synthesize_population_entry_count(
                 name: entry.family.to_string(),
                 arguments,
                 parameter_types: Vec::new(),
-            }),
-        ))));
+            })),
+        ));
     }
     let population = state.population_with_entry_count(variable)?;
     let anchor = population.arguments().only_pointer()?;
@@ -12072,7 +12109,22 @@ fn synthesize_population_entry_count(
             })
         });
     }
-    Some(SyntaxTerm::Old(Box::new(count)))
+    Some(entry_value(state, count))
+}
+
+/// A value read at function entry: `old(value)`, or `value` itself when
+/// `state` is the function's entry state, where source writes no `old`.
+fn entry_value(state: &ExecutionState, value: SyntaxTerm) -> SyntaxTerm {
+    let at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|entry| entry.program_point() == state.program_point())
+    });
+    if at_entry {
+        value
+    } else {
+        SyntaxTerm::Old(Box::new(value))
+    }
 }
 
 fn synthesize_call_capture(
@@ -12696,6 +12748,20 @@ fn synthesize_legacy_call_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // The returned value is `result` wherever it is passed, as the contract
+    // writes it.
+    if let crate::kernel::PureFunctionArgument::Value(_)
+    | crate::kernel::PureFunctionArgument::SharedMachine(_) = value
+    {
+        let root = crate::kernel::KernelTermImport::default().argument(value);
+        let root = match root.node() {
+            crate::kernel::KernelTermNode::ProgramParameter { operand } => operand.clone(),
+            _ => root,
+        };
+        if let Some(result) = synthesis_result_term(&root) {
+            return Some(result);
+        }
+    }
     Some(match value {
         // As `raise_call_argument`: a proof name, the literal `0` for null,
         // or else the pointer itself.
