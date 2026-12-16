@@ -258,16 +258,7 @@ impl EqualityGraph {
                     {
                         return None;
                     }
-                    view.operands
-                        .iter()
-                        .all(|operand| match operand.operand_view() {
-                            view @ MachineOperandView::Old(_) => {
-                                let root = indexed_endpoint(MachineIntegerType::Int32, view);
-                                MachineOperandView::Shared(&root).same_predicate_operand(view)
-                            }
-                            MachineOperandView::Shared(_) => true,
-                        })
-                        .then_some(premise)
+                    Some(premise)
                 }) else {
                     continue;
                 };

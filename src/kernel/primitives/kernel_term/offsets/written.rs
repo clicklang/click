@@ -336,54 +336,6 @@ impl AddressOffset {
     }
 
     /// Maps scaled index values without changing the offset expression.
-    pub(crate) fn map_scaled_operands(
-        &self,
-        mut map: impl FnMut(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-    ) -> Self {
-        enum Task<'a> {
-            Visit(&'a AddressOffset),
-            Add,
-        }
-        let mut pending = vec![Task::Visit(self)];
-        let mut values = Vec::new();
-        while let Some(task) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            match task {
-                Task::Visit(offset) => match offset.view() {
-                    OffsetView::Add(left, right) => {
-                        pending.push(Task::Add);
-                        pending.push(Task::Visit(right));
-                        pending.push(Task::Visit(left));
-                    }
-                    OffsetView::Int32Scaled { byte_width, .. } => {
-                        values.push(Self::int32_scaled(map(offset.index()), byte_width));
-                    }
-                    OffsetView::Int64Scaled {
-                        byte_width,
-                        unsigned,
-                        ..
-                    } => {
-                        values.push(Self::int64_scaled(
-                            map(offset.index()),
-                            byte_width,
-                            unsigned,
-                        ));
-                    }
-                    OffsetView::Constant(_) | OffsetView::Variable(_) => {
-                        values.push(offset.clone())
-                    }
-                },
-                Task::Add => {
-                    let right = values.pop().expect("right offset");
-                    let left = values.pop().expect("left offset");
-                    values.push(Self::raw_add(left, right));
-                }
-            }
-        }
-        values.pop().expect("one mapped offset")
-    }
-
-    /// Retained index operands, in the same order as the legacy value walker.
     pub(crate) fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
         let mut values = Vec::new();
         let mut pending = vec![self];

@@ -1008,6 +1008,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
 
     #[test]
     fn boolean_identity_and_fact_order_preserve_written_machine_formats() {
@@ -1029,23 +1030,13 @@ mod tests {
                 CompareRelation::GreaterEqual,
             ] {
                 keys.push(Some(identity(format, relation)));
-                cases.push(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        format,
-                        relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                                964_096,
-                            ))),
-                            crate::kernel::MachineOperandView::Old(
-                                &OldMachineTerm::machine_constant(
-                                    MachineIntegerConstant::from_signed(format.format(), 1)
-                                        .unwrap(),
-                                ),
-                            ),
-                        ],
-                    ),
-                );
+                let left = roots::machine_variable(format, Variable(964_096));
+                let right = roots::machine_literal(format, 1);
+                cases.push(StoredConditionTerm::written_machine_comparison(
+                    format,
+                    relation,
+                    [&left, &right].map(MachineOperandView::Shared),
+                ));
             }
         }
         let common: Vec<_> = cases
@@ -1167,16 +1158,17 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let from = Variable(971_020);
         let pointer = Address::null();
-        let atom = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int64,
+        let format = MachineIntegerType::Int64;
+        let address = KernelTerm::numeric_address_term(
+            format,
+            &Address::symbolic(from),
+            crate::kernel::AddressObjectClass::NONE,
+        );
+        let zero = roots::uint64_literal(0).with_machine_observation_type(format);
+        let atom = StoredConditionTerm::written_machine_comparison(
+            format,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(from)),
-                    crate::kernel::AddressObjectClass::NONE,
-                )),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            ],
+            [&address, &zero].map(MachineOperandView::Shared),
         );
         let equality = StoredConditionTerm::boolean_equal_raw(atom.clone(), atom.clone());
         let rewritten = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
@@ -1247,13 +1239,13 @@ mod tests {
 
     #[test]
     fn boolean_views_keep_written_comparison_and_shared_children() {
-        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::UInt32,
+        let format = MachineIntegerType::UInt32;
+        let variable = roots::machine_variable(format, Variable(964_090));
+        let one = roots::int32_literal(1).with_machine_observation_type(format);
+        let source = StoredConditionTerm::written_machine_comparison(
+            format,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(964_090))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-            ],
+            [&variable, &one].map(MachineOperandView::Shared),
         );
         let common = KernelTerm::boolean_if_raw([
             KernelTermImport::for_exact_field_inputs().stored_condition(&source),
@@ -1266,6 +1258,10 @@ mod tests {
             assert_eq!(format, MachineIntegerType::UInt32);
             assert_eq!(relation, CompareRelation::Equal);
             assert_eq!(operands[0].variable(), Some(&Variable(964_090)));
+            assert_eq!(
+                operands[1].written_literal_bits(),
+                Some((MachineIntegerType::Int32, 1))
+            );
             assert!(view.syntax_equal(source.producer_view()));
         }
         assert_eq!(yes.constant(), Some(true));

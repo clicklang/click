@@ -166,10 +166,7 @@ pub(crate) fn transport_pointer(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<SharedPointer> {
-    let reconstructed = matches!(
-        source.node().address.offset().node(),
-        KernelAddressOffset::Constant(0)
-    ) && matches!(source.node().address.atom(), AddressBase::PureFunctionApplication(application) if application.integer_address_word().is_some());
+    let reconstructed = source.node().address.integer_address_root().is_some();
     source
         .try_rewrite(&mut Transport::new(after, assumptions, reconstructed))
         .ok()

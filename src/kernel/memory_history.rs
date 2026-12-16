@@ -6634,9 +6634,13 @@ fn collect_float_operand_read_points<'a>(
 
 fn collect_integer_address_read_points(block: &AddressBase, points: &mut Vec<ProgramPoint>) {
     if let AddressBase::PureFunctionApplication(application) = block
-        && let Some(word) = application.integer_address_word()
+        && let Some(word) = application.integer_address_root()
     {
-        collect_operand_read_points(word, points, &mut BTreeSet::new());
+        collect_operand_read_points(
+            MachineOperandView::Shared(word),
+            points,
+            &mut BTreeSet::new(),
+        );
     }
 }
 
@@ -7008,7 +7012,7 @@ fn transport_framed_atomic_pointer_value(
 ) -> Option<Pointer> {
     // Only reconstructed complete words need their read provenance moved
     // alongside their numeric address. Ordinary pointers keep their origin.
-    let reconstructed_word = value.address().shared().integer_address_word().is_some();
+    let reconstructed_word = value.address().shared().integer_address_root().is_some();
     let map_address = |pointer: &Address| {
         if reconstructed_word && let Some(read) = pointer.as_loaded_value() {
             // The supplied endpoint names this observation. Check its one
@@ -7065,12 +7069,12 @@ fn transport_framed_atomic_pointer(
             .base
             .clone()
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
-        && let Some(bits) = application.integer_address_word()
+        && let Some(bits) = application.integer_address_root()
     {
         // Numeric pointer reconstruction is a pure function of its complete
         // word. Carry loads inside that word across the same checked frame
         // as offset loads; cloning the block would retain the old state.
-        let input = KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, bits);
+        let input = bits.with_machine_observation_type(MachineIntegerType::UInt64);
         let word =
             shared_index_transport::transport_framed_machine_root(&input, after, assumptions)?;
         Address::from_integer_address(MachineOperandView::Shared(&word))?

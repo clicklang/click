@@ -544,6 +544,25 @@ impl TermClasses {
                     .expect("floating operation in a machine slot");
                     self.intern_machine_atom(width, MachineAtom(operand))
                 }
+                N::WrittenMachine(_)
+                    if let Some(crate::kernel::WrittenWordSlot::IntegerConversion(
+                        value,
+                        destination,
+                        _,
+                    )) = term.node().written_word_slot()
+                        && width == W::of_machine_type(*destination) =>
+                {
+                    if let crate::kernel::IntegerNode::Machine(source) = value.node()
+                        && source.ty() == *destination
+                    {
+                        let word = self.intern_shared_machine(source.arithmetic_root(), width);
+                        self.intern_observation_round_trip(*destination, word)
+                    } else {
+                        let head = self.intern_node(Node::IntegerToMachine(*destination));
+                        let integer = self.intern_shared_integer(value);
+                        self.intern_node(Node::Apply(head, integer))
+                    }
+                }
                 N::MachineObservationInput { .. } | N::WrittenMachine(_) => self
                     .intern_typed_machine(
                         term.retained_machine_input().expect("retained input"),
@@ -665,6 +684,25 @@ mod tests {
                     let actual = classes.intern_shared_machine(&root, width);
                     assert_eq!(KernelTermExport::integer_export_count(), exports);
                     assert!(!root.has_cached_machine_leaf());
+                    if let T::IntegerToMachine { value, .. } = &native
+                        && width == W::of_machine_type(destination)
+                    {
+                        use crate::kernel::WrittenWordSlot;
+                        let slot = KernelTerm::from_written_word_slot(
+                            destination,
+                            WrittenWordSlot::IntegerConversion(
+                                value.clone(),
+                                destination,
+                                Default::default(),
+                            ),
+                        );
+                        let retained = classes.intern_shared_machine(&slot, width);
+                        assert_eq!(classes.root(retained), classes.root(actual));
+                        assert!(
+                            matches!(slot.node().written_word_slot(), Some(WrittenWordSlot::IntegerConversion(_, _, output)) if output.get().is_none())
+                        );
+                        assert_eq!(KernelTermExport::integer_export_count(), exports);
+                    }
                     let expected = classes.intern_typed_machine(&native, width);
                     assert_eq!(
                         classes.root(actual),

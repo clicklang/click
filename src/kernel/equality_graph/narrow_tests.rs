@@ -11,8 +11,7 @@ fn var(format: Ty, id: u64) -> KernelTerm {
     machine_variable(format, Variable(id))
 }
 
-/// The native constant of `format` whose bits are `bits` reduced modulo its
-/// width, the term `narrow_constant` builds.
+/// A constant reduced modulo the width of its declared format.
 fn constant(format: Ty, bits: u128) -> KernelTerm {
     machine_literal(format, bits & format.format().mask())
 }

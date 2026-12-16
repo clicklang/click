@@ -213,10 +213,9 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
 impl TermClasses {
     /// Walk mixed-width machine applications once. In particular, a nested
     /// pure call does not recursively canonicalize every enclosing subtree.
-    pub(super) fn intern_machine(&mut self, term: &T, wide: bool) -> u64 {
-        self.intern_typed_machine(term, if wide { W::Bits64 } else { W::Bits32 })
-    }
-
+    // This interner runs under the graph mutex. Select memory versions
+    // before locking, since a cell-version walk can re-enter the graph.
+    // Raw reads here retain their own state.
     pub(super) fn intern_typed_machine(&mut self, term: &T, width: W) -> u64 {
         self.intern_expression(Some((term, width)), None, None, None, None)
     }
@@ -356,6 +355,13 @@ impl TermClasses {
         self.close(pending)
     }
 
+    fn intern_modular_constant(&mut self, bits: u32) -> u64 {
+        self.intern_node(Node::Int32(MachineAtom::literal(
+            MachineIntegerType::Int32,
+            u128::from(bits),
+        )))
+    }
+
     fn modular_integer_word32(
         &mut self,
         term: &crate::kernel::SharedIntegerTerm,
@@ -363,27 +369,24 @@ impl TermClasses {
         observed: &mut bool,
         pending: &mut Vec<(u64, u64)>,
     ) -> Option<u64> {
+        use crate::kernel::IntegerNode as I;
         use crate::kernel::machine_integer::Operation;
-        use crate::kernel::{IntegerNode as I, MachineOperandView as V};
         use num_traits::ToPrimitive;
         crate::instrumentation::record_deterministic_work(1);
         *remaining = remaining.checked_sub(1)?;
         Some(match term.node() {
             I::Machine(machine) if machine.ty().format().bits() == 32 => {
                 *observed = true;
-                match machine.operand_view() {
-                    V::Shared(term) => self.intern_shared_machine(term, W::Bits32),
-                    V::Old(term) => self.intern_int32(term),
-                }
+                self.intern_shared_machine(machine.arithmetic_root(), W::Bits32)
             }
             I::Constant(value) => {
                 let modulus = num_bigint::BigInt::from(1u64 << 32);
                 let residue = ((value % &modulus) + &modulus) % &modulus;
-                self.intern_int32(&T::constant(residue.to_u32()?))
+                self.intern_modular_constant(residue.to_u32()?)
             }
             I::Negate(inner) => {
                 let inner = self.modular_integer_word32(&inner, remaining, observed, pending)?;
-                let zero = self.intern_int32(&T::constant(0));
+                let zero = self.intern_modular_constant(0);
                 self.modular_word_operation(MachineBinaryOp::Subtract, zero, inner, pending)
             }
             _ => {
@@ -446,7 +449,7 @@ impl TermClasses {
                     Multiply => a.wrapping_mul(b),
                     _ => unreachable!(),
                 };
-                break self.intern_int32(&T::constant(bits));
+                break self.intern_modular_constant(bits);
             }
             let addition = |id| match self.applications.get(&id) {
                 Some(Application::Int32Add(a, b)) => Some((*a, *b)),
@@ -501,7 +504,7 @@ impl TermClasses {
                         break left;
                     }
                     if left == right {
-                        break self.intern_int32(&T::constant(0));
+                        break self.intern_modular_constant(0);
                     }
                     let (l, r) = (addition(left), addition(right));
                     if let (Some((a, b)), Some((c, d))) = (l, r) {
@@ -539,7 +542,7 @@ impl TermClasses {
                             None
                         };
                         if let Some(remaining) = remaining {
-                            left = self.intern_int32(&T::constant(0));
+                            left = self.intern_modular_constant(0);
                             right = remaining;
                             continue;
                         }
@@ -547,7 +550,7 @@ impl TermClasses {
                 }
                 Multiply => {
                     if a == Some(0) || b == Some(0) {
-                        break self.intern_int32(&T::constant(0));
+                        break self.intern_modular_constant(0);
                     }
                     if a == Some(1) {
                         break right;
@@ -2418,7 +2421,7 @@ impl TermClasses {
         };
         // This internal constructor names numeric coordinates only. Equal
         // words cannot identify the provenance or bounds of their casts.
-        if application.integer_address_word().is_some() {
+        if application.integer_address_root().is_some() {
             return;
         }
         if !matches!(origin.offset.view(), OffsetView::Constant(0)) {
@@ -3348,7 +3351,9 @@ impl TermClasses {
             crate::kernel::MachineOperandView::Shared(term) => {
                 self.intern_shared_machine(term, W::Bits32)
             }
-            crate::kernel::MachineOperandView::Old(term) => self.intern_int32(term),
+            crate::kernel::MachineOperandView::Old(term) => {
+                self.intern_typed_machine(term, W::Bits32)
+            }
         });
         self.intern_node(Node::Condition(
             ConditionKind::Int32AddOverflow,

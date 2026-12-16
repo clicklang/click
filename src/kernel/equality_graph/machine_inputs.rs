@@ -125,12 +125,13 @@ pub(super) fn graph_root(
             Node::IntegerToMachine {
                 destination,
                 operand,
-            } => KernelTerm::owned_written_machine_operand(
+            } => KernelTerm::from_written_word_slot(
                 carrier,
-                OldMachineTerm::IntegerToMachine {
-                    destination: *destination,
-                    value: crate::kernel::SharedIntegerTerm::from_root(operand.clone()),
-                },
+                crate::kernel::WrittenWordSlot::IntegerConversion(
+                    crate::kernel::SharedIntegerTerm::from_root(operand.clone()),
+                    *destination,
+                    Default::default(),
+                ),
             ),
             _ => {
                 let word = term

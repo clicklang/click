@@ -16370,13 +16370,6 @@ impl Term {
     /// Selected native payload views. Storage and producers retain their own
     /// carriers; structural consumers name the compatibility reading explicitly.
     #[cfg(test)]
-    pub(crate) fn bitvector_native(&self) -> Option<&OldMachineTerm> {
-        match self {
-            Self::Bitvector32(value) => Some(value.old_form()),
-            _ => None,
-        }
-    }
-    #[cfg(test)]
     pub(crate) fn integer_native(&self) -> Option<&IntegerTerm> {
         match self {
             Self::Integer(value) => Some(value.old_form()),
