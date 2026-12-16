@@ -2748,6 +2748,10 @@ id = "library.rust.i16::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i16::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i16::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2789,6 +2793,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.i32::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.i32::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -2836,6 +2844,10 @@ id = "library.rust.i64::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i64::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i64::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2880,6 +2892,10 @@ id = "library.rust.i8::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.i8::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.i8::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -2921,6 +2937,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.isize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.isize::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -2980,6 +3000,10 @@ id = "library.rust.u16::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u16::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u16::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -3017,6 +3041,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.u32::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u32::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -3132,6 +3160,10 @@ id = "library.rust.u64::checked_add"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
+id = "library.rust.u64::checked_mul"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
 id = "library.rust.u64::checked_sub"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
@@ -3169,6 +3201,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.u8::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.u8::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -3217,6 +3253,10 @@ path = "reference/library/index.md#integer-abs_diff-and-unsigned_abs"
 
 [[item]]
 id = "library.rust.usize::checked_add"
+path = "reference/library/index.md#integer-checked-arithmetic"
+
+[[item]]
+id = "library.rust.usize::checked_mul"
 path = "reference/library/index.md#integer-checked-arithmetic"
 
 [[item]]
@@ -4597,6 +4637,10 @@ id = "library.function.i8::checked_add"
 path = "reference/library/index.md#i8checked_add"
 
 [[item]]
+id = "library.function.i8::checked_mul"
+path = "reference/library/index.md#i8checked_mul"
+
+[[item]]
 id = "library.function.i8::checked_sub"
 path = "reference/library/index.md#i8checked_sub"
 
@@ -4639,6 +4683,10 @@ path = "reference/library/index.md#i16saturating_sub"
 [[item]]
 id = "library.function.i16::checked_add"
 path = "reference/library/index.md#i16checked_add"
+
+[[item]]
+id = "library.function.i16::checked_mul"
+path = "reference/library/index.md#i16checked_mul"
 
 [[item]]
 id = "library.function.i16::checked_sub"
@@ -4685,6 +4733,10 @@ id = "library.function.i32::checked_add"
 path = "reference/library/index.md#i32checked_add"
 
 [[item]]
+id = "library.function.i32::checked_mul"
+path = "reference/library/index.md#i32checked_mul"
+
+[[item]]
 id = "library.function.i32::checked_sub"
 path = "reference/library/index.md#i32checked_sub"
 
@@ -4727,6 +4779,10 @@ path = "reference/library/index.md#i64saturating_sub"
 [[item]]
 id = "library.function.i64::checked_add"
 path = "reference/library/index.md#i64checked_add"
+
+[[item]]
+id = "library.function.i64::checked_mul"
+path = "reference/library/index.md#i64checked_mul"
 
 [[item]]
 id = "library.function.i64::checked_sub"
@@ -4773,6 +4829,10 @@ id = "library.function.isize::checked_add"
 path = "reference/library/index.md#isizechecked_add"
 
 [[item]]
+id = "library.function.isize::checked_mul"
+path = "reference/library/index.md#isizechecked_mul"
+
+[[item]]
 id = "library.function.isize::checked_sub"
 path = "reference/library/index.md#isizechecked_sub"
 
@@ -4817,6 +4877,10 @@ id = "library.function.u8::checked_add"
 path = "reference/library/index.md#u8checked_add"
 
 [[item]]
+id = "library.function.u8::checked_mul"
+path = "reference/library/index.md#u8checked_mul"
+
+[[item]]
 id = "library.function.u8::checked_sub"
 path = "reference/library/index.md#u8checked_sub"
 
@@ -4857,6 +4921,10 @@ id = "library.function.u16::checked_add"
 path = "reference/library/index.md#u16checked_add"
 
 [[item]]
+id = "library.function.u16::checked_mul"
+path = "reference/library/index.md#u16checked_mul"
+
+[[item]]
 id = "library.function.u16::checked_sub"
 path = "reference/library/index.md#u16checked_sub"
 
@@ -4895,6 +4963,10 @@ path = "reference/library/index.md#u32saturating_sub"
 [[item]]
 id = "library.function.u32::checked_add"
 path = "reference/library/index.md#u32checked_add"
+
+[[item]]
+id = "library.function.u32::checked_mul"
+path = "reference/library/index.md#u32checked_mul"
 
 [[item]]
 id = "library.function.u32::checked_sub"
@@ -4941,6 +5013,10 @@ id = "library.function.u64::checked_add"
 path = "reference/library/index.md#u64checked_add"
 
 [[item]]
+id = "library.function.u64::checked_mul"
+path = "reference/library/index.md#u64checked_mul"
+
+[[item]]
 id = "library.function.u64::checked_sub"
 path = "reference/library/index.md#u64checked_sub"
 
@@ -4979,6 +5055,10 @@ path = "reference/library/index.md#usizesaturating_sub"
 [[item]]
 id = "library.function.usize::checked_add"
 path = "reference/library/index.md#usizechecked_add"
+
+[[item]]
+id = "library.function.usize::checked_mul"
+path = "reference/library/index.md#usizechecked_mul"
 
 [[item]]
 id = "library.function.usize::checked_sub"

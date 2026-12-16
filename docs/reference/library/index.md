@@ -8662,7 +8662,7 @@ Source: `library/rust/i8.click` through `library/rust/usize.click`, one module p
 `click::rust::i8` through `click::rust::usize` define, for each Rust integer
 type, the core methods the Rust importer specifies: `min`, `max`,
 `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`,
-`saturating_sub`, `checked_add`, `checked_sub`, `abs_diff`, and, for a signed
+`saturating_sub`, `checked_add`, `checked_mul`, `checked_sub`, `abs_diff`, and, for a signed
 type, `unsigned_abs`. A call of one of these methods in imported Rust calls an
 external function whose contract is the library's
 ([Rust integer methods](#rust-integer-methods)), `ensures result ==
@@ -8760,6 +8760,18 @@ function saturating_sub(a: int8, b: int8) -> int8 {
 function checked_add(a: int8, b: int8) -> Option<int8> {
     if -128 <= to_integer(a) + to_integer(b) and to_integer(a) + to_integer(b) <= 127 {
         Option<int8>::Some(((a as uint8) + (b as uint8)) as int8)
+    } else {
+        Option<int8>::None
+    }
+}
+```
+
+### `i8::checked_mul`
+
+```click
+function checked_mul(a: int8, b: int8) -> Option<int8> {
+    if -128 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 127 {
+        Option<int8>::Some(((a as uint8) * (b as uint8)) as int8)
     } else {
         Option<int8>::None
     }
@@ -8878,6 +8890,18 @@ function checked_add(a: int16, b: int16) -> Option<int16> {
 }
 ```
 
+### `i16::checked_mul`
+
+```click
+function checked_mul(a: int16, b: int16) -> Option<int16> {
+    if -32768 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 32767 {
+        Option<int16>::Some(((a as uint16) * (b as uint16)) as int16)
+    } else {
+        Option<int16>::None
+    }
+}
+```
+
 ### `i16::checked_sub`
 
 ```click
@@ -8984,6 +9008,18 @@ function saturating_sub(a: int32, b: int32) -> int32 {
 function checked_add(a: int32, b: int32) -> Option<int32> {
     if -2147483648 <= to_integer(a) + to_integer(b) and to_integer(a) + to_integer(b) <= 2147483647 {
         Option<int32>::Some(((a as uint32) + (b as uint32)) as int32)
+    } else {
+        Option<int32>::None
+    }
+}
+```
+
+### `i32::checked_mul`
+
+```click
+function checked_mul(a: int32, b: int32) -> Option<int32> {
+    if -2147483648 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 2147483647 {
+        Option<int32>::Some(((a as uint32) * (b as uint32)) as int32)
     } else {
         Option<int32>::None
     }
@@ -9102,6 +9138,18 @@ function checked_add(a: int64, b: int64) -> Option<int64> {
 }
 ```
 
+### `i64::checked_mul`
+
+```click
+function checked_mul(a: int64, b: int64) -> Option<int64> {
+    if -9223372036854775808 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 9223372036854775807 {
+        Option<int64>::Some(((a as uint64) * (b as uint64)) as int64)
+    } else {
+        Option<int64>::None
+    }
+}
+```
+
 ### `i64::checked_sub`
 
 ```click
@@ -9214,6 +9262,18 @@ function checked_add(a: int64, b: int64) -> Option<int64> {
 }
 ```
 
+### `isize::checked_mul`
+
+```click
+function checked_mul(a: int64, b: int64) -> Option<int64> {
+    if -9223372036854775808 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 9223372036854775807 {
+        Option<int64>::Some(((a as uint64) * (b as uint64)) as int64)
+    } else {
+        Option<int64>::None
+    }
+}
+```
+
 ### `isize::checked_sub`
 
 ```click
@@ -9310,6 +9370,18 @@ function checked_add(a: uint8, b: uint8) -> Option<uint8> {
 }
 ```
 
+### `u8::checked_mul`
+
+```click
+function checked_mul(a: uint8, b: uint8) -> Option<uint8> {
+    if to_integer(a) * to_integer(b) <= 255 {
+        Option<uint8>::Some((a * b) as uint8)
+    } else {
+        Option<uint8>::None
+    }
+}
+```
+
 ### `u8::checked_sub`
 
 ```click
@@ -9394,6 +9466,18 @@ function checked_add(a: uint16, b: uint16) -> Option<uint16> {
 }
 ```
 
+### `u16::checked_mul`
+
+```click
+function checked_mul(a: uint16, b: uint16) -> Option<uint16> {
+    if to_integer(a) * to_integer(b) <= 65535 {
+        Option<uint16>::Some((a * b) as uint16)
+    } else {
+        Option<uint16>::None
+    }
+}
+```
+
 ### `u16::checked_sub`
 
 ```click
@@ -9472,6 +9556,18 @@ function saturating_sub(a: uint32, b: uint32) -> uint32 {
 function checked_add(a: uint32, b: uint32) -> Option<uint32> {
     if to_integer(a) + to_integer(b) <= 4294967295 {
         Option<uint32>::Some(a + b)
+    } else {
+        Option<uint32>::None
+    }
+}
+```
+
+### `u32::checked_mul`
+
+```click
+function checked_mul(a: uint32, b: uint32) -> Option<uint32> {
+    if to_integer(a) * to_integer(b) <= 4294967295 {
+        Option<uint32>::Some(a * b)
     } else {
         Option<uint32>::None
     }
@@ -9577,6 +9673,18 @@ function checked_add(a: uint64, b: uint64) -> Option<uint64> {
 }
 ```
 
+### `u64::checked_mul`
+
+```click
+function checked_mul(a: uint64, b: uint64) -> Option<uint64> {
+    if to_integer(a) * to_integer(b) <= 18446744073709551615 {
+        Option<uint64>::Some(a * b)
+    } else {
+        Option<uint64>::None
+    }
+}
+```
+
 ### `u64::checked_sub`
 
 ```click
@@ -9655,6 +9763,18 @@ function saturating_sub(a: uint64, b: uint64) -> uint64 {
 function checked_add(a: uint64, b: uint64) -> Option<uint64> {
     if to_integer(a) + to_integer(b) <= 18446744073709551615 {
         Option<uint64>::Some(a + b)
+    } else {
+        Option<uint64>::None
+    }
+}
+```
+
+### `usize::checked_mul`
+
+```click
+function checked_mul(a: uint64, b: uint64) -> Option<uint64> {
+    if to_integer(a) * to_integer(b) <= 18446744073709551615 {
+        Option<uint64>::Some(a * b)
     } else {
         Option<uint64>::None
     }
@@ -10452,34 +10572,44 @@ differences clamped to the type's range.
 
 ```click
 fn i8::checked_add(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_add(a, b); }
+fn i8::checked_mul(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_mul(a, b); }
 fn i8::checked_sub(a: i8, b: i8) -> Option<i8> { ensures result == click::rust::i8::checked_sub(a, b); }
 fn i16::checked_add(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_add(a, b); }
+fn i16::checked_mul(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_mul(a, b); }
 fn i16::checked_sub(a: i16, b: i16) -> Option<i16> { ensures result == click::rust::i16::checked_sub(a, b); }
 fn i32::checked_add(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_add(a, b); }
+fn i32::checked_mul(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_mul(a, b); }
 fn i32::checked_sub(a: i32, b: i32) -> Option<i32> { ensures result == click::rust::i32::checked_sub(a, b); }
 fn i64::checked_add(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_add(a, b); }
+fn i64::checked_mul(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_mul(a, b); }
 fn i64::checked_sub(a: i64, b: i64) -> Option<i64> { ensures result == click::rust::i64::checked_sub(a, b); }
 fn isize::checked_add(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_add(a, b); }
+fn isize::checked_mul(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_mul(a, b); }
 fn isize::checked_sub(a: isize, b: isize) -> Option<isize> { ensures result == click::rust::isize::checked_sub(a, b); }
 fn u8::checked_add(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_add(a, b); }
+fn u8::checked_mul(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_mul(a, b); }
 fn u8::checked_sub(a: u8, b: u8) -> Option<u8> { ensures result == click::rust::u8::checked_sub(a, b); }
 fn u16::checked_add(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_add(a, b); }
+fn u16::checked_mul(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_mul(a, b); }
 fn u16::checked_sub(a: u16, b: u16) -> Option<u16> { ensures result == click::rust::u16::checked_sub(a, b); }
 fn u32::checked_add(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_add(a, b); }
+fn u32::checked_mul(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_mul(a, b); }
 fn u32::checked_sub(a: u32, b: u32) -> Option<u32> { ensures result == click::rust::u32::checked_sub(a, b); }
 fn u64::checked_add(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_add(a, b); }
+fn u64::checked_mul(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_mul(a, b); }
 fn u64::checked_sub(a: u64, b: u64) -> Option<u64> { ensures result == click::rust::u64::checked_sub(a, b); }
 fn usize::checked_add(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_add(a, b); }
+fn usize::checked_mul(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_mul(a, b); }
 fn usize::checked_sub(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_sub(a, b); }
 ```
 
-**Meaning:** `checked_add` and `checked_sub` return the library's `Option` of the
-type: `Some` of the sum or difference when it is in range, `None`
+**Meaning:** `checked_add`, `checked_mul` and `checked_sub` return the library's `Option` of the
+type: `Some` of the sum, product or difference when it is in range, `None`
 otherwise.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `clamp_add` and `spend` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs), and refuses a fitting sum claimed `None`.
+**Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `clamp_add`, `product` and `spend` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs), and refuses a fitting sum claimed `None`.
 
 ### Integer `abs_diff` and `unsigned_abs`
 

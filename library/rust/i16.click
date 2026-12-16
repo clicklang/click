@@ -60,6 +60,14 @@ function checked_add(a: int16, b: int16) -> Option<int16> {
     }
 }
 
+function checked_mul(a: int16, b: int16) -> Option<int16> {
+    if -32768 <= to_integer(a) * to_integer(b) and to_integer(a) * to_integer(b) <= 32767 {
+        Option<int16>::Some(((a as uint16) * (b as uint16)) as int16)
+    } else {
+        Option<int16>::None
+    }
+}
+
 function checked_sub(a: int16, b: int16) -> Option<int16> {
     if -32768 <= to_integer(a) - to_integer(b) and to_integer(a) - to_integer(b) <= 32767 {
         Option<int16>::Some(((a as uint16) - (b as uint16)) as int16)

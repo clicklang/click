@@ -13,6 +13,10 @@ pub fn clamp_add(a: u32, b: u32) -> u32 {
     }
 }
 
+pub fn product(a: u32, b: u32) -> Option<u32> {
+    a.checked_mul(b)
+}
+
 pub fn spend(a: u32, b: u32) -> u32 {
     match a.checked_sub(b) {
         Some(rest) => rest,

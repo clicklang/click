@@ -1417,6 +1417,13 @@ theorem use_rust_i8_checked_add() {
     }
 }
 
+theorem use_rust_i8_checked_mul() {
+    ensures i8::checked_mul((127i64 as int8), (2i64 as int8)) == Option<int8>::None by {
+        reveal(i8::checked_mul((127i64 as int8), (2i64 as int8)));
+        close();
+    }
+}
+
 theorem use_rust_i8_checked_sub() {
     ensures i8::checked_sub((-128i64 as int8), (1i64 as int8)) == Option<int8>::None by {
         reveal(i8::checked_sub((-128i64 as int8), (1i64 as int8)));
@@ -1490,6 +1497,13 @@ theorem use_rust_i16_saturating_sub() {
 theorem use_rust_i16_checked_add() {
     ensures i16::checked_add((32767i64 as int16), (1i64 as int16)) == Option<int16>::None by {
         reveal(i16::checked_add((32767i64 as int16), (1i64 as int16)));
+        close();
+    }
+}
+
+theorem use_rust_i16_checked_mul() {
+    ensures i16::checked_mul((32767i64 as int16), (2i64 as int16)) == Option<int16>::None by {
+        reveal(i16::checked_mul((32767i64 as int16), (2i64 as int16)));
         close();
     }
 }
@@ -1571,6 +1585,13 @@ theorem use_rust_i32_checked_add() {
     }
 }
 
+theorem use_rust_i32_checked_mul() {
+    ensures i32::checked_mul(2147483647, 2) == Option<int32>::None by {
+        reveal(i32::checked_mul(2147483647, 2));
+        close();
+    }
+}
+
 theorem use_rust_i32_checked_sub() {
     ensures i32::checked_sub((-2147483648i64 as int32), 1) == Option<int32>::None by {
         reveal(i32::checked_sub((-2147483648i64 as int32), 1));
@@ -1644,6 +1665,13 @@ theorem use_rust_i64_saturating_sub() {
 theorem use_rust_i64_checked_add() {
     ensures i64::checked_add(9223372036854775807i64, 1i64) == Option<int64>::None by {
         reveal(i64::checked_add(9223372036854775807i64, 1i64));
+        close();
+    }
+}
+
+theorem use_rust_i64_checked_mul() {
+    ensures i64::checked_mul(9223372036854775807i64, 2i64) == Option<int64>::None by {
+        reveal(i64::checked_mul(9223372036854775807i64, 2i64));
         close();
     }
 }
@@ -1725,6 +1753,13 @@ theorem use_rust_isize_checked_add() {
     }
 }
 
+theorem use_rust_isize_checked_mul() {
+    ensures isize::checked_mul(9223372036854775807i64, 2i64) == Option<int64>::None by {
+        reveal(isize::checked_mul(9223372036854775807i64, 2i64));
+        close();
+    }
+}
+
 theorem use_rust_isize_checked_sub() {
     ensures isize::checked_sub(-9223372036854775808i64, 1i64) == Option<int64>::None by {
         reveal(isize::checked_sub(-9223372036854775808i64, 1i64));
@@ -1802,6 +1837,13 @@ theorem use_rust_u8_checked_add() {
     }
 }
 
+theorem use_rust_u8_checked_mul() {
+    ensures u8::checked_mul((255u32 as uint8), (2u32 as uint8)) == Option<uint8>::None by {
+        reveal(u8::checked_mul((255u32 as uint8), (2u32 as uint8)));
+        close();
+    }
+}
+
 theorem use_rust_u8_checked_sub() {
     ensures u8::checked_sub((0u32 as uint8), (1u32 as uint8)) == Option<uint8>::None by {
         reveal(u8::checked_sub((0u32 as uint8), (1u32 as uint8)));
@@ -1872,6 +1914,13 @@ theorem use_rust_u16_checked_add() {
     }
 }
 
+theorem use_rust_u16_checked_mul() {
+    ensures u16::checked_mul((65535u32 as uint16), (2u32 as uint16)) == Option<uint16>::None by {
+        reveal(u16::checked_mul((65535u32 as uint16), (2u32 as uint16)));
+        close();
+    }
+}
+
 theorem use_rust_u16_checked_sub() {
     ensures u16::checked_sub((0u32 as uint16), (1u32 as uint16)) == Option<uint16>::None by {
         reveal(u16::checked_sub((0u32 as uint16), (1u32 as uint16)));
@@ -1938,6 +1987,13 @@ theorem use_rust_u32_saturating_sub() {
 theorem use_rust_u32_checked_add() {
     ensures u32::checked_add(4294967295u32, 1u32) == Option<uint32>::None by {
         reveal(u32::checked_add(4294967295u32, 1u32));
+        close();
+    }
+}
+
+theorem use_rust_u32_checked_mul() {
+    ensures u32::checked_mul(4294967295u32, 2u32) == Option<uint32>::None by {
+        reveal(u32::checked_mul(4294967295u32, 2u32));
         close();
     }
 }
@@ -2017,6 +2073,13 @@ theorem use_rust_u64_checked_add() {
     }
 }
 
+theorem use_rust_u64_checked_mul() {
+    ensures u64::checked_mul(18446744073709551615u64, 2u64) == Option<uint64>::None by {
+        reveal(u64::checked_mul(18446744073709551615u64, 2u64));
+        close();
+    }
+}
+
 theorem use_rust_u64_checked_sub() {
     ensures u64::checked_sub(0u64, 1u64) == Option<uint64>::None by {
         reveal(u64::checked_sub(0u64, 1u64));
@@ -2083,6 +2146,13 @@ theorem use_rust_usize_saturating_sub() {
 theorem use_rust_usize_checked_add() {
     ensures usize::checked_add(18446744073709551615u64, 1u64) == Option<uint64>::None by {
         reveal(usize::checked_add(18446744073709551615u64, 1u64));
+        close();
+    }
+}
+
+theorem use_rust_usize_checked_mul() {
+    ensures usize::checked_mul(18446744073709551615u64, 2u64) == Option<uint64>::None by {
+        reveal(usize::checked_mul(18446744073709551615u64, 2u64));
         close();
     }
 }
