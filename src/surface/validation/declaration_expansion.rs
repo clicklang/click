@@ -25,6 +25,23 @@ struct DeclaredResourceInfo {
     arm_child_slots: std::sync::Arc<Option<(String, BTreeMap<String, BTreeMap<String, String>>)>>,
 }
 
+impl DeclaredResourceInfo {
+    fn token(parameter_types: Vec<InterfaceType>) -> Self {
+        Self {
+            fields: Default::default(),
+            field_schema: None,
+            has_fields: false,
+            authorized: false,
+            resource_parameter_families: Vec::new(),
+            parameter_types,
+            kind: ResourceKind::Token,
+            witnesses: Default::default(),
+            child_slots: Default::default(),
+            arm_child_slots: Default::default(),
+        }
+    }
+}
+
 /// Declared resources plus what the expansion has learned about the resource
 /// instances a proof names. `let { slot: name } = unfold(parent)` introduces
 /// `name` before any definition is available to the parser, so the parser
@@ -1050,95 +1067,22 @@ fn expand_declared_resource_clauses_with_rules(
         .collect::<Result<BTreeMap<_, _>, ClickError>>()?;
     resource_definitions
         .entry(ResourceFact::ALLOCATION_RESOURCE_NAME.to_string())
-        .or_insert_with(|| DeclaredResourceInfo {
-            fields: Default::default(),
-            field_schema: None,
-            has_fields: false,
-            authorized: false,
-            resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::Int32Pointer, InterfaceType::Int32],
-            kind: ResourceKind::Token,
-            witnesses: Default::default(),
-            child_slots: Default::default(),
-            arm_child_slots: Default::default(),
+        .or_insert_with(|| {
+            DeclaredResourceInfo::token(vec![InterfaceType::Int32Pointer, InterfaceType::Int32])
         });
-    resource_definitions.insert(
-        "mutex_guard".into(),
-        DeclaredResourceInfo {
-            fields: Default::default(),
-            field_schema: None,
-            has_fields: false,
-            authorized: false,
-            resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
-            kind: ResourceKind::Token,
-            witnesses: Default::default(),
-            child_slots: Default::default(),
-            arm_child_slots: Default::default(),
-        },
-    );
-    resource_definitions.insert(
-        "mutex_live".into(),
-        DeclaredResourceInfo {
-            fields: Default::default(),
-            field_schema: None,
-            has_fields: false,
-            authorized: false,
-            resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
-            kind: ResourceKind::Token,
-            witnesses: Default::default(),
-            child_slots: Default::default(),
-            arm_child_slots: Default::default(),
-        },
-    );
-    resource_definitions.insert(
-        "mutex_use".into(),
-        DeclaredResourceInfo {
-            fields: Default::default(),
-            field_schema: None,
-            has_fields: false,
-            authorized: false,
-            resource_parameter_families: Vec::new(),
-            parameter_types: vec![InterfaceType::VoidPointer],
-            kind: ResourceKind::Token,
-            witnesses: Default::default(),
-            child_slots: Default::default(),
-            arm_child_slots: Default::default(),
-        },
-    );
-    for side in ["publisher", "subscriber"] {
+    for name in [
+        "mutex_guard",
+        "mutex_live",
+        "mutex_use",
+        "publisher",
+        "subscriber",
+    ] {
         resource_definitions.insert(
-            side.into(),
-            DeclaredResourceInfo {
-                fields: Default::default(),
-                field_schema: None,
-                has_fields: false,
-                authorized: false,
-                resource_parameter_families: Vec::new(),
-                parameter_types: vec![InterfaceType::VoidPointer],
-                kind: ResourceKind::Token,
-                witnesses: Default::default(),
-                child_slots: Default::default(),
-                arm_child_slots: Default::default(),
-            },
+            name.into(),
+            DeclaredResourceInfo::token(vec![InterfaceType::VoidPointer]),
         );
     }
-    resource_definitions.insert(
-        "authority".into(),
-        DeclaredResourceInfo {
-            fields: Default::default(),
-            field_schema: None,
-            has_fields: false,
-            authorized: false,
-            resource_parameter_families: Vec::new(),
-            parameter_types: Vec::new(),
-            kind: ResourceKind::Token,
-            witnesses: Default::default(),
-            child_slots: Default::default(),
-            arm_child_slots: Default::default(),
-        },
-    );
+    resource_definitions.insert("authority".into(), DeclaredResourceInfo::token(Vec::new()));
     // The standard library's own expansion reads only its own
     // declarations; it must not re-enter its OnceLock.
     let constructors = if family_rules {

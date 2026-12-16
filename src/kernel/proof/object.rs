@@ -477,6 +477,48 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         self.publish_checked_focused_result(locals, branch, added_facts, checked_facts)
     }
 
+    fn finish_proposition_split(
+        &self,
+        split: super::SplitId,
+        branches: [BranchId; 2],
+        open_branches: ProofBranches<ProofBranch<O, E>>,
+    ) -> ProofSplit<L, O, E> {
+        ProofSplit {
+            proof: Self::new(
+                ProofState {
+                    termination: self.state.termination.clone(),
+                    termination_root: self.state.termination_root,
+                    locals: self.state.locals.clone(),
+                    open_branches,
+                    added_facts: Arc::new(Vec::new()),
+                    checked_facts: Arc::new(Vec::new()),
+                },
+                branches[0],
+            ),
+            split,
+            branches,
+            introduced_facts: [Vec::new(), Vec::new()],
+        }
+    }
+
+    fn split_fact_cases(
+        &self,
+        branch: &ProofBranch<O, E>,
+        facts: [Proposition; 2],
+    ) -> ProofSplit<L, O, E> {
+        let arms = facts.map(|fact| {
+            branch.with_state(ProofBranchState {
+                facts: branch.state.facts.with_fact(fact),
+                execution: branch.state.execution.clone(),
+            })
+        });
+        let (split, branches, open_branches) = self
+            .state
+            .open_branches
+            .split_cases_at(self.focused_branch, arms);
+        self.finish_proposition_split(split, branches, open_branches)
+    }
+
     pub(crate) fn replace_focused_with_checked_branches(
         &self,
         branches: Vec<ProofBranch<O, E>>,
@@ -1991,22 +2033,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .state
             .open_branches
             .split_at(self.focused_branch, [arm(left, true), arm(right, false)]);
-        Ok(ProofSplit {
-            proof: Self::new(
-                ProofState {
-                    termination: self.state.termination.clone(),
-                    termination_root: self.state.termination_root,
-                    locals: self.state.locals.clone(),
-                    open_branches,
-                    added_facts: Arc::new(Vec::new()),
-                    checked_facts: Arc::new(Vec::new()),
-                },
-                branches[0],
-            ),
-            split,
-            branches,
-            introduced_facts: [Vec::new(), Vec::new()],
-        })
+        Ok(self.finish_proposition_split(split, branches, open_branches))
     }
 
     pub(crate) fn split_proposition_cases(
@@ -2037,35 +2064,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let Proposition::Or(left, right) = disjunction else {
             return Err(PropositionSplitError::ExpectedDisjunction);
         };
-        let arm = |disjunct: Proposition| {
-            ProofBranch::new(
-                branch.obligation.clone(),
-                ProofBranchState {
-                    facts: branch.state.facts.with_fact(disjunct),
-                    execution: branch.state.execution.clone(),
-                },
-            )
-        };
-        let (split, branches, open_branches) = self
-            .state
-            .open_branches
-            .split_cases_at(self.focused_branch, [arm(*left), arm(*right)]);
-        Ok(ProofSplit {
-            proof: Self::new(
-                ProofState {
-                    termination: self.state.termination.clone(),
-                    termination_root: self.state.termination_root,
-                    locals: self.state.locals.clone(),
-                    open_branches,
-                    added_facts: Arc::new(Vec::new()),
-                    checked_facts: Arc::new(Vec::new()),
-                },
-                branches[0],
-            ),
-            split,
-            branches,
-            introduced_facts: [Vec::new(), Vec::new()],
-        })
+        Ok(self.split_fact_cases(branch, [*left, *right]))
     }
 
     pub(crate) fn split_proposition_if(
@@ -2092,35 +2091,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         {
             return Err(PropositionSplitError::NonComplementaryCases);
         }
-        let arm = |fact: Proposition| {
-            ProofBranch::new(
-                branch.obligation.clone(),
-                ProofBranchState {
-                    facts: branch.state.facts.with_fact(fact),
-                    execution: branch.state.execution.clone(),
-                },
-            )
-        };
-        let (split, branches, open_branches) = self
-            .state
-            .open_branches
-            .split_cases_at(self.focused_branch, [arm(then_fact), arm(else_fact)]);
-        Ok(ProofSplit {
-            proof: Self::new(
-                ProofState {
-                    termination: self.state.termination.clone(),
-                    termination_root: self.state.termination_root,
-                    locals: self.state.locals.clone(),
-                    open_branches,
-                    added_facts: Arc::new(Vec::new()),
-                    checked_facts: Arc::new(Vec::new()),
-                },
-                branches[0],
-            ),
-            split,
-            branches,
-            introduced_facts: [Vec::new(), Vec::new()],
-        })
+        Ok(self.split_fact_cases(branch, [then_fact, else_fact]))
     }
 
     /// Restore the proposition for the cases that still owe it. An arm that

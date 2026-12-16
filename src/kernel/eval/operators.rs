@@ -46,23 +46,6 @@ fn word32_value(root: KernelTerm) -> ProgramValue {
     ExecutionValue::Shared(root).into_native()
 }
 
-/// `left op right` at `format`, with the operator's constructor folds.
-pub(super) fn folded_word(
-    format: MachineIntegerType,
-    op: MachineBinaryOp,
-    left: &KernelTerm,
-    right: &KernelTerm,
-) -> KernelTerm {
-    KernelTerm::machine_binary_folded(
-        format,
-        op,
-        [
-            MachineOperandView::Shared(left),
-            MachineOperandView::Shared(right),
-        ],
-    )
-}
-
 /// Whether `left op right` overflows `format`, decided for two literals as
 /// `StoredConditionTerm::machine_overflows` decides it.
 pub(super) fn overflow_condition(
@@ -808,7 +791,7 @@ pub(in crate::kernel) fn apply_program_add(
                 return Vec::new();
             };
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                     MachineIntegerType::UInt32,
                     MachineBinaryOp::Add,
                     &left,
@@ -1972,7 +1955,7 @@ fn word_low_bits_clear_by_construction(word: &KernelTerm, mask: u64) -> bool {
     }
     // The remaining shapes use the same fact-free constructors as before.
     let format = MachineIntegerType::UInt64;
-    let masked = folded_word(
+    let masked = KernelTerm::folded_word(
         format,
         MachineBinaryOp::BitwiseAnd,
         word,
@@ -2115,7 +2098,7 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
         BitwiseOperation::Xor => MachineBinaryOp::BitwiseXor,
     };
     vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(word32_value(folded_word(
+        outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
             width.format(),
             op,
             &left,
@@ -2320,7 +2303,7 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
     let [left, right] = [left, right].map(|address| {
         KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, address, None)
     });
-    let difference = folded_word(
+    let difference = KernelTerm::folded_word(
         MachineIntegerType::UInt64,
         MachineBinaryOp::Subtract,
         &left,
@@ -2330,7 +2313,7 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
     if byte_width == 1 {
         bytes
     } else {
-        folded_word(
+        KernelTerm::folded_word(
             MachineIntegerType::Int64,
             MachineBinaryOp::Divide,
             &bytes,
@@ -2393,7 +2376,7 @@ fn apply_pointer_difference(
                 value: true,
             });
             let signed = value.checking_cast_operand(MachineIntegerType::Int64);
-            let result = folded_word(
+            let result = KernelTerm::folded_word(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
                 &signed.producer_root(),
@@ -3177,7 +3160,7 @@ pub(in crate::kernel) fn apply_program_subtract(
                 return Vec::new();
             };
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                     MachineIntegerType::UInt32,
                     MachineBinaryOp::Subtract,
                     &left,
@@ -3202,7 +3185,7 @@ pub(in crate::kernel) fn apply_program_subtract(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                &folded_word(
+                &KernelTerm::folded_word(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Subtract,
                     &KernelTerm::machine_word(MachineIntegerType::Int32, 0),
@@ -3259,7 +3242,7 @@ pub(in crate::kernel) fn apply_program_subtract(
             } else {
                 offset
             };
-            let negated = folded_word(
+            let negated = KernelTerm::folded_word(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Subtract,
                 &zero,
@@ -3924,7 +3907,7 @@ fn pointer_arithmetic_index(offset: &AddressOffset, byte_width: u32) -> Option<K
         // be aligned.
         _ => int32_literal(0),
     };
-    Some(folded_word(
+    Some(KernelTerm::folded_word(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
         &left,
@@ -4012,7 +3995,7 @@ fn exact_offset_operation(
         }
     }
     if let (Some(a), Some(b)) = (a, b) {
-        let value = folded_word(ty, op, &int64_literal(a), &int64_literal(b));
+        let value = KernelTerm::folded_word(ty, op, &int64_literal(a), &int64_literal(b));
         return MachineOperandView::Shared(&value).retain(ty);
     }
     let result = KernelTerm::machine_binary_shared(
@@ -4990,7 +4973,7 @@ fn apply_program_word32_operator(
             [inner, MachineOperandView::Shared(&int32_literal(sum))],
         )
     } else {
-        folded_word(format, op, &left, &right)
+        KernelTerm::folded_word(format, op, &left, &right)
     };
     let operands = [left, right].map(ExecutionValue::Shared);
     super::retained_expression::retained_operator_result_paths(
@@ -5360,7 +5343,7 @@ fn apply_program_shift(
         (MachineIntegerType::Int32, MachineBinaryOp::ShiftRight) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                    outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                         MachineIntegerType::Int32,
                         MachineBinaryOp::ShiftRight,
                         &left,
@@ -5374,7 +5357,7 @@ fn apply_program_shift(
         (MachineIntegerType::UInt32, MachineBinaryOp::ShiftLeft) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                    outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                         MachineIntegerType::UInt32,
                         MachineBinaryOp::ShiftLeft,
                         &left,
@@ -5388,7 +5371,7 @@ fn apply_program_shift(
         (MachineIntegerType::UInt32, MachineBinaryOp::ShiftRight) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                    outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                         MachineIntegerType::UInt32,
                         MachineBinaryOp::ShiftRight,
                         &left,
@@ -6082,7 +6065,7 @@ fn apply_program_int32_shift_left_nonnegative(
         )
     };
     signed_shift_result_path(fits, facts, obligations, assumptions, || {
-        word32_value(folded_word(
+        word32_value(KernelTerm::folded_word(
             MachineIntegerType::Int32,
             MachineBinaryOp::ShiftLeft,
             &left,

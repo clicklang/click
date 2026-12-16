@@ -147,19 +147,6 @@ fn compare(a: SyntaxTerm, equal: bool, b: SyntaxTerm) -> SyntaxProposition {
         right: b,
     }
 }
-fn application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
 fn have(claim: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
     super::super::wide_arithmetic::have(claim, steps)
 }
@@ -516,7 +503,7 @@ fn prepare_relation(
         );
         body.push(have(
             shifted.clone(),
-            vec![application(
+            vec![integer_application(
                 "add_one_le_of_lt",
                 vec![left.clone(), right.clone()],
                 vec![ordered],
@@ -534,7 +521,7 @@ fn prepare_relation(
             SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
         );
         body.push(computational_fact(identity.clone()));
-        body.push(application(
+        body.push(integer_application(
             "le_difference",
             vec![left, right, value],
             vec![ordered, identity],
@@ -549,7 +536,7 @@ fn prepare_relation(
     );
     body.push(have(
         shifted.clone(),
-        vec![application(
+        vec![integer_application(
             "equal_difference",
             vec![left, right],
             vec![ordered],
@@ -590,7 +577,7 @@ fn prepare_native_relation(
             body.push(have(ordered.clone(), vec![ProofStep::CloseByFact]));
         }
         form.constant += 1;
-        body.push(application(
+        body.push(integer_application(
             "add_one_le_of_lt",
             vec![left.clone(), right.clone()],
             vec![ordered],
@@ -713,14 +700,18 @@ fn native_node(
             } else {
                 vec![sides.0.clone(), sides.1.clone()]
             };
-            let body = vec![application(law, arguments, vec![source.claim.clone()])];
+            let body = vec![integer_application(
+                law,
+                arguments,
+                vec![source.claim.clone()],
+            )];
             (form, false, sides, body)
         }
         IntegerArithmeticNode::Add { left, right, .. } => {
             let (left, right) = (&nodes[left], &nodes[right]);
             let ((a, b), (c, d)) = (sides(left), sides(right));
             let form = left.form.add(&right.form);
-            let sum = application(
+            let sum = integer_application(
                 "add_le",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![left.claim.clone(), right.claim.clone()],
@@ -759,7 +750,7 @@ fn native_node(
             let body = vec![
                 have(summed.clone(), vec![sum]),
                 computational_fact(identity.clone()),
-                application(
+                integer_application(
                     "le_rearrange",
                     vec![
                         sum_left,
@@ -783,7 +774,7 @@ fn native_node(
             let positive = compare(zero(), false, factor.clone());
             let body = vec![
                 computational_fact(positive.clone()),
-                application(
+                integer_application(
                     "multiply_order_nonnegative",
                     vec![left.clone(), right.clone(), factor.clone()],
                     vec![source.claim.clone(), positive],
@@ -822,7 +813,7 @@ fn restore(target: &SyntaxProposition, node: &Node, atoms: &Atoms) -> Vec<ProofS
         );
         return vec![
             computational_fact(identity.clone()),
-            application(
+            integer_application(
                 "difference_le",
                 vec![left, right, value],
                 vec![node.claim.clone(), identity],
@@ -838,7 +829,7 @@ fn restore(target: &SyntaxProposition, node: &Node, atoms: &Atoms) -> Vec<ProofS
     );
     let mut body = vec![have(
         fact.clone(),
-        vec![application(
+        vec![integer_application(
             if equal { "equal_add" } else { "add_le" },
             vec![value, zero(), right.clone(), right],
             vec![node.claim.clone(), reflexive],
@@ -930,7 +921,7 @@ fn strict_node(
         have(neq.clone(), vec![ProofStep::CloseByFact]),
         have(
             strict.clone(),
-            vec![application(
+            vec![integer_application(
                 "lt_of_le_of_ne",
                 vec![left, right],
                 vec![ordered, neq],
@@ -1143,7 +1134,7 @@ fn transfer(target: &SyntaxProposition, fact: &SyntaxProposition) -> Vec<ProofSt
     if b != d {
         body.push(computational_fact(right.clone()));
     }
-    body.push(application(
+    body.push(integer_application(
         if operator == ComparisonOperator::Equal {
             "equal_substitute"
         } else {
@@ -1391,7 +1382,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 (term, endpoint.clone(), excluded, endpoint)
             };
             let impossible = compare(c.clone(), false, d.clone());
-            let substitution = application(
+            let substitution = integer_application(
                 "le_substitute",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![surface.clone(), compare(c, true, a), compare(d, true, b)],
@@ -1712,7 +1703,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let fact = compare(raw, true, multiply(zero(), factor.clone()));
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "equal_multiply",
                                 vec![expression(&source.form, &atoms), zero(), factor.clone()],
                                 vec![source.claim.clone()],
@@ -1725,7 +1716,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let fact = compare(raw, false, multiply(zero(), factor.clone()));
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "multiply_order_nonnegative",
                                 vec![expression(&source.form, &atoms), zero(), factor],
                                 vec![source.claim.clone(), positive],
@@ -1746,7 +1737,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let target = compare(expression(&form, &atoms), left.equal, zero());
                     let fact = compare(raw, left.equal, add(zero(), zero()));
                     let body = if left.equal {
-                        vec![application(
+                        vec![integer_application(
                             "equal_add",
                             vec![
                                 expression(&left.form, &atoms),
@@ -1757,7 +1748,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             vec![left.claim.clone(), right.claim.clone()],
                         )]
                     } else {
-                        vec![application(
+                        vec![integer_application(
                             "add_le",
                             vec![
                                 expression(&left.form, &atoms),
@@ -1796,7 +1787,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         );
                         body.push(have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "equal_negate",
                                 vec![source_value, zero()],
                                 vec![source.claim.clone()],
@@ -1804,7 +1795,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ));
                         body.push(have(equal.clone(), transfer(&equal, &fact)));
                     }
-                    body.push(application("le_of_eq", vec![value, zero()], vec![equal]));
+                    body.push(integer_application(
+                        "le_of_eq",
+                        vec![value, zero()],
+                        vec![equal],
+                    ));
                     (form, false, body)
                 }
                 IntegerArithmeticNode::EqualityFromBounds { lower, upper, .. } => {
@@ -1822,7 +1817,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         computational_fact(reflexive.clone()),
                         have(
                             fact.clone(),
-                            vec![application(
+                            vec![integer_application(
                                 "add_le",
                                 vec![
                                     expression(&upper.form, &atoms),
@@ -1835,7 +1830,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ),
                     ];
                     body.push(have(opposite.clone(), transfer(&opposite, &fact)));
-                    body.push(application(
+                    body.push(integer_application(
                         "le_antisymmetric",
                         vec![value, zero()],
                         vec![lower.claim.clone(), opposite],
@@ -1946,7 +1941,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ]
                     };
                     steps.push(have(identity.clone(), body));
-                    steps.push(application(
+                    steps.push(integer_application(
                         "le_rearrange",
                         vec![native_left, native_right, left, right],
                         vec![conclusion.claim.clone(), identity],
@@ -1958,7 +1953,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if relation.strict {
                 let (left, _, right) =
                     integer_surface_ordered_parts(&canonical).expect("strict goal");
-                steps.push(application(
+                steps.push(integer_application(
                     "lt_of_add_one_le",
                     vec![left, right],
                     vec![non_strict],

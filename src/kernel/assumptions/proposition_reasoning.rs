@@ -4054,35 +4054,9 @@ impl PureFactContext {
         left: &AddressOffset,
         right: &AddressOffset,
     ) -> bool {
-        if left == right {
-            return true;
-        }
-
-        match (left.view(), right.view()) {
-            (
-                OffsetView::Int32Scaled {
-                    index: left,
-                    byte_width: left_width,
-                },
-                OffsetView::Int32Scaled {
-                    index: right,
-                    byte_width: right_width,
-                },
-            ) => {
-                left_width == right_width
-                    && self.bitvector_terms_equal_for_transport_views(
-                        left.operand_view(),
-                        right.operand_view(),
-                    )
-            }
-            (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-                self.address_offsets_equal_for_transport(left_a, right_a)
-                    && self.address_offsets_equal_for_transport(left_b, right_b)
-                    || self.address_offsets_equal_for_transport(left_a, right_b)
-                        && self.address_offsets_equal_for_transport(left_b, right_a)
-            }
-            _ => false,
-        }
+        Self::offsets_equal_by(left, right, |a, b| {
+            self.bitvector_terms_equal_for_transport_views(a, b)
+        })
     }
 
     fn address_offsets_state_equivalent(
@@ -4090,9 +4064,18 @@ impl PureFactContext {
         left: &AddressOffset,
         right: &AddressOffset,
     ) -> bool {
+        Self::offsets_equal_by(left, right, |a, b| self.operands_state_equivalent(a, b))
+    }
+
+    fn offsets_equal_by(
+        left: &AddressOffset,
+        right: &AddressOffset,
+        equal: impl Fn(MachineOperandView<'_>, MachineOperandView<'_>) -> bool + Copy,
+    ) -> bool {
         if left == right {
             return true;
         }
+        let compare = |a: &AddressOffset, b: &AddressOffset| Self::offsets_equal_by(a, b, equal);
         match (left.view(), right.view()) {
             (
                 OffsetView::Int32Scaled {
@@ -4103,15 +4086,10 @@ impl PureFactContext {
                     index: right,
                     byte_width: right_width,
                 },
-            ) => {
-                left_width == right_width
-                    && self.operands_state_equivalent(left.operand_view(), right.operand_view())
-            }
+            ) => left_width == right_width && equal(left.operand_view(), right.operand_view()),
             (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-                self.address_offsets_state_equivalent(left_a, right_a)
-                    && self.address_offsets_state_equivalent(left_b, right_b)
-                    || self.address_offsets_state_equivalent(left_a, right_b)
-                        && self.address_offsets_state_equivalent(left_b, right_a)
+                compare(left_a, right_a) && compare(left_b, right_b)
+                    || compare(left_a, right_b) && compare(left_b, right_a)
             }
             _ => false,
         }
