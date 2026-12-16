@@ -6536,9 +6536,17 @@ pub(in crate::surface) fn exact_float_literal_spelling(value: &ProgramValue) -> 
 pub(in crate::surface) fn exact_float_operand_spelling(
     value: crate::kernel::FloatOperandView<'_>,
 ) -> Option<String> {
-    use crate::kernel::{KernelFloatType, MachineIntegerType};
     let (carrier, bits) = value.literal()?;
-    match (value.format(), carrier) {
+    exact_float_bits_spelling(value.format(), carrier, bits)
+}
+
+pub(in crate::surface) fn exact_float_bits_spelling(
+    format: crate::kernel::KernelFloatType,
+    carrier: crate::kernel::MachineIntegerType,
+    bits: u128,
+) -> Option<String> {
+    use crate::kernel::{KernelFloatType, MachineIntegerType};
+    match (format, carrier) {
         (KernelFloatType::Float32, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
             if bits <= u128::from(u32::MAX) =>
         {

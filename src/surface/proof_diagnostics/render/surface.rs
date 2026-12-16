@@ -17,11 +17,11 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::OffsetView;
 use crate::kernel::OverflowOperation;
 use crate::kernel::{IntegerFoldNode, IntegerNode, KernelIntegerOperator, SharedIntegerTerm};
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Which spelling policy a printer applies.
@@ -921,12 +921,10 @@ impl Printer<'_> {
             if !self.source_mode() {
                 return None;
             }
-            let single =
-                float.operands().next()?.format() == crate::kernel::KernelFloatType::Float32;
             return match float {
                 crate::kernel::FloatCondition::Identity { left, right } => {
-                    let left = self.float_operand(left.written_operand()?, single, depth)?;
-                    let right = self.float_operand(right.written_operand()?, single, depth)?;
+                    let left = self.float_child(left, depth)?;
+                    let right = self.float_child(right, depth)?;
                     let symbol = if polarity { "==" } else { "!=" };
                     Some(atom(format!(
                         "{} {symbol} {}",
@@ -941,8 +939,8 @@ impl Printer<'_> {
                 } => {
                     use crate::kernel::ComparisonOperator as C;
                     if matches!(operator, C::Equal | C::NotEqual) {
-                        let left = self.float_operand(left.written_operand()?, single, depth)?;
-                        let right = self.float_operand(right.written_operand()?, single, depth)?;
+                        let left = self.float_child(left, depth)?;
+                        let right = self.float_child(right, depth)?;
                         return Some(negate(
                             format!("ieee_eq({}, {})", left.text, right.text),
                             polarity == (operator == C::Equal),
@@ -955,8 +953,8 @@ impl Printer<'_> {
                         C::GreaterThan => ">",
                         C::GreaterEqual => ">=",
                     };
-                    let left = self.float_operand(left.written_operand()?, single, depth)?;
-                    let right = self.float_operand(right.written_operand()?, single, depth)?;
+                    let left = self.float_child(left, depth)?;
+                    let right = self.float_child(right, depth)?;
                     // A float comparison with a NaN operand is false
                     // either way, so its negation keeps the `not`.
                     Some(negate(
@@ -972,7 +970,7 @@ impl Printer<'_> {
                     classification,
                     value,
                 } => {
-                    let value = self.float_operand(value.written_operand()?, single, depth)?;
+                    let value = self.float_child(value, depth)?;
                     Some(negate(
                         format!(
                             "is{}({})",
@@ -1600,30 +1598,6 @@ impl Printer<'_> {
         }
     }
 
-    /// Keep the float type and exact bits in every literal operand.
-    fn float_operand(
-        &mut self,
-        value: &OldMachineTerm,
-        single: bool,
-        depth: usize,
-    ) -> Option<Spelled> {
-        if !value.written_literal_bits().is_some() {
-            return self.bitvector(value, None, depth);
-        }
-        if let Err(elided) = self.enter(depth) {
-            return elided;
-        }
-        let format = if single {
-            crate::kernel::KernelFloatType::Float32
-        } else {
-            crate::kernel::KernelFloatType::Float64
-        };
-        crate::surface::diagnostics::exact_float_operand_spelling(
-            crate::kernel::FloatOperandView::Native(format, value),
-        )
-        .map(atom)
-    }
-
     /// A float operand, spelled from its retained root.
     fn float_root(
         &mut self,
@@ -1631,21 +1605,15 @@ impl Printer<'_> {
         depth: usize,
     ) -> Option<Spelled> {
         use crate::kernel::{FloatOperandView, KernelTermNode as Node};
-        let root = match view {
-            // Transitional: a native payload is its supplied word.
-            FloatOperandView::Native(_, word) => return self.bitvector(word, None, depth),
-            FloatOperandView::Shared(root) => root,
+        let view = match view.scalar_operand() {
+            Ok(view) => view,
+            Err(input) => return self.bitvector_operand(input, None, depth),
         };
-        match root.node() {
-            // Transitional: an imported scalar is its supplied word.
-            Node::ImportedScalar(input) => return self.bitvector(input.value(), None, depth),
-            // Transitional: an argument is its selected producer's word.
-            Node::ObservedArgument(_) | Node::CallArgument(_) => {
-                return self.bitvector(view.written_operand()?, None, depth);
-            }
-            // Transitional: no retained float match is spelled yet.
-            Node::Match(_) => return self.bitvector(view.written_operand()?, None, depth),
-            _ => {}
+        let FloatOperandView::Shared(root) = view else {
+            unreachable!("typed floating expression");
+        };
+        if matches!(root.node(), Node::Match(_) | Node::If { .. }) {
+            return self.bitvector_operand(MachineOperandView::Shared(root), None, depth);
         }
         if let Err(elided) = self.enter(depth) {
             return elided;
@@ -1685,29 +1653,8 @@ impl Printer<'_> {
                 };
                 Some(atom(format!("{name}({})", argument.text)))
             }
-            Node::FloatNegate { .. } => {
-                if !self.source_mode() {
-                    return None;
-                }
-                let inner = self.float_child(view.negate()?, depth)?;
-                Some(spelled(format!("-{}", operand(inner, UNARY)), UNARY))
-            }
-            Node::FloatBinary { .. } => {
-                if !self.source_mode() {
-                    return None;
-                }
-                let (operator, [left, right]) = view.binary()?;
-                let operator = match view.format() {
-                    crate::kernel::KernelFloatType::Float32 => {
-                        crate::kernel::BitvectorBinaryOp::Float32(operator)
-                    }
-                    crate::kernel::KernelFloatType::Float64 => {
-                        crate::kernel::BitvectorBinaryOp::Float64(operator)
-                    }
-                };
-                let left = self.float_child(left, depth)?;
-                let right = self.float_child(right, depth)?;
-                Some(binary_spelling(operator.program_symbol(), left, right))
+            Node::FloatNegate { .. } | Node::FloatBinary { .. } => {
+                self.float_arithmetic(view, depth)
             }
             Node::FloatCall(_) => {
                 if !self.source_mode() {
@@ -1725,6 +1672,32 @@ impl Printer<'_> {
     }
 
     /// An operand of a float operation keeps a literal's type and exact bits.
+    fn float_arithmetic(
+        &mut self,
+        view: crate::kernel::FloatOperandView<'_>,
+        depth: usize,
+    ) -> Option<Spelled> {
+        if !self.source_mode() {
+            return None;
+        }
+        if let Some(value) = view.negate() {
+            let inner = self.float_child(value, depth)?;
+            return Some(spelled(format!("-{}", operand(inner, UNARY)), UNARY));
+        }
+        let (operator, [left, right]) = view.binary()?;
+        let operator = match view.format() {
+            crate::kernel::KernelFloatType::Float32 => {
+                crate::kernel::BitvectorBinaryOp::Float32(operator)
+            }
+            crate::kernel::KernelFloatType::Float64 => {
+                crate::kernel::BitvectorBinaryOp::Float64(operator)
+            }
+        };
+        let left = self.float_child(left, depth)?;
+        let right = self.float_child(right, depth)?;
+        Some(binary_spelling(operator.program_symbol(), left, right))
+    }
+
     fn float_child(
         &mut self,
         view: crate::kernel::FloatOperandView<'_>,
@@ -1812,21 +1785,21 @@ impl Printer<'_> {
         self.cvalue(stored.retained().old_form(), depth + 1)
     }
 
-    fn bitvector(
-        &mut self,
-        value: &OldMachineTerm,
-        hint: Option<Hint>,
-        depth: usize,
-    ) -> Option<Spelled> {
-        self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
-    }
-
     fn bitvector_operand(
         &mut self,
         view: MachineOperandView<'_>,
         hint: Option<Hint>,
         depth: usize,
     ) -> Option<Spelled> {
+        if let MachineOperandView::Shared(root) = view
+            && !matches!(
+                root.node(),
+                crate::kernel::KernelTermNode::Match(_) | crate::kernel::KernelTermNode::If { .. }
+            )
+            && let Some(float) = crate::kernel::FloatOperandView::from_shared(root)
+        {
+            return self.float_root(float, depth);
+        }
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
@@ -1939,9 +1912,11 @@ impl Printer<'_> {
                 0,
             ));
         }
-        if let Some((point, address, kind)) = view.written_read_point()
-            && kind != crate::kernel::LoadKind::SliceCount
-        {
+        if let Some((point, address, kind)) = view.written_read_point() {
+            if kind == crate::kernel::LoadKind::SliceCount {
+                let place = self.place_at(&address, depth);
+                return Some(atom(slice_component("len", &place, false)));
+            }
             return self.named_load_at(point, &address, kind, depth);
         }
         if let Some((format, op, [left, right])) = view.binary() {
@@ -2029,8 +2004,17 @@ impl Printer<'_> {
             }
             if name == "c_float32_to_float64" && words.len() == 1 {
                 let child = words.iter().next()?;
-                let child = match child.literal() {
-                    Some(literal) => self.float_operand(&literal, true, depth)?,
+                let child = match child.written_literal_bits() {
+                    Some((carrier, bits)) => {
+                        if let Err(elided) = self.enter(depth) {
+                            return elided;
+                        }
+                        atom(crate::surface::diagnostics::exact_float_bits_spelling(
+                            crate::kernel::KernelFloatType::Float32,
+                            carrier,
+                            bits,
+                        )?)
+                    }
                     None => self.bitvector_operand(child, None, depth)?,
                 };
                 return Some(cast("double", child));
@@ -2069,50 +2053,13 @@ impl Printer<'_> {
                 self.pointer(&address.export().ok()?, depth)?,
             ));
         }
-        let written = view.written_predicate_operand();
-        let value = written.as_ref();
-        use OldMachineTerm as B;
-        if let B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) = value {
-            let place = self.place_at(read.load().cell(), depth);
-            return Some(atom(slice_component("len", &place, false)));
+        if let Some(operation) = view.float_operation() {
+            return self.float_arithmetic(operation, depth);
         }
         if !self.source_mode() {
             return None;
         }
-        if let Some((operator, left, right)) = value.as_binary() {
-            use crate::kernel::BitvectorBinaryOp as Op;
-            let single = match operator {
-                Op::Float32(_) => true,
-                Op::Float64(_) => false,
-                Op::Machine(..) => return self.bitvector(value, hint, depth),
-            };
-            let left = self.float_operand(left, single, depth)?;
-            let right = self.float_operand(right, single, depth)?;
-            return Some(binary_spelling(operator.program_symbol(), left, right));
-        }
-        if let Some((operator, inner)) = value.as_unary() {
-            use crate::kernel::BitvectorUnaryOp as U;
-            let single = match operator {
-                U::Float32Negate => true,
-                U::Float64Negate => false,
-                _ => return self.bitvector(value, hint, depth),
-            };
-            let inner = self.float_operand(inner, single, depth)?;
-            return Some(spelled(format!("-{}", operand(inner, UNARY)), UNARY));
-        }
-        match value {
-            B::RangeFold { .. } => {
-                self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
-            }
-            B::ClickFunctionApplication {
-                name, arguments, ..
-            } => self.call(
-                name,
-                arguments.iter().map(ApplicationArgumentView::Descriptor),
-                depth,
-            ),
-            _ => self.placeholder(|_| "<value>".into()),
-        }
+        self.placeholder(|_| "<value>".into())
     }
 
     fn machine_leaf(
@@ -4379,20 +4326,32 @@ mod tests {
         let sum =
             KernelTerm::float_binary(Float32, FloatBinaryOperator::Add, [f.clone(), single(1.5)])
                 .unwrap();
-        let fact = comparison(Float32, ComparisonOperator::LessThan, [sum, single(2.0)]);
+        let fact = comparison(
+            Float32,
+            ComparisonOperator::LessThan,
+            [sum.clone(), single(2.0)],
+        );
+        assert!(!sum.has_cached_machine_leaf());
         assert_eq!(
             source(&fact, &mut labels),
             "f + float32_from_bits(0x3fc00000) < float32_from_bits(0x40000000)"
         );
+        assert!(!sum.has_cached_machine_leaf());
         let product =
             KernelTerm::float_binary(Float32, FloatBinaryOperator::Multiply, [f, single(2.0)])
                 .unwrap();
         let cast = KernelTerm::float_convert(Float64, ProgramType::Float32, product).unwrap();
-        let widened = comparison(Float64, ComparisonOperator::LessThan, [cast, double(16.0)]);
+        let widened = comparison(
+            Float64,
+            ComparisonOperator::LessThan,
+            [cast.clone(), double(16.0)],
+        );
+        assert!(!cast.has_cached_machine_leaf());
         assert_eq!(
             source(&widened, &mut labels),
             "(f * float32_from_bits(0x40000000)) as double < float64_from_bits(0x4030000000000000u64)"
         );
+        assert!(!cast.has_cached_machine_leaf());
         let integer = Proposition::condition_is(
             written_comparison(
                 MachineIntegerType::Int64,

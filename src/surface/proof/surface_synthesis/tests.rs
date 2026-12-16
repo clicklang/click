@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::OldMachineTerm;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::test_terms::{
     binary, binary_root, canonical_load, canonical_load_at, float32_value, float64_value,
@@ -3120,16 +3119,13 @@ fn load_defining_equation_uses_entry_state() {
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
-    let (variable, defining_load) =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::test_terms::name_integer_read(&load);
+    let (variable, defining_load) = crate::kernel::test_terms::name_integer_read(&load);
     let entry = entry.with_local("result", int32_value(int32_var(variable)));
     let requirement = Proposition::condition_is(
         root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &int32_var(variable),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
             &defining_load,
         ),
         true,
@@ -3178,9 +3174,7 @@ fn load_defining_equation_uses_saved_state() {
         Box::new(pointer.clone()),
         crate::kernel::LoadKind::Int32,
     );
-    let (variable, defining_load) =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::test_terms::name_integer_read(&load);
+    let (variable, defining_load) = crate::kernel::test_terms::name_integer_read(&load);
     let retained_state = base.with_local("result", int32_value(int32_var(variable)));
     let entry = retained_state.clone().with_memory(
         SymbolicMemory::new()
@@ -3197,7 +3191,6 @@ fn load_defining_equation_uses_saved_state() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &int32_var(variable),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
             &defining_load,
         ),
         true,
@@ -3269,9 +3262,7 @@ fn example_load_defining_requirement(
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
-    let (variable, defining_load) =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::test_terms::name_integer_read(&load);
+    let (variable, defining_load) = crate::kernel::test_terms::name_integer_read(&load);
     (
         state,
         Proposition::condition_is(
@@ -3279,7 +3270,6 @@ fn example_load_defining_requirement(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &int32_var(variable),
-                // TODO(M5-delete): bridge for a callee that still takes the old word
                 &defining_load,
             ),
             true,
@@ -3496,15 +3486,12 @@ fn actual_struct_field_load_equation(
         Box::new(pointer.clone()),
         crate::kernel::LoadKind::Int32,
     );
-    let (variable, defining_load) =
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        crate::kernel::test_terms::name_integer_read(&load);
+    let (variable, defining_load) = crate::kernel::test_terms::name_integer_read(&load);
     let requirement = Proposition::condition_is(
         root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &int32_var(variable),
-            // TODO(M5-delete): bridge for a callee that still takes the old word
             &defining_load,
         ),
         true,
@@ -11723,7 +11710,6 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
 
 #[test]
 fn floating_call_capture_names_only_the_selected_read() {
-    // TODO(M5-delete): X (written read root builder): a float read at another kind has no root form.
     use crate::kernel::{
         ExecutionValue, KernelFloatType, KernelTerm, KernelTermNode, LocalBindingId,
         LocalFunctionId, RetainedProgramValue, SpecPoint, StoredExecutionValue,
@@ -11794,10 +11780,8 @@ fn floating_call_capture_names_only_the_selected_read() {
             KernelFloatType::Float32 => crate::kernel::LoadKind::Float64,
             KernelFloatType::Float64 => crate::kernel::LoadKind::Float32,
         };
-        // TODO(M5-delete): Surface cannot call KernelTerm::opaque_float_replacement.
-        // Only a written input can carry a read kind inconsistent with its declared width.
-        let mismatched_read = OldMachineTerm::read_named(point.clone(), cell.clone(), wrong_kind);
-        let mismatched = crate::kernel::KernelTermImport::default().float(format, &mismatched_read);
+        let mismatched =
+            crate::kernel::test_terms::float_read_with_kind(format, point, &cell, wrong_kind);
         assert!(matches!(
             mismatched.node(),
             KernelTermNode::ImportedScalar(_)

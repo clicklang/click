@@ -16,6 +16,24 @@ pub(crate) fn float_literal(
     format.written_literal(carrier, bits)
 }
 
+/// Supply an exact memory input, including a load kind that disagrees with
+/// the floating result type. Only a matching kind is a typed float read.
+pub(crate) fn float_read_with_kind(
+    format: KernelFloatType,
+    point: &crate::kernel::ProgramPoint,
+    cell: &crate::kernel::Address,
+    kind: crate::kernel::LoadKind,
+) -> KernelTerm {
+    use crate::kernel::primitives::{WrittenMachineRead, WrittenWordSlot};
+    let read = WrittenMachineRead::named(point.clone(), Box::new(cell.clone()), kind);
+    WrittenWordSlot::Read(read, Default::default()).into_numeric_operand(format.program_type())
+}
+
+/// Keep the supplied integer expression as an opaque floating input.
+pub(crate) fn opaque_float_input(format: KernelFloatType, source: &KernelTerm) -> KernelTerm {
+    KernelTerm::opaque_float_replacement(format, source).expect("retained float input")
+}
+
 /// An integer literal whose bit pattern fits the declared format.
 pub(crate) fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
     let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)
