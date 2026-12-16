@@ -721,15 +721,16 @@ impl TermRewrite<'_> {
                     .expect("boxed machine integer");
                 self.rewritten_machine_value(format, root)
             };
-            return match replacement {
+            let producer = match replacement {
                 Some(value) => {
                     *changed = true;
-                    ApplicationSlot::new(PureFunctionArgument::Value(value))
+                    RetainedProgramValue::boxed_scalar(value)
                 }
-                None => ApplicationSlot::Scalar {
-                    producer: producer.clone(),
-                    output: Default::default(),
-                },
+                None => producer.clone(),
+            };
+            return ApplicationSlot::Scalar {
+                producer,
+                output: Default::default(),
             };
         }
         // A pointer-sized integer rewrites both its pointer and its
