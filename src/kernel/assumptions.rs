@@ -2451,9 +2451,8 @@ pub(in crate::kernel) fn pointer_offsets_equal_after_exact_materialization(
             if left_width != right_width {
                 return false;
             }
-            let left = exact_materialized_load_fixed_point(left_value.producer_root().into_owned());
-            let right =
-                exact_materialized_load_fixed_point(right_value.producer_root().into_owned());
+            let left = exact_materialized_load_fixed_point(left_value.producer().clone());
+            let right = exact_materialized_load_fixed_point(right_value.producer().clone());
             crate::kernel::shared_machine_syntax_equal(&left, &right)
                 || loads_equal_by_bounded_state_match(&left, &right)
         }
@@ -2973,7 +2972,7 @@ fn collect_pointer_offset_memory_load_keys(
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
     offset.for_each_scaled_operand(|value| {
-        float_conversions::collect_load_keys(&value.producer_root(), keys);
+        float_conversions::collect_load_keys(value.producer(), keys);
     });
 }
 

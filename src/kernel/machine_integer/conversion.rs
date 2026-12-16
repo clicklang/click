@@ -459,7 +459,7 @@ fn cast_of_written_sign_cast(
     {
         return None;
     }
-    let term = written.producer_root();
+    let term = written.producer();
     let converted = term.checking_legacy_machine_conversion(written.ty(), machine.ty());
     let exact = matches_kernel(machine, &converted);
     let numeric = match converted.node() {
@@ -520,7 +520,7 @@ fn matches_kernel(
     word: &crate::kernel::KernelTerm,
 ) -> bool {
     use crate::kernel::{KernelTermNode, MachineOperandView};
-    let actual = machine.producer_root();
+    let actual = machine.producer();
     // Reading a sign cast can leave an observed call at the opposite
     // signedness. Its name and ordered slots must still be the same.
     if matches!(actual.node(), KernelTermNode::MachineObservationInput { observation, .. }
@@ -528,7 +528,7 @@ fn matches_kernel(
     {
         let expected = MachineOperandView::Shared(word);
         return expected.word_call().is_some()
-            && MachineOperandView::Shared(&actual).same_predicate_operand(expected);
+            && MachineOperandView::Shared(actual).same_predicate_operand(expected);
     }
     // Compare the two observations at one format without peeling a cast.
     let expected = crate::kernel::SharedMachineIntegerTerm::observe_shared(
@@ -536,7 +536,7 @@ fn matches_kernel(
         word.with_machine_observation_type(machine.ty()),
     );
     let actual =
-        crate::kernel::SharedMachineIntegerTerm::observe_shared(machine.ty(), actual.into_owned());
+        crate::kernel::SharedMachineIntegerTerm::observe_shared(machine.ty(), actual.clone());
     actual
         .zip(expected)
         .is_some_and(|(actual, expected)| actual == expected)
@@ -577,7 +577,7 @@ fn cast_operand_identity(
     if !operand.operand_view().accepts_cast_operand(source) {
         return None;
     }
-    let term = operand.producer_root();
+    let term = operand.producer();
     let converted = term.checking_machine_cast(source, destination);
     let sign_word = |word: &crate::kernel::KernelTerm| match word.node() {
         N::MachineCast {
@@ -609,7 +609,7 @@ fn cast_operand_identity(
     }
     if destination.format().bits() < 32 {
         let low_word = match source.format().bits() {
-            32 => Some(term.as_ref().clone()),
+            32 => Some(term.clone()),
             64 => Some(term.checking_low_word()),
             _ => None,
         };

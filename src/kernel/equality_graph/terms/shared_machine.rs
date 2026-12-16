@@ -547,7 +547,7 @@ impl TermClasses {
                     if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
                         && source.ty() == *destination
                     {
-                        let word = self.intern_shared_machine(&source.producer_root(), width);
+                        let word = self.intern_shared_machine(source.producer(), width);
                         self.intern_observation_round_trip(*destination, word)
                     } else {
                         let head = self.intern_node(Node::IntegerToMachine(*destination));

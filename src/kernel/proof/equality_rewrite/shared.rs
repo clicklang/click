@@ -809,8 +809,8 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
 pub(in crate::kernel) fn canonical_index(
     value: &SharedMachineIntegerTerm,
 ) -> Option<SharedMachineIntegerTerm> {
-    let root = value.producer_root();
-    let operand = MachineOperandView::Shared(&root);
+    let root = value.producer();
+    let operand = MachineOperandView::Shared(root);
     if operand
         .variable()
         .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
@@ -818,7 +818,7 @@ pub(in crate::kernel) fn canonical_index(
     {
         return Some(value.clone());
     }
-    let (mut nodes, _) = canonical(&root)?;
+    let (mut nodes, _) = canonical(root)?;
     let result = nodes.remove(&root.id())?;
     if result == *root {
         return Some(value.clone());

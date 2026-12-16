@@ -5684,9 +5684,9 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
             return Err(IntegerPureSubstitutionError::UnsupportedCarrier);
         };
         let source = rewrite_source(temporary_item);
-        let operand = operand.producer_root();
+        let operand = operand.producer();
         let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &operand);
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, operand);
         rewrite.enable_registered_load_resolution();
         let result = rewrite.integer(&with_item);
         integer_substitution_refusal(rewrite.refusal())?;
@@ -11016,9 +11016,9 @@ mod integer_range_fold_substitution_tests {
         );
         let from = rewrite_source(source);
         let exports = KernelTermExport::machine_export_count();
-        let replacement = replacement.producer_root();
+        let replacement = replacement.producer();
         let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&from, &replacement);
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&from, replacement);
         let result = rewrite.integer(&fold);
         assert!(rewrite.refusal().is_none());
         let IntegerTerm::RangeFold {

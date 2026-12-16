@@ -210,7 +210,7 @@ fn map_retained_index(
             value.clone(),
         ))
     } else {
-        value.producer_root()
+        std::borrow::Cow::Borrowed(value.producer())
     };
     let next = map(&root)?;
     if next == *root {
@@ -228,7 +228,7 @@ fn map_index_input(
     if let KernelTermNode::MachineObservationInput { observation, .. } = node.node()
         && !matches!(observation.written_slot(), Some(Slot::Call(_)))
     {
-        return Some(Visit::Follow(observation.producer_root().into_owned()));
+        return Some(Visit::Follow(observation.producer().clone()));
     }
     if node.node().written_word_slots().is_some()
         || matches!(node.node(), KernelTermNode::MachineObservationInput { .. })
@@ -1062,7 +1062,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         let actual = normalize_exact_index(&value, facts).unwrap();
         assert_eq!(actual.ty(), ty);
-        assert_eq!(actual.producer_root().as_ref(), &expected, "{term:?}");
+        assert_eq!(actual.producer(), &expected, "{term:?}");
         for width in [1, 4, -1] {
             let (offset, normalized) = match ty {
                 T::Int32 | T::UInt32 => (
@@ -1102,7 +1102,7 @@ mod tests {
         assert_eq!(result.is_some(), expected.is_some(), "{term:?}");
         if let (Some(result), Some(expected)) = (result, expected) {
             assert_eq!(result.ty(), ty);
-            assert_eq!(result.producer_root().as_ref(), &expected, "{term:?}");
+            assert_eq!(result.producer(), &expected, "{term:?}");
             for width in [-4, 0, 1, 4] {
                 let wide = match ty {
                     T::Int32 => None,
@@ -1255,7 +1255,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(unchanged.producer_root().as_ref(), &term);
+        assert_eq!(unchanged.producer(), &term);
     }
 
     #[test]

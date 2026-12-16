@@ -1777,8 +1777,8 @@ impl PureFactContext {
             V::Shared(root) => self.checking_word32_shared_root(root),
             V::Old(_) => self
                 .simplify_machine_operand_under_assumptions(view, MachineIntegerType::Int32)
-                .producer_root()
-                .into_owned(),
+                .producer()
+                .clone(),
         });
         if self.difference_graph_proves_order_views(V::Shared(&lower), V::Shared(&upper), strict) {
             return true;

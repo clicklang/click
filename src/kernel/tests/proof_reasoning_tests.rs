@@ -2025,8 +2025,8 @@ fn predecessor_derivation_retains_equal_one_path_instead_of_a_derived_bound() {
         }
         .expect("the predecessor decision should retain its exact equality path");
         assert_eq!(path.len(), 1);
-        assert_eq!(path[0].source().producer_root().as_ref(), &value);
-        assert_eq!(path[0].target().producer_root().as_ref(), &one);
+        assert_eq!(path[0].source().producer(), &value);
+        assert_eq!(path[0].target().producer(), &one);
         assert_eq!(path[0].premise(), &equal_one);
         assert!(derivation.check(&assumptions));
         assert!(!derivation.check(&PureFactContext::new()));
@@ -2066,8 +2066,8 @@ fn predecessor_zero_derivation_retains_its_equal_one_path() {
             .int32_equal_one_predecessor_is_zero_path()
             .expect("the predecessor-zero decision should retain its exact equality path");
         assert_eq!(path.len(), 1);
-        assert_eq!(path[0].source().producer_root().as_ref(), &value);
-        assert_eq!(path[0].target().producer_root().as_ref(), &one);
+        assert_eq!(path[0].source().producer(), &value);
+        assert_eq!(path[0].target().producer(), &one);
         assert_eq!(path[0].premise(), &equal_one);
         assert!(derivation.check(&assumptions));
         assert!(!derivation.check(&PureFactContext::new()));
@@ -2102,11 +2102,11 @@ fn bitvector_equality_derivation_retains_its_exact_oriented_path() {
         .bitvector_equality_path()
         .expect("the atomic decision should retain its selected equality path");
     assert_eq!(path.len(), 2);
-    assert_eq!(path[0].source().producer_root().as_ref(), &left);
-    assert_eq!(path[0].target().producer_root().as_ref(), &middle);
+    assert_eq!(path[0].source().producer(), &left);
+    assert_eq!(path[0].target().producer(), &middle);
     assert_eq!(path[0].premise(), &first);
-    assert_eq!(path[1].source().producer_root().as_ref(), &middle);
-    assert_eq!(path[1].target().producer_root().as_ref(), &right);
+    assert_eq!(path[1].source().producer(), &middle);
+    assert_eq!(path[1].target().producer(), &right);
     assert_eq!(path[1].premise(), &second);
     assert!(derivation.check(&assumptions));
 }

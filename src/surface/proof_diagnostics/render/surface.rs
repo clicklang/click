@@ -3977,12 +3977,12 @@ impl Printer<'_> {
             IntegerRangeFoldIndex::Int32 { start, end }
             | IntegerRangeFoldIndex::UInt64 { start, end } => (
                 self.bitvector_operand(
-                    MachineOperandView::Shared(&start.machine_operand().producer_root()),
+                    MachineOperandView::Shared(start.machine_operand().producer()),
                     None,
                     depth,
                 )?,
                 self.bitvector_operand(
-                    MachineOperandView::Shared(&end.machine_operand().producer_root()),
+                    MachineOperandView::Shared(end.machine_operand().producer()),
                     None,
                     depth,
                 )?,

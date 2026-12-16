@@ -698,7 +698,7 @@ impl PureFactContext {
                             bytes.format(),
                         );
                         let simplified = StoredMachineTerm::from_root(
-                            simplified.producer_root().into_owned(),
+                            simplified.producer().clone(),
                         );
                         simplified.is_some_and(|simplified| {
                             simplified != *bytes
@@ -3332,8 +3332,8 @@ impl PureFactContext {
                     },
                 ) if left_width == right_width => {
                     collect_operand_candidates(
-                        MachineOperandView::Shared(&left.producer_root()),
-                        MachineOperandView::Shared(&right.producer_root()),
+                        MachineOperandView::Shared(left.producer()),
+                        MachineOperandView::Shared(right.producer()),
                         bound,
                         candidates,
                     );
@@ -3347,7 +3347,7 @@ impl PureFactContext {
                 ) if bytes.checked_rem(byte_width) == Some(0) => {
                     let elements = bytes / byte_width;
                     collect_operand_candidates(
-                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(left.producer()),
                         MachineOperandView::Shared(&KernelTerm::int32_literal(elements as u32)),
                         bound,
                         candidates,
@@ -3366,8 +3366,8 @@ impl PureFactContext {
                     },
                 ) if left_width == right_width && left_unsigned == right_unsigned => {
                     collect_operand_candidates(
-                        MachineOperandView::Shared(&left.producer_root()),
-                        MachineOperandView::Shared(&right.producer_root()),
+                        MachineOperandView::Shared(left.producer()),
+                        MachineOperandView::Shared(right.producer()),
                         bound,
                         candidates,
                     );
@@ -3396,7 +3396,7 @@ impl PureFactContext {
                     // written signedness and all its bits in that slot.
                     let value = value.with_machine_observation_type(MachineIntegerType::Int32);
                     collect_operand_candidates(
-                        MachineOperandView::Shared(&left.producer_root()),
+                        MachineOperandView::Shared(left.producer()),
                         MachineOperandView::Shared(&value),
                         bound,
                         candidates,

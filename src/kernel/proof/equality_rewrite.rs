@@ -42,8 +42,8 @@ fn rewrite_pointer_index<'a>(
     from: &'a KernelTerm,
     to: &'a KernelTerm,
 ) -> SharedMachineIntegerTerm {
-    let root = value.producer_root();
-    let Some(next) = shared::rewrite(&root, from, to) else {
+    let root = value.producer();
+    let Some(next) = shared::rewrite(root, from, to) else {
         return value.clone();
     };
     if next == *root {
@@ -1334,13 +1334,13 @@ fn rewrite_shared_pointer_reads(
     scope: PointerRewriteScope,
     rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
 ) -> Option<SharedMachineIntegerTerm> {
-    let root = value.producer_root();
+    let root = value.producer();
     let scope = if value.shared_operand().is_some() {
         scope.shared()
     } else {
         scope
     };
-    let mapped = rewrite_pointer_reads(&root, scope, rewrite_pointer)?;
+    let mapped = rewrite_pointer_reads(root, scope, rewrite_pointer)?;
     if mapped == *root {
         return Some(value.clone());
     }
@@ -1652,7 +1652,7 @@ fn rewrite_atomic_by_word_equality(
             comparison::structural_integer_comparison_view(operator, operands.each_ref())
                 .expect("projected word comparison");
         comparison.operands.map(|operand| match operand {
-            ComparisonOperand::Observation(machine) => machine.producer_root().into_owned(),
+            ComparisonOperand::Observation(machine) => machine.producer().clone(),
             ComparisonOperand::Stored(value) => value.operand_root().clone(),
         })
     };
@@ -2780,8 +2780,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
         let node = term.node();
         match &node {
             IntegerNode::Machine(machine) => {
-                let root = machine.producer_root();
-                let Some(value) = shared::rewrite(&root, from, to) else {
+                let root = machine.producer();
+                let Some(value) = shared::rewrite(root, from, to) else {
                     walk.exhausted = true;
                     return term.clone();
                 };
@@ -2822,8 +2822,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     unreachable!("matched endpoint index")
                 };
                 let mut endpoint = |endpoint: &SharedIntegerRangeEndpoint| {
-                    let root = endpoint.machine_operand().producer_root();
-                    let Some(next) = shared::rewrite(&root, from, to) else {
+                    let root = endpoint.machine_operand().producer();
+                    let Some(next) = shared::rewrite(root, from, to) else {
                         walk.exhausted = true;
                         return endpoint.clone();
                     };

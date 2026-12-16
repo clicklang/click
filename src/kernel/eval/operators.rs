@@ -2379,7 +2379,7 @@ fn apply_pointer_difference(
             let result = KernelTerm::folded_word(
                 MachineIntegerType::Int64,
                 MachineBinaryOp::Add,
-                &signed.producer_root(),
+                signed.producer(),
                 &int64_literal(advance),
             );
             return Some(MachineOperandView::Shared(&result).retain(MachineIntegerType::Int64));
@@ -2437,9 +2437,8 @@ fn apply_pointer_difference(
         obligations,
         assumptions,
         move |facts, obligations| {
-            let admit = |word: &SharedMachineIntegerTerm| {
-                RetainedInt64::from_exact_root(&word.producer_root())
-            };
+            let admit =
+                |word: &SharedMachineIntegerTerm| RetainedInt64::from_exact_root(word.producer());
             let Some(left) = admit(&left) else {
                 return vec![pointer_difference_refusal(
                     INDEX_NOT_ADMITTED,
@@ -3494,7 +3493,7 @@ fn pointer_add_wide_index_paths(
     pointer_offset_by_elements_paths(
         state,
         pointer,
-        &offset.producer_root(),
+        offset.producer(),
         byte_width,
         unsigned,
         true,

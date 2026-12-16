@@ -740,7 +740,7 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
                 iterated.guard().base(),
                 iterated.guard().cell_width,
             )
-            .and_then(|index| StoredMachineTerm::from_root(index.producer_root().into_owned()))
+            .and_then(|index| StoredMachineTerm::from_root(index.producer().clone()))
         else {
             return Err(refusal(
                 "the stored address is not a guard cell Click can index",

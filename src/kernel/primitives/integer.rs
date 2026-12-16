@@ -2405,11 +2405,6 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    // TODO(M5-delete): move callers that previously opened an owned slot to `producer`.
-    pub(crate) fn producer_root(&self) -> std::borrow::Cow<'_, KernelTerm> {
-        std::borrow::Cow::Borrowed(self.producer())
-    }
-
     pub(in crate::kernel) fn identity_root(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
             MachineIntegerOperand::ExactShared { _identity, .. } => _identity.shared_operand(),

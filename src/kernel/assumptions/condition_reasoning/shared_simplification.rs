@@ -43,7 +43,7 @@ impl PureFactContext {
                             .simplify_machine_operand_under_assumptions(V::Shared(term), format);
                         mapped.insert(
                             term.id(),
-                            child.producer_root().with_machine_observation_type(format),
+                            child.producer().with_machine_observation_type(format),
                         );
                         continue;
                     }
@@ -142,11 +142,7 @@ impl PureFactContext {
                     V::Shared(&root).retain(format)
                 }
             };
-            let node = |value: &S| {
-                value
-                    .producer_root()
-                    .with_machine_observation_type(value.ty())
-            };
+            let node = |value: &S| value.producer().with_machine_observation_type(value.ty());
             // The scalar classes hold 32-bit words: their constant says nothing
             // about the other bits of a wider or narrower observation.
             let word32 = matches!(
@@ -172,9 +168,9 @@ impl PureFactContext {
                 retain(root.clone())
             } else if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
             {
-                let producer = observation.producer_root();
-                let simplified = walk(facts, &producer, format, preserve_written, memo);
-                if simplified.producer_root().as_ref() == producer.as_ref() {
+                let producer = observation.producer();
+                let simplified = walk(facts, producer, format, preserve_written, memo);
+                if simplified.producer() == producer {
                     retain(root.clone())
                 } else {
                     simplified
@@ -467,7 +463,7 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
         let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::UInt64);
-        let result = value.producer_root();
+        let result = value.producer();
         let Some(("outer", [WrittenWordSlot::Call(inner), wide])) =
             result.node().written_word_slots()
         else {

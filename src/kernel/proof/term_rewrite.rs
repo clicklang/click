@@ -6153,8 +6153,8 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         value: &SharedMachineIntegerTerm,
     ) -> Result<IntegerTerm, IntegerTerm> {
-        let root = value.producer_root();
-        let Some(result) = self.shared_machine_operand(&root) else {
+        let root = value.producer();
+        let Some(result) = self.shared_machine_operand(root) else {
             if self.refusal_status().is_none() {
                 self.unsupported_integer_scope = true;
             }
@@ -8748,8 +8748,8 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         endpoint: &SharedIntegerRangeEndpoint,
     ) -> SharedIntegerRangeEndpoint {
-        let root = endpoint.machine_operand().producer_root();
-        let Some(rewritten) = self.shared_machine_operand(&root) else {
+        let root = endpoint.machine_operand().producer();
+        let Some(rewritten) = self.shared_machine_operand(root) else {
             if self.refusal_status().is_none() {
                 self.unsupported_integer_scope = true;
             }
@@ -14274,7 +14274,7 @@ mod tests {
         assert_eq!(*retained_item, nested_item);
         assert!(
             matches!(retained_body.as_ref(), IntegerTerm::Machine(machine)
-            if machine.producer_root().as_ref() == &replacement)
+            if machine.producer() == &replacement)
         );
     }
 
@@ -14320,7 +14320,7 @@ mod tests {
         assert!(matches!(integer.as_ref(), IntegerTerm::Variable(variable)
             if *variable == *fresh_accumulator));
         assert!(matches!(machine.as_ref(), IntegerTerm::Machine(machine)
-            if machine.producer_root().as_ref() == &replacement));
+            if machine.producer() == &replacement));
     }
 
     #[test]

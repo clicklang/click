@@ -94,8 +94,8 @@ fn index_loaded_from_an_opaque_cell_takes_a_canonical_offset() {
             panic!("exactly one index from the length cell");
         };
         let exports = crate::kernel::KernelTermExport::machine_export_count();
-        let root = index.producer_root();
-        let (_, address, kind) = crate::kernel::MachineOperandView::Shared(&root)
+        let root = index.producer();
+        let (_, address, kind) = crate::kernel::MachineOperandView::Shared(root)
             .written_read_parts()
             .expect("the index retains its structural read");
         assert_eq!(address, &len_cell);
