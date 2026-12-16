@@ -510,17 +510,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             .map(ProgramValue::of_stored_bool),
         // Rule C1: a `Bool` read as an integer is its cast at the target's
         // format, 1 when it holds and 0 otherwise.
-        (
-            target @ (ProgramType::Int8
-            | ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64),
-            ProgramValue::Bool(word),
-        ) => {
+        (target, ProgramValue::Bool(word)) if target.is_integer_up_to_64_bits() => {
             if target == ProgramType::UInt64 {
                 return RetainedUInt64::from_boolean(&word).map(ProgramValue::UInt64);
             }
@@ -555,17 +545,11 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
                 value.operand_view(),
             ))
         }
-        (
-            target @ (ProgramType::Int8
-            | ProgramType::UInt8
-            | ProgramType::Int16
-            | ProgramType::UInt16
-            | ProgramType::Int32
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64),
-            value @ crate::kernel::integer64_c_value!(_),
-        ) => convert_program_integer(value, target, conversion, obligations, assumptions),
+        (target, value @ crate::kernel::integer64_c_value!(_))
+            if target.is_integer_up_to_64_bits() =>
+        {
+            convert_program_integer(value, target, conversion, obligations, assumptions)
+        }
         (ProgramType::Float32, ProgramValue::Float32(value)) => Some(ProgramValue::Float32(value)),
         (ProgramType::Float32, ProgramValue::Float64(value)) => {
             let format = crate::kernel::KernelFloatType::Float32;
@@ -603,17 +587,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             target @ (ProgramType::Float32 | ProgramType::Float64),
             value @ (crate::kernel::integer64_c_value!(_)),
         ) => integer_to_float_value(value, target),
-        (
-            target @ (ProgramType::Int8
-            | ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64),
-            ProgramValue::Float32(value),
-        ) => {
+        (target, ProgramValue::Float32(value)) if target.is_integer_up_to_64_bits() => {
             if let Some(bits) =
                 crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
             {
@@ -622,17 +596,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
                 float_to_integer_conversion_value(value.root(), target, obligations, assumptions)
             }
         }
-        (
-            target @ (ProgramType::Int8
-            | ProgramType::Int16
-            | ProgramType::Int32
-            | ProgramType::UInt8
-            | ProgramType::UInt16
-            | ProgramType::UInt32
-            | ProgramType::Int64
-            | ProgramType::UInt64),
-            ProgramValue::Float64(value),
-        ) => {
+        (target, ProgramValue::Float64(value)) if target.is_integer_up_to_64_bits() => {
             if let Some(bits) =
                 crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
             {
@@ -2368,17 +2332,7 @@ pub(super) fn evaluate_cast_value_paths(
                 let first_conversion_obligation = obligations.len();
                 let float_to_integer =
                     matches!(value, ProgramValue::Float32(_) | ProgramValue::Float64(_))
-                        && matches!(
-                            target_type,
-                            ProgramType::Int8
-                                | ProgramType::UInt8
-                                | ProgramType::Int16
-                                | ProgramType::UInt16
-                                | ProgramType::Int32
-                                | ProgramType::UInt32
-                                | ProgramType::Int64
-                                | ProgramType::UInt64
-                        )
+                        && target_type.is_integer_up_to_64_bits()
                         && matches!(
                             integer_mode,
                             IntegerCastMode::Standard

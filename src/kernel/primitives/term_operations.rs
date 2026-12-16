@@ -2275,6 +2275,10 @@ impl ProgramType {
         CallbackSignature::from_encoded(signature)
     }
 
+    pub(crate) fn is_integer_up_to_64_bits(self) -> bool {
+        MachineIntegerType::from_program_type(self).is_some_and(|ty| ty.format().bits() <= 64)
+    }
+
     pub fn is_pointer(self) -> bool {
         self.pointee_type().is_some()
             || matches!(

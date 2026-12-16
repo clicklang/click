@@ -328,17 +328,7 @@ fn execute_program_lvalue_update_paths(
             paths.push(StatementExecutionPath::new(outcome, facts, obligations));
             continue;
         };
-        let supported_integer_update = matches!(
-            lvalue.value_type,
-            ProgramType::Int8
-                | ProgramType::Int16
-                | ProgramType::Int32
-                | ProgramType::UInt8
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-        );
+        let supported_integer_update = lvalue.value_type.is_integer_up_to_64_bits();
         let supported_float_update = matches!(
             (lvalue.value_type, operator),
             (
@@ -4645,17 +4635,11 @@ fn execute_execution_statement_leaf_paths(
             ProgramStatement::Declare {
                 name,
                 initializer: None,
-                program_type:
-                    ProgramType::Int8
-                    | ProgramType::Int16
-                    | ProgramType::Int32
-                    | ProgramType::Int64
-                    | ProgramType::UInt8
-                    | ProgramType::UInt16
-                    | ProgramType::UInt32
-                    | ProgramType::UInt64,
+                program_type,
                 ..
-            } if !pending.protects_local(state, name) => {
+            } if program_type.is_integer_up_to_64_bits()
+                && !pending.protects_local(state, name) =>
+            {
                 let mut bare = state.clone();
                 bare.pending_thread_create = None;
                 let mut paths = execute_statement_paths(
