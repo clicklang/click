@@ -2725,6 +2725,35 @@ fn function_result_type(ty: &ClickType) -> Result<SpecValueType, ClickError> {
     })
 }
 
+fn checked_let_body(
+    name: &SurfaceBinder,
+    click_type: Option<&ClickType>,
+    value: &SyntaxTerm,
+    body: &SyntaxTerm,
+    mut value_type: SpecValueType,
+    context: &str,
+    infer: &mut dyn FnMut(&SyntaxTerm) -> Result<SpecValueType, ClickError>,
+) -> Result<SyntaxTerm, ClickError> {
+    if let Some(expected) = click_type
+        && !spec_value_matches_click_type(&value_type, expected)
+        && let Some(narrow) =
+            narrow_arithmetic_value_type(value, expected, &format!("`let {name}`"), infer)?
+    {
+        value_type = narrow;
+    }
+    if let Some(expected) = click_type
+        && !spec_value_matches_click_type(&value_type, expected)
+    {
+        return Err(ClickError::new(format!(
+            "let binding `{name}` expects {}, got {} in {context}",
+            describe_click_type(expected),
+            describe_spec_value_type(&value_type)
+        )));
+    }
+    substitute_contract_expression(body, &BTreeMap::from([(name.clone(), value.clone())]))
+        .map_err(ClickError::new)
+}
+
 fn infer_spec_value_type(
     expression: &SyntaxTerm,
     variables: &BinderMap<InterfaceType>,
@@ -2913,38 +2942,22 @@ fn infer_spec_value_type(
             // its surrounding spec expression supplies a context.  A typed
             // Integer let is one such context, including a theorem with no
             // Integer parameter at all.
-            let mut value_type = if matches!(click_type, Some(ClickType::Integer))
+            let value_type = if matches!(click_type, Some(ClickType::Integer))
                 && is_untyped_integer_literal_expression(value)
             {
                 SpecValueType::Integer
             } else {
                 infer_spec_value_type(value, variables, click_functions, context)?
             };
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-                && let Some(narrow) = narrow_arithmetic_value_type(
-                    value,
-                    expected,
-                    &format!("`let {name}`"),
-                    &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
-                )?
-            {
-                value_type = narrow;
-            }
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_spec_value_type(&value_type)
-                )));
-            }
-            let substituted = substitute_contract_expression(
+            let substituted = checked_let_body(
+                name,
+                click_type.as_ref(),
+                value,
                 body,
-                &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
-            )
-            .map_err(ClickError::new)?;
+                value_type,
+                context,
+                &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
+            )?;
             infer_spec_value_type(&substituted, variables, click_functions, context)
         }
         expression @ SyntaxTerm::Call { name, .. } if is_integer_truncation(name) => {
@@ -4081,32 +4094,16 @@ pub(super) fn infer_contract_expression_type(
             value,
             body,
         } => {
-            let mut value_type = infer_spec_value_type(value, variables, click_functions, context)?;
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-                && let Some(narrow) = narrow_arithmetic_value_type(
-                    value,
-                    expected,
-                    &format!("`let {name}`"),
-                    &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
-                )?
-            {
-                value_type = narrow;
-            }
-            if let Some(expected) = click_type
-                && !spec_value_matches_click_type(&value_type, expected)
-            {
-                return Err(ClickError::new(format!(
-                    "let binding `{name}` expects {}, got {} in {context}",
-                    describe_click_type(expected),
-                    describe_spec_value_type(&value_type)
-                )));
-            }
-            let substituted = substitute_contract_expression(
+            let value_type = infer_spec_value_type(value, variables, click_functions, context)?;
+            let substituted = checked_let_body(
+                name,
+                click_type.as_ref(),
+                value,
                 body,
-                &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
-            )
-            .map_err(ClickError::new)?;
+                value_type,
+                context,
+                &mut |leaf| infer_spec_value_type(leaf, variables, click_functions, context),
+            )?;
             infer_contract_expression_type(&substituted, variables, click_functions, context)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(

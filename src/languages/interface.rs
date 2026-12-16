@@ -2254,6 +2254,38 @@ impl InterfaceType {
         }
     }
 
+    /// Field representations shared by the C and Click struct-by-value rules.
+    pub(crate) fn is_common_by_value_field(self) -> bool {
+        super::c::syntax::is_non_bool_integer_type(self)
+            || matches!(
+                self,
+                Self::Float32
+                    | Self::Float64
+                    | Self::Int32Array(_)
+                    | Self::UInt32Array(_)
+                    | Self::Int128Array(_)
+                    | Self::Int64Array(_, _)
+                    | Self::UInt128Array(_)
+                    | Self::UInt64Array(_, _)
+                    | Self::CharArray(_, _)
+                    | Self::UInt8Array(_)
+                    | Self::Float32Array(_)
+                    | Self::Float64Array(_)
+                    | Self::Int32Pointer
+                    | Self::CharPointer(_)
+                    | Self::UInt8Pointer
+                    | Self::UInt32Pointer
+                    | Self::Float32Pointer
+                    | Self::Float64Pointer
+                    | Self::Int32PointerPointer
+                    | Self::CharPointerPointer(_)
+                    | Self::UInt8PointerPointer
+                    | Self::Float32PointerPointer
+                    | Self::Float64PointerPointer
+                    | Self::FunctionPointer(_)
+            )
+    }
+
     /// A pointer to a numeric pointer, excluding void ** and arrays.
     pub(crate) fn is_numeric_pointer_pointer(self) -> bool {
         matches!(
