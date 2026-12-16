@@ -494,6 +494,15 @@ impl WrittenWordSlot {
             if matches!(root.node(), KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }))
     }
 
+    /// At a bit observation the entire floating expression is an atom.
+    /// Its branches and arguments still belong to their floating carriers.
+    pub(in crate::kernel) fn is_float_expression(&self) -> bool {
+        self.is_float_arithmetic()
+            || matches!(self, Self::Float(root)
+            if matches!(root.node(), KernelTermNode::FloatConvert { .. }
+              | KernelTermNode::FloatCall(_) | KernelTermNode::If { .. } | KernelTermNode::Match(_)))
+    }
+
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
             Self::Leaf(leaf, _) => Some(leaf.leaf()),
@@ -916,10 +925,7 @@ impl KernelTermNode {
     fn written_word_input(&self) -> Option<&WrittenWordInput> {
         Some(match self {
             KernelTermNode::WrittenMachine(KernelWrittenMachine { source: value, .. }) => value,
-            KernelTermNode::ImportedScalar(KernelImportedScalar {
-                source: ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value),
-                ..
-            }) => value,
+            KernelTermNode::ImportedScalar(input) => &input.source,
             _ => return None,
         })
     }
@@ -1226,7 +1232,7 @@ mod tests {
             ),
         ];
         let arguments = vec![
-            PureFunctionArgument::Value(t::int32_value(&t::int32_variable(997_608))),
+            PureFunctionArgument::Value(t::int32_value(t::int32_variable(997_608))),
             PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::observe_shared(
                     Ty::UInt32,
@@ -1565,6 +1571,82 @@ mod tests {
                 assert!(!root.node().written_call_has_native_output());
             }
         }
+    }
+
+    #[test]
+    fn imported_scalar_observations_key_the_supplied_bits_without_opening_word_outputs() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let observe = |root: &KernelTerm| {
+            let KernelTermNode::ImportedScalar(input) = root.node() else {
+                panic!("scalar input")
+            };
+            root.observe_imported_scalar(input)
+        };
+        use MachineIntegerType as Ty;
+        let before = KernelTermExport::machine_export_count();
+        let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
+        let wrap = |input: &KernelTerm| {
+            KernelTerm::algebraic_call(ty.clone(), "capture".into(), vec![(input.clone(), None)])
+        };
+        for ty in [
+            ProgramType::Bool,
+            ProgramType::Float32,
+            ProgramType::Float64,
+        ] {
+            let literal = |format, bits| {
+                WrittenWordSlot::rewritten_argument(KernelTerm::written_machine_literal(
+                    format, bits,
+                ))
+                .unwrap()
+            };
+            let make = |format, bits| KernelTerm::owned_imported_scalar(ty, literal(format, bits));
+            let a = make(Ty::UInt32, 17);
+            let b = make(Ty::UInt32, 17);
+            let c = make(Ty::Int32, 17);
+            let d = make(Ty::UInt32, (1u128 << 80) | 17);
+            assert_ne!(a, b);
+            let observed = observe(&a);
+            assert_ne!(observed, a);
+            assert!(wrap(&a).algebraic_syntax_equal(&wrap(&b)));
+            assert!(wrap(&a).algebraic_syntax_equal(&wrap(&observed)));
+            assert!(!wrap(&a).algebraic_syntax_equal(&wrap(&c)));
+            assert!(!wrap(&a).algebraic_syntax_equal(&wrap(&d)));
+            assert_eq!(observe(&b), observed);
+            assert_eq!(observe(&observed), observed);
+            assert_ne!(observe(&c), observed);
+            assert_ne!(observe(&d), observed);
+            for term in [&a, &b, &c, &d, &observed] {
+                let Some(WrittenWordSlot::Leaf(_, output)) = term.node().written_word_slot() else {
+                    panic!("literal")
+                };
+                assert!(output.get().is_none());
+            }
+        }
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let call = |name: &str, bits| {
+                KernelTerm::opaque_float_call(
+                    format,
+                    name.into(),
+                    vec![
+                        WrittenWordSlot::rewritten_argument(
+                            crate::kernel::test_terms::int32_literal(bits),
+                        )
+                        .unwrap(),
+                    ],
+                )
+            };
+            let a = call("load_bits", 7);
+            let b = call("load_bits", 7);
+            assert_ne!(a, b);
+            assert_eq!(observe(&a), observe(&b));
+            assert_ne!(observe(&a), observe(&call("load_bits", 8)));
+            assert_ne!(observe(&a), observe(&call("other", 7)));
+            assert!(wrap(&a).algebraic_syntax_equal(&wrap(&b)));
+            assert!(!wrap(&a).algebraic_syntax_equal(&wrap(&call("load_bits", 8))));
+            assert!(!a.node().written_call_has_native_output());
+            assert!(!b.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

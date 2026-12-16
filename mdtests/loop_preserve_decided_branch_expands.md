@@ -3,17 +3,10 @@
 The loop body's C `if` tests `a[i] == 0`, which the precondition refutes, so
 the kernel decides the branch: only the `else` arm is feasible. The proof
 spells that with `branch { true => { close(); } false => { step(); } }`.
-The checked certificate records a decided branch as a logical `if` over the
-C condition whose infeasible arm is empty, and whole-claim expansion prints
-it that way.
-
-A preservation proof must read that expanded `if` as the checked C split it
-spells, as a function body does, not as a proof-level case split. Read as a
-case split, the empty `then` arm kept the refuted path alive, the
-continuation's `step()` ran the C `then` arm on it, and the expanded
-certificates for the feasible path no longer matched: `click expand --claim`
-emitted a rewrite that did not verify. `src/surface/tests/expansion_tests.rs`
-expands this claim and reverifies it.
+Whole-claim expansion keeps the checked C split as a `branch` and leaves
+the refuted arm empty. The continuation must run only on the feasible
+path. The regression test in `src/surface/tests/expansion_tests.rs` checks
+that shape and replays the expansion with implicit solving disabled.
 
 ```c filename=loop_preserve_decided_branch_expands.c
 int32 count_zero_run(int32* a, int32 n) {

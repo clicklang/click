@@ -582,9 +582,9 @@ impl TermClasses {
                     self.intern_machine_atom(width, MachineAtom(call))
                 }
                 node if let Some(slot) = node.written_word_slot()
-                    && slot.is_float_arithmetic() =>
+                    && slot.is_float_expression() =>
                 {
-                    // Keep float arithmetic opaque at the width of this query.
+                    // Keep the float expression opaque at the width of this query.
                     // A bit observation does not perform a numeric conversion.
                     let format = graph_format(width);
                     let operand = crate::kernel::SharedMachineIntegerTerm::from_shared(

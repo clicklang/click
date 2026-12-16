@@ -24,6 +24,7 @@ impl<'a> PredicateWord<'a> {
     /// The word a predicate operand orders and hashes as: a written word as
     /// itself, a typed root through its retained producer shape.
     pub(in crate::kernel) fn from_operand(operand: MachineOperandView<'a>) -> Self {
+        let operand = operand.written_producer();
         match operand {
             MachineOperandView::Old(word) => Self::Native(word),
             MachineOperandView::Shared(root) => {
@@ -80,6 +81,143 @@ impl<'a> PredicateWord<'a> {
             }
         }
         Self::from_view(view)
+    }
+
+    /// A conditional or a havoc match hashes its nested fields in declaration
+    /// order. Top-level predicate matches and folds use a storage key instead.
+    pub(in crate::kernel) fn hash_structural_operand(
+        operand: MachineOperandView<'a>,
+        state: &mut impl Hasher,
+    ) {
+        use std::borrow::Cow;
+        enum Field<'a> {
+            Word(MachineOperandView<'a>),
+            Arm(&'a str, Cow<'a, [AlgebraicValue]>),
+            Binders(Variable, Variable),
+            CastTypes(MachineIntegerType, MachineIntegerType),
+        }
+
+        let mut fields = vec![Field::Word(operand)];
+        while let Some(field) = fields.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let operand = match field {
+                Field::Arm(variant, bindings) => {
+                    variant.hash(state);
+                    bindings.hash(state);
+                    continue;
+                }
+                Field::Binders(accumulator, item) => {
+                    accumulator.hash(state);
+                    item.hash(state);
+                    continue;
+                }
+                Field::CastTypes(source, destination) => {
+                    source.hash(state);
+                    destination.hash(state);
+                    continue;
+                }
+                Field::Word(view) => view.written_producer(),
+            };
+            let root = match operand {
+                MachineOperandView::Old(word) => {
+                    word.hash(state);
+                    continue;
+                }
+                MachineOperandView::Shared(root) => root,
+            };
+            if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
+                fields.push(Field::Word(MachineOperandView::Shared(
+                    word.argument_root(),
+                )));
+                continue;
+            }
+            if let Some((guard, [yes, no])) = operand.conditional_view() {
+                4isize.hash(state);
+                guard.stored_field().hash(state);
+                fields.extend([Field::Word(no), Field::Word(yes)]);
+            } else if let Some((accumulator, item, [start, end, initial, body])) = operand.fold() {
+                5isize.hash(state);
+                fields.extend([
+                    Field::Word(body),
+                    Field::Binders(accumulator, item),
+                    Field::Word(initial),
+                    Field::Word(end),
+                    Field::Word(start),
+                ]);
+            } else if let Some(matched) = operand.matched() {
+                8isize.hash(state);
+                matched.scrutinee.hash(state);
+                matched.arms().len().hash(state);
+                for arm in matched.arms().rev() {
+                    fields.push(Field::Word(arm.body));
+                    fields.push(Field::Arm(
+                        arm.variant,
+                        arm.written_bindings().expect("machine match bindings"),
+                    ));
+                }
+            } else if let Some((spelling, source, destination, child)) = operand.cast() {
+                super::exact_key::CAST_RANK.hash(state);
+                spelling.hash(state);
+                fields.extend([Field::CastTypes(source, destination), Field::Word(child)]);
+            } else if let Some((name, args)) = operand.word_call() {
+                CALL_RANK.hash(state);
+                name.hash(state);
+                args.len().hash(state);
+                fields.extend(args.iter().rev().map(Field::Word));
+            } else if let Some((name, input)) = root.numeric_conversion_parts() {
+                CALL_RANK.hash(state);
+                name.hash(state);
+                1usize.hash(state);
+                fields.push(Field::Word(MachineOperandView::Shared(input)));
+            } else if let Some((name, inputs)) = operand.mixed_call() {
+                MIXED_CALL_RANK.hash(state);
+                name.hash(state);
+                inputs.len().hash(state);
+                for input in inputs {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match input {
+                        ApplicationArgumentView::Descriptor(argument) => argument.hash(state),
+                        ApplicationArgumentView::Scalar(scalar) => {
+                            scalar.hash_scalar_argument(state)
+                        }
+                    }
+                }
+            } else if let KernelTermNode::FloatCall(call) = root.node() {
+                MIXED_CALL_RANK.hash(state);
+                call.name.hash(state);
+                call.arguments.len().hash(state);
+                for (root, carrier) in call.arguments.iter().zip(&call.shared_machine_arguments) {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let Some(selected) = carrier {
+                        PureFunctionArgument::SharedMachine(selected.clone()).hash(state);
+                    } else {
+                        ExactMixedCallKey::hash_argument_root(root, state);
+                    }
+                }
+            } else if let KernelTermNode::Call { name, arguments } = root.node() {
+                MIXED_CALL_RANK.hash(state);
+                name.hash(state);
+                arguments.len().hash(state);
+                for argument in arguments {
+                    crate::instrumentation::record_deterministic_work(1);
+                    ExactMixedCallKey::hash_argument_root(argument, state);
+                }
+            } else if let Some(view) = operand.written_argument_operand() {
+                fields.push(Field::Word(view));
+            } else if let Some(leaf) = operand.written_leaf() {
+                ScalarAtom::written(leaf).hash(state);
+            } else if let Some(key) = Self::from_operand(operand).exact_written_key() {
+                key.hash(state);
+            } else if let Some(key) = super::exact_key::float_argument_key(root) {
+                key.hash(state);
+            } else {
+                let word = Self::from_operand(operand);
+                match word {
+                    Self::Count(_) | Self::Arithmetic(_) => word.hash(state),
+                    _ => unreachable!("structural machine operand"),
+                }
+            }
+        }
     }
 
     fn exact_written_key(self) -> Option<ExactWrittenKey<'a>> {
@@ -252,15 +390,26 @@ impl<'a> PredicateWord<'a> {
         (rank != other).then(|| rank.cmp(&other))
     }
 
+    fn order_root(root: &'a KernelTerm, other: Self) -> Ordering {
+        if let Some(order) = Self::compare_root(root, other) {
+            return order;
+        }
+        let operand = MachineOperandView::Shared(root).written_producer();
+        if let Self::Count(count) = other {
+            return operand.counted_application().cmp(&Some(count));
+        }
+        // Compare the constructor fields that have no independent atom key.
+        // In particular a choice compares its guard before either branch.
+        crate::kernel::machine_operand_syntax_cmp(operand, other.operator_view())
+    }
+
     fn operator_view(self) -> MachineOperandView<'a> {
         match self {
             Self::Native(word) => MachineOperandView::Old(word),
-            Self::Arithmetic(root) | Self::Fold(root) | Self::Match(root) => {
+            Self::Arithmetic(root) | Self::Fold(root) | Self::Match(root) | Self::Root(root) => {
                 MachineOperandView::Shared(root)
             }
-            Self::Root(_) | Self::Count(_) => {
-                unreachable!("root and count keys handled separately")
-            }
+            Self::Count(_) => unreachable!("count has its own comparison"),
         }
     }
 
@@ -309,20 +458,8 @@ impl Ord for PredicateWord<'_> {
         match (*self, *other) {
             (Self::Native(a), Self::Native(b)) => a.cmp(b),
             (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
-            (Self::Root(root), right) => {
-                if let Some(order) = Self::compare_root(root, right) {
-                    return order;
-                }
-                let word = MachineOperandView::Shared(root).written_predicate_operand();
-                PredicateWord::Native(&word).cmp(&right)
-            }
-            (left, Self::Root(root)) => {
-                if let Some(order) = Self::compare_root(root, left) {
-                    return order.reverse();
-                }
-                let word = MachineOperandView::Shared(root).written_predicate_operand();
-                left.cmp(&PredicateWord::Native(&word))
-            }
+            (Self::Root(root), right) => Self::order_root(root, right),
+            (left, Self::Root(root)) => Self::order_root(root, left).reverse(),
             (Self::Count(a), Self::Count(b))
             | (Self::Count(a), Self::Native(OldMachineTerm::PureApplicationCount(b))) => a.cmp(b),
             (Self::Native(OldMachineTerm::PureApplicationCount(a)), Self::Count(b)) => a.cmp(b),
@@ -375,11 +512,9 @@ impl Hash for PredicateWord<'_> {
                 } else if let Some(leaf) = operand.written_leaf() {
                     ScalarAtom::written(leaf).hash(state);
                 } else if !root.hash_leaf_binary_as_word(state) {
-                    let written = operand.written_predicate_operand();
-                    PredicateWord::Native(&written).hash(state);
+                    Self::hash_structural_operand(operand, state);
                 }
             }
-
             Self::Arithmetic(root) => match root.node() {
                 KernelTermNode::MachineBinary {
                     format,
@@ -411,6 +546,30 @@ impl Hash for PredicateWord<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choices_order_guard_then_both_branches_without_opening_words() {
+        use crate::kernel::test_terms::{int32_literal, machine_if};
+        let _session = crate::kernel::VerificationSession::enter();
+        let guards = [719_095, 719_096].map(|id| StoredConditionTerm::variable(Variable(id)));
+        let make = |index: usize, yes, no| {
+            machine_if(&guards[index], int32_literal(yes), int32_literal(no))
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let roots = [make(0, 1, 2), make(0, 1, 3), make(0, 2, 0), make(1, 0, 0)];
+        for (i, a) in roots.iter().enumerate() {
+            for (j, b) in roots.iter().enumerate() {
+                let left = PredicateWord::from_operand(MachineOperandView::Shared(a));
+                let right = PredicateWord::from_operand(MachineOperandView::Shared(b));
+                let expected = guards[usize::from(i == 3)]
+                    .cmp(&guards[usize::from(j == 3)])
+                    .then(i.cmp(&j));
+                assert_eq!(left.cmp(&right), expected);
+            }
+            assert!(!a.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn predicate_keys_keep_address_and_conversion_fields_without_export() {

@@ -441,10 +441,7 @@ pub(super) fn abstract_guard_acquisition_refusal(
             "cannot establish that the mutex is available: an input guard has an unresolved mutex address".into(),
         ));
     }
-    let requested = storage_range(
-        mutex,
-        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
-    );
+    let requested = storage_range(mutex, crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES);
     ledger_storage_write_refusal(&inputs.guard_ledger, &requested, assumptions, false).map(|_| {
         super::RuntimeError::FunctionContract(
             "cannot establish that the mutex is available: an input mutex_guard may hold it".into(),
@@ -3627,8 +3624,9 @@ mod tests {
                     .clone()
                     .store(address.clone(), int8(17)),
             );
-            let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
+            let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
+                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
+                    .kernel_binding(),
             ));
             let statement = ProgramStatement::Call {
                 dispatch: crate::kernel::CallDispatch::Direct,
@@ -3900,8 +3898,8 @@ mod tests {
                 .store(pointer.clone(), int8(17))
                 .store(prefix.clone(), int32(23)),
         );
-        let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
+        let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
+            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
         ));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,
@@ -3994,8 +3992,9 @@ mod tests {
             if name == "pthread_mutex_unlock" {
                 context = context.acquire_current(&pointer, &assumptions).unwrap();
             }
-            let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
+            let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
+                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
+                    .kernel_binding(),
             ));
             let paths = eval::execute_execution_statement_paths(
                 context.state(),
@@ -4600,8 +4599,8 @@ mod tests {
         name: &str,
     ) -> Result<ExecutionState, super::super::RuntimeError> {
         use super::super::*;
-        let environment = ExecutionEnvironment::new().with_modeled_pthread_binding(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin(),
+        let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
+            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
         ));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,

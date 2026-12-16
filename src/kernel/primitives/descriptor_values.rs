@@ -1334,9 +1334,9 @@ impl StoredMachineTerm {
     ) -> Option<Self> {
         match operand {
             MachineOperandView::Shared(root) => Self::from_root(root.clone()),
-            MachineOperandView::Old(word) => {
-                Some(Self::from_written_word(written_format, word.clone()))
-            }
+            MachineOperandView::Old(word) => Self::from_root(
+                crate::kernel::execution_value::machine_word_root(written_format, word),
+            ),
         }
     }
 
@@ -1352,9 +1352,6 @@ impl StoredMachineTerm {
 
     /// Import a written word into its root at `ty`.
     // TODO(M5-delete): callers still holding written words.
-    pub(crate) fn from_written_word(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        Self(RetainedProgramValue::from_machine_word(ty, value))
-    }
     pub(super) fn from_retained_value(value: &RetainedProgramValue) -> Option<Self> {
         MachineIntegerType::from_program_type(value.program_type())?;
         if value.is_pointer_integer()
@@ -2514,36 +2511,6 @@ impl<'a> MachineOperandView<'a> {
             (Self::Old(a), Self::Old(b)) => a == b,
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
             _ => self.written_scalar_key() == other.written_scalar_key(),
-        }
-    }
-
-    /// The exact operand spelling for a consumer of a written machine predicate.
-    pub(crate) fn written_predicate_operand(self) -> std::borrow::Cow<'a, OldMachineTerm> {
-        self.try_written_predicate_operand()
-            .expect("written machine predicate operand")
-    }
-
-    /// A diagnostic may see a typed shape with no compatibility spelling.
-    pub(crate) fn try_written_predicate_operand(
-        self,
-    ) -> Result<std::borrow::Cow<'a, OldMachineTerm>, &'static str> {
-        match self {
-            Self::Old(value) => Ok(std::borrow::Cow::Borrowed(value)),
-            Self::Shared(root) => {
-                if let Some(input) = root.retained_machine_input() {
-                    return Ok(std::borrow::Cow::Borrowed(input));
-                }
-                // A Click call root carries its application: its written
-                // spelling is that call's word, as its stored slot held it.
-                if let Some(application) = root.captured_machine_application() {
-                    return Ok(std::borrow::Cow::Borrowed(application.native_call()));
-                }
-                let word = match root.written_shallow_machine_arithmetic() {
-                    Some(word) => word,
-                    None => KernelTermExport::condition_machine_operand(root)?,
-                };
-                Ok(std::borrow::Cow::Owned(word))
-            }
         }
     }
 }

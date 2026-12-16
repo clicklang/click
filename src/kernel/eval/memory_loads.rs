@@ -1962,6 +1962,29 @@ fn evaluate_retained_memory_load_case(
     // Borrowing the transported context here also freezes it, which is what
     // keeps the scope's registered address describing this exact fact set.
     let assumptions = load_assumptions.as_ref().unwrap_or(assumptions);
+    let symbolic_path = |memory: &SymbolicMemory,
+                         mut facts: ExecutionFacts,
+                         obligations,
+                         assumptions: &PureFactContext| {
+        let snapshot = if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
+            written
+        } else {
+            memory
+        };
+        let outcome = match symbolic_value(snapshot, &mut facts, assumptions) {
+            Some(value) => ExpressionOutcome::Value(value),
+            None => ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                pointer: pointer.clone(),
+                value_type,
+                stored: None,
+            }),
+        };
+        ExpressionPath {
+            outcome,
+            facts,
+            obligations,
+        }
+    };
     // Construction storage remains unwritten under other possible pointer
     // spellings. Authority alone cannot enable the external-memory shortcut;
     // let ordinary alias resolution find actual writes first.
@@ -2014,30 +2037,7 @@ fn evaluate_retained_memory_load_case(
         && assumptions.should_force_symbolic_external_loads()
         && !matches!(value_type, ProgramType::Parameter(_))
     {
-        let Some(value) = symbolic_value(
-            if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-                written
-            } else {
-                memory
-            },
-            &mut facts,
-            assumptions,
-        ) else {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                }),
-                facts,
-                obligations,
-            }];
-        };
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
+        return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
     // A pointer-typed load of a materialized int32 cell that is not a bare
@@ -2679,7 +2679,7 @@ fn evaluate_retained_memory_load_case(
                     purpose,
                     origin,
                     &read_point,
-                    symbolic_value,
+                    symbolic_path,
                 )
             });
         *compact = Some(admission);
@@ -2836,7 +2836,7 @@ fn evaluate_retained_memory_load_case(
             return paths;
         }
 
-        if let Some(mut distinct_facts) =
+        if let Some(distinct_facts) =
             with_address_case_facts(&facts, split, assumptions, &pointer, &stored_pointer, false)
         {
             // Two different addresses clear each other's bytes only when the
@@ -2875,27 +2875,12 @@ fn evaluate_retained_memory_load_case(
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
                 // the cell, and no further case is split from it.
-                let outcome = match symbolic_value(
-                    if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-                        written
-                    } else {
-                        &memory
-                    },
-                    &mut distinct_facts,
-                    assumptions,
-                ) {
-                    Some(value) => ExpressionOutcome::Value(value),
-                    None => ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                        pointer: pointer.clone(),
-                        value_type,
-                        stored: None,
-                    }),
-                };
-                paths.push(ExpressionPath {
-                    outcome,
-                    facts: distinct_facts,
+                paths.push(symbolic_path(
+                    &memory,
+                    distinct_facts,
                     obligations,
-                });
+                    assumptions,
+                ));
             }
         }
 
@@ -2914,7 +2899,7 @@ fn evaluate_retained_memory_load_case(
         purpose,
         origin,
         &read_point,
-        symbolic_value,
+        symbolic_path,
     );
     if run_selected.is_none() {
         return paths;
@@ -2942,18 +2927,19 @@ fn finish_unresolved_load(
     written: &SymbolicMemory,
     pointer: &Address,
     value_type: ProgramType,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     has_external_read_resource: bool,
     purpose: LoadPurpose,
     origin: Option<&ProgramPoint>,
     read_point: &crate::kernel::program_point::PathLink,
-    symbolic_value: impl Fn(
+    symbolic_path: impl FnOnce(
         &SymbolicMemory,
-        &mut ExecutionFacts,
+        ExecutionFacts,
+        Vec<ProofObligation>,
         &PureFactContext,
-    ) -> Option<ExecutionValue>,
+    ) -> ExecutionValuePath,
 ) -> Vec<ExecutionValuePath> {
     if memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions) {
         let value = match value_type {
@@ -2999,30 +2985,7 @@ fn finish_unresolved_load(
     }
 
     if memory.is_loadable_concretely(pointer, value_type.byte_width()) {
-        let Some(value) = symbolic_value(
-            if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-                written
-            } else {
-                memory
-            },
-            &mut facts,
-            assumptions,
-        ) else {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                }),
-                facts,
-                obligations,
-            }];
-        };
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
+        return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
     if purpose != LoadPurpose::Logical && !has_external_read_resource {
@@ -3107,31 +3070,7 @@ fn finish_unresolved_load(
         )];
     }
 
-    let Some(value) = symbolic_value(
-        if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-            written
-        } else {
-            memory
-        },
-        &mut facts,
-        assumptions,
-    ) else {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                pointer: pointer.clone(),
-                value_type,
-                stored: None,
-            }),
-            facts,
-            obligations,
-        }];
-    };
-
-    vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(value),
-        facts,
-        obligations,
-    }]
+    vec![symbolic_path(memory, facts, obligations, assumptions)]
 }
 
 /// The state whose value of an abstract type at `pointer` this

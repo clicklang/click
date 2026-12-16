@@ -1612,6 +1612,22 @@ impl Parser {
             .map_err(|message| self.error(message))
     }
 
+    pub(super) fn take_slice_projection(&mut self) -> Option<bool> {
+        if self.peek() != Some(&Token::Dot)
+            || self.tokens.get(self.position + 2) != Some(&Token::LParen)
+            || self.tokens.get(self.position + 3) != Some(&Token::RParen)
+        {
+            return None;
+        }
+        let length = match self.peek_next() {
+            Some(Token::Ident(method)) if method == "len" => true,
+            Some(Token::Ident(method)) if method == "as_ptr" => false,
+            _ => return None,
+        };
+        self.position += 4;
+        Some(length)
+    }
+
     /// `name.len()` or `name.as_ptr()` where `name` is a Rust `fn`'s slice
     /// parameter or slice local: consumes the method and answers the
     /// component it reads, `SliceLength(name)` or `SliceData(name)`, of the
@@ -1623,19 +1639,10 @@ impl Parser {
         name: &str,
         qualified: bool,
     ) -> Option<SyntaxTerm> {
-        if self.peek() != Some(&Token::Dot)
-            || self.tokens.get(self.position + 2) != Some(&Token::LParen)
-            || self.tokens.get(self.position + 3) != Some(&Token::RParen)
-            || !self.is_rust_slice_name(name)
-        {
+        if !self.is_rust_slice_name(name) {
             return None;
         }
-        let length = match self.peek_next() {
-            Some(Token::Ident(method)) if method == "len" => true,
-            Some(Token::Ident(method)) if method == "as_ptr" => false,
-            _ => return None,
-        };
-        self.position += 4;
+        let length = self.take_slice_projection()?;
         // A slice local that may hide a slice parameter of its spelling is
         // read, in a proof or when qualified, as the program resolves it
         // where it is read, its innermost live declaration (`program::name`).

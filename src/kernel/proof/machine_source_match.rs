@@ -231,7 +231,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::Application(application.identity())
                 }
-                _ if let Some((name, slots)) = Self::written_call(&term) => {
+                _ if let Some((name, slots)) = Self::written_call(term) => {
                     Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
                 }
                 node if let Some(WrittenWordSlot::Read(read, _)) = node.written_word_slot() => {

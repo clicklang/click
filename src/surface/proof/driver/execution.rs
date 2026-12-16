@@ -642,26 +642,27 @@ fn defer_post_execution_case_split<'a>(
             .any(|arm| arm.effect().direct);
     // A nested logical split on a fixed outcome can leave both a
     // discharged case and an open claim. Keep it on that claim's proof.
-    if disjunction && !cases_finish && return_fact_assertions(ensuring).is_some() {
-        if (then_branch.effect().nested || else_branch.effect().nested)
-            && let (Some(left), Some(right)) = (
-                lower_return_script(then_branch, ensuring.is_some(), true),
-                lower_return_script(else_branch, ensuring.is_some(), true),
-            )
-        {
-            let tactic = ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
-                condition,
-                ensuring.map(<[_]>::to_vec),
-                left,
-                right,
-            ));
-            return Ok(Ok(proof.defer_post_execution_source_tactic(
-                index,
-                source_index,
-                PostExecutionTactic::Leaf(tactic),
-                expansion_capture,
-            )?));
-        }
+    if disjunction
+        && !cases_finish
+        && return_fact_assertions(ensuring).is_some()
+        && (then_branch.effect().nested || else_branch.effect().nested)
+        && let (Some(left), Some(right)) = (
+            lower_return_script(then_branch, ensuring.is_some(), true),
+            lower_return_script(else_branch, ensuring.is_some(), true),
+        )
+    {
+        let tactic = ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
+            condition,
+            ensuring.map(<[_]>::to_vec),
+            left,
+            right,
+        ));
+        return Ok(Ok(proof.defer_post_execution_source_tactic(
+            index,
+            source_index,
+            PostExecutionTactic::Leaf(tactic),
+            expansion_capture,
+        )?));
     }
     if ensuring.is_none() {
         let join = if disjunction {

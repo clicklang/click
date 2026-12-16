@@ -138,12 +138,7 @@ impl<'a> CallArgument<'a> {
         };
         match root.node() {
             N::ObservedPointer(value) => Self::Shared(value.source()).retained(),
-            N::ImportedScalar(input)
-                if MachineIntegerType::from_program_type(input.carrier()).is_some() =>
-            {
-                Self::Scalar(input.carrier(), Operand::Shared(root))
-            }
-            N::ImportedScalar(input) => Self::Scalar(input.carrier(), Operand::Old(input.value())),
+            N::ImportedScalar(input) => Self::Scalar(input.carrier(), Operand::Shared(root)),
             _ => root.written_argument().map_or(self, Self::Native),
         }
     }
@@ -1016,10 +1011,7 @@ fn has_stored_spelling(view: Operand<'_>) -> bool {
     match view {
         Operand::Old(_) => true,
         Operand::Shared(root) => match root.node() {
-            N::WrittenMachine(_) | N::MachineObservationInput { .. } => true,
-            N::ImportedScalar(input) => {
-                MachineIntegerType::from_program_type(input.carrier()).is_some()
-            }
+            N::WrittenMachine(_) | N::MachineObservationInput { .. } | N::ImportedScalar(_) => true,
             _ => false,
         },
     }
@@ -1061,26 +1053,30 @@ fn numeric_call(
 }
 
 fn numeric_conversion(view: Operand<'_>) -> Option<((ProgramType, ProgramType), Operand<'_>)> {
-    match view {
-        Operand::Shared(root) => match root.node() {
+    if let Operand::Shared(root) = view {
+        match root.node() {
             N::FloatConvert {
                 source,
                 destination,
                 operand,
-            } => Some(((*source, *destination), Operand::Shared(operand))),
-            _ => None,
-        },
-        Operand::Old(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
-            let [operand] = arguments.as_slice() else {
-                return None;
-            };
-            Some((
-                crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)?,
-                Operand::Old(operand),
-            ))
+            } => {
+                return Some(((*source, *destination), Operand::Shared(operand)));
+            }
+            // Only scalar arguments previously carried as value words admit
+            // a written conversion at this boundary.
+            N::ImportedScalar(input)
+                if MachineIntegerType::from_program_type(input.carrier()).is_none() => {}
+            _ => return None,
         }
-        _ => None,
     }
+    let (name, arguments) = view.word_call()?;
+    if arguments.len() != 1 {
+        return None;
+    }
+    Some((
+        crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)?,
+        arguments.get(0)?,
+    ))
 }
 
 #[cfg(test)]
@@ -1275,6 +1271,62 @@ mod tests {
         assert!(!compare(retained, CallArgument::Native(&different)));
         assert!(!imported.has_cached_native_argument());
         assert!(!same.has_cached_native_argument());
+    }
+
+    #[test]
+    fn certification_borrows_complete_float_and_boolean_arguments_before_any_output() {
+        use crate::kernel::KernelFloatType;
+        let _session = VerificationSession::enter();
+        fn compare(a: &KernelTerm, b: &KernelTerm) -> bool {
+            Comparison::default().call_argument(CallArgument::Shared(a), CallArgument::Shared(b))
+        }
+        let before = KernelTermExport::machine_export_count();
+        for ty in [
+            ProgramType::Float32,
+            ProgramType::Float64,
+            ProgramType::Bool,
+        ] {
+            let make = |carrier, bits| {
+                KernelTerm::owned_imported_scalar(
+                    ty,
+                    WrittenWordSlot::rewritten_argument(KernelTerm::written_machine_literal(
+                        carrier, bits,
+                    ))
+                    .unwrap(),
+                )
+            };
+            let a = make(MachineIntegerType::UInt32, 7);
+            let b = make(MachineIntegerType::UInt32, 7);
+            let c = make(MachineIntegerType::Int32, 7);
+            let d = make(MachineIntegerType::UInt32, 8);
+            assert!(compare(&a, &b));
+            assert!(!compare(&a, &c));
+            assert!(!compare(&a, &d));
+            for term in [&a, &b, &c, &d] {
+                let Some(WrittenWordSlot::Leaf(_, output)) = term.node().written_word_slot() else {
+                    panic!("retained literal")
+                };
+                assert!(output.get().is_none());
+            }
+        }
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let opaque = |bits| {
+                KernelTerm::opaque_float_call(
+                    format,
+                    "certificate_input".into(),
+                    vec![WrittenWordSlot::rewritten_argument(roots::int32_literal(bits)).unwrap()],
+                )
+            };
+            let a = opaque(42);
+            let b = opaque(42);
+            let c = opaque(43);
+            assert!(compare(&a, &b));
+            assert!(!compare(&a, &c));
+            for term in [&a, &b, &c] {
+                assert!(!term.node().written_call_has_native_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

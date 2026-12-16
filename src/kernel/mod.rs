@@ -156,6 +156,8 @@ mod termination;
 pub(crate) use termination::StatementProofInput;
 pub(crate) use termination::descent_completion::DescentStep;
 pub(crate) use termination::{CallDependency, program_function_call_dependencies};
+pub(crate) mod thread_runtime;
+
 // Checked internal fork/join; binding to imported pthread declarations is a
 // separate checkpoint, so no C execution path invokes these rules yet.
 mod threads;

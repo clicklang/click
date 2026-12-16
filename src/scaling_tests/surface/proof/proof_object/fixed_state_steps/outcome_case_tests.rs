@@ -77,7 +77,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
             )
             .unwrap()
         });
-        assert!(matches!(fork, OutcomeEvidenceFork::Keep));
+        assert!(matches!(fork.evidence, OutcomeEvidenceFork::Keep));
         assert_eq!(leaves, 1, "only the checked false path is retained");
         assert!(
             work <= size * 128,

@@ -1085,7 +1085,7 @@ impl adler2::Adler32 {
        have adler_chunk_bytes(loop(1).iter.len(), 4u64) <= 22208u64;
        have to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64));
        have to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len());
-       have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) by { close(); close(); }
+       have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) by { close(); }
        have to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)));
        have chunk.as_ptr() == bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64) - 22208u64);
        have to_integer(22208u64) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64));
@@ -2302,7 +2302,7 @@ impl adler2::Adler32 {
        have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
        have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= remainder_chunk.len();
        have remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
-       have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { close(); close(); }
+       have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { close(); }
        have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()));
        have to_integer((bytes.len())) <= to_integer(bytes.len());
        have bytes.len() % 4u64 <= bytes.len();

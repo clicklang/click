@@ -419,65 +419,18 @@ fn balanced_parentheses(text: &str) -> bool {
 fn collect_program_expression_variables(expression: &ProgramExpression, names: &mut Vec<String>) {
     let mut pending = vec![expression];
     while let Some(expression) = pending.pop() {
-        match expression {
-            ProgramExpression::Variable(name) => {
-                if let Some(name) = name.named()
-                    && !names.contains(&name.to_owned())
-                {
-                    names.push(name.to_owned());
-                }
-            }
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::FunctionAddress(_)
-            | ProgramExpression::StepResult { .. } => {}
-            ProgramExpression::Cast { expression, .. }
-            | ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(expression)
-            | ProgramExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Not(expression)
-            | ProgramExpression::BitwiseNot(expression)
-            | ProgramExpression::Load(expression)
-            | ProgramExpression::TypedLoad {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression) => pending.push(expression),
-            ProgramExpression::EnumConstruct { fields, .. } => pending.extend(fields.iter().rev()),
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                pending.push(condition);
-                pending.push(then_branch);
-                pending.push(else_branch);
-            }
-            crate::kernel::binary_c_expression!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                pending.push(right);
-                pending.push(left);
-            }
+        if let ProgramExpression::Variable(name) = expression
+            && let Some(name) = name.named()
+            && !names.iter().any(|seen| seen == name)
+        {
+            names.push(name.to_owned());
+        }
+        let start = pending.len();
+        crate::kernel::program_expression::for_each_child(expression, |child| pending.push(child));
+        // Diagnostics historically visit ternaries else-first and other
+        // expressions in source order. The pending stack is last-in, first-out.
+        if !matches!(expression, ProgramExpression::Ternary { .. }) {
+            pending[start..].reverse();
         }
     }
 }
@@ -531,4 +484,18 @@ fn describe_consulted_facts_mentioning(
         "the facts"
     };
     format!("{noun} {listed}")
+}
+
+#[test]
+fn diagnostic_variables_keep_ternary_and_operand_order() {
+    use crate::kernel::program_expression::{add, variable};
+
+    let expression = ProgramExpression::Ternary {
+        condition: Box::new(variable("condition")),
+        then_branch: Box::new(add(variable("left"), variable("then"))),
+        else_branch: Box::new(add(variable("left"), variable("right"))),
+    };
+    let mut names = Vec::new();
+    collect_program_expression_variables(&expression, &mut names);
+    assert_eq!(names, ["left", "right", "then", "condition"]);
 }

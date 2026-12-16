@@ -7963,8 +7963,7 @@ pub struct ExecutionEnvironment {
     /// Installed only after the surface checks the exact built-in header and
     /// selected runtime. A pthread call must use its checked transition; an
     /// ordinary external function contract is never a substitute.
-    pub(super) modeled_pthread_binding:
-        Option<crate::languages::c::thread_runtime::ModeledPthreadBinding>,
+    pub(super) thread_runtime: Option<crate::kernel::thread_runtime::ThreadRuntimeBinding>,
     /// Resource-definition metadata for selected modeled mutex calls. Named
     /// lookup avoids scanning unrelated project definitions at each call.
     pub(super) modeled_mutex_definitions:
@@ -8023,7 +8022,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
                 "verified_function_termination_rules",
                 &self.verified_function_termination_rules,
             )
-            .field("modeled_pthread_binding", &self.modeled_pthread_binding)
+            .field("thread_runtime", &self.thread_runtime)
             .field("modeled_mutex_definitions", &self.modeled_mutex_definitions)
             .field("byte_order", &self.byte_order)
             .field("verified_loop_rules", &self.verified_loop_rules)
@@ -8050,7 +8049,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.external_function_rules == other.external_function_rules
             && self.verified_function_rules == other.verified_function_rules
             && self.verified_function_termination_rules == other.verified_function_termination_rules
-            && self.modeled_pthread_binding == other.modeled_pthread_binding
+            && self.thread_runtime == other.thread_runtime
             && self.modeled_mutex_definitions == other.modeled_mutex_definitions
             && self.byte_order == other.byte_order
             && self.verified_loop_rules == other.verified_loop_rules

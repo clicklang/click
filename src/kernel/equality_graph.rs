@@ -5544,7 +5544,7 @@ mod boolean_cast_dependency_tests {
         // selected four-byte access may supply the graph's Int32 edge.
         assert!(discover().is_empty());
         crate::kernel::eval::record_read_access_width(&point, &pointer, LoadKind::Int32, 4);
-        assert_eq!(discover(), [pointer.clone()]);
+        assert_eq!(discover(), std::slice::from_ref(&pointer));
         crate::kernel::eval::record_read_access_width(&point, &pointer, LoadKind::Int32, 8);
         assert!(discover().is_empty());
         let Some(WrittenWordSlot::Read(_, output)) = read.node().written_word_slot() else {

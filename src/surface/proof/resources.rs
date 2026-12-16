@@ -4452,27 +4452,6 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Some(spec_definitions),
             )?;
             let assumptions = pure_facts.assumptions();
-            let Some(authority_occurrence) = folded_authority_occurrence.or_else(|| {
-                post_state
-                    .resources()
-                    .unique_owned_occurrence_for_fact(&abstract_resource)
-                    .map(|(occurrence, _)| occurrence)
-            }) else {
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` path {path_index}: `fold({})` has an ambiguous folded authority",
-                    describe_resource_clause(resource)
-                )));
-            };
-            if !post_state
-                .resources()
-                .owned_occurrence_matches(authority_occurrence, &abstract_resource)
-            {
-                return Err(ClickError::new(format!(
-                    "`{claim_label}` path {path_index}: `fold({})` changed its folded authority state",
-                    describe_resource_clause(resource)
-                )));
-            }
-            let authority = &abstract_resource;
             let projections = lowered_contained
                 .iter()
                 .filter_map(|fact| fact.core_with_assumptions(assumptions))
@@ -4480,6 +4459,29 @@ fn fold_composite_resources_on_outcome_with_facts(
                 .filter(|fact| pre_fold_resources.contains_exact_representation(fact))
                 .collect::<BTreeSet<_>>();
             if !projections.is_empty() {
+                // Only a newly published view needs an exact owner. Replaying
+                // a fold can already have every projection in the frame.
+                let Some(authority_occurrence) = folded_authority_occurrence.or_else(|| {
+                    post_state
+                        .resources()
+                        .unique_owned_occurrence_for_fact(&abstract_resource)
+                        .map(|(occurrence, _)| occurrence)
+                }) else {
+                    return Err(ClickError::new(format!(
+                        "`{claim_label}` path {path_index}: `fold({})` has an ambiguous folded authority",
+                        describe_resource_clause(resource)
+                    )));
+                };
+                if !post_state
+                    .resources()
+                    .owned_occurrence_matches(authority_occurrence, &abstract_resource)
+                {
+                    return Err(ClickError::new(format!(
+                        "`{claim_label}` path {path_index}: `fold({})` changed its folded authority state",
+                        describe_resource_clause(resource)
+                    )));
+                }
+                let authority = &abstract_resource;
                 let resources = post_state
                     .resources()
                     .clone()

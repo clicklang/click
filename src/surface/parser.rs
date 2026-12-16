@@ -8001,45 +8001,8 @@ impl Parser {
             }
             if field.union_name().is_some()
                 || (field.struct_name().is_some() && !field.interface_type().is_pointer())
-                || !matches!(
-                    field.interface_type(),
-                    InterfaceType::Int8 | InterfaceType::Int16
-                        | InterfaceType::Int32
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::UInt16
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                        | InterfaceType::Float32
-                        | InterfaceType::Float64
-                        | InterfaceType::Int32Array(_)
-                        | InterfaceType::UInt32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::Int32Pointer
-                        | InterfaceType::CharPointer(_)
-                        | InterfaceType::UInt8Pointer
-                        | InterfaceType::UInt32Pointer
-                        | InterfaceType::Float32Pointer
-                        | InterfaceType::Float64Pointer
-                        | InterfaceType::Int32PointerPointer
-                        | InterfaceType::CharPointerPointer(_)
-                        | InterfaceType::UInt8PointerPointer
-                        | InterfaceType::Float32PointerPointer
-                        | InterfaceType::Float64PointerPointer
-                        // A callback field is an eight-byte pointer value,
-                        // matching the C boundary's own by-value field set.
-                        | InterfaceType::FunctionPointer(_)
-                        // A generic Rust struct's field of a type parameter.
-                        | InterfaceType::Parameter(_)
-                )
+                || !(field.interface_type().is_common_by_value_field()
+                    || matches!(field.interface_type(), InterfaceType::Parameter(_)))
             {
                 return Err(self.error(format!(
                     "struct-by-value currently supports modeled integer and floating-point fields, fixed scalar arrays, fixed-dimensional embedded-struct arrays, data-pointer fields, function-pointer fields, embedded struct fields, and named union fields; `struct {struct_name}` contains an unsupported field shape"
@@ -9668,8 +9631,18 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
+    }
+
+    fn bind_named_resource(
+        &mut self,
+        name: String,
+        resource_name: String,
+        identity: crate::kernel::ResourceBinder,
+        resource: ResourceClause,
+    ) -> ResourceClause {
         self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
+            .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
                 unnamed: false,
@@ -9685,7 +9658,7 @@ impl Parser {
             resource: Box::new(resource),
         };
         self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        target
     }
 
     /// Whether every field of `resource` is hidden: it declares none and
@@ -13231,24 +13204,7 @@ impl Parser {
             }
             None => self.fresh_resource_identity(Some(resource_name)),
         };
-        self.names
-            .bind_instance(name.clone(), (identity, resource_name.clone()));
-        let target = ResourceClause::Named {
-            binding: ResourceInstanceBinding {
-                unnamed: false,
-                name: name.clone(),
-                identity,
-                children: vec![],
-                schema: None,
-                fields: None,
-                fold_fields: None,
-                child_bindings: None,
-                from_call: false,
-            },
-            resource: Box::new(resource),
-        };
-        self.names.set_instance_target(name, target.clone());
-        Ok(target)
+        Ok(self.bind_named_resource(name, resource_name.clone(), identity, resource))
     }
 
     /// An else spine represents successive cases, including sequential C
@@ -14533,32 +14489,11 @@ impl Parser {
                     Some(Token::Arrow | Token::Dot | Token::LBracket)
                 )
             {
-                if let Some(base_union_name) = &union_name
+                let mut field = if let Some(base_union_name) = &union_name
                     && self.union_layouts.contains_key(base_union_name)
                 {
-                    let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            union_name: None,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
-                    self.validate_field_place(&field)?;
-                    let segment = Self::field_segment_from_metadata(
-                        base,
-                        Some(surface_base.clone()),
-                        &field_name,
-                        &field,
-                    );
-                    return Ok(vec![segment]);
-                }
-                if let Some(base_struct_name) = &struct_name
+                    self.resolve_union_field_metadata(base_union_name, &field_name)?
+                } else if let Some(base_struct_name) = &struct_name
                     && self.struct_layouts.contains_key(base_struct_name)
                 {
                     let field =
@@ -14576,30 +14511,26 @@ impl Parser {
                             &field,
                         );
                     }
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            union_name: None,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
-                    self.validate_field_place(&field)?;
-                    let segment = Self::field_segment_from_metadata(
-                        base,
-                        Some(surface_base.clone()),
-                        &field_name,
-                        &field,
-                    );
+                    field
+                } else {
+                    let segment =
+                        self.resolve_field_segment(base, Some(surface_base), &field_name)?;
                     return Ok(vec![segment]);
+                };
+                // Owning a union field covers its opaque storage in ABI byte units.
+                // It does not authorize reading or copying a typed union value.
+                if field.union_name.is_some() {
+                    field.interface_type = InterfaceType::UInt8;
+                    field.byte_width = 1;
+                    field.union_name = None;
                 }
-                let segment =
-                    self.resolve_field_segment(base, Some(surface_base.clone()), &field_name)?;
-                return Ok(vec![segment]);
+                self.validate_field_place(&field)?;
+                return Ok(vec![Self::field_segment_from_metadata(
+                    base,
+                    Some(surface_base),
+                    &field_name,
+                    &field,
+                )]);
             }
             let mut field_type = None;
             let mut scalar_field = false;
@@ -18166,6 +18097,22 @@ impl Parser {
                 let name = self.expect_ident("parameter name")?;
                 self.expect(Token::RParen)?;
                 return Ok(SyntaxTerm::RegionParameter { region, name });
+            }
+            // A generated Rust proof may refer to the slice returned by a
+            // call directly, without binding its result to a local first.
+            if !allocation
+                && self.verifies_rust()
+                && let Some(length) = self.take_slice_projection()
+            {
+                return Ok(SyntaxTerm::Call {
+                    name: if length {
+                        RUST_SLICE_LEN
+                    } else {
+                        RUST_SLICE_AS_PTR
+                    }
+                    .into(),
+                    arguments: vec![SyntaxTerm::RegionResult(region)],
+                });
             }
             return Ok(if allocation {
                 SyntaxTerm::RegionAllocation(region)

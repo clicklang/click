@@ -4005,7 +4005,7 @@ fn execute_verified_function_applications_with_suspension(
                 MemoryRange::object(
                     mutex.clone(),
                     crate::kernel::LayoutSize::Bytes(
-                        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
                     ),
                 )
             })
@@ -4019,7 +4019,7 @@ fn execute_verified_function_applications_with_suspension(
             let range = MemoryRange::object(
                 usage.mutex.clone(),
                 crate::kernel::LayoutSize::Bytes(
-                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                    crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
                 ),
             );
             if !mutex_storage_effects.contains(&range) {
@@ -9209,7 +9209,7 @@ pub(super) fn assumed_mutex_input_reservations(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Option<super::mutexes::MutexInputReservations> {
-    let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
+    let bytes = crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES;
     let mut ranges = Vec::new();
     let mut guard_ranges = Vec::new();
     for fact in state.resources.facts() {
@@ -21478,7 +21478,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
             }
             *mutex_storage = Some(Arc::new(super::mutexes::storage_write_range(
                 &pointer,
-                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
+                crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
             )));
             Ok(Ok(fact))
         }

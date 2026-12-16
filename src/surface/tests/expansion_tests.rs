@@ -23475,8 +23475,8 @@ fn a_decided_branch_in_a_loop_body_expands_and_reverifies() {
     let expanded = expand_c_claim_source_by_label(click_source, &sources, &selected_claim)
         .expect("the claim should expand");
     assert!(
-        !expanded.contains("branch "),
-        "the decided branch should be printed as its checked split: {expanded}"
+        expanded.contains("branch {\n                true => {\n                }\n                false => {\n                    step();"),
+        "the checked branch should omit the refuted arm's closer: {expanded}"
     );
     assert!(
         !expanded.contains("solve();"),
@@ -23617,7 +23617,7 @@ fn retained_int32_sum_result_bounds_expand_from_its_identity() {
         ),
         (
             "have (to_integer((at(loop(0).head, i) as int32)) + to_integer((1 as int32))) <= 2147483647 by {",
-            "have (to_integer((at(loop(0).head, i) as int32)) + to_integer((1 as int32))) <= ((1000 : Integer) + (1 : Integer)) by {",
+            "have (to_integer(at(loop(0).head, i)) + 1) <= ((1000 : Integer) + (1 : Integer)) by {",
         ),
     ] {
         assert!(

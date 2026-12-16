@@ -210,7 +210,7 @@ int32 id(int32 x) {
     let (result, events) = crate::instrumentation::collect(|| {
         crate::surface::verify_c_sources(source, &[("id.c", "int id(int x) { return x; }")])
     });
-    let error = result.err().expect("the live arm cannot close").report();
+    let error = result.expect_err("the live arm cannot close").report();
     assert!(
         error.contains("closes the outcome claims at function exit"),
         "{error}"

@@ -1674,6 +1674,57 @@ impl CheckedResourceRewrite {
         })
     }
 
+    /// Checks common to resource exchanges. Each rule checks memory and
+    /// population access separately where required.
+    fn unrelated_state_changed(
+        before_state: &ExecutionState,
+        after_state: &ExecutionState,
+    ) -> bool {
+        let same_bindings = match (
+            &before_state.resource_bindings,
+            &after_state.resource_bindings,
+        ) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        };
+        !same_bindings
+            || !before_state
+                .locals
+                .bindings
+                .shares_root_with(&after_state.locals.bindings)
+            || !before_state
+                .locals
+                .slots
+                .shares_root_with(&after_state.locals.slots)
+            || !Arc::ptr_eq(
+                &before_state.instance_field_scope.storage,
+                &after_state.instance_field_scope.storage,
+            )
+            || !Arc::ptr_eq(
+                &before_state.instance_field_scope.borrow_dependencies,
+                &after_state.instance_field_scope.borrow_dependencies,
+            )
+            || before_state.borrow_ledger != after_state.borrow_ledger
+            || before_state.borrow_participant != after_state.borrow_participant
+            || before_state.borrow_bindings() != after_state.borrow_bindings()
+            || before_state.thread_ledger != after_state.thread_ledger
+            || before_state.mutex_ledger != after_state.mutex_ledger
+            || before_state.preserves_mutex_protocols != after_state.preserves_mutex_protocols
+            || before_state.mutex_input_reservations != after_state.mutex_input_reservations
+            || before_state.opaque_mutex_acquisitions != after_state.opaque_mutex_acquisitions
+            || before_state.named_mutex_authorities != after_state.named_mutex_authorities
+            || before_state.pending_thread_create != after_state.pending_thread_create
+            || before_state.population_effects.creation != after_state.population_effects.creation
+            || !before_state
+                .observed_population_families
+                .shares_storage_with(&after_state.observed_population_families)
+            || before_state.aggregate_destination != after_state.aggregate_destination
+            || before_state.next_local_frame != after_state.next_local_frame
+            || before_state.next_local_lifetime != after_state.next_local_lifetime
+            || before_state.enclosing_frame_holds_locals != after_state.enclosing_frame_holds_locals
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn check_transfer_wrapper(
         before_state: &ExecutionState,
@@ -1776,53 +1827,11 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        let same_bindings = match (
-            &before_state.resource_bindings,
-            &after_state.resource_bindings,
-        ) {
-            (None, None) => true,
-            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-            _ => false,
-        };
         if !before_state
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access
-            || !same_bindings
-            || !before_state
-                .locals
-                .bindings
-                .shares_root_with(&after_state.locals.bindings)
-            || !before_state
-                .locals
-                .slots
-                .shares_root_with(&after_state.locals.slots)
-            || !Arc::ptr_eq(
-                &before_state.instance_field_scope.storage,
-                &after_state.instance_field_scope.storage,
-            )
-            || !Arc::ptr_eq(
-                &before_state.instance_field_scope.borrow_dependencies,
-                &after_state.instance_field_scope.borrow_dependencies,
-            )
-            || before_state.borrow_ledger != after_state.borrow_ledger
-            || before_state.borrow_participant != after_state.borrow_participant
-            || before_state.borrow_bindings() != after_state.borrow_bindings()
-            || before_state.thread_ledger != after_state.thread_ledger
-            || before_state.mutex_ledger != after_state.mutex_ledger
-            || before_state.preserves_mutex_protocols != after_state.preserves_mutex_protocols
-            || before_state.mutex_input_reservations != after_state.mutex_input_reservations
-            || before_state.opaque_mutex_acquisitions != after_state.opaque_mutex_acquisitions
-            || before_state.named_mutex_authorities != after_state.named_mutex_authorities
-            || before_state.pending_thread_create != after_state.pending_thread_create
-            || before_state.population_effects.creation != after_state.population_effects.creation
-            || !before_state
-                .observed_population_families
-                .shares_storage_with(&after_state.observed_population_families)
-            || before_state.aggregate_destination != after_state.aggregate_destination
-            || before_state.next_local_frame != after_state.next_local_frame
-            || before_state.next_local_lifetime != after_state.next_local_lifetime
-            || before_state.enclosing_frame_holds_locals != after_state.enclosing_frame_holds_locals
+            || Self::unrelated_state_changed(before_state, after_state)
         {
             return Err("transfer wrapper changed state outside its resources".into());
         }
@@ -2293,54 +2302,7 @@ impl CheckedResourceRewrite {
                 {
                     return Err("member body close changed C memory".into());
                 }
-                let same_bindings = match (
-                    &before_state.resource_bindings,
-                    &after_state.resource_bindings,
-                ) {
-                    (None, None) => true,
-                    (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                    _ => false,
-                };
-                if !same_bindings
-                    || !before_state
-                        .locals
-                        .bindings
-                        .shares_root_with(&after_state.locals.bindings)
-                    || !before_state
-                        .locals
-                        .slots
-                        .shares_root_with(&after_state.locals.slots)
-                    || !Arc::ptr_eq(
-                        &before_state.instance_field_scope.storage,
-                        &after_state.instance_field_scope.storage,
-                    )
-                    || !Arc::ptr_eq(
-                        &before_state.instance_field_scope.borrow_dependencies,
-                        &after_state.instance_field_scope.borrow_dependencies,
-                    )
-                    || before_state.borrow_ledger != after_state.borrow_ledger
-                    || before_state.borrow_participant != after_state.borrow_participant
-                    || before_state.borrow_bindings() != after_state.borrow_bindings()
-                    || before_state.thread_ledger != after_state.thread_ledger
-                    || before_state.mutex_ledger != after_state.mutex_ledger
-                    || before_state.preserves_mutex_protocols
-                        != after_state.preserves_mutex_protocols
-                    || before_state.mutex_input_reservations != after_state.mutex_input_reservations
-                    || before_state.opaque_mutex_acquisitions
-                        != after_state.opaque_mutex_acquisitions
-                    || before_state.named_mutex_authorities != after_state.named_mutex_authorities
-                    || before_state.pending_thread_create != after_state.pending_thread_create
-                    || before_state.population_effects.creation
-                        != after_state.population_effects.creation
-                    || !before_state
-                        .observed_population_families
-                        .shares_storage_with(&after_state.observed_population_families)
-                    || before_state.aggregate_destination != after_state.aggregate_destination
-                    || before_state.next_local_frame != after_state.next_local_frame
-                    || before_state.next_local_lifetime != after_state.next_local_lifetime
-                    || before_state.enclosing_frame_holds_locals
-                        != after_state.enclosing_frame_holds_locals
-                {
+                if Self::unrelated_state_changed(before_state, after_state) {
                     return Err("member body access changed unrelated execution state".into());
                 }
                 return Ok(Self {

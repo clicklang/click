@@ -1529,8 +1529,10 @@ int32 reset(int32 i, int32 n, int32 flag) {
         initialize by { close(); }
         maintain by {
             if flag != 0 {
+                finish();
                 step(); step();
             } else {
+                finish();
                 step(); step();
             }
         }

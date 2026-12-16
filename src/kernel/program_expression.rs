@@ -4,9 +4,9 @@ use super::*;
 
 /// Visit direct children in source order. Callers decide whether to descend
 /// further, e.g. to change how variables are collected under an address.
-pub(crate) fn for_each_child(
-    expression: &ProgramExpression,
-    mut visit: impl FnMut(&ProgramExpression),
+pub(crate) fn for_each_child<'a>(
+    expression: &'a ProgramExpression,
+    mut visit: impl FnMut(&'a ProgramExpression),
 ) {
     any_child(expression, |child| {
         visit(child);
@@ -15,9 +15,9 @@ pub(crate) fn for_each_child(
 }
 
 /// Search direct children in source order, stopping at the first match.
-pub(crate) fn any_child(
-    expression: &ProgramExpression,
-    mut matches: impl FnMut(&ProgramExpression) -> bool,
+pub(crate) fn any_child<'a>(
+    expression: &'a ProgramExpression,
+    mut matches: impl FnMut(&'a ProgramExpression) -> bool,
 ) -> bool {
     try_for_each_child(
         expression,
@@ -29,9 +29,9 @@ pub(crate) fn any_child(
 }
 
 /// Visit direct children in source order up to and including the first error.
-pub(crate) fn try_for_each_child<E>(
-    expression: &ProgramExpression,
-    mut inner: impl FnMut(&ProgramExpression) -> Result<(), E>,
+pub(crate) fn try_for_each_child<'a, E>(
+    expression: &'a ProgramExpression,
+    mut inner: impl FnMut(&'a ProgramExpression) -> Result<(), E>,
 ) -> Result<(), E> {
     use ProgramExpression::*;
     match expression {

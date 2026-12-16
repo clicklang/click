@@ -4564,11 +4564,11 @@ impl FunctionContract {
 }
 
 impl ExecutionEnvironment {
-    pub(crate) fn with_modeled_pthread_binding(
+    pub(crate) fn with_thread_runtime(
         mut self,
-        binding: Option<crate::languages::c::thread_runtime::ModeledPthreadBinding>,
+        binding: Option<crate::kernel::thread_runtime::ThreadRuntimeBinding>,
     ) -> Self {
-        self.modeled_pthread_binding = binding;
+        self.thread_runtime = binding;
         self
     }
 
