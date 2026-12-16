@@ -778,7 +778,7 @@ pub(in crate::kernel) fn apply_program_add(
             tag_source,
         );
     }
-    match (left, right) {
+    let (pointer, offset, step_width) = match (left, right) {
         (
             left @ (crate::kernel::integer32_c_value!(_)),
             right @ (crate::kernel::integer32_c_value!(_)),
@@ -790,7 +790,7 @@ pub(in crate::kernel) fn apply_program_add(
             let Some(right) = promote_program_path_root(&right, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
-            vec![ExpressionPath {
+            return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(word32_value(KernelTerm::folded_word(
                     MachineIntegerType::UInt32,
                     MachineBinaryOp::Add,
@@ -799,7 +799,7 @@ pub(in crate::kernel) fn apply_program_add(
                 ))),
                 facts,
                 obligations,
-            }]
+            }];
         }
         (
             left @ (crate::kernel::int_promoted_c_value!(_)),
@@ -812,60 +812,36 @@ pub(in crate::kernel) fn apply_program_add(
             let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            apply_program_int32_add(left, right, facts, obligations, assumptions)
+            return apply_program_int32_add(left, right, facts, obligations, assumptions);
         }
         (ProgramValue::Pointer(pointer), offset @ (crate::kernel::integer64_c_value!(_))) => {
-            let facts = facts;
-            let Some(index) = pointer_index_term(offset) else {
-                return Vec::new();
-            };
-            let Some(byte_width) = pointer_value_step_width(&pointer, left_step_width) else {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(
-                        RuntimeError::IndeterminatePointeeType,
-                    ),
-                    facts,
-                    obligations,
-                }];
-            };
-            let pointer = gnu_void_arithmetic_operand(pointer);
-            pointer_offset_by_index_paths(
-                state,
-                pointer,
-                &index,
-                byte_width,
-                facts,
-                obligations,
-                assumptions,
-            )
+            (pointer, offset, left_step_width)
         }
         (offset @ (crate::kernel::integer64_c_value!(_)), ProgramValue::Pointer(pointer)) => {
-            let facts = facts;
-            let Some(index) = pointer_index_term(offset) else {
-                return Vec::new();
-            };
-            let Some(byte_width) = pointer_value_step_width(&pointer, right_step_width) else {
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::RuntimeError(
-                        RuntimeError::IndeterminatePointeeType,
-                    ),
-                    facts,
-                    obligations,
-                }];
-            };
-            let pointer = gnu_void_arithmetic_operand(pointer);
-            pointer_offset_by_index_paths(
-                state,
-                pointer,
-                &index,
-                byte_width,
-                facts,
-                obligations,
-                assumptions,
-            )
+            (pointer, offset, right_step_width)
         }
-        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
-    }
+        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
+    };
+    let Some(index) = pointer_index_term(offset) else {
+        return Vec::new();
+    };
+    let Some(byte_width) = pointer_value_step_width(&pointer, step_width) else {
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::RuntimeError(RuntimeError::IndeterminatePointeeType),
+            facts,
+            obligations,
+        }];
+    };
+    let pointer = gnu_void_arithmetic_operand(pointer);
+    pointer_offset_by_index_paths(
+        state,
+        pointer,
+        &index,
+        byte_width,
+        facts,
+        obligations,
+        assumptions,
+    )
 }
 
 pub(in crate::kernel) fn evaluate_program_comparison_paths(
