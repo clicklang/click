@@ -2404,6 +2404,10 @@ id = "library.predicate.bytes::all_equal"
 path = "reference/library/index.md#bytesall_equal"
 
 [[item]]
+id = "library.predicate.bytes::ascii_digit"
+path = "reference/library/index.md#bytesascii_digit"
+
+[[item]]
 id = "library.predicate.bytes::ascii_whitespace"
 path = "reference/library/index.md#bytesascii_whitespace"
 
@@ -3174,6 +3178,10 @@ path = "reference/library/index.md#integer-checked-arithmetic"
 [[item]]
 id = "library.rust.u8::max"
 path = "reference/library/index.md#integer-min-and-max"
+
+[[item]]
+id = "library.rust.u8::is_ascii_digit"
+path = "reference/library/index.md#ascii-digits"
 
 [[item]]
 id = "library.rust.u8::is_ascii_whitespace"

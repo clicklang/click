@@ -4720,13 +4720,37 @@ fn cut() -> &str { ensures result.len() == 1u64; }"#;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: byte classification and refusal checks"]
+fn charon_byte_ascii_digit() {
+    check_byte_classifier(
+        "pub fn digit(b: u8) -> bool { b.is_ascii_digit() }
+         pub fn first(data: &[u8]) -> bool { data[0].is_ascii_digit() }",
+        r#"import click::bytes;
+verifying "borrow.rs";
+
+fn digit(b: u8) -> bool {
+    ensures result implies bytes::ascii_digit(b);
+    ensures not result implies not bytes::ascii_digit(b);
+}
+
+fn first(data: &[u8]) -> bool {
+    requires 0u64 < data.len();
+    views data[0..data.len()];
+    ensures result implies bytes::ascii_digit(data[0]);
+    ensures not result implies not bytes::ascii_digit(data[0]);
+}"#,
+        "digit",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.6s for byte classification and refusal checks"]
 fn charon_byte_ascii_whitespace() {
-    let p = Project::new(
+    check_byte_classifier(
         "pub fn space(b: u8) -> bool { b.is_ascii_whitespace() }
          pub fn first(data: &[u8]) -> bool { data[0].is_ascii_whitespace() }",
-    );
-    let sidecar = r#"import click::bytes;
+        r#"import click::bytes;
 verifying "borrow.rs";
 
 fn space(b: u8) -> bool {
@@ -4739,7 +4763,14 @@ fn first(data: &[u8]) -> bool {
     views data[0..data.len()];
     ensures result implies bytes::ascii_whitespace(data[0]);
     ensures not result implies not bytes::ascii_whitespace(data[0]);
-}"#;
+}"#,
+        "space",
+    );
+}
+
+#[cfg(not(feature = "fast-gate"))]
+fn check_byte_classifier(source: &str, sidecar: &str, classifier: &str) {
+    let p = Project::new(source);
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();
@@ -4747,7 +4778,7 @@ fn first(data: &[u8]) -> bool {
         .unwrap_or_else(|error| panic!("{error:?}"));
     for (name, wrong) in [
         (
-            "space",
+            classifier,
             sidecar.replacen("result implies", "result implies not", 1),
         ),
         (

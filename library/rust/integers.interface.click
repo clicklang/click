@@ -123,3 +123,4 @@ fn usize::checked_add(a: usize, b: usize) -> Option<usize> { ensures result == c
 fn usize::checked_sub(a: usize, b: usize) -> Option<usize> { ensures result == click::rust::usize::checked_sub(a, b); }
 fn usize::abs_diff(a: usize, b: usize) -> usize { ensures result == click::rust::usize::abs_diff(a, b); }
 fn u8::is_ascii_whitespace(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_whitespace(*b); ensures not result implies not click::bytes::ascii_whitespace(*b); }
+fn u8::is_ascii_digit(b: &u8) -> bool { views *b; ensures result implies click::bytes::ascii_digit(*b); ensures not result implies not click::bytes::ascii_digit(*b); }
