@@ -2275,27 +2275,25 @@ impl InterfaceType {
     }
 
     /// The integer and character base types accepted in Click pointer declarations.
-    pub(crate) fn is_click_pointer_base(self) -> bool {
-        matches!(
-            self,
-            Self::Int8
-                | Self::Int16
-                | Self::Int32
-                | Self::Int64(_)
-                | Self::Int128
-                | Self::UInt8
-                | Self::UInt16
-                | Self::UInt32
-                | Self::UInt64(_)
-                | Self::UInt128
-                | Self::Char(_)
-        )
+    fn is_click_pointer_base(self) -> bool {
+        super::c::syntax::is_non_bool_integer_type(self)
+            || matches!(self, Self::Int128 | Self::UInt128)
     }
 
     /// A Click integer or character type, or a single pointer to one.
     pub(crate) fn is_click_pointer_element(self) -> bool {
         self.is_click_pointer_base()
             || (self.is_pointer() && self.pointee_type().is_some_and(Self::is_click_pointer_base))
+    }
+
+    /// Integer types used by C and Click arithmetic conversions, including
+    /// bool and plain char. These conversions exclude 128-bit integers.
+    pub(crate) fn is_c_integer(self) -> bool {
+        self == Self::Bool || super::c::syntax::is_non_bool_integer_type(self)
+    }
+
+    pub(crate) fn is_c_arithmetic(self) -> bool {
+        self.is_c_integer() || matches!(self, Self::Float32 | Self::Float64)
     }
 
     pub fn is_pointer(self) -> bool {

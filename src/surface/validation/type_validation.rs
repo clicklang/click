@@ -1346,7 +1346,7 @@ pub(super) fn with_function_parameter_types<T>(
                 *ty == ClickType::Integer
                     || ty
                         .interface_type()
-                        .is_some_and(|ty| type_is_arithmetic(ty) && ty != InterfaceType::Void)
+                        .is_some_and(InterfaceType::is_c_arithmetic)
             };
             if parameters.iter().any(|ty| !supported(ty))
                 || (!supported(result) && **result != ClickType::Proposition)
@@ -1712,7 +1712,7 @@ impl ScopedSpecTypes<'_> {
                 }
                 Ok(SpecValueType::Scalar(
                     scoped_scalar_type(&inner)
-                        .filter(|interface_type| type_is_scalar(*interface_type))
+                        .filter(|interface_type| interface_type.is_c_integer())
                         .map(|interface_type| {
                             scalar_arithmetic_result_type(interface_type, interface_type)
                         }),
@@ -2559,9 +2559,7 @@ fn refuse_bool_integer_comparison(
     };
     let is_integer = |expression: &SyntaxTerm, value_type: &SpecValueType| match value_type {
         SpecValueType::Scalar(Some(InterfaceType::Bool)) => false,
-        SpecValueType::Scalar(Some(interface_type)) => {
-            type_is_arithmetic(*interface_type) && !type_is_float(*interface_type)
-        }
+        SpecValueType::Scalar(Some(interface_type)) => interface_type.is_c_integer(),
         SpecValueType::Integer => true,
         SpecValueType::Scalar(None) => is_untyped_integer_literal_expression(expression),
         _ => false,
@@ -3699,7 +3697,7 @@ pub(in crate::surface) fn click_types_compatible(
         {
             true
         }
-        (actual, expected) if type_is_arithmetic(actual) && type_is_arithmetic(expected) => {
+        (actual, expected) if actual.is_c_arithmetic() && expected.is_c_arithmetic() => {
             implicitly_converts(actual, expected)
         }
         // A generic slice, `Slice<T>`, takes a slice of any element, but not
@@ -3935,7 +3933,7 @@ pub(super) fn infer_contract_expression_type(
             ..
         } if let Some(base_type) =
             infer_contract_expression_type(base, variables, click_functions, context)?
-            && (type_is_arithmetic(base_type) || base_type == InterfaceType::Bool) =>
+            && base_type.is_c_arithmetic() =>
         {
             Err(ClickError::new(format!(
                 "cannot read field `{field}` of `{}` in {context}: `{}` has no fields",
@@ -4006,7 +4004,7 @@ pub(super) fn infer_contract_expression_type(
                 context,
             )?;
             Ok(match (left, right) {
-                (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+                (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
                     Some(scalar_arithmetic_result_type(left, right))
                 }
                 _ => None,
@@ -4035,7 +4033,7 @@ pub(super) fn infer_contract_expression_type(
                 context,
             )?;
             Ok(expression
-                .filter(|interface_type| type_is_scalar(*interface_type))
+                .filter(|interface_type| interface_type.is_c_integer())
                 .map(|interface_type| {
                     scalar_arithmetic_result_type(interface_type, interface_type)
                 }))
@@ -4447,7 +4445,7 @@ pub(in crate::surface) fn infer_program_expression_type(
             let left = infer_program_expression_type(left, variables);
             let right = infer_program_expression_type(right, variables);
             match (left, right) {
-                (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+                (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
                     Some(scalar_arithmetic_result_type(left, right))
                 }
                 _ => None,
@@ -4460,11 +4458,11 @@ pub(in crate::surface) fn infer_program_expression_type(
         | ProgramExpression::RustShiftRight(left, right) => {
             let left = infer_program_expression_type(left, variables)?;
             let right = infer_program_expression_type(right, variables)?;
-            (type_is_scalar(left) && type_is_scalar(right)).then_some(left)
+            (left.is_c_integer() && right.is_c_integer()).then_some(left)
         }
         ProgramExpression::BitwiseNot(expression) => {
             infer_program_expression_type(expression, variables)
-                .filter(|interface_type| type_is_scalar(*interface_type))
+                .filter(|interface_type| interface_type.is_c_integer())
                 .map(|interface_type| scalar_arithmetic_result_type(interface_type, interface_type))
         }
         ProgramExpression::Load(pointer) => {
@@ -4550,10 +4548,10 @@ fn void_pointer_step_type(
     subtract: bool,
 ) -> Option<InterfaceType> {
     match (left?, right?) {
-        (InterfaceType::VoidPointer, offset) if type_is_scalar(offset) => {
+        (InterfaceType::VoidPointer, offset) if offset.is_c_integer() => {
             Some(InterfaceType::VoidPointer)
         }
-        (offset, InterfaceType::VoidPointer) if !subtract && type_is_scalar(offset) => {
+        (offset, InterfaceType::VoidPointer) if !subtract && offset.is_c_integer() => {
             Some(InterfaceType::VoidPointer)
         }
         _ => None,
@@ -4641,7 +4639,7 @@ fn subtract_expression_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if type_is_data_pointer(left) && right.is_c_integer() => {
             Some(left)
         }
         (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_data_pointer(right) => {
@@ -4656,10 +4654,10 @@ fn pointer_arithmetic_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_data_pointer(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if type_is_data_pointer(left) && right.is_c_integer() => {
             Some(left)
         }
-        (Some(left), Some(right)) if type_is_scalar(left) && type_is_data_pointer(right) => {
+        (Some(left), Some(right)) if left.is_c_integer() && type_is_data_pointer(right) => {
             Some(right)
         }
         _ => None,
@@ -4678,7 +4676,7 @@ fn arithmetic_result_type(
     right: Option<InterfaceType>,
 ) -> Option<InterfaceType> {
     match (left, right) {
-        (Some(left), Some(right)) if type_is_arithmetic(left) && type_is_arithmetic(right) => {
+        (Some(left), Some(right)) if left.is_c_arithmetic() && right.is_c_arithmetic() => {
             if matches!(left, InterfaceType::Float64) || matches!(right, InterfaceType::Float64) {
                 Some(InterfaceType::Float64)
             } else if matches!(left, InterfaceType::Float32)
@@ -4700,7 +4698,7 @@ fn infer_c_shift_type(
 ) -> Option<InterfaceType> {
     let left_type = infer_program_expression_type(left, variables)?;
     let right_type = infer_program_expression_type(right, variables)?;
-    if !type_is_scalar(left_type) || !type_is_scalar(right_type) {
+    if !left_type.is_c_integer() || !right_type.is_c_integer() {
         return None;
     }
     Some(match left_type {
@@ -4734,7 +4732,7 @@ fn contract_shift_result_type(
     retain_operand_width: bool,
 ) -> Option<InterfaceType> {
     match (left_type, right_type) {
-        (Some(left), Some(right)) if type_is_scalar(left) && type_is_scalar(right) => {
+        (Some(left), Some(right)) if left.is_c_integer() && right.is_c_integer() => {
             if retain_operand_width {
                 return Some(left);
             }
@@ -4747,14 +4745,6 @@ fn contract_shift_result_type(
         }
         _ => None,
     }
-}
-
-fn type_is_scalar(interface_type: InterfaceType) -> bool {
-    crate::languages::c::syntax::is_integer_type(interface_type)
-}
-
-pub(super) fn type_is_arithmetic(interface_type: InterfaceType) -> bool {
-    type_is_scalar(interface_type) || type_is_float(interface_type)
 }
 
 fn scalar_arithmetic_result_type(left: InterfaceType, right: InterfaceType) -> InterfaceType {
@@ -5458,7 +5448,7 @@ fn validate_lambda_value(
         *ty == ClickType::Integer
             || ty
                 .interface_type()
-                .is_some_and(|ty| type_is_arithmetic(ty) && ty != InterfaceType::Void)
+                .is_some_and(InterfaceType::is_c_arithmetic)
     };
     if (!supported(result) && *result != ClickType::Proposition)
         || parameters.iter().any(|(_, ty)| !supported(ty))

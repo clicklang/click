@@ -20320,18 +20320,7 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
         return false;
     }
     inline_array_element(field.interface_type).is_some()
-        || matches!(
-            field.interface_type,
-            InterfaceType::Int8
-                | InterfaceType::Int16
-                | InterfaceType::Int32
-                | InterfaceType::Char(_)
-                | InterfaceType::UInt8
-                | InterfaceType::UInt16
-                | InterfaceType::UInt32
-                | InterfaceType::Int64(_)
-                | InterfaceType::UInt64(_)
-        )
+        || syntax::is_non_bool_integer_type(field.interface_type)
 }
 
 /// The written subscripts of a multidimensional array place, with the

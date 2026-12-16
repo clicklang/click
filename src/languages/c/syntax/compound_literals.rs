@@ -75,7 +75,7 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         self.require_compound_literal_scope()?;
         let element_type = parsed_type.interface_type;
-        if !is_arithmetic_type(element_type)
+        if !element_type.is_c_arithmetic()
             || parsed_type.struct_name.is_some()
             || parsed_type.union_name.is_some()
             || parsed_type.enum_name.is_some()

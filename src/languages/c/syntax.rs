@@ -1188,7 +1188,7 @@ fn kernel_aggregate_initializer_value(
             )),
             _ => None,
         },
-        ty if is_arithmetic_type(ty) => kernel_integer_literal_value(interface_type, initializer),
+        ty if ty.is_c_arithmetic() => kernel_integer_literal_value(interface_type, initializer),
         _ => None,
     }
 }
@@ -2207,18 +2207,6 @@ impl CAbi {
     }
 }
 
-pub(crate) fn is_integer_type(interface_type: InterfaceType) -> bool {
-    interface_type == InterfaceType::Bool || is_non_bool_integer_type(interface_type)
-}
-
-fn is_arithmetic_type(interface_type: InterfaceType) -> bool {
-    is_integer_type(interface_type)
-        || matches!(
-            interface_type,
-            InterfaceType::Float32 | InterfaceType::Float64
-        )
-}
-
 fn is_unsupported_concurrency_builtin(name: &str) -> bool {
     name.starts_with("__atomic_")
         || name.starts_with("__sync_")
@@ -2252,7 +2240,7 @@ fn usual_arithmetic_conversion_type(
     left: InterfaceType,
     right: InterfaceType,
 ) -> Option<InterfaceType> {
-    if !is_arithmetic_type(left) || !is_arithmetic_type(right) {
+    if !left.is_c_arithmetic() || !right.is_c_arithmetic() {
         return None;
     }
     if left == InterfaceType::Float64 || right == InterfaceType::Float64 {
@@ -12964,7 +12952,7 @@ impl Parser {
                 }
                 if supports_local_array_initializer(interface_type) {
                     if object_constant
-                        && (!is_arithmetic_type(parsed_type.interface_type)
+                        && (!parsed_type.interface_type.is_c_arithmetic()
                             || is_plain_struct_type(&parsed_type)
                             || parsed_type.union_name.is_some()
                             || parsed_type.long_double
@@ -13549,7 +13537,7 @@ impl Parser {
         let mut stores = Vec::new();
         for field in layout.aggregate_fields() {
             let (element_type, element_count) = match field.interface_type {
-                ty if is_arithmetic_type(ty) => (field.interface_type, 1),
+                ty if ty.is_c_arithmetic() => (field.interface_type, 1),
                 InterfaceType::Int32Array(length) => (InterfaceType::Int32, length),
                 InterfaceType::Int64Array(rank, length) => (InterfaceType::Int64(rank), length),
                 InterfaceType::Int128Array(length) => (InterfaceType::Int128, length),
@@ -16204,7 +16192,7 @@ impl Parser {
                 let interface_type = self.variable_types.get(name).copied()?;
                 // Integer and object-pointer values compare exactly; a float
                 // can be NaN, which `==` would refuse spuriously.
-                let integer = is_integer_type(interface_type);
+                let integer = interface_type.is_c_integer();
                 if !(integer || interface_type.is_object_pointer()) {
                     return None;
                 }
@@ -17284,8 +17272,8 @@ impl Parser {
             return CExpression::Int32Literal(0);
         }
         if expression_type == common_type
-            || !is_arithmetic_type(expression_type)
-            || !is_arithmetic_type(common_type)
+            || !expression_type.is_c_arithmetic()
+            || !common_type.is_c_arithmetic()
         {
             return expression;
         }
@@ -17432,7 +17420,7 @@ impl Parser {
                 {
                     Some(InterfaceType::UInt8Pointer)
                 }
-                Some(ty) if is_integer_type(ty) => Some(ty),
+                Some(ty) if ty.is_c_integer() => Some(ty),
                 _ => None,
             };
             let Some((promoted, variant)) = promoted.and_then(|promoted| {
@@ -17989,7 +17977,7 @@ impl Parser {
         } else if !computed {
             let interface_type = self
                 .source_expression_type(&value)
-                .filter(|interface_type| is_arithmetic_type(*interface_type) || interface_type.is_pointer())
+                .filter(|interface_type| interface_type.is_c_arithmetic() || interface_type.is_pointer())
                 .filter(|_| !contains_aggregate_value(&value))
                 .ok_or_else(|| {
                     self.error_here(
@@ -18318,7 +18306,7 @@ impl Parser {
                         "`__builtin_expect` requires an integer constant prediction",
                     ));
                 };
-                if !is_integer_type(expected_type) {
+                if !expected_type.is_c_integer() {
                     return Err(self.error_at_position(
                         position.clone(),
                         "`__builtin_expect` requires an integer constant prediction",
@@ -18438,7 +18426,7 @@ impl Parser {
                 format!("`{primitive}` requires a scalar condition"),
             ));
         };
-        if !is_arithmetic_type(interface_type) && !interface_type.is_object_pointer() {
+        if !interface_type.is_c_arithmetic() && !interface_type.is_object_pointer() {
             return Err(self.error_at_position(
                 position,
                 format!(
@@ -19356,9 +19344,9 @@ impl Parser {
             CExpression::Add(left, right) => {
                 let left_type = self.source_expression_type(left)?;
                 let right_type = self.source_expression_type(right)?;
-                if left_type.is_object_pointer() && is_integer_type(right_type) {
+                if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
-                } else if right_type.is_object_pointer() && is_integer_type(left_type) {
+                } else if right_type.is_object_pointer() && left_type.is_c_integer() {
                     Some(right_type)
                 } else {
                     usual_arithmetic_conversion_type(left_type, right_type)
@@ -19367,7 +19355,7 @@ impl Parser {
             CExpression::Subtract(left, right) => {
                 let left_type = self.source_expression_type(left)?;
                 let right_type = self.source_expression_type(right)?;
-                if left_type.is_object_pointer() && is_integer_type(right_type) {
+                if left_type.is_object_pointer() && right_type.is_c_integer() {
                     Some(left_type)
                 } else if left_type.is_object_pointer() && right_type.is_object_pointer() {
                     Some(InterfaceType::Int64(LongRank::Long))
@@ -20264,7 +20252,7 @@ impl Parser {
                 let interface_type = self
                     .source_expression_type(&operand)
                     .filter(|interface_type| {
-                        (interface_type.is_pointer() || is_arithmetic_type(*interface_type))
+                        (interface_type.is_pointer() || interface_type.is_c_arithmetic())
                             && self.aggregate_struct_name(&operand).is_none()
                     })
                     .ok_or_else(|| {
@@ -20410,7 +20398,7 @@ impl Parser {
                         "GNU statement expression final values must have a modeled scalar type",
                     )
                 })?;
-                if !(is_arithmetic_type(interface_type) || interface_type.is_pointer())
+                if !(interface_type.is_c_arithmetic() || interface_type.is_pointer())
                     || contains_aggregate_value(&value)
                     || candidate.aggregate_struct_name(&value).is_some()
                 {

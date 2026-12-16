@@ -2255,9 +2255,7 @@ impl AlgebraicValidator<'_> {
                                 variables,
                                 self.click_functions,
                                 context,
-                            )? && !(if type_is_arithmetic(actual)
-                                && type_is_arithmetic(*expected)
-                            {
+                            )? && !(if actual.is_c_arithmetic() && expected.is_c_arithmetic() {
                                 matches!(argument, SyntaxTerm::IntegerLiteral(_))
                                     || matches!(argument, SyntaxTerm::Negate(inner)
                                     if matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)))
@@ -2774,7 +2772,7 @@ impl AlgebraicValidator<'_> {
 
 /// Whether one of two types is Integer and the other a C integer.
 fn integer_with_program_integer(left: &ClickType, right: &ClickType) -> bool {
-    let c_integer = |click_type: &ClickType| matches!(click_type, ClickType::Program(interface_type) if crate::languages::c::syntax::is_integer_type(*interface_type));
+    let c_integer = |click_type: &ClickType| matches!(click_type, ClickType::Program(interface_type) if interface_type.is_c_integer());
     (*left == ClickType::Integer && c_integer(right))
         || (*right == ClickType::Integer && c_integer(left))
 }
@@ -3544,7 +3542,7 @@ impl GenericValidator<'_> {
                     .chain(right_type.iter())
                     .all(|click_type| {
                         *click_type == ClickType::Integer
-                            || matches!(click_type, ClickType::Program(interface_type) if crate::languages::c::syntax::is_integer_type(*interface_type))
+                            || matches!(click_type, ClickType::Program(interface_type) if interface_type.is_c_integer())
                     })
             {
                 return Ok(Some(ClickType::Integer));
@@ -3834,7 +3832,7 @@ pub(super) fn validate_type_application(
 /// The note on a refused arithmetic argument that its conversion is
 /// written: one that can change the value is never implicit.
 fn written_conversion_hint(actual: InterfaceType, expected: InterfaceType) -> String {
-    if type_is_arithmetic(actual) && type_is_arithmetic(expected) {
+    if actual.is_c_arithmetic() && expected.is_c_arithmetic() {
         format!(
             "; a conversion that can change the value is written, as in `({}) ...`",
             describe_interface_type(expected)
