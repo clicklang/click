@@ -12,9 +12,9 @@ pub(in crate::kernel) use shifts::ShiftOperands;
 mod wide;
 use casts::cast;
 pub(super) use casts::cast_in_evaluation;
-pub(in crate::kernel) use casts::execution_machine_cast;
 #[cfg(test)]
 pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
+pub(in crate::kernel) use casts::{cast_root as cast_machine_root, execution_machine_cast};
 
 /// Native wide conversion rejects call roots even for a same-format cast.
 /// Retained identity shortcuts must preserve that refusal without exporting

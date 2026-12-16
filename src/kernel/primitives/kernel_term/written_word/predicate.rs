@@ -852,7 +852,12 @@ mod promotion_identity_tests {
                 then_term: Box::new(variable.clone()),
                 else_term: Box::new(OldMachineTerm::constant(1)),
             },
-            OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::UInt32, variable.clone()),
+            OldMachineTerm::Cast {
+                spelling: crate::kernel::MachineCastSpelling::Generic,
+                from: Ty::Int32,
+                to: Ty::UInt32,
+                value: Box::new(variable.clone()),
+            },
             OldMachineTerm::SharedLeaf(leaf),
         ];
         #[derive(Default)]

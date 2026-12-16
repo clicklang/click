@@ -22,8 +22,7 @@
 //! It is also the one conversion table of the languages
 //! (`design/machine-integers.md`, "Conversions in the languages"): [`lower`]
 //! says, for a source and destination format and a policy, which node a
-//! conversion builds and whether it owes its range, and [`convert_term`]
-//! builds that node. C's conversions (`narrow_integer`), C++20 integral
+//! conversion builds and whether it owes its range. C's conversions (`narrow_integer`), C++20 integral
 //! conversions and Rust `as` (`conversion::convert_value`)
 //! build their terms here, so one conversion has one term in every
 //! language. The policy changes only what the conversion owes, never its
@@ -33,7 +32,7 @@ use super::representation;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::{
     ExecutionValue, IntegerCastMode, IntegerTerm, MachineIntegerType, MachineOperandView,
-    OldMachineTerm, ProgramValue, RetainedUInt64,
+    ProgramValue, RetainedUInt64,
 };
 
 /// What a language conversion asks of its operand.
@@ -207,42 +206,6 @@ pub(crate) fn reads_as_operand(
         encoding,
         E::Int64From32 | E::Int64FromUInt32 | E::UInt64From32
     ) && destination.format().contains(source.format())
-}
-
-/// The term of the conversion of `value`, a term of `source`, to
-/// `destination`, as [`lower`] says. The constructors fold constants and
-/// compose compatible casts by inspecting the operand's root. The work is
-/// independent of the operand's size and is charged by the node's constructor.
-pub(crate) fn convert_term(
-    source: MachineIntegerType,
-    destination: MachineIntegerType,
-    value: OldMachineTerm,
-) -> OldMachineTerm {
-    use ConversionLowering as L;
-    let (from, to) = (source.format(), destination.format());
-    match lower(source, destination, ConversionPolicy::Modular).lowering {
-        L::Identity => value,
-        L::SignCast => OldMachineTerm::sign_cast32(source, destination, value),
-        L::Cast => OldMachineTerm::machine_integer_cast(source, destination, value),
-        // A folded low word is a constant of the destination's format.
-        L::LowWord => OldMachineTerm::uint32_from_64(value).in_format32(destination),
-        L::Reinterpret64 if to.is_signed() => OldMachineTerm::int64_from_uint64_bits(value),
-        L::Reinterpret64 => match value {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                from: MachineIntegerType::UInt64,
-                to: MachineIntegerType::Int64,
-                value,
-            } => *value,
-            value => OldMachineTerm::uint64_from_int64(value),
-        },
-        L::Extend64 => match (to.is_signed(), from.is_signed()) {
-            (true, true) => OldMachineTerm::int64_from_32(value),
-            (true, false) => OldMachineTerm::int64_from_uint32(value),
-            (false, true) => OldMachineTerm::uint64_from_int32(value),
-            (false, false) => OldMachineTerm::uint64_from_32(value),
-        },
-    }
 }
 
 /// The shared modular conversion of an evaluated, typed machine value to

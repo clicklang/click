@@ -51,28 +51,36 @@ impl WordIdentity {
     }
 }
 
-/// Whether `term`'s root is a sign-free 32-bit operator (`+ - * << & | ^`
-/// or `~`), which the term arena files at `int32` whatever the signedness
-/// of the value it computes. One match on the root.
-pub(crate) fn is_sign_free_word_operator(term: &crate::kernel::OldMachineTerm) -> bool {
+/// Report a signed word operator observed at an unsigned or narrow format.
+/// The operand already carries the operator's format and children.
+#[track_caller]
+pub(in crate::kernel) fn record_word_operator(
+    ty: crate::kernel::MachineIntegerType,
+    operand: crate::kernel::MachineOperandView<'_>,
+) {
     use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as Ty};
-    matches!(
-        term,
-        crate::kernel::OldMachineTerm::RetainedBinary {
-            format: Ty::Int32,
-            op: Op::Add
+    let kind = match ty {
+        Ty::UInt32 => WordIdentity::UInt32OperatorAtInt32,
+        ty if ty.format().bits() < 32 => WordIdentity::NarrowValueAsWord,
+        _ => return,
+    };
+    if matches!(
+        operand.binary(),
+        Some((
+            Ty::Int32,
+            Op::Add
                 | Op::Subtract
                 | Op::Multiply
                 | Op::ShiftLeft
                 | Op::BitwiseAnd
                 | Op::BitwiseOr
                 | Op::BitwiseXor,
-            ..
-        }
-    ) || matches!(
-        crate::kernel::MachineOperandView::from(term).unary(),
-        Some((Ty::Int32, _, _))
-    )
+            _,
+        ))
+    ) || matches!(operand.unary(), Some((Ty::Int32, _, _)))
+    {
+        record(kind, std::panic::Location::caller());
+    }
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -165,7 +173,9 @@ fn clean(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::kernel::test_terms as roots;
-    use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue, Variable};
+    use crate::kernel::{
+        IntegerTerm, MachineIntegerType, MachineOperandView, ProgramValue, Variable,
+    };
 
     fn kinds(lines: &[String]) -> Vec<&str> {
         lines
@@ -181,28 +191,27 @@ mod tests {
     /// word (decision G1) and recorded.
     #[test]
     fn an_operator_keeps_its_sign_cast_and_an_index_records_its_peel() {
-        let x = OldMachineTerm::var(Variable(1));
+        let x = roots::int32_variable(1);
         let plain = capture(|| {
-            let _ = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
+            let _ = roots::folded_add(x, roots::int32_literal(1));
         });
         assert!(plain.is_empty(), "{plain:?}");
-        let sigma = OldMachineTerm::sign_cast32(
+        let sigma = roots::machine_cast(
             MachineIntegerType::UInt32,
             MachineIntegerType::Int32,
-            x.clone(),
+            roots::uint32_var(Variable(1)),
         );
         let mut sum = None;
         let lines = capture(|| {
-            sum = Some(OldMachineTerm::add(
-                sigma.clone(),
-                OldMachineTerm::uint32_constant(1),
-            ));
+            sum = Some(roots::folded_add(sigma.clone(), roots::uint32_literal(1)));
         });
         assert_eq!(kinds(&lines), vec!["uint32-constant-peeled"], "{lines:?}");
-        assert!(matches!(
-            sum,
-            Some(OldMachineTerm::RetainedBinary { left, .. }) if *left == sigma
-        ));
+        let sum = sum.unwrap();
+        let (format, op, [left, right]) = MachineOperandView::Shared(&sum).binary_roots().unwrap();
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert_eq!(op, crate::kernel::MachineBinaryOp::Add);
+        assert_eq!(left, &sigma);
+        assert_eq!(right, &roots::int32_literal(1));
         let lines = capture(|| {
             use crate::kernel::{KernelTerm, MachineCastSpelling};
             let operand = crate::kernel::test_terms::machine_variable(
@@ -261,12 +270,11 @@ mod tests {
             );
         });
         assert!(plain.is_empty(), "{plain:?}");
-        // The filing hook belongs to the written observation entry point.
         let sum = roots::int32_add(a, roots::int32_literal(1));
         let lines = capture(|| {
-            let _ = IntegerTerm::from_written_machine(
+            let _ = IntegerTerm::from_machine(
                 MachineIntegerType::UInt8,
-                sum.written_operator().unwrap(),
+                MachineOperandView::Shared(&sum),
             );
         });
         assert_eq!(kinds(&lines), vec!["narrow-value-as-word"], "{lines:?}");

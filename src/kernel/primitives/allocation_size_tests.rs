@@ -83,6 +83,35 @@ fn indexed_allocation_tokens_keep_the_selected_byte_count_cold() {
 }
 
 #[test]
+fn wide_byte_counts_extend_the_unsigned_word_without_export() {
+    use crate::kernel::{KernelTermExport, KernelTermNode, MachineCastSpelling as E};
+    use MachineIntegerType as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let count = roots::int32_variable(1_006_801);
+    let size = AllocationSize::int32(count.clone());
+    let exports = KernelTermExport::machine_export_count();
+    for (format, expected) in [(T::Int64, E::Int64FromUInt32), (T::UInt64, E::UInt64From32)] {
+        let result = size.wide_byte_operand(format);
+        let KernelTermNode::MachineCast {
+            encoding,
+            source,
+            destination,
+            operand,
+        } = result.node()
+        else {
+            panic!("symbolic allocation size keeps the extension");
+        };
+        assert_eq!(
+            (*encoding, *source, *destination),
+            (expected, T::UInt32, format)
+        );
+        assert_eq!(operand, &count.with_machine_observation_type(T::UInt32));
+    }
+    assert!(!count.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn allocation_element_ranges_keep_the_written_count_cold() {
     use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp};
 

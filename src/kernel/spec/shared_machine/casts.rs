@@ -216,35 +216,34 @@ fn owns_written_read(node: &KernelTermNode) -> bool {
     )
 }
 
-fn cast_root(
+/// Expose a stored operator to the cast reductions. Leave exact leaves,
+/// reads and calls in their slots so the cast keeps its selected input.
+fn conversion_operand(
+    root: &KernelTerm,
+    source: MachineIntegerType,
+) -> std::borrow::Cow<'_, KernelTerm> {
+    use crate::kernel::WrittenWordSlot;
+    use std::borrow::Cow;
+    let root = root.retained_observation_producer();
+    match root.node().written_word_slot() {
+        Some(slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::Produced(_))) => {
+            Cow::Owned(slot.opened(source))
+        }
+        _ => Cow::Borrowed(root),
+    }
+}
+
+/// Cast a machine root whose source format is already known. Value-level
+/// conversion policies and their domain checks belong to the caller.
+pub(in crate::kernel) fn cast_root(
     root: &KernelTerm,
     source: MachineIntegerType,
     destination: MachineIntegerType,
 ) -> KernelTerm {
-    // Only explicit native leaves use the native constructor. Shared prefixes
-    // never cross this boundary, including when their leaf is opaque.
-    let native = match root.node() {
-        node if owns_written_read(node)
-            || matches!(
-                node.written_word_slot(),
-                Some(crate::kernel::WrittenWordSlot::Leaf(..))
-            ) =>
-        {
-            None
-        }
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-            root.machine_conversion_leaf().cloned()
-        }
-        KernelTermNode::MachineLiteral(_) => return root.cast_written_literal(source, destination),
-        _ => None,
-    };
-    if let Some(native) = native {
-        let converted =
-            crate::kernel::machine_integer::conversion::convert_term(source, destination, native);
-        return KernelTerm::retained_machine_operand(
-            destination,
-            crate::kernel::MachineOperandView::Old(&converted),
-        );
+    let operand = conversion_operand(root, source);
+    let root = operand.as_ref();
+    if matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
+        return root.cast_written_literal(source, destination);
     }
     let result = if source.format().bits() < 64 {
         // Producer syntax keeps the native constructor's inverse sign pair;
@@ -293,21 +292,28 @@ fn cast_wide(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
     {
         return None;
     }
-    if matches!(
-        root.node(),
-        KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
-    ) {
-        let converted = crate::kernel::machine_integer::conversion::convert_term(
-            source,
-            destination,
-            root.machine_conversion_leaf()?.clone(),
-        );
-        return Some(KernelTerm::retained_machine_operand(
-            destination,
-            MachineOperandView::Old(&converted),
-        ));
-    }
-    Some(root.checking_machine_cast_preserving_sign_pairs(source, destination))
+    Some(
+        conversion_operand(root, source)
+            .checking_machine_cast_preserving_sign_pairs(source, destination),
+    )
+}
+
+#[test]
+fn execution_cast_reverses_a_stored_reinterpretation_without_writing_the_operand() {
+    use crate::kernel::{ExecutionValue, KernelTermExport};
+    use MachineIntegerType as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let original = crate::kernel::test_terms::uint64_var(Variable(997_659));
+    let signed = KernelTerm::fixture_written_cast(T::UInt64, T::Int64, original.clone());
+    let input = ExecutionValue::Shared(signed.clone());
+    let exports = KernelTermExport::machine_export_count();
+    assert!(!signed.written_compound_has_native_output());
+    assert_eq!(
+        execution_machine_cast(&input, T::UInt64, IntegerCastMode::CConversion),
+        Some(original),
+    );
+    assert!(!signed.written_compound_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -377,9 +383,8 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
-/// The retained execution cast builds the language conversion table's term
-/// for every pair of formats up to 64 bits, and folds a literal as the
-/// native conversion does.
+/// Pin the symbolic cast spelling and literal result for all source and
+/// destination pairs through 64 bits.
 #[test]
 fn execution_cast_builds_the_conversion_table_term() {
     use crate::kernel::{ExecutionValue, KernelTermExport};
@@ -415,26 +420,47 @@ fn execution_cast_builds_the_conversion_table_term() {
             index += 1;
             let root =
                 KernelTerm::variable(KernelType::Program(source.program_type()), Variable(index));
-            let reference = crate::kernel::machine_integer::conversion::convert_term(
-                source,
-                destination,
-                KernelTermExport::machine(&root).unwrap(),
-            );
+            let exports = KernelTermExport::machine_export_count();
             let retained = execution_machine_cast(
-                &ExecutionValue::Shared(root),
+                &ExecutionValue::Shared(root.clone()),
                 destination,
                 IntegerCastMode::Modulo,
             )
             .unwrap();
+            let variable = |format: T| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(index))
+            };
+            let expected = match (source, destination) {
+                (a, b) if a == b => root,
+                (T::UInt64, T::Int64) => variable(T::Int64),
+                (T::Int64 | T::UInt64, T::Int32 | T::UInt32) => {
+                    // A low word always has the unsigned cast spelling.
+                    KernelTerm::machine_cast_shared(
+                        E::UInt32From64,
+                        T::UInt64,
+                        T::UInt32,
+                        variable(T::UInt64),
+                    )
+                    .with_machine_observation_type(destination)
+                }
+                _ => {
+                    let encoding = match (source, destination) {
+                        (T::Int32, T::Int64) => E::Int64From32,
+                        (T::Int32, T::UInt64) => E::UInt64FromInt32,
+                        (T::UInt32, T::Int64) => E::Int64FromUInt32,
+                        (T::UInt32, T::UInt64) => E::UInt64From32,
+                        (T::Int64, T::UInt64) => E::UInt64FromInt64,
+                        _ => E::Generic,
+                    };
+                    KernelTerm::machine_cast_shared(encoding, source, destination, root)
+                }
+            };
             assert_eq!(
                 retained.ty(),
                 &KernelType::Program(destination.program_type())
             );
-            assert_eq!(
-                KernelTermExport::machine(&retained).unwrap(),
-                reference,
-                "{source:?} to {destination:?}"
-            );
+            assert_eq!(retained, expected, "{source:?} to {destination:?}");
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             let width = source.format().bits();
             for bits in patterns {
                 let bits = if width >= 64 {

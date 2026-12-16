@@ -783,7 +783,7 @@ fn condition_for_operand_views_in(
             return StoredConditionTerm::constant(result);
         }
     }
-    let (operands, atoms) = comparison_atoms(operands, false, true, false);
+    let (operands, atoms) = comparison_atoms(operands, false, true);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     let choices = operands.map(|operand| match operand {
@@ -915,12 +915,16 @@ pub(in crate::kernel) fn observation_reading(
         return None;
     }
     use crate::kernel::MachineOperandView as V;
-    let (operands, atoms) = comparison_atoms(operands, true, false, true);
+    let (operands, atoms) = comparison_atoms(operands, true, false);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     if operands.iter().all(|operand| match operand {
         V::Old(_) => true,
-        V::Shared(root) => matches!(root.node(), KernelTermNode::MachineLiteral(_)),
+        // A promotion of a variable takes the same direct comparison
+        // path at admission and during source replay.
+        V::Shared(root) => {
+            matches!(root.node(), KernelTermNode::MachineLiteral(_)) || is_promotion_atom(root)
+        }
     }) {
         return None;
     }
@@ -940,14 +944,13 @@ fn scalar_operand(operand: crate::kernel::MachineOperandView<'_>) -> bool {
 }
 
 /// Comparison operands with each atom (a variable, read, literal, call,
-/// address, or promoted variable) as its retained machine word. With
+/// or address) as its retained machine word. With
 /// `typed_scalars`, a pair of variables and literals keeps its typed
 /// operands: their native comparison is built from the roots.
 fn comparison_atoms(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     retain_literals: bool,
     typed_scalars: bool,
-    promotion_words: bool,
 ) -> (
     [crate::kernel::MachineOperandView<'_>; 2],
     [Option<OldMachineTerm>; 2],
@@ -997,43 +1000,7 @@ fn comparison_atoms(
                     .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
             })
             .flatten()
-            .or_else(|| root.machine_read_leaf().cloned())
-            .or_else(|| {
-                // C promotions of narrow variables and signedness casts of
-                // words must file the same bound during source replay.
-                if !promotion_words || !is_promotion_atom(root) {
-                    return None;
-                }
-                let crate::kernel::KernelTermNode::MachineCast {
-                    source,
-                    destination,
-                    operand,
-                    ..
-                } = root.node()
-                else {
-                    return None;
-                };
-                let sign_cast = crate::kernel::is_sign_cast32(*source, *destination);
-                let word = match operand.node() {
-                    crate::kernel::KernelTermNode::Variable(variable) => {
-                        OldMachineTerm::var(*variable)
-                    }
-                    crate::kernel::KernelTermNode::MachineCast {
-                        encoding: crate::kernel::MachineCastSpelling::UInt32From64,
-                        operand,
-                        ..
-                    } if sign_cast => OldMachineTerm::legacy_cast(
-                        crate::kernel::MachineCastSpelling::UInt32From64,
-                        Box::new(OldMachineTerm::var(*V::Shared(operand).variable()?)),
-                    ),
-                    _ => return None,
-                };
-                Some(OldMachineTerm::machine_integer_cast(
-                    *source,
-                    *destination,
-                    word,
-                ))
-            }),
+            .or_else(|| root.machine_read_leaf().cloned()),
         V::Old(_) => None,
     });
     (operands, atoms)

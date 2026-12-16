@@ -692,21 +692,6 @@ impl OldMachineTerm {
         WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
     }
 
-    /// The 32-bit sign cast σ: `value`, an `int32` or `uint32` term, read at
-    /// the other one of the two. It folds a constant (`machine_integer_cast`)
-    /// and keeps σ of σ as written; R0 relates σ(σ(x)) to `x` in the
-    /// e-graph. Every C conversion
-    /// between `int` and `unsigned int` builds it
-    /// (`design/machine-integers.md`, "Decisions", 2026-10-25).
-    pub(crate) fn sign_cast32(
-        source: MachineIntegerType,
-        destination: MachineIntegerType,
-        value: Self,
-    ) -> Self {
-        debug_assert!(is_sign_cast32(source, destination));
-        Self::machine_integer_cast(source, destination, value)
-    }
-
     /// The source format and operand of a 32-bit widening of an 8- or
     /// 16-bit value, if this term is one: a node of its own, whose word is
     /// its operand's (rule K8, a relation). One match on the root.
@@ -808,76 +793,6 @@ impl OldMachineTerm {
     #[track_caller]
     pub(crate) fn into_word32(self) -> Self {
         self.constant_word32()
-    }
-
-    /// Fold only a constant at the operand root. Symbolic conversion records
-    /// both formats, and construction does not scan or clone the operand tree.
-    pub(crate) fn machine_integer_cast(
-        source: MachineIntegerType,
-        destination: MachineIntegerType,
-        value: Self,
-    ) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        if source == destination {
-            return value;
-        }
-        if let Some(constant) = source.constant_from_term(&value) {
-            return destination
-                .constant_term(constant.convert_modulo(destination.format()))
-                .expect("matching destination format");
-        }
-        // A 32-to-64-bit extension has one spelling, the typed extension
-        // node lowering builds; a generic node would be a second term for
-        // the same conversion.
-        if crate::kernel::machine_integer::conversion::extension_encoding(source, destination)
-            .is_some()
-        {
-            return crate::kernel::machine_integer::conversion::convert_term(
-                source,
-                destination,
-                value,
-            );
-        }
-        // The established 32-bit word rules identify chains of narrow
-        // conversions. Keep that representation convention local to the
-        // word carrier; it must not erase a wide intermediate cast. σ of σ
-        // is kept as written: R0 relates σ(σ(x)) to `x` in the e-graph.
-        if let Self::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: original,
-            to: intermediate,
-            value: operand,
-        } = value
-        {
-            if original.carrier_bytes() == 4
-                && source.carrier_bytes() == 4
-                && destination.carrier_bytes() == 4
-                && intermediate == source
-                && destination.format().bits() <= intermediate.format().bits()
-                && !(original == destination && is_sign_cast32(original, intermediate))
-            {
-                return Self::machine_integer_cast(original, destination, *operand);
-            }
-            return Self::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value: Box::new(Self::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    value: operand,
-                    from: original,
-                    to: intermediate,
-                }),
-                from: source,
-                to: destination,
-            };
-        }
-        // Keep symbolic cast composition structural; a 32-to-64-bit
-        // extension was given its typed node above.
-        Self::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(value),
-            from: source,
-            to: destination,
-        }
     }
 }
 
@@ -1117,44 +1032,32 @@ mod tests {
         use crate::kernel::{IntegerTerm, Variable};
         use MachineIntegerType as M;
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(149_101));
-        for (source, destination, preserving) in [
-            (M::Int32, M::Int64, true),
-            (M::UInt32, M::Int64, true),
-            (M::UInt32, M::UInt64, true),
-            (M::Int32, M::UInt64, false),
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, MachineCastSpelling as E, MachineOperandView,
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for (source, destination, encoding, preserving) in [
+            (M::Int32, M::Int64, E::Int64From32, true),
+            (M::UInt32, M::Int64, E::Int64FromUInt32, true),
+            (M::UInt32, M::UInt64, E::UInt64From32, true),
+            (M::Int32, M::UInt64, E::UInt64FromInt32, false),
         ] {
-            let lowered = crate::kernel::machine_integer::conversion::convert_term(
-                source,
-                destination,
-                x.clone(),
-            );
-            assert!(!matches!(
-                lowered,
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    ..
-                }
-            ));
-            assert_eq!(
-                OldMachineTerm::machine_integer_cast(source, destination, x.clone()),
-                lowered
-            );
-            let operand = IntegerTerm::from_machine(
-                source,
-                crate::kernel::MachineOperandView::Old(&x.clone()),
-            )
-            .unwrap();
+            let x = crate::kernel::test_terms::machine_variable(source, Variable(149_101));
+            let expected =
+                KernelTerm::machine_cast_shared(encoding, source, destination, x.clone());
+            let lowered = crate::kernel::spec::cast_machine_root(&x, source, destination);
+            assert_eq!(lowered, expected);
+            let operand =
+                IntegerTerm::from_machine(source, MachineOperandView::Shared(&x)).unwrap();
             let IntegerTerm::Machine(machine) = &operand else {
                 unreachable!()
             };
             let widened = machine.cast_operand(destination);
-            assert_eq!(widened.value(), &lowered);
-            let observed = IntegerTerm::from_machine(
-                destination,
-                crate::kernel::MachineOperandView::Old(&lowered),
-            )
-            .unwrap();
+            assert_eq!(widened.producer(), &expected);
+            let observed =
+                IntegerTerm::from_machine(destination, MachineOperandView::Shared(&lowered))
+                    .unwrap();
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(
                 observed.value_read() == operand.value_read(),
                 preserving,
@@ -1223,14 +1126,6 @@ mod tests {
             assert_eq!(M::UInt32.constant_from_term(&word), Some(unsigned));
             let signed = M::Int32.constant_from_term(&word).unwrap();
             assert_eq!(M::Int32.constant_term(signed), Some(word.clone()));
-            assert_eq!(
-                OldMachineTerm::sign_cast32(M::Int32, M::UInt32, word.clone()),
-                formatted
-            );
-            assert_eq!(
-                OldMachineTerm::sign_cast32(M::UInt32, M::Int32, formatted.clone()),
-                word
-            );
             assert_eq!(
                 OldMachineTerm::add(formatted.clone(), OldMachineTerm::constant(1)),
                 OldMachineTerm::constant(bits.wrapping_add(1))
