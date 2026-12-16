@@ -4212,8 +4212,9 @@ mod tests {
             LoadKind::Int32,
             4,
         );
-        let word = OldMachineTerm::var(variable);
-        let read = KernelTermImport::default().machine(MachineIntegerType::Int32, &word);
+        let read =
+            crate::kernel::eval::registered_scalar_read_term(&variable, MachineIntegerType::Int32)
+                .unwrap();
         let declared = KernelTerm::variable(
             crate::kernel::KernelType::Program(ProgramType::Int32),
             variable,
@@ -4221,7 +4222,10 @@ mod tests {
         assert_ne!(read, declared);
         for (input, expected) in [
             (ExecutionValue::Shared(read.clone()), read),
-            (ExecutionValue::Native(crate::kernel::int32(word)), declared),
+            (
+                ExecutionValue::Native(crate::kernel::test_terms::int32_value(&declared)),
+                declared,
+            ),
         ] {
             let paths = evaluate(&ProgramExpression::value(input));
             assert!(
@@ -5073,7 +5077,7 @@ mod tests {
                     (1 << 96) + 3,
                 )),
                 crate::kernel::test_terms::int32_literal_value(3).into(),
-                crate::kernel::int32(OldMachineTerm::uint32_constant(3)).into(),
+                crate::kernel::int32(crate::kernel::test_terms::uint32_literal(3)).into(),
                 ProgramValue::uint64_literal(3).into(),
             ] {
                 let expression = narrow_expression(

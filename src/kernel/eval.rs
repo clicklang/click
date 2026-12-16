@@ -179,10 +179,6 @@ pub(crate) use memory_loads::registered_load_kind_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub(crate) use memory_loads::registered_load_read_for_variable;
-#[cfg(test)]
-pub(crate) use memory_loads::registered_load_term_for_variable;
-#[cfg(test)]
-pub(crate) use memory_loads::scalar_read_for_exact_cell;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
 pub(crate) use memory_loads::written_read_operand;
 pub(crate) use memory_loads::{LOAD_VARIABLE_RANGE, proposition_mentions_load_variable};
@@ -196,7 +192,7 @@ pub(in crate::kernel) use memory_loads::{
 };
 pub(crate) use memory_loads::{
     ScalarReadObservation, is_selected_scalar_read, registered_scalar_read_term,
-    scalar_read_for_exact_cell_at, scalar_read_observation,
+    scalar_read_observation,
 };
 pub(crate) use memory_loads::{
     arithmetic_comparison_form, comparison_form, holds_by_read_over_write, literal_form,

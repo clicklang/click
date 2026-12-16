@@ -234,12 +234,12 @@ mod tests {
         let (a, b) = (roots::int32_variable(1), roots::int32_variable(2));
         let sum = roots::int32_add(a.clone(), b.clone());
         let signed = capture(|| {
-            let _ = crate::kernel::int32(sum.written_operator().unwrap());
+            let _ = crate::kernel::int32(sum.clone());
             let _ = roots::root_condition::int32_equal(a.clone(), b.clone());
         });
         assert!(signed.is_empty(), "{signed:?}");
         let lines = capture(|| {
-            let _ = crate::kernel::uint32(sum.written_operator().unwrap());
+            let _ = crate::kernel::uint32(sum);
             let _ = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::UInt32,
                 crate::kernel::CompareRelation::Equal,
@@ -277,15 +277,12 @@ mod tests {
     #[test]
     fn the_audit_changes_no_term_and_no_work() {
         let build = || {
-            let sigma = OldMachineTerm::sign_cast32(
+            let sigma = roots::machine_cast(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(3)),
+                roots::uint32_var(Variable(3)),
             );
-            crate::kernel::uint32(OldMachineTerm::multiply(
-                sigma,
-                OldMachineTerm::uint32_constant(7),
-            ))
+            crate::kernel::uint32(roots::folded_multiply(sigma, roots::uint32_literal(7)))
         };
         let (off, off_work) = crate::instrumentation::measure_deterministic_work(build);
         let mut on = None;

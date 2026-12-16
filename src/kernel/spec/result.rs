@@ -1338,15 +1338,18 @@ mod condition_output_tests {
             LoadKind::Int32,
             4,
         );
-        let format = MachineIntegerType::Int32;
-        let word = OldMachineTerm::var(variable);
-        let selected = KernelTermImport::default().machine(format, &word);
-        let declared = KernelTerm::from_written_machine_leaf(format, &word).unwrap();
+        let selected =
+            crate::kernel::eval::registered_scalar_read_term(&variable, MachineIntegerType::Int32)
+                .unwrap();
+        let declared = crate::kernel::test_terms::int32_var(variable);
         assert_ne!(selected, declared);
 
         for (input, expected) in [
             (ExecutionValue::Shared(selected.clone()), selected),
-            (ExecutionValue::Native(crate::kernel::int32(word)), declared),
+            (
+                ExecutionValue::Native(crate::kernel::test_terms::int32_value(&declared)),
+                declared,
+            ),
         ] {
             let expression = SpecExpression::Value(input.clone().into());
             for disabled in [false, true] {
@@ -1974,11 +1977,11 @@ mod condition_output_tests {
         assert_eq!(argument.root(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
-        let native = crate::kernel::int32(OldMachineTerm::written_binary(
+        let native = crate::kernel::test_terms::int32_value(crate::kernel::test_terms::binary(
             format,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(10993746)),
-            OldMachineTerm::var(Variable(10993746)),
+            crate::kernel::test_terms::int32_variable(10993746),
+            crate::kernel::test_terms::int32_variable(10993746),
         ));
         let mut expected = path.proposition.clone();
         let Proposition::Predicate { arguments, .. } = &mut expected else {

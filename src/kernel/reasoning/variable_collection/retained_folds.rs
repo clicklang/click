@@ -824,30 +824,34 @@ mod tests {
             &observed.program_point(),
         );
         let typed_load = KernelTerm::variable(KernelType::Program(ProgramType::Int32), load);
+        let format = crate::kernel::MachineIntegerType::Int32;
+        let zero = KernelTerm::int32_literal(0);
+        let point = defining.program_point().for_exact_read();
         let native = [
-            OldMachineTerm::var(load),
-            OldMachineTerm::read_named(
-                defining.program_point().for_exact_read(),
-                Box::new(pointer.clone()),
+            typed_load.clone(),
+            crate::kernel::test_terms::read_root(
+                format,
+                point.clone(),
+                pointer.clone(),
                 LoadKind::Int32,
             ),
         ]
         .map(|left| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                crate::kernel::MachineIntegerType::Int32,
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&0.into()),
-                ],
+                [&left, &zero].map(MachineOperandView::Shared),
             )
         });
-        let stored = native.each_ref().map(|field| {
-            let (format, relation, operands) = field.written_comparison_operands().unwrap();
+        let stored = [
+            typed_load.clone(),
+            crate::kernel::test_terms::int32_read(point, pointer.clone()),
+        ]
+        .map(|left| {
             StoredConditionTerm::written_machine_comparison(
                 format,
-                relation,
-                operands.map(crate::kernel::MachineOperandView::Old),
+                CompareRelation::Equal,
+                [&left, &zero].map(MachineOperandView::Shared),
             )
         });
         assert_ne!(native[0], native[1]);

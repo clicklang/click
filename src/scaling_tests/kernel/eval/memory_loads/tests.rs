@@ -850,7 +850,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
         site.point_for_read(&address, LoadKind::Int32).unwrap(),
         &address,
     )
-    .written_scalar(LoadKind::Int32);
+    .selected_scalar_operand(crate::kernel::MachineIntegerType::Int32, LoadKind::Int32);
     let cached = crate::kernel::int32(bits);
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {

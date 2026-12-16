@@ -4132,7 +4132,10 @@ fn retained_indexed_word_queries_share_native_graph_classes_cold() {
             LoadKind::of_type(crate::kernel::ProgramType::UInt64).unwrap(),
         ),
     ] {
-        let native = KernelMemoryRead::at(point.clone(), &cell).written_scalar(kind);
+        let native = KernelTerm::from_owned_machine_read(
+            format,
+            KernelMemoryRead::at(point.clone(), &cell).written_read(kind),
+        );
         let read = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, kind);
         let other = KernelMemoryRead::at(point.clone(), &sibling).scalar_operand(format, kind);
         let knows = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
@@ -4201,7 +4204,10 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
         let version = point
             .indexed_integer_version(&cell, kind)
             .expect("indexed store");
-        let native = KernelMemoryRead::at(version, &cell).written_scalar(kind);
+        let native = KernelTerm::from_owned_machine_read(
+            format,
+            KernelMemoryRead::at(version, &cell).written_read(kind),
+        );
         let make = |point| KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
         let retained = make(point);
         let overwritten = make(second.program_point().for_exact_read());
@@ -5400,33 +5406,31 @@ mod tests {
         };
         let cases = [
             (
-                LoadKind::Int32,
+                MachineIntegerType::Int32,
                 crate::kernel::test_terms::int32_literal_value(3),
             ),
-            (LoadKind::Bits64, ProgramValue::uint64_literal(3)),
+            (MachineIntegerType::UInt64, ProgramValue::uint64_literal(3)),
         ];
-        for (kind, value) in cases {
+        for (format, value) in cases {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
             let first = store(value.clone(), kind);
             let second = store(value, kind);
             assert_eq!(first.seen_memory(), second.seen_memory());
             assert_ne!(first.id(), second.id());
-            let first = crate::kernel::eval::scalar_read_for_exact_cell_at(
-                &first,
-                &slot,
-                kind,
-                kind.byte_width(),
-            );
-            let second = crate::kernel::eval::scalar_read_for_exact_cell_at(
-                &second,
-                &slot,
-                kind,
-                kind.byte_width(),
-            );
+            let [first, second] = [first, second].map(|point| {
+                crate::kernel::eval::select_exact_scalar_cell(
+                    &point,
+                    &slot,
+                    kind,
+                    kind.byte_width(),
+                )
+                .selected_scalar_operand(format, kind)
+            });
             let graph = EqualityGraph::default();
-            let equal = match kind {
-                LoadKind::Int32 => graph.are_int32_equal(&first, &second),
-                LoadKind::Bits64 => graph.are_uint64_equal(&first, &second),
-                _ => unreachable!("tested scalar widths"),
+            let equal = if format == MachineIntegerType::Int32 {
+                graph.are_int32_equal(&first, &second)
+            } else {
+                graph.are_uint64_equal(&first, &second)
             };
             assert!(!equal, "{kind:?} congruence must retain the source point");
         }
@@ -5445,22 +5449,27 @@ mod tests {
         let named = Address::loaded_value(&memory, &address);
         let model = Address::symbolic(Variable(51_412));
         // A typed four-byte `int` read, as its producer builds it.
+        let kind = crate::kernel::LoadKind::Int32;
         let read = |pointer: &Address| {
-            crate::kernel::eval::scalar_read_for_exact_cell_at(
+            crate::kernel::eval::select_exact_scalar_cell(
                 &ProgramPoint::at(&memory),
                 pointer,
-                crate::kernel::LoadKind::Int32,
-                4,
+                kind,
+                kind.byte_width(),
             )
+            .selected_scalar_operand(MachineIntegerType::Int32, kind)
         };
         let source = read(&raw.address().offset_by_bytes(24));
         let target = read(&model.offset_by_bytes(24));
-        let expected = OldMachineTerm::constant(7);
+        let expected = KernelTerm::int32_literal(7);
         for read in [&source, &target] {
-            assert!(matches!(read, OldMachineTerm::MemoryLoad(..)));
+            assert!(matches!(
+                read.node(),
+                crate::kernel::KernelTermNode::MemoryLoad { .. }
+            ));
             assert_eq!(
                 crate::kernel::eval::scalar_read_observation(
-                    crate::kernel::MachineOperandView::Old(read)
+                    crate::kernel::MachineOperandView::Shared(read)
                 )
                 .unwrap()
                 .bytes,
@@ -5489,21 +5498,17 @@ mod boolean_cast_dependency_tests {
     use super::*;
     #[test]
     fn shared_boolean_cast_pointer_discovery_keeps_native_opacity() {
-        use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm};
+        use crate::kernel::{KernelTerm, KernelTermExport, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::bool_cast(
+        let root = KernelTerm::boolean_cast(
             MachineIntegerType::Int32,
-            StoredConditionTerm::written_address_equal(
-                &Address::symbolic(Variable(999462)),
-                &Address::symbolic(Variable(999463)),
+            KernelTerm::address_equal_raw(
+                [999462, 999463].map(|id| Address::symbolic(Variable(id)).into_shared()),
             ),
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &native)
-            .unwrap();
         let exports = KernelTermExport::machine_export_count();
         for argument in [
-            PureFunctionArgument::Value(crate::kernel::int32(native)),
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(&root)),
             PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             ),

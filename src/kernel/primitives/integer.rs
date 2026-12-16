@@ -4151,11 +4151,11 @@ mod tests {
             .program_point();
         let point = entry.for_indexed_cell_read();
         let address = Address::symbolic(Variable(997560));
-        let read = OldMachineTerm::read_named(point.clone(), address, LoadKind::Int32);
+        let read = crate::kernel::test_terms::int32_read_value(point.clone(), address);
         let source = SharedPureApplication::intern(
             "rebuild_mixed_slots".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::int32(read)),
+                PureFunctionArgument::Value(read),
                 PureFunctionArgument::SharedMachine(
                     SharedMachineIntegerTerm::from_shared(
                         MachineIntegerType::UInt64,
@@ -4324,13 +4324,12 @@ mod tests {
                     algebraic_type: algebraic_type.clone(),
                     node: AlgebraicTermNode::Constructor {
                         variant: "Arm".into(),
-                        fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            OldMachineTerm::read_named(
+                        fields: vec![AlgebraicValue::Program(
+                            crate::kernel::test_terms::int32_read_value(
                                 point.clone(),
                                 address.clone(),
-                                LoadKind::Int32,
                             ),
-                        ))],
+                        )],
                     },
                 });
                 SharedPureApplication::intern("selected_read_argument".into(), vec![argument])

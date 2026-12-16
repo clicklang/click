@@ -1991,13 +1991,15 @@ impl TermClasses {
             // application. One read interned, one σ node, one union.
             if let Some((unsigned, point, pointer)) = self.pending_unsigned_word_reads.pop() {
                 crate::instrumentation::record_deterministic_work(1);
-                let signed = crate::kernel::eval::scalar_read_for_exact_cell_at(
+                let kind = crate::kernel::LoadKind::Int32;
+                let signed = crate::kernel::eval::select_exact_scalar_cell(
                     &point,
                     &pointer,
-                    crate::kernel::LoadKind::Int32,
-                    4,
+                    kind,
+                    kind.byte_width(),
                 );
-                let signed = self.intern_machine(&signed, false);
+                let signed =
+                    self.intern_selected_read(signed, kind, crate::kernel::CarrierWidth::Bits32);
                 let cast = self.intern_node(Node::Int32Unary(
                     Int32Unary::Cast(
                         crate::kernel::MachineIntegerType::Int32,
@@ -2020,13 +2022,13 @@ impl TermClasses {
                     K::Int128 => (K::UInt128, M::UInt128, M::Int128, W::Bits128, 16),
                     _ => unreachable!("only signed 8-, 16- and 128-bit reads are queued"),
                 };
-                let unsigned = crate::kernel::eval::scalar_read_for_exact_cell_at(
+                let unsigned = crate::kernel::eval::select_exact_scalar_cell(
                     &point,
                     &pointer,
                     unsigned_kind,
                     bytes,
                 );
-                let unsigned = self.intern_typed_machine(&unsigned, width);
+                let unsigned = self.intern_selected_read(unsigned, unsigned_kind, width);
                 let cast = if width == W::Bits128 {
                     // The cast node a written `(__int128) u` interns: the
                     // applied generic conversion at 128 bits.

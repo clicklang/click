@@ -32,9 +32,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
         let format = MachineIntegerType::Int32;
         let base =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(997631));
-        let zero = KernelTermImport::default()
-            .machine_arithmetic(format, &0u32.into())
-            .unwrap();
+        let zero = int32_literal(0);
         let right = if unresolved {
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(997632))
         } else {

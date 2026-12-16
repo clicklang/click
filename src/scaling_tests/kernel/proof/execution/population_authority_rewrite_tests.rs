@@ -25,7 +25,12 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
     let memory = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 8)
         .store(
-            pointer.offset_by_elements(crate::kernel::MachineOperandView::Old(&1.into()), 4),
+            pointer.offset_by_elements(
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(1),
+                ),
+                4,
+            ),
             int32_literal_value(0),
         );
     let resources = ResourceContext::new().unchecked_with_facts([
