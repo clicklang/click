@@ -448,10 +448,24 @@ pub(super) fn substitute_pure_values(
                     removed.insert(name.clone());
                     continue;
                 }
-                S::BeginStorage { .. }
-                | S::EndStorage { .. }
-                | S::Assert { .. }
-                | S::Site { .. } => {}
+                // A copy out of a short-lived local (e.g. the payload
+                // bound by `?`) must read it before its storage ends.
+                S::EndStorage { local } => {
+                    for (name, value) in pending.extract_if(.., |_, value| {
+                        let mut reads = BTreeMap::new();
+                        let mut named = BTreeSet::new();
+                        expression_uses(value, &mut reads, &mut named);
+                        reads.contains_key(local) || named.contains(local)
+                    }) {
+                        rooted.remove(&name);
+                        removed.remove(&name);
+                        kept.push(S::Assign {
+                            target: E::Local { name },
+                            value,
+                        });
+                    }
+                }
+                S::BeginStorage { .. } | S::Assert { .. } | S::Site { .. } => {}
                 _ => {
                     // Anything else may change what a pending value reads,
                     // so no pending value moves past it: its definition goes
@@ -5068,6 +5082,41 @@ mod tests {
         super::substitute_pure_values(&mut locals, &mut blocks, &temporaries, &BTreeSet::new());
         let names = locals.into_iter().map(|local| local.name).collect();
         (names, blocks.pop().unwrap())
+    }
+
+    #[test]
+    fn a_copy_reads_its_source_before_storage_ends() {
+        // The successful arm of `?` copies the short-lived payload
+        // into a temporary for the following call.
+        for (ended, saved) in [("a", true), ("b", false)] {
+            let (_, block) = substituted(
+                vec![
+                    assign("t1", local("a")),
+                    S::EndStorage {
+                        local: ended.into(),
+                    },
+                ],
+                T::Call {
+                    function: "consume".into(),
+                    arguments: vec![local("t1")],
+                    owned_arguments: vec![],
+                    destination: None,
+                    target: 1,
+                    result: None,
+                },
+            );
+            let T::Call { arguments, .. } = block.terminator else {
+                unreachable!()
+            };
+            let expected = if saved { "t1" } else { "a" };
+            assert!(matches!(&arguments[0], E::Local { name } if name == expected));
+            if saved {
+                assert!(matches!(
+                    block.statements.as_slice(),
+                    [S::Assign { .. }, S::EndStorage { .. }]
+                ));
+            }
+        }
     }
 
     #[test]
