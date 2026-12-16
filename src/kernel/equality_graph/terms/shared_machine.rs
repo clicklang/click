@@ -122,8 +122,11 @@ impl TermClasses {
     }
 
     pub(super) fn intern_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
-        let mut pending = vec![(term, false)];
-        while let Some((term, finish)) = pending.pop() {
+        // Each child carries the width at which its parent reads it. A
+        // chain of casts or narrow shifts stays on this worklist even when
+        // it alternates widths.
+        let mut pending = vec![(term, width, false)];
+        while let Some((term, width, finish)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             let key = (term.id(), width);
             if self.shared_machine_classes.contains_key(&key) {
@@ -187,8 +190,8 @@ impl TermClasses {
                 };
                 let class = if let Some(base) = cancellation {
                     if !finish {
-                        pending.push((term, true));
-                        pending.push((base, false));
+                        pending.push((term, width, true));
+                        pending.push((base, width, false));
                         continue;
                     }
                     self.shared_machine_classes
@@ -225,6 +228,7 @@ impl TermClasses {
                     // as the legacy registration interns it (rule N).
                     let word_count = matches!(width, W::Bits8 | W::Bits16)
                         && *operator == MachineBinaryOp::ShiftLeft;
+                    let right_width = if word_count { W::Bits32 } else { width };
                     let opaque_count = width != W::Bits32
                         && format.format().bits() != 128
                         && !word_count
@@ -233,11 +237,11 @@ impl TermClasses {
                             MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
                         );
                     if !finish {
-                        pending.push((term, true));
-                        if !opaque_count && !word_count {
-                            pending.push((right, false));
+                        pending.push((term, width, true));
+                        if !opaque_count {
+                            pending.push((right, right_width, false));
                         }
-                        pending.push((left, false));
+                        pending.push((left, width, false));
                         continue;
                     }
                     let a = self
@@ -245,11 +249,7 @@ impl TermClasses {
                         .get(&(left.id(), width))
                         .unwrap()
                         .1;
-                    let b = if word_count {
-                        // One more registration at 32 bits, where a narrow
-                        // operator is opaque, so the recursion stops there.
-                        self.intern_shared_machine(right, W::Bits32)
-                    } else if opaque_count {
+                    let b = if opaque_count {
                         let operand = crate::kernel::SharedMachineIntegerTerm::from_shared(
                             MachineIntegerType::UInt64,
                             right.with_machine_observation_type(MachineIntegerType::UInt64),
@@ -258,7 +258,7 @@ impl TermClasses {
                         self.intern_node(Node::OpaqueMachineCount(MachineAtom(operand)))
                     } else {
                         self.shared_machine_classes
-                            .get(&(right.id(), width))
+                            .get(&(right.id(), right_width))
                             .unwrap()
                             .1
                     };
@@ -379,23 +379,16 @@ impl TermClasses {
                     operand,
                 } => {
                     let source_width = W::of_machine_type(*format);
-                    let value = if source_width != width {
-                        // The legacy wide query of a uint32 complement (and
-                        // its raw 128-bit counterpart) reads its own-width
-                        // operand. This transition cannot recurse at that
-                        // same mismatched root width.
-                        self.intern_shared_machine(operand, source_width)
-                    } else {
-                        if !finish {
-                            pending.push((term, true));
-                            pending.push((operand, false));
-                            continue;
-                        }
-                        self.shared_machine_classes
-                            .get(&(operand.id(), width))
-                            .unwrap()
-                            .1
-                    };
+                    if !finish {
+                        pending.push((term, width, true));
+                        pending.push((operand, source_width, false));
+                        continue;
+                    }
+                    let value = self
+                        .shared_machine_classes
+                        .get(&(operand.id(), source_width))
+                        .expect("registered operand")
+                        .1;
                     if width == W::Bits32 {
                         self.intern_node(Node::Int32Unary(Int32Unary::Not, value))
                     } else {
@@ -424,8 +417,17 @@ impl TermClasses {
                         && source.format().bits() <= 32
                         && destination.format().bits() <= 32;
                     if narrow || word || width == native {
-                        let value =
-                            self.intern_shared_machine(operand, W::of_machine_type(*source));
+                        let source_width = W::of_machine_type(*source);
+                        if !finish {
+                            pending.push((term, width, true));
+                            pending.push((operand, source_width, false));
+                            continue;
+                        }
+                        let value = self
+                            .shared_machine_classes
+                            .get(&(operand.id(), source_width))
+                            .expect("registered operand")
+                            .1;
                         let inverse = generic
                             && super::constants::has_byte_load_inverse(
                                 *source,
@@ -469,8 +471,8 @@ impl TermClasses {
                     // Register the written observation and conversion, using
                     // the same restricted round-trip rule as the native path.
                     if !finish {
-                        pending.push((term, true));
-                        pending.push((word, false));
+                        pending.push((term, width, true));
+                        pending.push((word, width, false));
                         continue;
                     }
                     let word = self

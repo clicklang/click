@@ -174,68 +174,6 @@ pub(super) enum UInt64Binary {
     Xor,
 }
 
-pub(super) fn uint64_binary(
-    term: &crate::kernel::OldMachineTerm,
-) -> Option<(
-    UInt64Binary,
-    &crate::kernel::OldMachineTerm,
-    &crate::kernel::OldMachineTerm,
-)> {
-    use crate::kernel::OldMachineTerm as T;
-    let (op, a, b) = match term {
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Add, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Subtract,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Subtract, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Multiply,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Multiply, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Divide,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Divide, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Remainder,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Remainder, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: a,
-            right: b,
-        } => (UInt64Binary::And, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseOr,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Or, a, b),
-        T::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::BitwiseXor,
-            left: a,
-            right: b,
-        } => (UInt64Binary::Xor, a, b),
-        _ => return None,
-    };
-    Some((op, a, b))
-}
-
 /// The same registered four-byte read accepted by `enqueue_int32_load`.
 /// A scalar variable without this typed producer metadata stays opaque.
 pub(super) fn int32_read(

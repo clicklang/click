@@ -1949,51 +1949,6 @@ impl CompareRelation {
     }
 }
 
-/// Matches the machine operation `$left op $right` at one format, as
-/// `binary_term!(Int32, Add, left, right)`, or with `..` in place of the
-/// operands. The 32-bit sign-free operators are at `Int32`; see
-/// [`OldMachineTerm::RetainedBinary`].
-///
-/// `Bits32` in place of the format matches the operation at either 32-bit
-/// format for a rule that reads only the operation's bits.
-/// A rule that reads a signed result, an order or an interval names its
-/// format.
-macro_rules! binary_term {
-    (Bits32, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            ..
-        }
-    };
-    (Bits32, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            left: $left,
-            right: $right,
-        }
-    };
-    ($format:ident, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $crate::kernel::MachineIntegerType::$format,
-            ..
-        }
-    };
-    ($format:ident, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $crate::kernel::MachineIntegerType::$format,
-            left: $left,
-            right: $right,
-        }
-    };
-}
-pub(crate) use binary_term;
-
 /// The low 32 bits of a written word.
 pub(crate) const fn constant_u32(bits: u128) -> u32 {
     bits as u32

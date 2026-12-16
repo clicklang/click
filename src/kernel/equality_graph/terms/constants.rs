@@ -1,6 +1,5 @@
 //! Literal values and selected conditional witnesses on shared term roots.
 use super::{MachineAtom, PendingUnions, TermClasses};
-use crate::kernel::MachineCastSpelling;
 use crate::kernel::assumptions::SignedConstantResolution;
 use crate::kernel::prelude::*;
 
@@ -36,10 +35,6 @@ impl TermClasses {
                 .copied()
                 .map(ScalarLeaf::Variable),
         }
-    }
-
-    pub(super) fn register_scalar_witness(&mut self, term: &OldMachineTerm, node: u64) {
-        self.register_scalar_witness_view(crate::kernel::MachineOperandView::Old(term), node);
     }
 
     pub(super) fn register_scalar_witness_view(
@@ -208,29 +203,6 @@ impl TermClasses {
             .flat_map(|members| members.iter())
             .cloned()
             .collect()
-    }
-}
-
-/// The operand of an integer conversion between types that fit a 32-bit
-/// word, such as a signed byte read or a C narrowing conversion, with its
-/// source and destination. Its constant is a function of the operand's.
-pub(super) fn word_cast_operand(
-    term: &OldMachineTerm,
-) -> Option<(
-    &OldMachineTerm,
-    crate::kernel::MachineIntegerType,
-    crate::kernel::MachineIntegerType,
-)> {
-    match term {
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            to: destination,
-        } if source.format().bits() <= 32 && destination.format().bits() <= 32 => {
-            Some((value, *source, *destination))
-        }
-        _ => None,
     }
 }
 

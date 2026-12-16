@@ -350,10 +350,16 @@ mod tests {
         let OldMachineTerm::RetainedBinary { left, right, .. } = &sum else {
             unreachable!()
         };
-        assert!(sum.add_const_base(3).is_none());
+        // Exact matching must reject the high bits. A low-word reader
+        // deliberately truncates them and lends the original base.
+        let view = MachineOperandView::Old(&sum);
+        assert!(view.int32_add_const_base(3).is_none());
         assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
-        assert_eq!(sum.add_const_parts().unwrap().1, 3);
-        assert!(left.0.written.get().is_some() && right.0.written.get().is_none());
+        let (survivor, bits) = view.int32_add_const_parts().unwrap();
+        assert_eq!(bits, 3);
+        assert!(matches!(survivor, MachineOperandView::Shared(base) if base == left.root()));
+        assert!(left.0.written.get().is_none() && right.0.written.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
