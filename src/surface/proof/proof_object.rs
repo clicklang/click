@@ -1115,6 +1115,8 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
 struct ExecutionBranchDecisions {
     /// A checked outcome may stand for several paths through one logical split.
     joined: PersistentMap<usize, Arc<Vec<Vec<bool>>>>,
+    checked_joins: PersistentMap<usize, SurfacePathSelector>,
+    sequence_steps: PersistentMap<usize, Arc<ProofCertificate>>,
     departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm

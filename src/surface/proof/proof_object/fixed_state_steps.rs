@@ -2639,6 +2639,28 @@ impl<'a> Proof<'a> {
             })
     }
 
+    pub(in crate::surface::proof) fn checked_return_join(
+        &self,
+        site: usize,
+    ) -> Option<SurfacePathSelector> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .checked_joins
+            .get(&site)
+            .cloned()
+    }
+
+    pub(in crate::surface::proof) fn checked_sequence_step(
+        &self,
+        site: usize,
+    ) -> Option<Arc<ProofCertificate>> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .sequence_steps
+            .get(&site)
+            .cloned()
+    }
+
     /// The alternatives sharing this outcome at a completed logical join.
     pub(in crate::surface::proof) fn joined_outcome_routes(
         &self,

@@ -654,13 +654,73 @@ fn check_return_route<'a>(
     Ok(arm)
 }
 
-fn check_joined_return<'a>(
+pub(in crate::surface::proof) fn time_return_step(
+    label: &str,
+    tactic_index: usize,
+    source_index: usize,
+    post_tactic: &PostExecutionTactic,
+    statement_index: usize,
+) -> (
+    crate::surface::proof_trace::TraceOrigin,
+    Option<TacticTiming>,
+) {
+    let _origin = {
+        let (tactic_name, tactic_class) = post_execution_tactic_timing(post_tactic);
+        use crate::surface::proof_trace::TraceOrigin;
+        if matches!(post_tactic, PostExecutionTactic::ImplicitSolve) {
+            TraceOrigin::enter_implicit(tactic_name)
+        } else {
+            TraceOrigin::enter((tactic_class == "smart").then_some(tactic_name))
+        }
+    };
+    // Match TacticTiming's normal constructor: the implicit
+    // contract closer has no selectable written source site.
+    let _timing = (source_index != usize::MAX && crate::instrumentation::enabled()).then(|| {
+        let (tactic_name, tactic_class) = post_execution_tactic_timing(post_tactic);
+        if crate::instrumentation::starts_enabled() {
+            crate::instrumentation::emit(crate::instrumentation::VerificationEvent::TacticStarted(
+                crate::instrumentation::TacticEvent {
+                    source_tactic_path: None,
+                    claim: label.to_string(),
+                    tactic_index,
+                    tactic_name: tactic_name.to_string(),
+                    class: tactic_class.to_string(),
+                    statement_index,
+                    source_index,
+                },
+            ));
+        }
+        let timing_context = TimingTacticContext {
+            source_tactic_path: None,
+            claim_label: label.to_string(),
+            tactic_index,
+            source_index,
+            tactic_name: tactic_name.to_string(),
+            tactic_class: tactic_class.to_string(),
+            statement_index,
+        };
+        push_timing_tactic(timing_context.clone());
+        TacticTiming {
+            source_tactic_path: None,
+            claim_label: label.to_string(),
+            tactic_index,
+            source_index,
+            tactic_name: tactic_name.to_string(),
+            tactic_class,
+            statement_index,
+            start: std::time::Instant::now(),
+            context: timing_context,
+        }
+    });
+
+    (_origin, _timing)
+}
+
+pub(in crate::surface::proof) fn check_joined_return<'a>(
     root: &Proof<'a>,
     step: &DeferredPostExecutionTactic,
     routes: &[Vec<bool>],
-    choices: &mut Vec<SurfacePathChoice>,
-    offset: usize,
-) -> Result<Proof<'a>, ClickError> {
+) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
     use super::smart_closures::ReturnJoinFacts;
     use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
     let checked = interpret_arms(
@@ -683,14 +743,12 @@ fn check_joined_return<'a>(
         },
         ReturnJoinFacts::join,
     )?;
-    choices.push(SurfacePathChoice {
-        occurrence: step.source_index,
-        selector: SurfacePathSelector::Joined(Arc::new(checked.evidence)),
-        value: true,
-        tactic_offset: offset,
-        scope_end: None,
-    });
-    root.publish_restored_return_facts(checked.continuation.unwrap_or_default().into_common())
+    let joined =
+        root.publish_restored_return_facts(checked.continuation.unwrap_or_default().into_common())?;
+    Ok((
+        joined,
+        SurfacePathSelector::Joined(Arc::new(checked.evidence)),
+    ))
 }
 
 /// Visit one leaf at a time so each control node sees the checked facts left
@@ -964,13 +1022,22 @@ fn next_checked_post_execution_tactic<'a>(
                     _ => None,
                 });
                 if let Some(routes) = scoped.joined_outcome_routes(deferred.source_index) {
-                    *proof = Some(check_joined_return(
-                        &scoped,
-                        deferred,
-                        &routes,
-                        choices,
-                        surface_tactics.len(),
-                    )?);
+                    let selector = if let Some(checked) =
+                        scoped.checked_return_join(deferred.source_index)
+                    {
+                        checked
+                    } else {
+                        let (joined, selector) = check_joined_return(&scoped, deferred, &routes)?;
+                        *proof = Some(joined);
+                        selector
+                    };
+                    choices.push(SurfacePathChoice {
+                        occurrence: deferred.source_index,
+                        selector,
+                        value: true,
+                        tactic_offset: surface_tactics.len(),
+                        scope_end: None,
+                    });
                     continue;
                 }
                 if *local_join {
@@ -5399,60 +5466,31 @@ pub(super) fn finish_ordered_proof<'a>(
                         }
                         outcome_proof =
                             outcome_proof.map(|proof| proof.at_source_tactic(*source_index));
-                        let _origin = {
-                            let (tactic_name, tactic_class) =
-                                post_execution_tactic_timing(post_tactic);
-                            use crate::surface::proof_trace::TraceOrigin;
-                            if matches!(post_tactic, PostExecutionTactic::ImplicitSolve) {
-                                TraceOrigin::enter_implicit(tactic_name)
-                            } else {
-                                TraceOrigin::enter((tactic_class == "smart").then_some(tactic_name))
-                            }
-                        };
-                        // Match TacticTiming's normal constructor: the implicit
-                        // contract closer has no selectable written source site.
-                        let _timing = (*source_index != usize::MAX
-                            && crate::instrumentation::enabled())
-                        .then(|| {
-                            let (tactic_name, tactic_class) =
-                                post_execution_tactic_timing(post_tactic);
-                            if crate::instrumentation::starts_enabled() {
-                                crate::instrumentation::emit(
-                                    crate::instrumentation::VerificationEvent::TacticStarted(
-                                        crate::instrumentation::TacticEvent {
-                                            source_tactic_path: None,
-                                            claim: proof_label.as_str().to_string(),
-                                            tactic_index: *tactic_index,
-                                            tactic_name: tactic_name.to_string(),
-                                            class: tactic_class.to_string(),
-                                            statement_index: frontier.next_statement_index,
-                                            source_index: *source_index,
-                                        },
-                                    ),
+                        // Expansion still needs the checked certificate at this
+                        // occurrence. No tactic runs on a successor's assumptions.
+                        if let Some(checked) = outcome_proof
+                            .as_ref()
+                            .and_then(|proof| proof.checked_sequence_step(*source_index))
+                        {
+                            for tactic in checked.to_proof_tactics() {
+                                record_post_execution_surface_tactic(
+                                    &mut path_surface_post_tactics,
+                                    &mut path_deferred_capture_tactics,
+                                    path_capture,
+                                    post_execution_index,
+                                    *tactic_index,
+                                    tactic,
                                 );
                             }
-                            let timing_context = TimingTacticContext {
-                                source_tactic_path: None,
-                                claim_label: proof_label.as_str().to_string(),
-                                tactic_index: *tactic_index,
-                                source_index: *source_index,
-                                tactic_name: tactic_name.to_string(),
-                                tactic_class: tactic_class.to_string(),
-                                statement_index: frontier.next_statement_index,
-                            };
-                            push_timing_tactic(timing_context.clone());
-                            TacticTiming {
-                                source_tactic_path: None,
-                                claim_label: proof_label.as_str().to_string(),
-                                tactic_index: *tactic_index,
-                                source_index: *source_index,
-                                tactic_name: tactic_name.to_string(),
-                                tactic_class,
-                                statement_index: frontier.next_statement_index,
-                                start: std::time::Instant::now(),
-                                context: timing_context,
-                            }
-                        });
+                            continue;
+                        }
+                        let (_origin, _timing) = time_return_step(
+                            proof_label.as_str(),
+                            *tactic_index,
+                            *source_index,
+                            post_tactic,
+                            frontier.next_statement_index,
+                        );
                         if matches!(
                             post_tactic,
                             PostExecutionTactic::ResourceStepProved(_)

@@ -231,12 +231,24 @@ int32 id(int32 x) {
 /// same return. Count actual interpretations, independent of serialization.
 #[test]
 fn returned_partial_joins_run_the_shared_suffix_once() {
-    for (size, sequential) in [(1, false), (4, false), (8, false), (2, true), (3, true)] {
+    for (size, sequential) in [
+        (1, false),
+        (4, false),
+        (8, false),
+        (2, true),
+        (3, true),
+        (6, true),
+    ] {
         let mut nested = String::new();
         for n in 1..=size {
             let arm = format!("if y == {n} {{ finish(); close(); close(); }} else {{}}");
             nested = if sequential {
-                format!("if x == {n} {{ {arm} }} else {{}} {nested}")
+                let between = if n > 1 {
+                    "have result > 0 by close();"
+                } else {
+                    ""
+                };
+                format!("if x == {n} {{ {arm} }} else {{}} {between} {nested}")
             } else {
                 format!("if x == {n} {{ {arm} }} else {{ {nested} }}")
             };
@@ -262,14 +274,18 @@ fn returned_partial_joins_run_the_shared_suffix_once() {
             )
         });
         result.unwrap_or_else(|error| panic!("size {size}: {}", error.report()));
-        let visits = events
-            .iter()
-            .filter(|event| {
-                matches!(event,
-                    VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have"
-                )
-            })
-            .count();
-        assert_eq!(visits, 1, "shared have ran more than once at size {size}");
+        let mut visited = std::collections::BTreeSet::new();
+        for event in events {
+            if let VerificationEvent::TacticFinished { tactic, .. } = event
+                && tactic.tactic_name == "have"
+            {
+                assert!(
+                    visited.insert(tactic.source_index),
+                    "shared have at source {} ran twice at size {size}",
+                    tactic.source_index
+                );
+            }
+        }
+        assert_eq!(visited.len(), if sequential { size } else { 1 });
     }
 }
