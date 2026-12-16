@@ -41,15 +41,6 @@ fn equality(a: E, b: E) -> SyntaxProposition {
         right: b,
     }
 }
-fn law(name: &str, arguments: Vec<E>, premises: Vec<SyntaxProposition>) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
 #[derive(Clone)]
 struct Chain {
     original: E,
@@ -260,7 +251,7 @@ impl<'a> Emitter<'a> {
             },
         };
         self.arithmetic(guard.clone())?;
-        self.apply(law(
+        self.apply(integer_application(
             &format!("{}_add_to_integer", kind.name()),
             vec![left.clone(), right.clone()],
             vec![guard.clone()],
@@ -321,7 +312,7 @@ impl<'a> Emitter<'a> {
         };
         for next in &indices[1..] {
             let (sum, guard) = self.index_sum(index.clone(), next.clone(), kind)?;
-            self.apply(law(
+            self.apply(integer_application(
                 &format!("{}_pointer_add_associate_{}", self.pointee, kind.name()),
                 vec![chain.base.clone(), index.clone(), next.clone()],
                 vec![guard],
@@ -580,7 +571,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     emitter.arithmetic(delta.clone())?;
                     let mut premises = vec![relation, delta];
                     premises.extend(emitter.sources.clone());
-                    emitter.apply(law(
+                    emitter.apply(integer_application(
                         &format!("{}_pointer_translate_{}", emitter.pointee, kind.name()),
                         vec![
                             left.base.clone(),

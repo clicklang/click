@@ -265,13 +265,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
             a,
             b,
             vec![
-                ProofStep::ApplyPlannedTheorem {
-                    application: TheoremApplication {
-                        name: format!("click::integer::{name}"),
-                        arguments: args,
-                    },
-                    premises,
-                },
+                integer_application(name, args, premises),
                 ProofStep::CloseByFact,
             ],
         )

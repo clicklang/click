@@ -85,13 +85,7 @@ fn apply(name: &str, args: Vec<SyntaxTerm>, mut premises: Vec<SyntaxProposition>
             },
         );
     }
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments: args,
-        },
-        premises,
-    }
+    integer_application(name, args, premises)
 }
 fn have(p: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
     super::super::wide_arithmetic::have(p, steps)
