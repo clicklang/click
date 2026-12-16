@@ -19,6 +19,63 @@ pub(super) fn shared_str_reference(ty: &a::Ty) -> bool {
 }
 
 impl Adapter<'_> {
+    /// Check parse's generic Result<F, F::Err> and the selected FromStr
+    /// implementation. The caller also checks the concrete destination.
+    pub(super) fn u32_from_str(&self, callee: &a::FunDecl, pointer: &a::FnPtr) -> bool {
+        let Some((ok, err)) = self.result_payloads(&callee.signature.output) else {
+            return false;
+        };
+        let a::TyKind::TraitType(tr, assoc, _) = err.kind() else {
+            return false;
+        };
+        let a::TraitRefKind::Clause(a::DeBruijnVar::Bound(depth, clause)) = &tr.kind else {
+            return false;
+        };
+        let Some(declared) = callee.generics.trait_clauses.get(*clause) else {
+            return false;
+        };
+        let Some(bound) = pointer.generics.trait_refs.get(*clause) else {
+            return false;
+        };
+        let a::TraitRefKind::TraitImpl(witness) = &bound.kind else {
+            return false;
+        };
+        let Some(imp) = self.krate.trait_impls.get(witness.id) else {
+            return false;
+        };
+        let id = tr.trait_id();
+        let u32_arg = |args: &a::GenericArgs| matches!(args.types.as_raw_slice(), [ty] if self.ty(ty) == Ok(Type::U32));
+        protocol::variable(ok)
+            && depth.index == 0
+            && assoc.index() == 0
+            && callee.generics.types.len() == 1
+            && callee.generics.const_generics.is_empty()
+            && callee.generics.trait_clauses.len() == pointer.generics.trait_refs.len()
+            && declared.trait_.skip_binder.id == id
+            && matches!(declared.trait_.skip_binder.generics.types.as_raw_slice(), [ty] if matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 1 && id.index() == 0))
+            && self.krate.trait_decls.get(id).is_some_and(|decl| {
+                !decl.item_meta.is_local
+                    && protocol::path(&decl.item_meta.name, &["core", "str", "traits", "FromStr"])
+            })
+            && u32_arg(&pointer.generics)
+            && bound.trait_decl_ref.skip_binder.id == id
+            && u32_arg(&bound.trait_decl_ref.skip_binder.generics)
+            && !imp.item_meta.is_local
+            && !imp.is_negative
+            && !imp.is_unsafe
+            && imp.impl_trait.id == id
+            && u32_arg(&imp.impl_trait.generics)
+            && imp.types.get(*assoc).is_some_and(|err| {
+                let a::TyKind::Adt(r) = err.skip_binder.value.kind() else {
+                    return false;
+                };
+                self.enums
+                    .get(&r.id)
+                    .is_some_and(|name| name == "ParseIntError")
+                    && !self.krate.type_decls[r.id].item_meta.is_local
+            })
+    }
+
     /// A concrete &str pattern on an inherent generic str method. Check
     /// the Pattern witness as well as the instantiated argument type.
     pub(super) fn shared_str_pattern(&self, callee: &a::FunDecl, pointer: &a::FnPtr) -> bool {

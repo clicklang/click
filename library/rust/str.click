@@ -50,3 +50,20 @@ predicate starts_with(s: Str, pattern: Str) {
 predicate ends_with(s: Str, pattern: Str) {
     bytes::ends_with(str::as_ptr(s), str::len(s), str::as_ptr(pattern), str::len(pattern))
 }
+
+// Strip at most one leading ASCII plus before checking the decimal digits.
+function u32_start(s: Str) -> uint64 {
+    if str::len(s) > 0u64 and str::as_ptr(s)[0u64] == 43u8 {
+        1u64
+    } else {
+        0u64
+    }
+}
+
+predicate valid_u32(s: Str) {
+    bytes::valid_decimal_u32(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}
+
+function u32_value(s: Str) -> Integer {
+    bytes::decimal_value(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}

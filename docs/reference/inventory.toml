@@ -2264,6 +2264,10 @@ id = "library.type.Option"
 path = "reference/library/index.md#option"
 
 [[item]]
+id = "library.type.ParseIntError"
+path = "reference/library/index.md#parseinterror"
+
+[[item]]
 id = "library.type.Result"
 path = "reference/library/index.md#result"
 
@@ -3117,6 +3121,10 @@ path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
 id = "library.rust.str::strip_prefix"
+path = "reference/library/index.md#rust-string-slice-methods"
+
+[[item]]
+id = "library.rust.str::parse"
 path = "reference/library/index.md#rust-string-slice-methods"
 
 [[item]]
@@ -5131,6 +5139,18 @@ path = "reference/library/index.md#strstarts_with"
 [[item]]
 id = "library.predicate.str::ends_with"
 path = "reference/library/index.md#strends_with"
+
+[[item]]
+id = "library.function.str::u32_start"
+path = "reference/library/index.md#stru32_start"
+
+[[item]]
+id = "library.predicate.str::valid_u32"
+path = "reference/library/index.md#strvalid_u32"
+
+[[item]]
+id = "library.function.str::u32_value"
+path = "reference/library/index.md#stru32_value"
 
 [[item]]
 id = "library.predicate.str::trimmed_ascii"

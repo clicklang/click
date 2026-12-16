@@ -10214,6 +10214,56 @@ The slices can come from different allocations.
 
 **Verified use:** `mdtests/stdlib_every_symbol.md`.
 
+### `ParseIntError`
+
+```click
+spec enum ParseIntError { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
+```
+
+This Rust error type is imported with the core type of the same name. Each variant models one `IntErrorKind` in the supported toolchain. The [`str::parse` contract](#rust-string-slice-methods) leaves the kind unspecified.
+
+**Verified use:** `tests/rust_import.rs::charon_str_parse_u32`.
+
+### `str::u32_start`
+
+```click
+function u32_start(s: Str) -> uint64 {
+    if str::len(s) > 0u64 and str::as_ptr(s)[0u64] == 43u8 {
+        1u64
+    } else {
+        0u64
+    }
+}
+```
+
+Return the offset of the digits, one after a leading ASCII plus and zero otherwise.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::valid_u32`
+
+```click
+predicate valid_u32(s: Str) {
+    bytes::valid_decimal_u32(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}
+```
+
+Check for a nonempty decimal digit sequence after an optional plus, with every prefix in range for `u32`.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
+### `str::u32_value`
+
+```click
+function u32_value(s: Str) -> Integer {
+    bytes::decimal_value(str::as_ptr(s) + str::u32_start(s), str::len(s) - str::u32_start(s))
+}
+```
+
+Compute the mathematical decimal value after the optional plus. Use [`str::valid_u32`](#strvalid_u32) to check that parsing succeeds.
+
+**Verified use:** `mdtests/stdlib_every_symbol.md`.
+
 ### `str::trimmed_ascii`
 
 ```click
@@ -10697,13 +10747,18 @@ the byte length. Indices past the end return false. `str::is_ascii`
 returns true exactly when every byte is below 128, including for an empty
 string, as defined by [`utf8::ascii`](#utf8ascii). The result of
 `str::trim_ascii` satisfies [`str::trimmed_ascii`](#strtrimmed_ascii)
-and is valid UTF-8.
+and is valid UTF-8. The contract for `str::parse` covers only
+[`s.parse::<u32>()`](../rust.md#string-slices). The error type in
+`library/rust/num.interface.click` represents the five kinds of
+`ParseIntError` in the supported Rust toolchain. The contract leaves the
+kind unspecified. See `tests/rust_import.rs::charon_str_parse_u32`.
 
 ```click
 fn str::len(s: &str) -> usize { ensures result == s.len(); ensures click::utf8::valid(s.as_ptr(), s.len()); }
 fn str::starts_with(s: &str, pattern: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result implies click::rust::str::starts_with(s, pattern); ensures not result implies not click::rust::str::starts_with(s, pattern); }
 fn str::ends_with(s: &str, pattern: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result implies click::rust::str::ends_with(s, pattern); ensures not result implies not click::rust::str::ends_with(s, pattern); }
 fn str::strip_prefix(s: &str, pattern: &str) -> Option<&str> { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(pattern.as_ptr(), pattern.len()); ensures result == Option<&str>::None implies not click::rust::str::starts_with(s, pattern); ensures result != Option<&str>::None implies click::rust::str::starts_with(s, pattern); ensures result != Option<&str>::None implies pattern.len() <= s.len(); ensures result != Option<&str>::None implies (match result { Option::Some(rest) => click::rust::str::len(rest), Option::None => 0u64 }) + pattern.len() == s.len(); ensures pattern.len() <= s.len() and result != Option<&str>::None implies result == Option<&str>::Some(click::rust::str::from_utf8_unchecked(click::rust::slice::subslice(click::rust::str::as_bytes(s), pattern.len(), s.len()))); }
+fn str::parse(s: &str) -> Result<u32, ParseIntError> { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => true, Result::Err(e) => false }); ensures click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => to_integer(n), Result::Err(e) => 0 }) == click::rust::str::u32_value(s); ensures not click::rust::str::valid_u32(s) implies (match result { Result::Ok(n) => false, Result::Err(e) => true }); }
 fn str::trim_ascii(s: &str) -> &str { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures click::utf8::valid(result.as_ptr(), result.len()); ensures result.len() <= s.len(); ensures click::rust::str::trimmed_ascii(s, result); }
 fn str::is_ascii(s: &str) -> bool { ensures click::utf8::valid(s.as_ptr(), s.len()); ensures result implies click::utf8::ascii(s.as_ptr(), s.len()); ensures not result implies not click::utf8::ascii(s.as_ptr(), s.len()); }
 fn str::is_empty(s: &str) -> bool { ensures result == (s.len() == 0u64); ensures click::utf8::valid(s.as_ptr(), s.len()); }

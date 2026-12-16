@@ -926,7 +926,7 @@ struct Adapter<'a> {
     crate_mode: bool,
     krate: &'a a::TranslatedCrate,
     records: BTreeMap<a::TypeDeclId, String>,
-    /// The crate's enums, by the name their `spec enum` takes.
+    /// The crate's enums and modeled core errors, by the name their `spec enum` takes.
     enums: BTreeMap<a::TypeDeclId, String>,
     functions: BTreeMap<a::FunDeclId, String>,
     destructors: BTreeMap<a::TypeDeclId, a::FunDeclId>,
@@ -3691,7 +3691,18 @@ pub(super) fn decode_with_interfaces(
     if crate_config.is_some() {
         adapter.record_closure_captures()?;
     }
+    let mut enums = Vec::new();
     for (id, record) in krate.type_decls.iter_indexed() {
+        if !record.item_meta.is_local
+            && protocol::path(
+                &record.item_meta.name,
+                &["core", "num", "error", "ParseIntError"],
+            )
+        {
+            let error = super::standard_library::concrete::parse_int_error();
+            adapter.enums.insert(id, error.name.clone());
+            enums.push(error);
+        }
         if record.item_meta.is_local {
             let context = |error: String| {
                 if let Some(method) = derived_method(&krate, &record.item_meta.name) {
@@ -4074,8 +4085,18 @@ pub(super) fn decode_with_interfaces(
             symbolic: false,
         });
     }
-    let mut enums = Vec::new();
     for (id, name) in &adapter.enums {
+        if !krate.type_decls[*id].item_meta.is_local {
+            if adapter
+                .enums
+                .iter()
+                .any(|(other, n)| id != other && n == name)
+                || adapter.records.values().any(|n| n == name)
+            {
+                return Err(unsupported("colliding ParseIntError type names"));
+            }
+            continue;
+        }
         let a::TypeDeclKind::Enum(variants) = &krate.type_decls[*id].kind else {
             return Err(unsupported("enum declaration"));
         };
