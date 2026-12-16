@@ -4,25 +4,20 @@ use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
 use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
-use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
 use crate::persistent::{PersistentMap, PersistentSet};
 
-/// The neutral key is shared by equal inputs; a reader can still recover this
-/// operand's written producer when it requests compatibility output.
+/// Equality uses the neutral key. Replay follows this operand's producer,
+/// including its original read point and declaration metadata.
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct WrittenScalarOperand {
     key: NumericWordKey,
-    producer: std::sync::Arc<WrittenWordSlot>,
+    producer: KernelTerm,
 }
 
 impl WrittenScalarOperand {
-    pub(in crate::kernel) fn word(&self) -> &OldMachineTerm {
-        self.producer.written()
-    }
-
-    pub(in crate::kernel) fn matches(&self, word: &OldMachineTerm) -> bool {
-        self.key == NumericWordKey::written(word)
+    pub(in crate::kernel) fn matches(&self, operand: MachineOperandView<'_>) -> bool {
+        self.key == NumericWordKey::of_view(operand)
     }
 }
 
@@ -48,9 +43,8 @@ impl std::hash::Hash for WrittenScalarOperand {
     }
 }
 
-// Arithmetic has shared syntax identities. Opaque legacy leaves must stay in
-// this context's index: globally interning a memory load compares states
-// from independent verification arenas and charges unrelated memory contents.
+// Arithmetic uses shared syntax identities. Index opaque numeric keys in
+// this context so comparing loads never visits unrelated memory contents.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(in crate::kernel) enum ScalarOperandKey {
     Shared(MachineAtom),
@@ -61,17 +55,14 @@ impl ScalarOperandKey {
     pub(in crate::kernel) fn operand_view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Shared(term) => term.operand_view(),
-            Self::Written(term) => match term.producer.as_ref() {
-                crate::kernel::WrittenWordSlot::Produced(operand) => operand.operand_view(),
-                _ => MachineOperandView::Old(term.word()),
-            },
+            Self::Written(term) => MachineOperandView::Shared(&term.producer),
         }
     }
 
-    pub(in crate::kernel) fn written(word: &OldMachineTerm) -> Self {
+    pub(in crate::kernel) fn written(producer: KernelTerm) -> Self {
         Self::Written(WrittenScalarOperand {
-            key: NumericWordKey::written(word),
-            producer: std::sync::Arc::new(word.clone().into()),
+            key: NumericWordKey::of_view(MachineOperandView::Shared(&producer)),
+            producer,
         })
     }
 
@@ -125,10 +116,7 @@ impl ScalarOperandKey {
         {
             // This opaque key must also find facts recorded from an explicitly
             // supplied floating operation, independent of the observation width.
-            return Self::Written(WrittenScalarOperand {
-                key: NumericWordKey::of_view(view),
-                producer: std::sync::Arc::new(slot.retained_input()),
-            });
+            return Self::written(root.clone());
         }
         let MachineOperandView::Old(term) = view else {
             return Self::Shared(MachineAtom::from_numeric_operand(ty, view));
@@ -146,7 +134,7 @@ impl ScalarOperandKey {
         } else if selected_call_expression(view) {
             Self::Shared(MachineAtom::from_numeric_operand(ty, view))
         } else {
-            Self::written(term)
+            Self::written(KernelTerm::written_machine_operand(ty, term))
         }
     }
 }
@@ -367,7 +355,10 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
                 Box::new(address.clone()),
                 LoadKind::Bits64,
             );
-            ScalarOperandKey::written(&read.into_word())
+            ScalarOperandKey::written(KernelTerm::from_owned_machine_read(
+                MachineIntegerType::UInt64,
+                read,
+            ))
         });
         let hash = |key: &ScalarOperandKey| {
             let mut state = DefaultHasher::new();
@@ -377,13 +368,40 @@ fn opaque_scalar_keys_keep_each_written_read_producer() {
         assert!(keys[0].cmp(&keys[1]).is_eq());
         assert_eq!(hash(&keys[0]), hash(&keys[1]));
         for (key, point) in keys.iter().zip(&points).rev() {
-            let (seen, _, _) = key
-                .operand_view()
+            let MachineOperandView::Shared(producer) = key.operand_view() else {
+                panic!("reading a scalar key must keep the selected producer");
+            };
+            let (seen, _, _) = MachineOperandView::Shared(producer)
                 .written_read_point()
                 .expect("selected read");
             assert!(seen.written_read_key() == point.written_read_key());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn opaque_scalar_match_keys_do_not_request_a_written_result() {
+    use crate::kernel::{KernelMatch, WrittenWordSlot, test_terms};
+    let _session = crate::kernel::VerificationSession::enter();
+    let slot = WrittenWordSlot::fixture_match_arm(
+        KernelMatch::test_scrutinee(vec![]),
+        "Arm",
+        vec![],
+        Default::default(),
+        test_terms::int32_variable(993_283),
+    );
+    let root = KernelTerm::from_written_word_slot(MachineIntegerType::Int32, slot);
+    let key = ScalarOperandKey::written(root.clone());
+    assert!(
+        matches!(key.operand_view(), MachineOperandView::Shared(producer) if producer == &root)
+    );
+    assert!(crate::kernel::eval::written_read_operand(key.operand_view()).is_none());
+    assert_eq!(
+        key.numeric_key(),
+        NumericWordKey::of_view(key.operand_view())
+    );
+    assert!(!root.written_compound_has_native_output());
 }
 
 #[test]

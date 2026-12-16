@@ -3210,8 +3210,7 @@ fn canonicalized_pointer_value_from_int_cell(
                     let (fresh, defining) = if let Some(read) = bits.written_read() {
                         name_written_load(&read)
                     } else {
-                        let native = word.try_written_predicate_operand().ok()?;
-                        let read = WrittenMachineRead::from_word(native.into_owned()).ok()?;
+                        let read = bits.operand_root().comparison_read()?;
                         name_written_load(&read)
                     };
                     (Some(fresh), None, Some(defining))
@@ -4736,8 +4735,7 @@ fn with_selected_read_over_write<T>(
         (ProgramValue::UInt64(word), _) => word.written_read().is_some_and(is_same_read),
         (_, MachineOperandView::Old(word)) => match name {
             Some(name) => word.written_variable() == Some(&name),
-            None => matches!(word, OldMachineTerm::MemoryLoad(_, cell, kind)
-                if has_same_read_identity(cell.load(), *kind)),
+            None => matches!(word, OldMachineTerm::MemoryLoad(read) if is_same_read(read)),
         },
         _ => false,
     };
@@ -6126,32 +6124,38 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
 
 /// Keep a held descriptor intact when a comparison receives a shared read.
 pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<WrittenMachineRead> {
+    let operand = operand.written_producer();
     if let Some(variable) = operand.variable() {
         return registered_load_read_for_variable(variable);
     }
-    if let MachineOperandView::Shared(root) = operand {
-        if let Some(slot) = root.written_machine_slot()
-            && let Some((_, read)) = slot.written_machine_read()
-        {
-            return Some(read.clone().into_owned());
-        }
-        if let Some(read) = root.owned_integer_read() {
-            return Some(read.into_owned());
-        }
-        // The count of a slice is a UInt64 observation of a whole
-        // slice load. It is never an ordinary UInt64 cell read.
-        if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
-            return root.read_for_output();
-        }
-    }
     let word = match operand {
         MachineOperandView::Old(word) => word,
-        MachineOperandView::Shared(root) => root.retained_non_call_input()?,
+        MachineOperandView::Shared(root) => {
+            if let Some(read) = root.held_written_machine_read() {
+                return Some(read.into_owned());
+            }
+            // A slice count observes the whole slice load. It is never an
+            // ordinary UInt64 cell read. Keep the descriptor's own kind.
+            if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                return root.read_for_output();
+            }
+            // Only an observation or a floating input can still hide a load.
+            // In particular a match, fold, cast or call cannot be one.
+            if !matches!(root.node(), KernelTermNode::MachineObservationInput { .. })
+                && !matches!(
+                    root.node().written_word_slot(),
+                    Some(WrittenWordSlot::Float(_))
+                )
+            {
+                return None;
+            }
+            root.retained_non_call_input()?
+        }
     };
-    let OldMachineTerm::MemoryLoad(..) = word else {
+    let OldMachineTerm::MemoryLoad(read) = word else {
         return None;
     };
-    WrittenMachineRead::from_word(word.clone()).ok()
+    Some(read.clone())
 }
 
 /// Conservative read presence for transport planning: structural reads and

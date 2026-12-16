@@ -1993,12 +1993,12 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
             else {
                 panic!("stored call's float argument");
             };
-            let OldMachineTerm::MemoryLoad(read, cell, LoadKind::Float64) = argument.old_form()
-            else {
+            let OldMachineTerm::MemoryLoad(read) = argument.old_form() else {
                 panic!("stored call's float read");
             };
-            assert_eq!(read.is_exact_read(), expected);
-            assert_eq!(cell.address(), &address);
+            assert_eq!(read.kind(), LoadKind::Float64);
+            assert_eq!(read.point().is_exact_read(), expected);
+            assert_eq!(read.address(), &address);
         }
     }
 }
@@ -2050,12 +2050,12 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
                 panic!("stored conversion");
             };
             assert_eq!(name, "c_float32_to_float64");
-            let [OldMachineTerm::MemoryLoad(read, cell, LoadKind::Float32)] = arguments.as_slice()
-            else {
+            let [OldMachineTerm::MemoryLoad(read)] = arguments.as_slice() else {
                 panic!("stored conversion operand");
             };
-            assert_eq!(read.is_exact_read(), exact);
-            assert_eq!(cell.address(), &source);
+            assert_eq!(read.kind(), LoadKind::Float32);
+            assert_eq!(read.point().is_exact_read(), exact);
+            assert_eq!(read.address(), &source);
         }
     }
 }

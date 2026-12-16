@@ -12,7 +12,10 @@ pub(in crate::kernel) type OrderOperand = super::super::checked_scalar_facts::Sc
 
 pub(in crate::kernel::assumptions) fn retain_order_operand(view: V<'_>) -> OrderOperand {
     match view {
-        V::Old(term) => OrderOperand::written(term),
+        V::Old(term) => OrderOperand::written(KernelTerm::written_machine_operand(
+            MachineIntegerType::Int32,
+            term,
+        )),
         V::Shared(_) => OrderOperand::for_format(MachineIntegerType::Int32, view),
     }
 }

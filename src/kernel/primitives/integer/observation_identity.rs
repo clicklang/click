@@ -170,10 +170,9 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             }
             if !finish && let Some(value) = machine_payload(&term) {
                 let view = MachineOperandView::Old(value);
-                if let OldMachineTerm::MemoryLoad(point, address, kind) = value
-                    && let Some(read) = KernelTerm::scalar_read_descriptor(format, point, address, *kind)
-                {
-                    // A written arithmetic slot and a directly selected cell have
+                if let OldMachineTerm::MemoryLoad(read) = value {
+                let read = read.producer(format);
+                // A written arithmetic slot and a directly selected cell have
                     // the same numeric endpoint. Keep the exact slot on the producer.
                     expanded.insert(term.id(), read.clone());
                     pending.push((term, true));

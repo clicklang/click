@@ -1452,7 +1452,7 @@ pub enum OldMachineTerm {
     /// four bytes, in signedness return different values, so they are
     /// different terms. See [`LoadKind`]. Built only by
     /// [`OldMachineTerm::read_named`].
-    MemoryLoad(ReadPoint, LoadCell, LoadKind),
+    MemoryLoad(WrittenMachineRead),
     /// The physical LP64 address bits of an object pointer. This numeric
     /// observation carries no provenance or selected bounds. Complete C
     /// integer copies retain that information separately in PointerInteger.
@@ -1582,12 +1582,7 @@ impl std::fmt::Debug for OldMachineTerm {
                 .field("scrutinee", scrutinee)
                 .field("arms", arms)
                 .finish(),
-            Self::MemoryLoad(memory, pointer, kind) => f
-                .debug_tuple("MemoryLoad")
-                .field(memory)
-                .field(pointer)
-                .field(kind)
-                .finish(),
+            Self::MemoryLoad(read) => read.fmt_word(f),
             Self::IntegerAddress(pointer, class) => f
                 .debug_tuple("IntegerAddress")
                 .field(pointer)

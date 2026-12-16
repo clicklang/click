@@ -1684,10 +1684,7 @@ impl SharedMachineIntegerTerm {
             OldMachineTerm::IntegerAddress(address, class) => {
                 Self::address_observation(ty, address.shared(), class)
             }
-            read @ OldMachineTerm::MemoryLoad(..) => {
-                let producer = WrittenMachineRead::from_word(read).expect("matched read");
-                Self::registered_read_observation(ty, &producer)
-            }
+            OldMachineTerm::MemoryLoad(read) => Self::registered_read_observation(ty, &read),
             call @ OldMachineTerm::PureFunctionApplication { .. } => {
                 let identity = Self::intern_numeric(ty, call.clone());
                 Self::with_exact_word(identity, call)

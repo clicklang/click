@@ -99,8 +99,9 @@ impl ScalarAtom {
             OldMachineTerm::RetainedVariable(variable) => {
                 Some(Self::Variable(*variable.variable()))
             }
-            OldMachineTerm::MemoryLoad(_, cell, kind) => {
-                Some(Self::Read(cell.load().clone(), *kind))
+            OldMachineTerm::MemoryLoad(read) => {
+                let (load, kind) = read.identity();
+                Some(Self::Read(load, kind))
             }
             _ => None,
         }
@@ -839,11 +840,9 @@ impl ScalarStorageKey {
                 ) => {
                     values.push(Self::written_leaf(leaf.written()));
                 }
-                Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
-                    values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(
-                        cell.load().clone(),
-                        *kind,
-                    ))));
+                Task::Term(OldMachineTerm::MemoryLoad(read)) => {
+                    let (load, kind) = read.identity();
+                    values.push(Self::from_atom(ScalarAtom::Read(load, kind)));
                 }
                 Task::Term(OldMachineTerm::PureApplicationCount(application)) => {
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::ApplicationCount(

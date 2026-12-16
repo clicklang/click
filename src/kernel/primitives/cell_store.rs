@@ -3835,8 +3835,8 @@ mod tests {
     fn uint64_run_admission_keeps_a_registered_read_and_refuses_other_kinds() {
         use super::*;
         use crate::kernel::{
-            ExecutionState, KernelMemoryRead, KernelTermExport, VerificationSession,
-            WrittenMachineRead,
+            ExecutionState, KernelMemoryRead, KernelTerm, KernelTermExport, MachineIntegerType,
+            VerificationSession, test_terms,
         };
 
         let _session = VerificationSession::enter();
@@ -3866,10 +3866,14 @@ mod tests {
 
         let name = crate::kernel::eval::mint_load_variable_at(&point, &address, kind, &point, 8);
         assert!(crate::kernel::is_load_variable(&name));
-        // TODO(M5-delete): WrittenMachineRead::from_word takes an old word.
         // A registered name alone cannot supply the owned read required by a cell.
-        use crate::kernel::primitives::OldMachineTerm;
-        assert!(WrittenMachineRead::from_word(OldMachineTerm::var(name)).is_err());
+        let format = MachineIntegerType::UInt64;
+        let variable = test_terms::machine_variable(format, name);
+        assert!(variable.owned_integer_read().is_none());
+        let producer = KernelTerm::from_owned_machine_read(format, selected.clone());
+        let held = producer.owned_integer_read().expect("selected cell read");
+        assert_eq!(held.identity(), selected.identity());
+        assert!(held.point().written_read_key() == point.written_read_key());
         assert_eq!(crate::kernel::interned_load_contents(), loads);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 

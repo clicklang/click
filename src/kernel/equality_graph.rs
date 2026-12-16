@@ -4042,11 +4042,10 @@ fn select_graph_read(point: &ProgramPoint, address: &Address, kind: LoadKind) ->
 /// Select a graph input before taking the graph lock. A read is a
 /// coordinate of its own state, even when the cell holds a known value.
 fn selected_graph_word(format: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
-    if let OldMachineTerm::MemoryLoad(point, address, kind) = word {
-        let read = match select_graph_read(point, address, *kind) {
-            GraphRead::Current => {
-                WrittenMachineRead::from_word(word.clone()).expect("matched read")
-            }
+    if let OldMachineTerm::MemoryLoad(input) = word {
+        let (point, address, kind) = input.written_read_parts();
+        let read = match select_graph_read(point, address, kind) {
+            GraphRead::Current => input.clone(),
             GraphRead::Selected(read) => read,
             GraphRead::Canonical => {
                 return crate::kernel::eval::canonical_machine_operand(

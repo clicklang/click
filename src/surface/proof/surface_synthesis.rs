@@ -8516,17 +8516,18 @@ fn raise_kernel_term_dispatch(
             ) => raise_old_word(None, word, parameter_binding, state, bound_variables)?,
             // A read with an opaque index can keep its native descriptor.
             // Spell the retained cell directly instead of importing it again.
-            (
-                KernelType::Program(ProgramType::Int32),
-                OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Int32),
-            ) => synthesize_typed_word_read(
-                point,
-                cell,
-                ProgramType::Int32,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
+            (KernelType::Program(ProgramType::Int32), OldMachineTerm::MemoryLoad(read))
+                if read.kind() == crate::kernel::LoadKind::Int32 =>
+            {
+                synthesize_typed_word_read(
+                    read.point(),
+                    read.address(),
+                    ProgramType::Int32,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            }
             (ty, _) => {
                 return None.or_declined(|| format!("imported {ty:?} scalar: no kernel spelling"));
             }
