@@ -11,10 +11,7 @@ fn match_alpha_identity_work_scales_with_selected_arms() {
         });
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(*sw > 0);
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
@@ -63,10 +60,7 @@ fn an_algebraic_match_key_is_linear_in_arms_and_nesting() {
             });
             (arms * depth, work)
         });
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(*sw > 0);
             assert!(lw * small <= sw * large * 2, "{samples:?}");
         }

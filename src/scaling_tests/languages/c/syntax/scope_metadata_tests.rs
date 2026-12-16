@@ -188,10 +188,7 @@ fn nested_conditionals_parse_and_lower_on_a_two_megabyte_stack() {
             .unwrap();
         samples.push((depth, work));
     }
-    for pair in samples.windows(2) {
-        let [(left_size, left_work), (right_size, right_work)] = pair else {
-            unreachable!()
-        };
+    for [(left_size, left_work), (right_size, right_work)] in samples.array_windows() {
         assert!(
             *right_work <= (right_size.div_ceil(*left_size) + 2) * left_work + 4096,
             "conditional frontend work: {samples:?}"

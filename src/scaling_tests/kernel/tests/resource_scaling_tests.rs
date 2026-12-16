@@ -1045,10 +1045,7 @@ fn assert_at_most_linear_growth(what: &str, samples: &[(usize, usize)], per_item
              {per_item}·N + 64: {samples:?}"
         );
     }
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let ratio = *large_work as f64 / (*small_work).max(1) as f64;
         assert!(
             ratio <= 2.5,
@@ -1699,10 +1696,7 @@ fn a_store_opens_folded_instances_in_work_linear_in_the_aliasing_ones() {
         samples.push((size, work));
     }
     eprintln!("a store beside aliasing folded instances (N, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         assert!(
             (*large_work as f64) <= 1.5 * (*large as f64 / *small as f64) * *small_work as f64,
             "a store beside aliasing folded instances: work grew faster than the \

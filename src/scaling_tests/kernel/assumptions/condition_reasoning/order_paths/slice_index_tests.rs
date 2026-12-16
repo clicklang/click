@@ -432,10 +432,7 @@ fn signed_order_rules_keep_growing_shared_prefixes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push((size as usize, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }

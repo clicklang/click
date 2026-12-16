@@ -45,10 +45,7 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

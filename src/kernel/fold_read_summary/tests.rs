@@ -942,10 +942,7 @@ fn a_transport_rewrites_only_fold_application_states() {
 
 fn assert_linear(axis: &str, samples: &[(usize, usize)]) {
     eprintln!("{axis} (size, units): {samples:?}");
-    for pair in samples.windows(2) {
-        let [(small, small_work), (large, large_work)] = pair else {
-            unreachable!()
-        };
+    for [(small, small_work), (large, large_work)] in samples.array_windows() {
         let allowed = (*large as f64 / *small as f64) * 1.25;
         let ratio = *large_work as f64 / (*small_work).max(1) as f64;
         assert!(

@@ -413,10 +413,7 @@ fn machine_root_checking_views_keep_shared_prefixes_unboxed() {
             });
             costs.push((size, work));
         }
-        for pair in costs.windows(2) {
-            let [(small, small_work), (large, large_work)] = pair else {
-                unreachable!()
-            };
+        for [(small, small_work), (large, large_work)] in costs.array_windows() {
             assert!(
                 large_work * small * 4 <= small_work * large * 5,
                 "{costs:?}"

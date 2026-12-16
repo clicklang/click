@@ -54,10 +54,7 @@ fn selected_conditional_checks_retain_arms_at_every_machine_format() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             (size, work)
         });
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{format:?}: {samples:?}");
         }
     }
@@ -101,10 +98,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
     });
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -193,10 +187,7 @@ fn nested_closed_comparison_conditionals_lower_with_linear_work() {
             assert!(work < size * 512, "{size} conditionals: {work}");
             samples.push((size, work));
         }
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{truth}: {samples:?}");
         }
     }
@@ -489,10 +480,7 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
             assert!(work < size * 512, "{size} conditionals: {work}");
             samples.push((size, work));
         }
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small <= sw * large * 2, "{operator:?}: {samples:?}");
         }
     }
@@ -655,10 +643,7 @@ fn bitwise_arm_comparison_work_scales_with_explicit_source() {
         assert!(work < size * 512, "{size} written comparisons: {work}");
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
@@ -843,10 +828,7 @@ fn bitwise_guard_comparison_work_scales_with_written_source() {
         assert!(work < size * 512, "{size} guards: {work}");
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }

@@ -189,10 +189,7 @@ fn normalize_machine_choice_only_visits_selected_distinct_arms() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push((depth, skipped_work, selected_work));
     }
-    for pair in samples.windows(2) {
-        let [(d1, skip1, visit1), (d2, skip2, visit2)] = pair else {
-            unreachable!()
-        };
+    for [(d1, skip1, visit1), (d2, skip2, visit2)] in samples.array_windows() {
         assert_eq!(skip1, skip2, "{samples:?}");
         assert!(*visit2 <= *visit1 + 16 * (d2 - d1), "{samples:?}");
     }

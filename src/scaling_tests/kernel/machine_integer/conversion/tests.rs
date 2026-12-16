@@ -36,10 +36,7 @@ fn conversion_root_queries_retain_shared_prefixes() {
         });
         samples.push((size, work));
     }
-    for pair in samples.windows(2) {
-        let [(small, sw), (large, lw)] = pair else {
-            unreachable!()
-        };
+    for [(small, sw), (large, lw)] in samples.array_windows() {
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
     }
 }
@@ -96,10 +93,7 @@ fn cast_rule_keeps_shared_operand_prefixes() {
             });
             samples.push((size, work));
         }
-        for pair in samples.windows(2) {
-            let [(small, sw), (large, lw)] = pair else {
-                unreachable!()
-            };
+        for [(small, sw), (large, lw)] in samples.array_windows() {
             assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
         }
     }
