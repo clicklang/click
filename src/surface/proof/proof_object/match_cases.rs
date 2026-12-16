@@ -216,6 +216,25 @@ struct OutcomeMatchArm {
 }
 
 impl OutcomeMatchCases {
+    pub(in crate::surface::proof) fn spellings(
+        &self,
+        source: &ProofMatch,
+    ) -> Vec<Option<SyntaxProposition>> {
+        let mut guards = vec![None; source.arms.len()];
+        for arm in &self.arms {
+            let equation = self
+                .partition
+                .case_fact(arm.case)
+                .expect("checked constructor");
+            guards[arm.written] = Proof::nullary_match_case_spelling(
+                &source.scrutinee,
+                &source.arms[arm.written],
+                equation,
+            );
+        }
+        guards
+    }
+
     pub(in crate::surface::proof) fn arm(
         &self,
         case: usize,
@@ -757,6 +776,28 @@ impl<'a> Proof<'a> {
             .map(enter)
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
+    }
+
+    /// Reuse the checked constructor identities. Repartitioning here would
+    /// allocate new payload binders unrelated to a private exit's evidence.
+    pub(in crate::surface::proof) fn return_match_arms(
+        &self,
+        source: &ProofMatch,
+        cases: &OutcomeMatchCases,
+    ) -> Result<Vec<Option<Self>>, ClickError> {
+        let mut arms = vec![None; source.arms.len()];
+        for arm in &cases.arms {
+            let equation = cases
+                .partition
+                .case_fact(arm.case)
+                .expect("checked constructor");
+            let facts = self.facts().with_kernel_checked_fact(equation.clone());
+            arms[arm.written] = Some(
+                self.enter_outcome_match_case(arm, facts)?
+                    .with_surface_local_scope(&arm.bindings),
+            );
+        }
+        Ok(arms)
     }
 
     /// Check a return match whose arms make temporary resource changes.

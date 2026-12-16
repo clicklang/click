@@ -31,8 +31,6 @@ pub(in crate::surface::proof) enum Decline {
     RegionDepth,
     /// A written call split was reached after execution finished.
     OutcomesAfterExit,
-    /// A terminal model match has a written continuation.
-    TerminalMatchContinuation(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -208,135 +206,103 @@ fn defer_return_interface_join<'a>(
 // the outcome's fixed state. The runner checks each arm and publishes the
 // intersection of its live arms' checked facts. Outcome-state operations
 // and bare arms that work on the contract's goals stay with the cursor.
-fn return_proposition_script(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
-    lower_return_script(body, explicit, false)
-}
-
-// Fixed outcomes with an active claim can lower nested departures into
-// that claim. A fact-only interface has no surrounding claim to discharge.
-fn lower_return_script(
-    body: &InternalProofNode,
-    explicit: bool,
-    claim: bool,
+fn return_proposition_script(
+    mut body: &InternalProofNode,
+    has_goal: bool,
 ) -> Option<Vec<ProofTactic>> {
-    ReturnScriptLowering::new(claim).arm(body, explicit)
-}
-
-struct ReturnScriptLowering {
-    claim: bool,
-    borrows_outcome: bool,
-}
-
-impl ReturnScriptLowering {
-    fn new(claim: bool) -> Self {
-        Self {
-            claim,
-            borrows_outcome: false,
-        }
-    }
-
-    fn arm(
-        &mut self,
-        mut body: &InternalProofNode,
-        mut has_goal: bool,
-    ) -> Option<Vec<ProofTactic>> {
-        let mut script = Vec::new();
-        loop {
-            body = match body {
-                InternalProofNode::Done => return Some(script),
-                InternalProofNode::Linear {
-                    tactics,
-                    continuation,
-                } => {
-                    for step in tactics {
-                        if matches!(step.tactic, ProofTactic::Finish) {
-                            if !self.claim {
-                                return None;
-                            }
-                            has_goal = true;
-                        } else if SourceContext::requires_outcome_resource(&step.tactic) {
-                            self.borrows_outcome = true;
-                        } else if !has_goal
-                            && matches!(
-                                step.tactic,
-                                ProofTactic::Close | ProofTactic::CloseUnreachable
-                            )
-                        {
-                            // A joining arm has no contract goal. Check the
-                            // contradiction at this step, after its premises.
-                            script.push(ProofTactic::CloseUnreachable);
-                            continue;
-                        } else if !SourceContext::admits_return_arm_step(&step.tactic, has_goal) {
-                            return None;
-                        }
-                        script.push(step.tactic.clone());
+    let mut script = Vec::new();
+    loop {
+        body = match body {
+            InternalProofNode::Done => return Some(script),
+            InternalProofNode::Linear {
+                tactics,
+                continuation,
+            } => {
+                for step in tactics {
+                    if matches!(step.tactic, ProofTactic::Finish) {
+                        return None;
+                    } else if !has_goal
+                        && matches!(
+                            step.tactic,
+                            ProofTactic::Close | ProofTactic::CloseUnreachable
+                        )
+                    {
+                        // A joining arm has no contract goal. Check the
+                        // contradiction at this step, after its premises.
+                        script.push(ProofTactic::CloseUnreachable);
+                        continue;
+                    } else if !SourceContext::requires_outcome_resource(&step.tactic)
+                        && !SourceContext::admits_return_arm_step(&step.tactic, has_goal)
+                    {
+                        return None;
                     }
-                    continuation
+                    script.push(step.tactic.clone());
                 }
-                InternalProofNode::If {
-                    condition,
-                    ensuring,
-                    then_branch,
-                    else_branch,
-                    continuation,
-                    ..
-                } => {
-                    let ensuring = return_fact_assertions(ensuring.as_deref())?;
-                    script.push(ProofTactic::If(ProofIf {
-                        condition: condition.clone(),
-                        ensuring: ensuring.map(<[_]>::to_vec),
-                        then_tactics: self.arm(then_branch, ensuring.is_some())?,
-                        else_tactics: self.arm(else_branch, ensuring.is_some())?,
-                    }));
-                    continuation
-                }
-                InternalProofNode::Cases {
+                continuation
+            }
+            InternalProofNode::If {
+                condition,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                script.push(ProofTactic::If(ProofIf {
+                    condition: condition.clone(),
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    then_tactics: return_proposition_script(then_branch, ensuring.is_some())?,
+                    else_tactics: return_proposition_script(else_branch, ensuring.is_some())?,
+                }));
+                continuation
+            }
+            InternalProofNode::Cases {
+                disjunction,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
                     disjunction,
-                    ensuring,
-                    then_branch,
-                    else_branch,
-                    continuation,
-                    ..
-                } => {
-                    let ensuring = return_fact_assertions(ensuring.as_deref())?;
-                    script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
-                        disjunction,
-                        ensuring.map(<[_]>::to_vec),
-                        self.arm(then_branch, ensuring.is_some())?,
-                        self.arm(else_branch, ensuring.is_some())?,
-                    )));
-                    continuation
-                }
-                InternalProofNode::Match {
-                    proof_match,
-                    arms,
-                    continuation,
-                    ..
-                } => {
-                    let ensuring = return_fact_assertions(proof_match.ensuring.as_deref())?;
-                    let arms = proof_match
-                        .arms
-                        .iter()
-                        .zip(arms)
-                        .map(|(arm, body)| {
-                            Some(crate::surface::ProofInductionArm {
-                                type_name: arm.type_name.clone(),
-                                variant: arm.variant.clone(),
-                                bindings: arm.bindings.clone(),
-                                tactics: self.arm(body, ensuring.is_some())?,
-                            })
+                    ensuring.map(<[_]>::to_vec),
+                    return_proposition_script(then_branch, ensuring.is_some())?,
+                    return_proposition_script(else_branch, ensuring.is_some())?,
+                )));
+                continuation
+            }
+            InternalProofNode::Match {
+                proof_match,
+                arms,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(proof_match.ensuring.as_deref())?;
+                let arms = proof_match
+                    .arms
+                    .iter()
+                    .zip(arms)
+                    .map(|(arm, body)| {
+                        Some(crate::surface::ProofInductionArm {
+                            type_name: arm.type_name.clone(),
+                            variant: arm.variant.clone(),
+                            bindings: arm.bindings.clone(),
+                            tactics: return_proposition_script(body, ensuring.is_some())?,
                         })
-                        .collect::<Option<_>>()?;
-                    script.push(ProofTactic::Match(Arc::new(ProofMatch {
-                        scrutinee: proof_match.scrutinee.clone(),
-                        ensuring: ensuring.map(<[_]>::to_vec),
-                        arms,
-                    })));
-                    continuation
-                }
-                _ => return None,
-            };
-        }
+                    })
+                    .collect::<Option<_>>()?;
+                script.push(ProofTactic::Match(Arc::new(ProofMatch {
+                    scrutinee: proof_match.scrutinee.clone(),
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    arms,
+                })));
+                continuation
+            }
+            _ => return None,
+        };
     }
 }
 
@@ -441,44 +407,6 @@ fn return_match_fact_join(
         ProofTactic::Match(Arc::new(split)),
         assertions,
     ))
-}
-
-/// The ordinary closer proves the written interface in the actual arm.
-fn close_return_group_arm_interface(
-    arm: &InternalProofNode,
-    interface: Option<&[ProofAssertion]>,
-    index: usize,
-    source_index: usize,
-) -> InternalProofNode {
-    let Some(interface) = interface.filter(|assertions| {
-        assertions
-            .iter()
-            .any(|assertion| matches!(assertion, ProofAssertion::Fact(_)))
-    }) else {
-        return arm.clone();
-    };
-    let mut tactics = linear_execution_tactics(arm)
-        .expect("a continuing return arm has only fact tactics")
-        .to_vec();
-    if tactics
-        .last()
-        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact))
-    {
-        return arm.clone();
-    }
-    tactics.push(IndexedTactic {
-        index,
-        source_index,
-        tactic: ProofTactic::Have(ProofHave {
-            name: None,
-            proposition: return_interface_facts(interface),
-            proof: SourceProof::Script(vec![ProofTactic::Close]),
-        }),
-    });
-    InternalProofNode::Linear {
-        tactics,
-        continuation: ProofContinuation::end(),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -604,117 +532,6 @@ fn defer_post_execution_case_split<'a>(
     }))
 }
 
-// Group finishing constructors before joining the remaining cases. Both
-// sides keep a constructor match so arm bindings stay in their own scope.
-fn group_return_match_arms(
-    proof: &Proof<'_>,
-    index: usize,
-    occurrence: usize,
-    source: &Arc<ProofMatch>,
-    arms: &[InternalProofNode],
-) -> Option<(SyntaxProposition, InternalProofNode, InternalProofNode)> {
-    if occurrence >= SYNTHETIC_SOURCE_INDEX_BASE {
-        return None;
-    }
-    let finishes = arms
-        .iter()
-        .map(|arm| arm.effect().direct)
-        .collect::<Vec<_>>();
-    let finishing = finishes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, finishes)| finishes.then_some(index))
-        .collect::<Vec<_>>();
-    if finishing.is_empty() || arms.len() - finishing.len() < 2 {
-        return None;
-    }
-    if arms.iter().zip(&finishes).any(|(arm, finishes)| {
-        !finishes && return_proposition_script(arm, source.ensuring.is_some()).is_none()
-    }) {
-        return None;
-    }
-    let plan = proof.plan_execution_match(source).ok()?;
-    let equalities = (0..arms.len())
-        .map(|arm| plan.constructor_equality(arm))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let condition = super::super::proof_object::match_arm_group_condition(source, &finishing);
-    let finish = || IndexedTactic {
-        index,
-        source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence,
-        tactic: ProofTactic::Finish,
-    };
-    let refute = |arm: usize, belongs, is_finishing_group| {
-        let equality = equalities[arm].clone();
-        let mut tactics = Vec::new();
-        if is_finishing_group {
-            tactics.push(finish());
-        }
-        tactics.push(IndexedTactic {
-            index,
-            source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence + arm + 1,
-            tactic: ProofTactic::Have(ProofHave {
-                name: None,
-                proposition: belongs,
-                proof: SourceProof::Script(vec![
-                    ProofTactic::Rewrite(equality),
-                    ProofTactic::CloseByFact,
-                ]),
-            }),
-        });
-        InternalProofNode::Linear {
-            tactics,
-            continuation: ProofContinuation::new(InternalProofNode::Done, is_finishing_group),
-        }
-    };
-    let group = |is_finishing_group| InternalProofNode::Match {
-        index,
-        source_index: occurrence,
-        proof_match: Arc::clone(source),
-        arms: arms
-            .iter()
-            .enumerate()
-            .map(|(arm, body)| {
-                let finishes = finishes[arm];
-                if finishes == is_finishing_group {
-                    if is_finishing_group {
-                        body.clone()
-                    } else {
-                        close_return_group_arm_interface(
-                            body,
-                            source.ensuring.as_deref(),
-                            index,
-                            SYNTHETIC_SOURCE_INDEX_BASE + occurrence + arm + 1,
-                        )
-                    }
-                } else {
-                    let belongs = if finishes {
-                        condition.clone()
-                    } else {
-                        SyntaxProposition::Not(Box::new(condition.clone()))
-                    };
-                    refute(arm, belongs, is_finishing_group)
-                }
-            })
-            .collect(),
-        continuation: ProofContinuation::end(),
-    };
-    Some((
-        condition.clone(),
-        InternalProofNode::Linear {
-            tactics: vec![finish()],
-            continuation: ProofContinuation::new(group(true), true),
-        },
-        group(false),
-    ))
-}
-
-/// A proof `match` at function exit is decided on each outcome path, as a
-/// proof `if` or `cases` there is: each path takes only the arm its own
-/// constructor case selects, and only a path with more than one live case
-/// forks. It declines to the frontier match when the match is not
-/// deferrable or a path's scrutinee has no checked partition.
-#[allow(clippy::too_many_arguments)]
 fn defer_post_execution_match<'a>(
     proof: Proof<'a>,
     index: usize,
@@ -723,67 +540,6 @@ fn defer_post_execution_match<'a>(
     arms: &[InternalProofNode],
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
-    if let Some((condition, finishing, continuing)) =
-        group_return_match_arms(&proof, index, source_index, proof_match, arms)
-    {
-        return defer_post_execution_case_split(
-            proof,
-            index,
-            source_index,
-            &condition,
-            false,
-            Some(proof_match.ensuring.as_deref().unwrap_or_default()),
-            &finishing,
-            &continuing,
-            expansion_capture,
-        );
-    }
-    let mut lowering = ReturnScriptLowering::new(true);
-    let nested = arms.iter().any(|arm| arm.effect().nested);
-    if (nested || arms.iter().any(|arm| arm.effect().direct))
-        && return_fact_assertions(proof_match.ensuring.as_deref()).is_some()
-        && let Some(scripts) = arms
-            .iter()
-            .map(|body| lowering.arm(body, proof_match.ensuring.is_some()))
-            .collect::<Option<Vec<_>>>()
-        && (nested || lowering.borrows_outcome)
-    {
-        let mut split = (**proof_match).clone();
-        for (arm, script) in split.arms.iter_mut().zip(scripts) {
-            arm.tactics = script;
-        }
-        return Ok(Ok(proof.defer_post_execution_source_tactic(
-            index,
-            source_index,
-            PostExecutionTactic::Leaf(ProofTactic::Match(Arc::new(split))),
-            expansion_capture,
-        )?));
-    }
-    if let Some(join) = return_match_fact_join(proof_match, arms) {
-        let assertions = proof_match.ensuring.as_deref().unwrap_or_default();
-        // Keep the execution match when exact constructor facts leave a
-        // single live arm. Its excluded arms can own written bridge proofs.
-        if proof_match.ensuring.is_some()
-            && proof.plan_execution_match(proof_match).is_ok_and(|plan| {
-                (0..arms.len())
-                    .filter(|&index| !plan.arm_holds_false(index))
-                    .take(2)
-                    .count()
-                    == 1
-            })
-        {
-            return decline();
-        }
-        check_verification_deadline()?;
-        return Ok(Ok(defer_return_interface_join(
-            &proof,
-            index,
-            source_index,
-            join,
-            assertions,
-            expansion_capture,
-        )?));
-    }
     let bindings = &proof
         .execution()
         .expect("the match is deferred on a terminal frontier")
@@ -804,12 +560,7 @@ fn defer_post_execution_match<'a>(
         match proof.driver().split_outcome_paths(&deferred) {
             Ok(result) => {
                 let (split, forked) = result.evidence;
-                // A match that selects one constructor per checked outcome
-                // can continue on those same outcomes. A newly forked cursor
-                // cannot run a shared continuation on each of its copies.
-                terminal = forked
-                    && proof_match.ensuring.is_none()
-                    && !arms.iter().any(|arm| arm.effect().direct);
+                terminal = result.continuation.is_none() || (forked && !result.departures.finished);
                 split
             }
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
@@ -828,21 +579,11 @@ fn defer_post_execution_match<'a>(
         deferred.tactic,
         expansion_capture,
     )?;
-    Ok(Ok(
-        if terminal || arms.iter().all(|arm| arm.effect().direct) {
-            scheduled.finish_execution_split("match")?
-        } else {
-            scheduled
-        },
-    ))
-}
-
-pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickError {
-    ClickError::new(
-        "this `match` has no shared continuation. Put the remaining tactics inside the arms or establish a common interface with `ensuring`",
-    )
-    .with_failed_tactic("match")
-    .with_proof_refusal(ProofRefusal::Tactic)
+    Ok(Ok(if terminal {
+        scheduled.finish_execution_split("match")?
+    } else {
+        scheduled
+    }))
 }
 
 /// `close_invariants()` is smart: it plans the back-edge bundle body. It has
@@ -1168,18 +909,7 @@ fn deferred_region_with_bindings(
     let mut bindings = bindings.clone();
     let mut deferred = Vec::new();
     let mut node = node;
-    let mut terminal = None;
     loop {
-        if let Some(reason) = terminal.take() {
-            match node {
-                InternalProofNode::Done => {}
-                InternalProofNode::Linear { tactics, .. }
-                    if tactics
-                        .iter()
-                        .all(|step| matches!(step.tactic, ProofTactic::ImplicitSolve)) => {}
-                _ => return Err(reason),
-            }
-        }
         node = match node {
             InternalProofNode::Done => return Ok(Arc::new(deferred)),
             InternalProofNode::Linear {
@@ -1216,8 +946,13 @@ fn deferred_region_with_bindings(
                 continuation,
                 ..
             } => {
-                if let Some(join) =
-                    return_if_fact_join(condition, ensuring.as_deref(), then_branch, else_branch)
+                if in_open_scope
+                    && let Some(join) = return_if_fact_join(
+                        condition,
+                        ensuring.as_deref(),
+                        then_branch,
+                        else_branch,
+                    )
                 {
                     let assertions = ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
@@ -1313,7 +1048,7 @@ fn deferred_region_with_bindings(
                 arms,
                 continuation,
             } => {
-                if let Some(join) = return_match_fact_join(proof_match, arms) {
+                if in_open_scope && let Some(join) = return_match_fact_join(proof_match, arms) {
                     let assertions = proof_match.ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
                         &mut deferred,
@@ -1325,12 +1060,6 @@ fn deferred_region_with_bindings(
                     );
                     node = continuation;
                     continue;
-                }
-                if !in_open_scope
-                    && proof_match.ensuring.is_none()
-                    && !arms.iter().any(|arm| arm.effect().direct)
-                {
-                    terminal = Some(Decline::TerminalMatchContinuation(*source_index));
                 }
                 deferred.push(deferred_post_execution_match(
                     *index,
@@ -1415,21 +1144,16 @@ fn post_execution_open(
         &execution.presentation.deferred_value_bindings,
     )
     .map(|open| open.tactic)
-    .map_err(|reason| match reason {
-        Decline::TerminalMatchContinuation(site) => proof
-            .clone()
-            .at_source_tactic(site)
-            .attach_step_diagnostic(terminal_match_continuation_error()),
-        _ => proof
+    .map_err(|_| {
+        proof
             .clone()
             .at_source_tactic(source_index)
-            .step_error("unsupported proof structure inside a `with` block after function exit"),
+            .step_error("unsupported proof structure inside a `with` block after function exit")
     })
 }
 
-/// A proof `match` after execution, deferred so that each outcome path
-/// takes the arm its constructor case selects. A match with `ensuring`
-/// rejoins at the frontier and stays with the frontier driver.
+/// Preserve the written arms and interface for the returned block.
+/// Constructor selection supplies bindings at each arm entry.
 fn deferred_post_execution_match(
     tactic_index: usize,
     source_index: usize,
@@ -1438,14 +1162,9 @@ fn deferred_post_execution_match(
     bindings: &DeferredValueBindings,
     in_open_scope: bool,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
-    let continuing_arms = arms.iter().filter(|arm| !arm.effect().direct).count();
-    let routes_finish = continuing_arms < arms.len();
-    if routes_finish && continuing_arms > 1 {
-        return Err(Decline::Shape);
-    }
-    if proof_match.ensuring.is_some() && !in_open_scope && !routes_finish {
-        return Err(Decline::Shape);
-    }
+    let routes_finish = arms
+        .iter()
+        .any(|arm| arm.effect().direct || arm.effect().nested);
     let tactic = PostExecutionTactic::Match {
         source: Arc::clone(proof_match),
         routes_finish,
@@ -3065,12 +2784,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
         check_verification_deadline()?;
         if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
             let tactics = deferred_post_execution_region(node).map_err(|reason| {
-                if let Decline::TerminalMatchContinuation(site) = reason {
-                    proof
-                        .clone()
-                        .at_source_tactic(site)
-                        .attach_step_diagnostic(terminal_match_continuation_error())
-                } else if reason == Decline::OutcomesAfterExit {
+                if reason == Decline::OutcomesAfterExit {
                     proof.step_error(
                         "`outcomes` requires a maybe-throwing call at the execution frontier",
                     )
@@ -3371,9 +3085,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                             "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
                                         ))
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
-                                        .at_source_tactic(site)
-                                        .attach_step_diagnostic(terminal_match_continuation_error()),
                                     Err(Decline::LoopArmTransfer) => diagnostic
                                         .with_context("loop control leaves this checked tactic region")
                                         .with_kind(ClickErrorKind::Unsupported),

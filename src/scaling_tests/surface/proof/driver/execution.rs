@@ -414,3 +414,48 @@ fn returned_cases_run_the_shared_suffix_once() {
         assert_eq!(visits, 1, "width {width}");
     }
 }
+
+/// Constructor declaration order need not agree with written arm order.
+/// Neither order nor the number of private exits duplicates the suffix.
+#[test]
+fn returned_matches_run_the_shared_suffix_once() {
+    for width in [3, 6, 12] {
+        let variants = (0..width)
+            .map(|i| format!("V{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arms = (0..width)
+            .rev()
+            .map(|i| {
+                let body = match i {
+                    0 => "if x == 0 { finish(); close(); } else {}",
+                    i if i % 2 == 1 => "finish(); close();",
+                    _ => "",
+                };
+                format!("Choice::V{i} => {{ {body} }},")
+            })
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "id.c";
+        spec enum Choice {{ {variants} }}
+        resource choice() {{ field model: Choice; }}
+        int32 id(int32 x) {{
+            owns c: choice();
+            ensures result == x;
+        }} by {{
+            step();
+            match c.model {{ {arms} }}
+            have result == x by close();
+            close();
+        }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(&source, &[("id.c", "int id(int x) { return x; }")])
+        });
+        result.unwrap_or_else(|error| panic!("width {width}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "width {width}");
+    }
+}

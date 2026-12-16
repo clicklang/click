@@ -156,13 +156,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             PostExecutionTactic::If {
                 execution_route: None,
                 ..
+            } | PostExecutionTactic::Match {
+                exclusions: None,
+                ..
             }
         );
         let logical_block = logical_split
             && nodes.iter().all(|node| match node {
                 OutcomeNode::Case(case) => case.execution_route.is_none(),
-                OutcomeNode::Match(_) => false,
-                OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
+                OutcomeNode::Match(_) | OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
             });
         let resumed = sole.as_ref().is_some_and(|ev| {
             if logical_split
@@ -388,6 +390,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         error
                     })
                 },
+                matches: BTreeMap::new(),
                 match_cases: &match_cases,
                 prove: &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
@@ -520,6 +523,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     OutcomeSplitFailure::Partition(error)
                 }
             })?;
+            let matches = partitioner.matches;
             let split_path = paths.len() - first_output > 1;
             continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
@@ -576,7 +580,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
-                    &coverage,
+                    &crate::surface::proof::claim_proofs::ReturnCoverage {
+                        disjunctions: coverage,
+                        matches,
+                    },
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
