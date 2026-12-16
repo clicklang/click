@@ -1,5 +1,6 @@
 //! Borrow the structural identity of a written predicate operand.
-use super::exact_key::{ExactWrittenKey, owned_atom_from_root};
+use super::exact_call::{CALL_RANK, ExactCallKey};
+use super::exact_key::{ExactWrittenKey, MIXED_CALL_RANK, READ_RANK, owned_atom_from_root};
 use super::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use std::cmp::Ordering;
@@ -87,6 +88,13 @@ impl<'a> PredicateWord<'a> {
                 .exact_written_call_key()
                 .or_else(|| ExactWrittenKey::from_slot(root.node().written_word_slot()?)),
             // An owned read in either form keys by its selected read.
+            Self::Root(root)
+                if let KernelTermNode::MachineWordCall { name, arguments } = root.node() =>
+            {
+                Some(ExactWrittenKey::Call(std::borrow::Cow::Owned(
+                    ExactCallKey::from_roots(name, arguments)?,
+                )))
+            }
             Self::Root(root) if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) => {
                 owned_atom_from_root(root).or_else(|| Self::exported_read_key(root))
             }
@@ -100,7 +108,8 @@ impl<'a> PredicateWord<'a> {
                         | KernelTermNode::Variable(_)
                         | KernelTermNode::ThreadHandle(_)
                         | KernelTermNode::IntegerToMachine { .. }
-                ) || Self::has_keyed_cast_source(root) =>
+                ) || matches!(Self::direct_call(root), Some((MIXED_CALL_RANK, _)))
+                    || Self::has_keyed_cast_source(root) =>
             {
                 owned_atom_from_root(root)
             }
@@ -150,6 +159,22 @@ impl<'a> PredicateWord<'a> {
         Some(ExactWrittenKey::Read(load.clone(), kind))
     }
 
+    // A captured application keeps the caller's original argument slots.
+    // Only a direct machine call takes its written arguments from the node.
+    fn direct_call(root: &KernelTerm) -> Option<(isize, &str)> {
+        match root.node() {
+            KernelTermNode::MachineWordCall { name, .. } => Some((CALL_RANK, name)),
+            KernelTermNode::Call { name, .. } if root.captured_machine_application().is_none() => {
+                let KernelType::Program(ty) = root.ty() else {
+                    return None;
+                };
+                MachineIntegerType::from_program_type(*ty)?;
+                Some((MIXED_CALL_RANK, name))
+            }
+            _ => None,
+        }
+    }
+
     fn has_keyed_cast_source(root: &KernelTerm) -> bool {
         let KernelTermNode::MachineCast { operand, .. } = root.node() else {
             return false;
@@ -168,7 +193,7 @@ impl<'a> PredicateWord<'a> {
                 | KernelTermNode::MemoryLoad { .. }
                 | KernelTermNode::MachineBinary { .. }
                 | KernelTermNode::MachineUnary { .. }
-        )
+        ) || matches!(Self::direct_call(operand), Some((MIXED_CALL_RANK, _)))
     }
 
     /// The rank the derived order of this word's written form reads first.
@@ -183,15 +208,37 @@ impl<'a> PredicateWord<'a> {
             Self::Match(_) => 8,
             Self::Count(_) => 19,
             Self::Root(root) if matches!(root.node(), KernelTermNode::If { .. }) => 4,
+            Self::Root(root) if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) => {
+                READ_RANK
+            }
+            Self::Root(root) if let Some((rank, _)) = Self::direct_call(root) => rank,
             Self::Root(_) => self.exact_written_key()?.rank(),
         })
     }
 
-    /// A root with an exact written key orders before or after a word of
-    /// another variant by rank alone, as the derived order of its written
-    /// word does: an exact key's rank is its written word's variant rank.
-    fn promotion_rank_order(root: &'a KernelTerm, other: Self) -> Option<Ordering> {
-        let rank = Self::Root(root).variant_rank()?;
+    // Compare ranks and call names before visiting a potentially large argument DAG.
+    fn compare_root(root: &'a KernelTerm, other: Self) -> Option<Ordering> {
+        let right_call = match other {
+            Self::Root(right) => Self::direct_call(right),
+            _ => None,
+        };
+        let left = Self::Root(root);
+        match (Self::direct_call(root), right_call) {
+            (Some(a), Some(b)) if a != b => return Some(a.cmp(&b)),
+            (Some(_), None) | (None, Some(_)) => {
+                let order = left.variant_rank()?.cmp(&other.variant_rank()?);
+                if !order.is_eq() {
+                    return Some(order);
+                }
+            }
+            _ => {}
+        }
+        if let Some(a) = left.exact_written_key()
+            && let Some(b) = other.exact_written_key()
+        {
+            return Some(a.cmp(&b));
+        }
+        let rank = left.variant_rank()?;
         let other = other.variant_rank()?;
         (rank != other).then(|| rank.cmp(&other))
     }
@@ -235,24 +282,15 @@ impl<'a> PredicateWord<'a> {
 }
 
 impl PredicateWord<'_> {
-    /// Equality decided without export: words whose comparison would reach
-    /// the `Root` fallback, where neither exact keys nor promotion ranks
-    /// decide, are not identical here.
+    /// Identity for memory resolution requires a comparison that can be
+    /// decided from the two selected inputs.
     pub(in crate::kernel) fn same_without_export(self, other: Self) -> bool {
-        !self.compares_by_export(other) && self == other
-    }
-
-    /// Whether comparing these two words reaches the `Root` fallback that
-    /// exports a typed root.
-    fn compares_by_export(self, other: Self) -> bool {
         match (self, other) {
-            (Self::Root(left), Self::Root(right)) if left == right => false,
+            (Self::Root(left), Self::Root(right)) if left == right => true,
             (Self::Root(root), word) | (word, Self::Root(root)) => {
-                !(Self::Root(root).exact_written_key().is_some()
-                    && word.exact_written_key().is_some())
-                    && Self::promotion_rank_order(root, word).is_none()
+                Self::compare_root(root, word).is_some_and(Ordering::is_eq)
             }
-            _ => false,
+            _ => self == other,
         }
     }
 }
@@ -263,24 +301,14 @@ impl Ord for PredicateWord<'_> {
             (Self::Native(a), Self::Native(b)) => a.cmp(b),
             (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
             (Self::Root(root), right) => {
-                if let Some(left) = self.exact_written_key()
-                    && let Some(right) = right.exact_written_key()
-                {
-                    return left.cmp(&right);
-                }
-                if let Some(order) = Self::promotion_rank_order(root, right) {
+                if let Some(order) = Self::compare_root(root, right) {
                     return order;
                 }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 PredicateWord::Native(&word).cmp(&right)
             }
             (left, Self::Root(root)) => {
-                if let Some(right) = other.exact_written_key()
-                    && let Some(left) = left.exact_written_key()
-                {
-                    return left.cmp(&right);
-                }
-                if let Some(order) = Self::promotion_rank_order(root, left) {
+                if let Some(order) = Self::compare_root(root, left) {
                     return order.reverse();
                 }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
@@ -600,6 +628,86 @@ mod keyed_rank_tests {
     /// A call root, keyed exactly, orders against an operator word of
     /// another variant by rank without exporting either, and every pair
     /// orders and hashes as the written words do.
+    #[test]
+    fn direct_call_predicates_keep_written_argument_order_and_hash_without_export() {
+        use crate::kernel::test_terms as roots;
+        use MachineIntegerType::{Int32, Int64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let var = roots::int32_variable(99_378);
+        let literal = roots::int32_literal(9);
+        let call = |name: &str, arguments| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::Int32),
+                name.into(),
+                arguments,
+            )
+        };
+        let f = call("predicate_f", vec![var.clone(), literal.clone()]);
+        let g = call("predicate_g", vec![var.clone()]);
+        let word = roots::word_call(Int32, "predicate_f", vec![var.clone()]);
+        let nested = roots::word_call(Int32, "predicate_f", vec![word.clone(), literal.clone()]);
+        let roots = [
+            f.clone(),
+            call("predicate_f", vec![literal.clone(), var.clone()]),
+            call("predicate_f", vec![var.clone()]),
+            g.clone(),
+            roots::machine_cast(Int32, Int64, f),
+            roots::machine_cast(Int32, Int64, g),
+            roots::binary(Int32, MachineBinaryOp::Add, var.clone(), literal),
+            var,
+            word,
+            nested,
+        ];
+        let inputs = roots
+            .each_ref()
+            .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
+        let hash = |input: PredicateWord<'_>| {
+            let mut hasher = DefaultHasher::new();
+            input.hash(&mut hasher);
+            hasher.finish()
+        };
+        let before = KernelTermExport::machine_export_count();
+        let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let cell = crate::kernel::Address::symbolic(Variable(99_379));
+        let read = KernelTerm::scalar_read_descriptor(
+            Int32,
+            &state.program_point(),
+            &cell,
+            crate::kernel::LoadKind::Int32,
+        )
+        .expect("typed read");
+        let read_key = PredicateWord::from_operand(MachineOperandView::Shared(&read));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(inputs[0] < inputs[3]);
+            assert!(inputs[3] > inputs[6]);
+            assert!(inputs[2] > inputs[8]);
+            assert!(inputs[9] < read_key);
+            assert!(read_key > inputs[9]);
+        });
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(work, 0);
+        let hashes = inputs.map(hash);
+        let orders = inputs.map(|a| inputs.map(|b| a.cmp(&b)));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(roots.iter().all(|root| !root.has_machine_leaf_output()));
+        let written = roots
+            .each_ref()
+            .map(|root| KernelTermExport::machine(root).unwrap());
+        let before = KernelTermExport::machine_export_count();
+        for (i, a) in written.iter().enumerate() {
+            assert_eq!(hashes[i], hash(PredicateWord::Native(a)), "hash {i}");
+            for (j, b) in written.iter().enumerate() {
+                let expected = a.cmp(b);
+                let native = PredicateWord::Native(b);
+                assert_eq!(orders[i][j], expected, "{i} vs {j}");
+                assert_eq!(inputs[i].cmp(&native), expected);
+                assert_eq!(native.cmp(&inputs[i]), expected.reverse());
+                assert_eq!(inputs[i].same_without_export(native), expected.is_eq());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
     #[test]
     fn a_keyed_call_orders_against_operator_words_by_rank_without_export() {
         use crate::kernel::test_terms as roots;

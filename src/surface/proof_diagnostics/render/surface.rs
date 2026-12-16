@@ -1767,22 +1767,45 @@ impl Printer<'_> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
-        if let Ok(value) = crate::kernel::KernelTermExport::float(argument) {
-            return self.cvalue(&value, depth + 1);
+        if let crate::kernel::KernelTermNode::Constructor(constructor) = argument.node() {
+            if let Err(elided) = self.enter(depth + 1) {
+                return elided;
+            }
+            let ty = &constructor.algebraic_type;
+            let variant = &constructor.variant;
+            if ty.name.len() + variant.len() > 256 {
+                return None;
+            }
+            let mut fields = Vec::new();
+            for field in &constructor.fields {
+                fields.push(self.kernel_argument(field, depth + 2)?.text);
+            }
+            return Some(Self::spelled_constructor(ty, variant, &fields));
+        }
+        if let Some(float) = crate::kernel::FloatOperandView::from_shared(argument) {
+            if let Err(elided) = self.enter(depth + 1) {
+                return elided;
+            }
+            if let Some(literal) = crate::surface::diagnostics::exact_float_operand_spelling(float)
+            {
+                return Some(atom(literal));
+            }
+            return self.float_root(float, depth + 2);
         }
         if let crate::kernel::KernelType::Program(ty) = argument.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
+            && !argument.requires_native_argument_input()
+            && !matches!(
+                argument.node(),
+                crate::kernel::KernelTermNode::CallArgument(_)
+            )
         {
             if let Err(elided) = self.enter(depth + 1) {
                 return elided;
             }
             return self.machine_cvalue(format, MachineOperandView::Shared(argument), depth + 2);
         }
-        // Transitional: other argument types are spelled from their stored value.
-        let stored = crate::kernel::StoredProgramValue::from(
-            crate::kernel::ExecutionValue::Shared(argument.clone()),
-        );
-        self.cvalue(stored.retained().old_form(), depth + 1)
+        self.pure_argument(&argument.boolean_call_argument_descriptor().ok()?, depth)
     }
 
     fn bitvector_operand(
@@ -2034,15 +2057,7 @@ impl Printer<'_> {
             if !self.source_mode() {
                 return None;
             }
-            let arguments = arguments
-                .iter()
-                .map(|slot| slot.boolean_call_argument_descriptor().ok())
-                .collect::<Option<Vec<_>>>()?;
-            return self.call(
-                name,
-                arguments.iter().map(ApplicationArgumentView::Descriptor),
-                depth,
-            );
+            return self.kernel_call(name, arguments, depth);
         }
         if let Some(address) = view.integer_address() {
             if !self.source_mode() {
@@ -3643,6 +3658,28 @@ impl Printer<'_> {
         (text.len() <= 2048 || self.source_mode()).then(|| atom(text))
     }
 
+    fn spelled_constructor(
+        ty: &crate::kernel::AlgebraicType,
+        variant: &str,
+        fields: &[String],
+    ) -> Spelled {
+        if ty.name == variant
+            && ty.arguments.is_empty()
+            && let Some(spelled) = crate::surface::struct_values::spell(&ty.name, fields)
+        {
+            return atom(spelled);
+        }
+        if crate::surface::tuples::arity(variant).is_some() {
+            return atom(crate::surface::tuples::spell(fields));
+        }
+        let name = format!("{}::{variant}", ty.name);
+        atom(if fields.is_empty() {
+            name
+        } else {
+            format!("{name}({})", fields.join(", "))
+        })
+    }
+
     fn algebraic(&mut self, value: &AlgebraicTerm, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
@@ -3692,25 +3729,11 @@ impl Printer<'_> {
                         .text,
                     );
                 }
-                // A struct's value, `*p` or a literal of its fields.
-                if value.algebraic_type.name == *variant
-                    && value.algebraic_type.arguments.is_empty()
-                    && let Some(spelled) = crate::surface::struct_values::spell(
-                        &value.algebraic_type.name,
-                        &spelled_fields,
-                    )
-                {
-                    return Some(atom(spelled));
-                }
-                if crate::surface::tuples::arity(variant).is_some() {
-                    return Some(atom(crate::surface::tuples::spell(&spelled_fields)));
-                }
-                let name = format!("{}::{variant}", value.algebraic_type.name);
-                Some(atom(if spelled_fields.is_empty() {
-                    name
-                } else {
-                    format!("{name}({})", spelled_fields.join(", "))
-                }))
+                Some(Self::spelled_constructor(
+                    &value.algebraic_type,
+                    variant,
+                    &spelled_fields,
+                ))
             }
             AlgebraicTermNode::If {
                 condition,

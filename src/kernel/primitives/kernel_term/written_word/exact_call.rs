@@ -6,7 +6,7 @@ use super::exact_key::{
 use super::*;
 use std::cmp::Ordering;
 
-const CALL_RANK: isize = 6;
+pub(super) const CALL_RANK: isize = 6;
 
 #[derive(Clone, Debug)]
 pub(in crate::kernel::primitives) struct ExactCallKey(Box<[Field]>);
@@ -85,6 +85,10 @@ impl ExactCallKey {
     pub(super) fn from_conversion(root: &KernelTerm) -> Option<Self> {
         let (name, operand) = root.numeric_conversion_parts()?;
         Self::collect(&name, Children::Roots(std::slice::from_ref(operand).iter()))
+    }
+
+    pub(super) fn from_roots(name: &str, words: &[KernelTerm]) -> Option<Self> {
+        Self::collect(name, Children::Roots(words.iter()))
     }
 
     pub(super) fn from_call(call: &WrittenWordCall) -> Option<Self> {
