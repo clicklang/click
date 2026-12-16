@@ -2047,7 +2047,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definedness_by_bounds");
-        let Some(SyntaxProposition::Defined { expression }) = search_input.surface_goal() else {
+        let goal_spelling = search_input.goal_spelling();
+        let Some(SyntaxProposition::Defined { expression }) = goal_spelling.as_ref() else {
             return Ok(None);
         };
         let (left, right, subtract) = match expression {

@@ -448,20 +448,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         )
     }
 
-    /// Preserve the selected sources in an owned signed-domain proof.
-    pub(in crate::surface::proof) fn try_restricted_signed_definedness_closure(
-        &self,
-        premises: &[(crate::kernel::Proposition, SyntaxProposition)],
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_restricted_signed_definedness_closure(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
-    }
-
     /// Closes the body's `int32` or `int64` definedness goal from the
     /// operands' indexed constant bounds.
     pub(in crate::surface::proof) fn try_signed_definedness_closure(

@@ -2187,6 +2187,52 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
     }
 }
 
+/// The names and states that raise a kernel form at one proof's context:
+/// a pure proof's source state, or a program proof's state with its entry
+/// state for `old(...)`.
+pub(in crate::surface) struct RaisingSite<'a> {
+    pub(in crate::surface) parameter_binding: ParameterBinding<'a>,
+    pub(in crate::surface) entry: Option<&'a ExecutionState>,
+    pub(in crate::surface) state: &'a ExecutionState,
+    pub(in crate::surface) names: &'a BTreeMap<Variable, SurfaceBinder>,
+}
+
+impl RaisingSite<'_> {
+    pub(in crate::surface) fn proposition(
+        &self,
+        proposition: &Proposition,
+    ) -> Option<SyntaxProposition> {
+        match self.entry {
+            Some(entry) => synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
+                proposition,
+                self.parameter_binding,
+                entry,
+                self.state,
+                self.names,
+            ),
+            None => synthesize_surface_proposition_with_names(
+                proposition,
+                self.parameter_binding,
+                self.state,
+                self.names,
+            ),
+        }
+    }
+
+    pub(in crate::surface) fn machine_operand(
+        &self,
+        operand: MachineOperandView<'_>,
+    ) -> Option<SyntaxTerm> {
+        let _entry = self.entry.map(|entry| {
+            SynthesisEntryScope(
+                SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry.clone()))),
+            )
+        });
+        let _scope = SurfaceSynthesisScope::enter();
+        raise_written_word(operand, self.parameter_binding, self.state, self.names)
+    }
+}
+
 /// Re-lower a spelling through the ordinary fixed-state path and require
 /// the complete proposition to retain its shared alpha/load identity: a
 /// context-free round-trip check for tests.

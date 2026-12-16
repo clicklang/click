@@ -3617,6 +3617,25 @@ impl<'a> Proof<'a> {
         &self,
         goal: &crate::kernel::KernelProposition,
     ) -> Option<SyntaxProposition> {
+        self.with_structural_raising(|site| site.proposition(goal))
+    }
+
+    /// The spelling of one machine operand of the goal, raised with the names
+    /// and states the goal's own raising uses. A route that reads an
+    /// operation from the kernel goal spells its operands this way.
+    pub(in crate::surface::proof) fn machine_operand_spelling(
+        &self,
+        operand: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<SyntaxTerm> {
+        self.with_structural_raising(|site| site.machine_operand(operand))
+    }
+
+    /// Runs `raise` with the names, states and scopes that raise a kernel
+    /// form at this proof's context.
+    fn with_structural_raising<T>(
+        &self,
+        raise: impl FnOnce(&super::surface_synthesis::RaisingSite<'_>) -> Option<T>,
+    ) -> Option<T> {
         let _binder_names = self.induction_binder_name_scope();
         use super::surface_synthesis as synthesis;
         let _binder_values =
@@ -3648,12 +3667,12 @@ impl<'a> Proof<'a> {
                     std::borrow::Cow::Owned(names)
                 };
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                    synthesis::synthesize_surface_proposition_with_names(
-                        goal,
-                        ParameterBinding::new(&[], &[]),
-                        &context.source_state,
-                        &names,
-                    )
+                    raise(&synthesis::RaisingSite {
+                        parameter_binding: ParameterBinding::new(&[], &[]),
+                        entry: None,
+                        state: &context.source_state,
+                        names: &names,
+                    })
                 })
             }
             ProofContext::FixedState(context) => {
@@ -3668,13 +3687,12 @@ impl<'a> Proof<'a> {
                 );
                 let (bound_variable_names, binder_names) = self.binder_variable_names();
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                    synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                        goal,
-                        context.parameter_binding,
-                        context.fixed_state.pre_state,
-                        context.fixed_state.state,
-                        &bound_variable_names,
-                    )
+                    raise(&synthesis::RaisingSite {
+                        parameter_binding: context.parameter_binding,
+                        entry: Some(context.fixed_state.pre_state),
+                        state: context.fixed_state.state,
+                        names: &bound_variable_names,
+                    })
                 })
             }
             ProofContext::Execution(_) => {
@@ -3763,13 +3781,12 @@ impl<'a> Proof<'a> {
                         synthesis::with_proof_binder_names(
                             std::sync::Arc::new(binder_names),
                             || {
-                                synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                                goal,
-                                view.parameter_binding,
-                                view.fixed_state.pre_state,
-                                view.fixed_state.state,
-                                &bound_variable_names,
-                            )
+                                raise(&synthesis::RaisingSite {
+                                    parameter_binding: view.parameter_binding,
+                                    entry: Some(view.fixed_state.pre_state),
+                                    state: view.fixed_state.state,
+                                    names: &bound_variable_names,
+                                })
                             },
                         )
                     })
