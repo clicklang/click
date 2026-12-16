@@ -3292,13 +3292,12 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let value = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "opaque_argument".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::read_named(
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_read_value(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-                    Box::new(Address::symbolic(Variable(87654328))),
-                    LoadKind::Int32,
+                    Address::symbolic(Variable(87654328)),
                 ),
-            ))],
+            )],
         ));
         let native = OldMachineTerm::IntegerToMachine {
             value: value.into(),
@@ -3580,7 +3579,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "closed_arguments".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(u32::MAX)),
                 PureFunctionArgument::Integer(IntegerTerm::constant(0.into()).into()),
             ],
         );

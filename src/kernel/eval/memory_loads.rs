@@ -3485,7 +3485,10 @@ impl CompactIndexRead {
                 let condition = crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessThan,
                     self.index.operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::machine_word(
+                        MachineIntegerType::UInt64,
+                        u128::from(end),
+                    )),
                 );
                 let yes = Proposition::condition_is(condition.clone(), true);
                 let no = Proposition::condition_is(condition, false);
@@ -3553,7 +3556,7 @@ mod compact_index_read_tests {
             crate::kernel::assumptions::wide_index_comparison(
                 relation,
                 MachineOperandView::Shared(index),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(limit)),
+                MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(limit)),
             ),
             true,
         )
@@ -3844,10 +3847,11 @@ fn symbolic_index_run_load(
                                 crate::kernel::assumptions::wide_index_comparison(
                                     CompareRelation::LessThan,
                                     index.operand_view(),
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::uint64_constant(u64::from(
-                                            *live_high - first,
-                                        )),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &KernelTerm::machine_word(
+                                            MachineIntegerType::UInt64,
+                                            u128::from(*live_high - first),
+                                        ),
                                     ),
                                 )
                                 .producer_view(),
@@ -5718,13 +5722,6 @@ pub(crate) fn registered_load_point_for_variable(
     })
 }
 
-/// The load term a load variable names, kind included: the right-hand side
-/// of its defining equation.
-#[cfg(test)]
-pub(crate) fn registered_load_term_for_variable(variable: &Variable) -> Option<OldMachineTerm> {
-    registered_load_read_for_variable(variable).map(WrittenMachineRead::into_word)
-}
-
 pub(crate) fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
     if let Some((read, _)) = registered_written_load_for_variable(variable) {
         return Some(read);
@@ -5833,30 +5830,6 @@ pub(in crate::kernel) fn scalar_read_origin_for_cell(
     kind: LoadKind,
 ) -> Option<SharedMemory> {
     read_observations::origin_for_cell(point, address, kind)
-}
-
-/// Build an exact read and publish its typed observation. This does not
-/// select a comparison identity or change the supplied memory state. Use
-/// `OldMachineTerm::memory_read` when no observation needs to be published.
-#[cfg(test)]
-#[track_caller]
-pub(crate) fn scalar_read_for_exact_cell(
-    memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-    bytes: u32,
-) -> OldMachineTerm {
-    scalar_read_for_exact_cell_at(&ProgramPoint::unplaced(memory), pointer, kind, bytes)
-}
-
-#[cfg_attr(test, track_caller)]
-pub(crate) fn scalar_read_for_exact_cell_at(
-    point: &ProgramPoint,
-    pointer: &Address,
-    kind: LoadKind,
-    bytes: u32,
-) -> OldMachineTerm {
-    select_exact_scalar_cell(point, pointer, kind, bytes).written_scalar(kind)
 }
 
 pub(in crate::kernel) enum RewrittenScalarRead {
@@ -7376,11 +7349,15 @@ pub(crate) mod load_variable_fact_census {
             ),
             true,
         );
+        // The machine predicate names the load variable. The mathematical
+        // observation reads its registered cell, which has no free load name.
+        let format = MachineIntegerType::Int32;
+        let read = registered_scalar_read_term(&variable, format).expect("registered cell");
         let integer = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 crate::kernel::IntegerTerm::from_machine(
-                    MachineIntegerType::Int32,
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                    format,
+                    crate::kernel::MachineOperandView::Shared(&read),
                 )
                 .unwrap(),
                 crate::kernel::IntegerTerm::constant(5.into()),
@@ -7481,7 +7458,7 @@ pub(crate) mod load_variable_fact_census {
 /// Those two terms denote one value, but no rule relates them, so a fact
 /// stated with one does not prove a goal stated with the other. Each report
 /// names the source line that built the memory-named read, as the read
-/// constructor `OldMachineTerm::read_named` records it through
+/// constructor `WrittenMachineRead::named` records it through
 /// `#[track_caller]` (the wrappers that build reads pass their callers on),
 /// which is the producer still to migrate. Two different points with equal memory are not
 /// reported: that is the precision the migration adds.
@@ -7515,7 +7492,7 @@ pub(crate) mod mixed_read_names {
     }
 
     /// Files the source line that built a memory-named read, from the read
-    /// constructor (`OldMachineTerm::read_named`). The first producer of a read
+    /// constructor (`WrittenMachineRead::named`). The first producer of a read
     /// is kept.
     pub(crate) fn record_producer(
         point: &ProgramPoint,
@@ -10313,7 +10290,10 @@ mod tests {
         };
         let resolved = read_over_write_execution_value(value.clone().into());
         assert_eq!(resolved.program_type(), expected.program_type());
-        assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
+        assert_eq!(
+            resolved.written_machine().unwrap().1.written_word32(),
+            Some(7)
+        );
     }
 
     #[test]
@@ -10382,10 +10362,9 @@ mod tests {
                 );
                 assert!(!value.address().base.proven_distinct(&target.base));
             }
-            let bits = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+            let bits = crate::kernel::test_terms::int32_read(
+                ProgramPoint::at(&crate::kernel::intern_memory_ref(&memory)),
                 cell.clone(),
-                crate::kernel::LoadKind::Int32,
             );
             let cached = canonicalized_pointer_value_from_int_cell(
                 &cell,
@@ -13016,26 +12995,17 @@ mod pointer_comparison_tests {
             crate::kernel::KernelMemoryRead::at(source_point.clone(), &source).written_read(kind);
         let selected = KernelTerm::from_owned_machine_read(format, held);
         let memory = empty.store_retained(slot.clone(), selected.clone().into());
-        let read = |kind| {
-            OldMachineTerm::read_named(
-                ProgramPoint::starting_at(&memory).for_exact_read(),
-                slot.clone(),
-                kind,
-            )
-        };
-        let requested = read(kind);
-        let wrong_kind = read(LoadKind::UInt32);
+        let cell = crate::kernel::KernelMemoryRead::at(
+            ProgramPoint::starting_at(&memory).for_exact_read(),
+            &slot,
+        );
+        let wrong_kind = cell.scalar_operand(MachineIntegerType::UInt32, LoadKind::UInt32);
         let was_cached = selected.has_cached_native_argument();
         let exports = KernelTermExport::machine_export_count();
 
-        let held_request = KernelTerm::from_owned_machine_read(
-            format,
-            WrittenMachineRead::from_word(requested.clone()).unwrap(),
-        );
-        for input in [
-            MachineOperandView::Old(&requested),
-            MachineOperandView::Shared(&held_request),
-        ] {
+        let held_request = KernelTerm::from_owned_machine_read(format, cell.written_read(kind));
+        let descriptor = cell.scalar_operand(format, kind);
+        for input in [&descriptor, &held_request] {
             assert_eq!(
                 with_read_over_write_operand(input, |operand| {
                     let MachineOperandView::Shared(root) = operand else {
@@ -13052,6 +13022,7 @@ mod pointer_comparison_tests {
             );
         }
         assert!(!held_request.has_cached_native_argument());
+        assert!(!descriptor.has_cached_native_argument());
         assert_eq!(selected.has_cached_native_argument(), was_cached);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
@@ -13070,15 +13041,12 @@ mod pointer_comparison_tests {
         let selected = crate::kernel::RetainedUInt64::from_read(held).unwrap();
         let value = ProgramValue::UInt64(selected.clone());
         let memory = empty.store_retained(slot.clone(), selected.operand_root().clone().into());
-        let read = OldMachineTerm::read_named(
+        let cell = crate::kernel::KernelMemoryRead::at(
             ProgramPoint::starting_at(&memory).for_exact_read(),
-            slot.clone(),
-            kind,
+            &slot,
         );
-        let written = crate::kernel::RetainedUInt64::from_read(
-            crate::kernel::WrittenMachineRead::from_word(read.clone()).unwrap(),
-        )
-        .unwrap();
+        let read = cell.scalar_operand(MachineIntegerType::UInt64, kind);
+        let written = crate::kernel::RetainedUInt64::from_read(cell.written_read(kind)).unwrap();
         let written = ProgramValue::UInt64(written);
         let exports = KernelTermExport::machine_export_count();
 
@@ -13107,11 +13075,7 @@ mod pointer_comparison_tests {
         assert_eq!(read_kind, kind);
         assert_eq!(left.written_read_point().expect("written read").1, slot);
 
-        let wrong_kind = OldMachineTerm::read_named(
-            ProgramPoint::starting_at(&memory).for_exact_read(),
-            slot,
-            LoadKind::UInt32,
-        );
+        let wrong_kind = cell.scalar_operand(MachineIntegerType::UInt32, LoadKind::UInt32);
         assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
         assert!(read_value_equation(&written, &ProgramValue::int64_literal(0),).is_none());
 
@@ -13197,7 +13161,12 @@ mod pointer_read_value_definition_tests {
                 .store_retained(cell.clone(), stored.into()),
         );
         let read = |state: &ExecutionState| {
-            OldMachineTerm::read_named(state.program_point(), cell.clone(), LoadKind::SliceCount)
+            crate::kernel::test_terms::machine_read(
+                format,
+                state.program_point(),
+                cell.clone(),
+                LoadKind::SliceCount,
+            )
         };
         let exports = KernelTermExport::machine_export_count();
         assert!(with_read_over_write_operand(&read(&before), |_| Some(())).is_none());
@@ -13780,8 +13749,7 @@ mod structural_read_connective_tests {
             KernelType::Program(ProgramType::Int32),
             name,
         ));
-        let stored_word = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(37));
+        let stored_word = KernelTerm::int32_literal(37);
         let expected = call(stored_word);
         let fact =
             |root| Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), true);
@@ -13820,8 +13788,7 @@ mod structural_read_connective_tests {
         let call =
             KernelTerm::fixture_call(KernelType::Bool, "canonical_fact_predicate".into(), vec![]);
         let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982215));
-        let limit = KernelTermImport::default()
-            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7));
+        let limit = KernelTerm::int32_literal(7);
         let roots = [
             KernelTerm::boolean_comparison_raw(
                 MachineIntegerType::Int32,
@@ -13891,12 +13858,12 @@ mod structural_read_connective_tests {
             address.clone(),
             crate::kernel::test_terms::int32_literal_value(37),
         ));
-        let read = OldMachineTerm::read_named(ProgramPoint::at(&memory), address, LoadKind::Int32);
-        let right = OldMachineTerm::constant(3);
+        let read = crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address);
+        let right = KernelTerm::int32_literal(3);
         let source = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Subtract,
-            [&read, &right].map(MachineOperandView::Old),
+            [&read, &right].map(MachineOperandView::Shared),
         );
         let result = canonical_condition_fact(&Proposition::condition_is(source.clone(), false));
         let Proposition::ConditionIs(result, false) = result else {
@@ -13928,43 +13895,42 @@ mod structural_read_connective_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let kind = format.load_kind();
             let name = load_variable_for_cell(&entry.program_point(), &address, kind);
-            let prior = registered_load_term_for_variable(&name).unwrap();
-            let named = OldMachineTerm::var(name);
-            let current = scalar_read_for_exact_cell_at(
+            let operand = |read: crate::kernel::KernelMemoryRead| {
+                let (point, address) = read.parts();
+                KernelTerm::float_read(format, point.clone(), address.clone())
+            };
+            let (cell, read_kind) = registered_load_cell_for_variable(&name).unwrap();
+            assert_eq!(read_kind, kind);
+            let prior = operand(cell);
+            let named = KernelTerm::variable(KernelType::Program(format.program_type()), name);
+            let current = operand(select_exact_scalar_cell(
                 &later.program_point(),
                 &address,
                 kind,
                 format.program_type().byte_width(),
-            );
+            ));
             assert_ne!(prior, current);
-            let canonical_current = comparison_cell_of_exact_read(
+            let canonical_current = operand(comparison_cell_of_exact_read(
                 &later.program_point().for_exact_read(),
                 &address,
                 kind,
-            )
-            .written_scalar(kind);
+            ));
             let [nan, negative_zero] = match format {
-                KernelFloatType::Float32 => [
-                    OldMachineTerm::uint32_constant(0x7fc01234),
-                    OldMachineTerm::uint32_constant(0x80000000),
-                ],
-                KernelFloatType::Float64 => [
-                    OldMachineTerm::uint64_constant(0x7ff8000000001234),
-                    OldMachineTerm::uint64_constant(0x8000000000000000),
-                ],
+                KernelFloatType::Float32 => [0x7fc01234, 0x80000000]
+                    .map(|bits| format.written_literal(MachineIntegerType::UInt32, bits)),
+                KernelFloatType::Float64 => [0x7ff8000000001234, 0x8000000000000000]
+                    .map(|bits| format.written_literal(MachineIntegerType::UInt64, bits)),
             };
-            let operand = |term| KernelTermImport::for_exact_field_inputs().float(format, term);
-            let compare = |left, right| {
+            let compare = |left: &KernelTerm, right: &KernelTerm| {
                 KernelTerm::float_compare(
                     format,
                     ComparisonOperator::LessThan,
-                    [operand(left), operand(right)],
+                    [left.clone(), right.clone()],
                 )
                 .unwrap()
             };
-            let classify = |value| {
-                KernelTerm::float_classify(format, FloatClassification::Nan, operand(value))
-                    .unwrap()
+            let classify = |value: &KernelTerm| {
+                KernelTerm::float_classify(format, FloatClassification::Nan, value.clone()).unwrap()
             };
             for (source, selected, canonical, mentions_load) in [
                 (
@@ -14084,14 +14050,10 @@ mod structural_read_connective_tests {
             address.clone(),
             crate::kernel::test_terms::int32_literal_value(37),
         ));
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            address,
-            LoadKind::Int32,
-        );
+        let read = crate::kernel::test_terms::int32_read(ProgramPoint::at(&memory), address);
         let observed = IntegerTerm::from_machine(
             MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Old(&read),
+            crate::kernel::MachineOperandView::Shared(&read),
         )
         .unwrap();
         let leaf = Proposition::condition_is(
@@ -14309,17 +14271,15 @@ mod float_memory_handoff_tests {
     fn float_cells_preserve_exact_bits_and_retained_load_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let negative_zero = match format {
-                KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x80000000),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x8000000000000000),
-            };
-            let nan = match format {
-                KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x7fc00123),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x7ff8000000000123),
+            let [negative_zero, nan] = match format {
+                KernelFloatType::Float32 => [0x80000000, 0x7fc00123]
+                    .map(|bits| format.written_literal(MachineIntegerType::UInt32, bits)),
+                KernelFloatType::Float64 => [0x8000000000000000, 0x7ff8000000000123]
+                    .map(|bits| format.written_literal(MachineIntegerType::UInt64, bits)),
             };
             for root in [
-                KernelTermImport::default().float(format, &negative_zero),
-                KernelTermImport::default().float(format, &nan),
+                negative_zero,
+                nan,
                 KernelTerm::float_call(format, "stored_float_call".into(), vec![]),
             ] {
                 let value = ExecutionValue::Shared(root.clone());

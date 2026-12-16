@@ -1734,13 +1734,13 @@ mod word_call_tests {
     fn pure_word_calls_preserve_written_formats_and_replay_as_the_same_producer() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
+        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
+        let source_root = int32_variable(1_006_321);
         let source = OldMachineTerm::var(Variable(1_006_321));
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern_fixture(
             "slice".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                source.clone(),
-            ))],
+            vec![PureFunctionArgument::Value(int32_value(&source_root))],
         );
         let literal = KernelTerm::machine_word(MachineIntegerType::UInt32, 5);
         let words = vec![
@@ -1776,8 +1776,6 @@ mod word_call_tests {
             )
             .is_eq()
         );
-        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
-        let source_root = int32_variable(1_006_321);
         let replacement = literal.clone();
         let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
             &source_root,

@@ -1613,10 +1613,7 @@ mod pointer_argument_tests {
         ));
         let source = check_identity_call(ProgramType::Bool, root);
         // Changed-type coercion uses the existing native conversion result.
-        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
-            MachineIntegerType::Int32,
-            true,
-        ));
+        let converted = crate::kernel::int32(1);
         assert_eq!(
             source
                 .retain_coerced_argument(converted.clone())

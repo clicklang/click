@@ -2455,12 +2455,6 @@ impl IntegerSubstitutionVariableCollector {
     }
 
     // TODO(M5-delete): the scaling tests still consume rendered read words.
-    #[cfg(test)]
-    pub(crate) fn take_read_terms(&mut self) -> impl Iterator<Item = OldMachineTerm> {
-        self.take_read_inputs()
-            .map(|(read, kind)| read.written_scalar(kind))
-    }
-
     pub(crate) fn collect(&mut self, proposition: &Proposition) {
         if !self.carriers.exhausted() {
             collect_integer_substitution_variables_with_carriers(proposition, &mut self.carriers);

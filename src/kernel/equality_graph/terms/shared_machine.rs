@@ -79,6 +79,23 @@ impl TermClasses {
         })
     }
 
+    // Exact-cell selection already chose and recorded the version. Reopening the
+    // read as a general expression would run comparison-point selection again.
+    pub(super) fn intern_selected_read(
+        &mut self,
+        cell: crate::kernel::KernelMemoryRead,
+        kind: crate::kernel::LoadKind,
+        width: W,
+    ) -> u64 {
+        let atom = MachineAtom(
+            crate::kernel::SharedMachineIntegerTerm::registered_read_observation(
+                graph_format(width),
+                &cell.written_read(kind),
+            ),
+        );
+        self.intern_machine_atom(width, atom)
+    }
+
     fn intern_shared_read(&mut self, term: &KernelTerm, width: W) -> u64 {
         use crate::kernel::MachineOperandView;
         let selected = crate::kernel::equality_graph::retained_comparison_read(term)
@@ -701,10 +718,10 @@ mod tests {
         use crate::kernel::{PureFunctionArgument, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let mut classes = TermClasses::default();
-        let mut register = |argument: &T| {
-            let arguments = vec![PureFunctionArgument::Value(crate::kernel::int32(
-                argument.clone(),
-            ))];
+        let mut register = |argument: &KernelTerm| {
+            let arguments = vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_value(argument),
+            )];
             let application = crate::kernel::SharedPureApplication::intern_fixture(
                 "graph_predicate".into(),
                 arguments,
@@ -724,12 +741,15 @@ mod tests {
 
             shared
         };
-        let x = T::var(Variable(995851));
-        let y = T::var(Variable(995852));
+        let x = crate::kernel::test_terms::int32_variable(995851);
+        let y = crate::kernel::test_terms::int32_variable(995852);
         let left = register(&x);
         let right = register(&y);
         assert_ne!(classes.root(left), classes.root(right));
-        classes.add_typed_equality(W::Bits32, &x, &y);
+        classes.add_machine_equality(
+            W::Bits32,
+            [&x, &y].map(crate::kernel::MachineOperandView::Shared),
+        );
         assert_eq!(classes.root(left), classes.root(right));
     }
 
@@ -794,9 +814,9 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern_fixture(
                 "registered_call".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(T::var(
-                    Variable(995850),
-                )))],
+                vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::int32_variable_value(995850),
+                )],
             );
             let root = KernelTermImport::default().machine_call(format, &application);
             let native = T::ClickFunctionApplication {

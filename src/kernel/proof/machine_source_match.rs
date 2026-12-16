@@ -708,16 +708,15 @@ mod tests {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
             value.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    OldMachineTerm::AlgebraicMatch {
-                        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                        arms: vec![AlgebraicBitvectorMatchArm {
-                            variant: "Arm".into(),
-                            bindings: vec![],
-                            binding_names: Default::default(),
-                            body,
-                        }],
-                    },
+                fields: vec![AlgebraicValue::Program(roots::int32_value(
+                    KernelMatch::test_arm(
+                        KernelTermImport::for_exact_field_inputs()
+                            .algebraic(&KernelMatch::test_scrutinee(vec![])),
+                        vec![],
+                        Default::default(),
+                        roots::int32_literal(body),
+                    )
+                    .into_term(),
                 ))],
             };
             value
@@ -730,10 +729,10 @@ mod tests {
             |block| ProgramPoint::at(&intern_memory(SymbolicMemory::new().with_block(block, 8)));
         let first = point("first_descriptor_read");
         let second = point("second_descriptor_read");
-        let expected = OldMachineTerm::ClickFunctionApplication {
-            name: name.into(),
-            arguments: vec![
-                PureFunctionArgument::algebraic(payload(OldMachineTerm::constant(3))),
+        let expected = roots::click_call(
+            name,
+            vec![
+                PureFunctionArgument::algebraic(payload(3)),
                 PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
                 PureFunctionArgument::ArrayRef {
                     point: Some(first.clone()),
@@ -741,10 +740,11 @@ mod tests {
                     element_type: ProgramType::Int32,
                 },
             ],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
+            crate::kernel::DeclaredResultType::int32(),
+        )
+        .with_machine_observation_type(format);
         let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
-        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&expected));
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&expected));
         let exports = KernelTermExport::machine_export_count();
         let algebraic = KernelTermExport::algebraic_export_count();
         let arms = KernelMatch::scalar_output_count();
@@ -753,8 +753,7 @@ mod tests {
             (4, first, false),
             (3, second, false),
         ] {
-            let payload = KernelTermImport::for_exact_field_inputs()
-                .algebraic(&payload(OldMachineTerm::constant(body)));
+            let payload = KernelTermImport::for_exact_field_inputs().algebraic(&payload(body));
             let array = KernelTerm::shared_array_reference(
                 Some(point),
                 pointer.clone(),

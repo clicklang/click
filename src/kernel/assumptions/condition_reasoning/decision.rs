@@ -3770,11 +3770,11 @@ mod exact_word_order_tests {
 #[cfg(test)]
 mod shared_order_pipeline_tests {
     use super::*;
+    use crate::kernel::MachineBinaryOp as Op;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use crate::kernel::test_terms::{
         conditions, int32_literal, int32_var, machine_binary, machine_literal, machine_variable,
     };
-    use crate::kernel::{KernelTermImport, MachineBinaryOp as Op};
 
     #[test]
     fn retained_model_arithmetic_uses_native_facts() {

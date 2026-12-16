@@ -522,51 +522,22 @@ pub fn program_function_outcomes_definitionally_equal(
 }
 
 /// The equality graph compares the bit pattern of a floating return value.
-fn float_bits_for_resolution(
-    view: crate::kernel::FloatOperandView<'_>,
-) -> std::borrow::Cow<'_, OldMachineTerm> {
-    use std::borrow::Cow;
-    if let Some(word) = view.written_input() {
-        return Cow::Borrowed(word);
-    }
-    if let Some((format, bits)) = view.literal() {
-        return Cow::Owned(OldMachineTerm::literal_word(format, bits));
-    }
-    if let Some(variable) = view.variable() {
-        return Cow::Owned(OldMachineTerm::var(variable));
-    }
-    if let crate::kernel::FloatOperandView::Shared(root) = view
-        && let KernelTermNode::FloatRead(read) = root.node()
-    {
-        return Cow::Owned(read.written_scalar(view.format().load_kind()));
-    }
-    Cow::Borrowed(
-        view.written_operand()
-            .expect("floating producer has a written bit pattern"),
-    )
-}
-
 fn retained_values_equal_for_memory_resolution(
     left: &crate::kernel::ExecutionValue,
     right: &crate::kernel::ExecutionValue,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::{ExecutionValue, FloatOperandView};
-    let floats = (left.float(), right.float());
-    if floats.0.map(FloatOperandView::format) != floats.1.map(FloatOperandView::format) {
-        return false;
-    }
-    if let (Some(a), Some(b)) = floats {
-        if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
-            return true;
+    use crate::kernel::ExecutionValue;
+    match (left.float(), right.float()) {
+        (Some(a), Some(b)) => {
+            return crate::kernel::reasoning::float_values_equal_for_memory_resolution(
+                a,
+                b,
+                assumptions,
+            );
         }
-        // TODO(M5-delete): a float has no integer operand view; its bits are
-        // compared through the written word until float reads have view accessors.
-        return crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
-            crate::kernel::MachineOperandView::Old(&float_bits_for_resolution(a)),
-            crate::kernel::MachineOperandView::Old(&float_bits_for_resolution(b)),
-            assumptions,
-        );
+        (None, None) => {}
+        _ => return false,
     }
     if left.same_written_value(right) {
         return true;
@@ -3338,11 +3309,18 @@ mod materialized_function_load_tests {
                 .map(|cell| KernelTerm::float_read(format, at.clone(), cell.shared().clone()));
             let [a, b] = reads.clone().map(ExecutionValue::Shared);
             let exports = KernelTermExport::float_export_count();
+            let machine_exports = KernelTermExport::machine_export_count();
+            let native = ExecutionValue::Native(format.retain(reads[1].clone()));
             assert!(reads.iter().all(|read| !read.has_cached_native_argument()));
-            assert!(!retained_values_equal_for_memory_resolution(&a, &b, &empty));
-            assert!(retained_values_equal_for_memory_resolution(
-                &a, &b, &aliases
-            ));
+            for other in [&b, &native] {
+                assert!(!retained_values_equal_for_memory_resolution(
+                    &a, other, &empty
+                ));
+                assert!(retained_values_equal_for_memory_resolution(
+                    &a, other, &aliases
+                ));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
             for read in &reads {
                 assert!(!read.has_cached_native_argument());
                 assert!(!read.has_cached_machine_leaf());

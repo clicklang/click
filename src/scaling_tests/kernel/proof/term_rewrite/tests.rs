@@ -1793,8 +1793,11 @@ fn mixed_integer_comparisons_collect_shared_arithmetic_and_the_exact_read() {
         assert_eq!(collector.carriers.integer, BTreeSet::from([integer]));
         assert_eq!(collector.carriers.program_values, BTreeSet::from([base]));
         assert_eq!(
-            collector.take_read_terms().collect::<Vec<_>>(),
-            vec![OldMachineTerm::read_named(point, address, LoadKind::UInt32)]
+            collector.take_read_inputs().collect::<Vec<_>>(),
+            [(
+                crate::kernel::KernelMemoryRead::at(point, &address),
+                LoadKind::UInt32
+            )]
         );
         assert!(collector.carriers.nodes <= depth + 24);
         for root in [&sum, observed.root(), &condition] {
@@ -2423,7 +2426,7 @@ fn resource_read_collection_scales_with_selected_arguments() {
             collector.collect_read_terms();
             collector.collect(&goal);
             assert!(!collector.exhausted());
-            collector.take_read_terms().count()
+            collector.take_read_inputs().count()
         });
         assert_eq!(reads, size);
         work.push(cost);

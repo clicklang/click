@@ -2389,6 +2389,25 @@ impl<'a> ResolutionOperand<'a> {
     }
 }
 
+/// Compare the bits of like-format floats at the same memory resolution
+/// boundary for retained outcomes and program values.
+pub(in crate::kernel) fn float_values_equal_for_memory_resolution(
+    left: crate::kernel::FloatOperandView<'_>,
+    right: crate::kernel::FloatOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::FloatOperandView;
+    if left.format() != right.format() {
+        return false;
+    }
+    if matches!((left, right), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b)
+    {
+        return true;
+    }
+    let [a, b] = [left, right].map(ResolutionOperand::float_bits);
+    bitvector_operands_proven_equal_for_memory_resolution(a.view(), b.view(), assumptions)
+}
+
 /// Additive equality cancellation over operand views.
 fn operand_equality_after_additive_cancellation<'a>(
     left: MachineOperandView<'a>,
@@ -2554,12 +2573,11 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
         (ProgramValue::Void, ProgramValue::Void) => true,
         (ProgramValue::Float32(_), ProgramValue::Float32(_))
         | (ProgramValue::Float64(_), ProgramValue::Float64(_)) => {
-            let [a, b] = [left, right].map(|value| {
-                ResolutionOperand::float_bits(
-                    crate::kernel::FloatOperandView::from_value(value).unwrap(),
-                )
-            });
-            bitvector_operands_proven_equal_for_memory_resolution(a.view(), b.view(), assumptions)
+            float_values_equal_for_memory_resolution(
+                crate::kernel::FloatOperandView::from_value(left).unwrap(),
+                crate::kernel::FloatOperandView::from_value(right).unwrap(),
+                assumptions,
+            )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
             assumptions.pointer_provenance_match(left, right)
