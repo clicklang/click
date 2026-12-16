@@ -9625,6 +9625,17 @@ pub(super) fn describe_machine_operand(
             parameter_binding,
         );
     }
+    if let MachineOperandView::Shared(root) = operand
+        && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
+        && let crate::kernel::KernelType::Program(ty) = root.ty()
+        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+    {
+        return crate::surface::proof_diagnostics::render::render_machine_word(
+            operand,
+            format,
+            parameter_binding,
+        );
+    }
     if let Some(float) = operand.float_operation() {
         return describe_float_diagnostic_operand(float, parameter_binding);
     }
@@ -10375,6 +10386,39 @@ mod float_diagnostic_tests {
         for root in [handle, literal, converted] {
             assert!(!root.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn a_direct_call_spells_the_selected_constructor_and_scalar_without_export() {
+        use crate::kernel::{
+            AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, KernelTermImport,
+            test_terms,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut constructor =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        constructor.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(test_terms::int32_literal_value(37))],
+        };
+        let input = KernelTermImport::default().algebraic(&constructor);
+        let literal = test_terms::int32_literal(5);
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int64),
+            "offset".into(),
+            vec![input.clone(), literal.clone()],
+        );
+        let before = KernelTermExport::machine_export_count();
+        let algebraic = KernelTermExport::algebraic_export_count();
+        let text = describe_machine_operand(
+            MachineOperandView::Shared(&call),
+            ParameterBinding::default(),
+        );
+        assert_eq!(text, "offset(MatchScope::Arm(37), 5)");
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(KernelTermExport::algebraic_export_count(), algebraic);
+        assert!(!call.has_cached_machine_leaf());
+        assert!(!input.has_cached_native_argument() && !literal.has_cached_native_argument());
     }
 
     #[test]

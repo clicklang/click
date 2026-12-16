@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-const MIXED_CALL_RANK: isize = 7;
-const READ_RANK: isize = 9;
+pub(super) const MIXED_CALL_RANK: isize = 7;
+pub(super) const READ_RANK: isize = 9;
 const ADDRESS_RANK: isize = 10;
 const INTEGER_CONVERSION_RANK: isize = 11;
 const BOOL_CAST_RANK: isize = 17;
@@ -59,7 +59,6 @@ impl ExactMixedCallKey {
 
     fn for_slots(call: &WrittenMixedCall) -> Option<Self> {
         let (name, slots) = call.parts();
-        let mut export = KernelTermExport::default();
         let arguments = slots
             .iter()
             .map(|slot| match slot {
@@ -72,7 +71,7 @@ impl ExactMixedCallKey {
                     }
                     // The boxed machine producer retains its written root,
                     // so reading an admitted leaf need not open slot output.
-                    Self::for_root(producer.root()?, &mut export)
+                    Self::for_root(producer.root()?)
                 }
                 _ => None,
             })
@@ -86,7 +85,6 @@ impl ExactMixedCallKey {
     /// A numeric conversion of a Click float call retains each argument
     /// with the carrier chosen by the caller.
     fn for_float_call(call: &KernelFloatCall) -> Option<Self> {
-        let mut export = KernelTermExport::default();
         let arguments = call
             .arguments
             .iter()
@@ -106,7 +104,7 @@ impl ExactMixedCallKey {
                     return crate::kernel::wrap_machine_root(format, root)
                         .map(PureFunctionArgument::Value);
                 }
-                Self::for_root(root, &mut export)
+                Self::for_root(root)
             })
             .collect::<Option<_>>()?;
         Some(Self {
@@ -124,7 +122,6 @@ impl ExactMixedCallKey {
             .rev()
             .map(|root| (root, false))
             .collect::<Vec<_>>();
-        let mut export = KernelTermExport::default();
         while let Some((root, children_ready)) = pending.pop() {
             if written.contains_key(root) {
                 continue;
@@ -153,7 +150,7 @@ impl ExactMixedCallKey {
                     ),
                 ))
             } else {
-                Self::for_root(root, &mut export)?
+                Self::for_root(root)?
             };
             written.insert(root, argument);
         }
@@ -166,7 +163,7 @@ impl ExactMixedCallKey {
         })
     }
 
-    fn for_root(root: &KernelTerm, export: &mut KernelTermExport) -> Option<PureFunctionArgument> {
+    fn for_root(root: &KernelTerm) -> Option<PureFunctionArgument> {
         if let Some(argument) = root
             .written_argument()
             .filter(|arg| Self::accepts_argument(arg))
@@ -181,8 +178,22 @@ impl ExactMixedCallKey {
         if let Some(value) = root.boolean_value() {
             return Some(PureFunctionArgument::Value(value));
         }
-        if root.pointer_payload().is_some() {
-            return root.old_pointer_argument().cloned();
+        if let Some(pointer) = root.pointer_payload() {
+            return Some(PureFunctionArgument::Value(ProgramValue::Pointer(
+                pointer.export().ok()?,
+            )));
+        }
+        if let KernelTermNode::ArrayReference {
+            point,
+            pointer,
+            element_type,
+        } = root.node()
+        {
+            return Some(PureFunctionArgument::ArrayRef {
+                point: point.clone(),
+                pointer: ProgramValue::Pointer(pointer.pointer_payload()?.export().ok()?),
+                element_type: *element_type,
+            });
         }
         if let KernelTermNode::ProgramParameter { operand } = root.node()
             && matches!(operand.node(), KernelTermNode::Variable(_))
@@ -219,16 +230,13 @@ impl ExactMixedCallKey {
             }
             return crate::kernel::wrap_machine_root(format, root).map(PureFunctionArgument::Value);
         }
-        // An Integer, algebraic or array argument is exported as a call
-        // captures it: a constructor with fields keeps them, and an array
-        // keeps its reference.
-        if root.ty() == &KernelType::Integer
-            || matches!(root.ty(), KernelType::Algebraic(_))
-            || matches!(root.node(), KernelTermNode::ArrayReference { .. })
-        {
-            return export.argument(root).ok();
+        if root.ty() == &KernelType::Integer {
+            return Some(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(
+                root.clone(),
+            )));
         }
-        None
+        AlgebraicArgument::is_root_argument(root)
+            .then(|| PureFunctionArgument::Algebraic(AlgebraicArgument::from_root(root.clone())))
     }
 }
 
@@ -1007,6 +1015,59 @@ mod tests {
         assert_ne!(operands[9], operands[10]);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
+    #[test]
+    fn mixed_call_keys_keep_constructor_fields_and_array_points_on_their_selected_roots() {
+        let _session = VerificationSession::enter();
+        let mut constructor =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        constructor.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(
+                crate::kernel::test_terms::int32_variable_value(997_691),
+            )],
+        };
+        let term = KernelTermImport::default().algebraic(&constructor);
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(997_692)),
+            ProgramType::Int32Pointer,
+        );
+        let base = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let array =
+            |point| KernelTerm::shared_array_reference(point, base.clone(), ProgramType::Int32);
+        let at_entry = array(Some(point));
+        let timeless = array(None);
+        let number: SharedIntegerTerm = IntegerTerm::constant_i64(13).into();
+        let roots = [
+            term.clone(),
+            at_entry.clone(),
+            number.root().clone(),
+            base.clone(),
+        ];
+        let before = KernelTermExport::machine_export_count();
+        let key = ExactMixedCallKey::for_roots("lookup", &roots).unwrap();
+        let PureFunctionArgument::Algebraic(retained) = &key.arguments[0] else {
+            panic!("constructor argument");
+        };
+        assert_eq!(retained.root(), Some(&term));
+        let other = ExactMixedCallKey::for_roots(
+            "lookup",
+            &[term.clone(), timeless, number.root().clone(), base.clone()],
+        )
+        .unwrap();
+        assert_ne!(key, other);
+        let writes = hash_writes(&key);
+        assert!(roots.iter().all(|root| !root.has_cached_native_argument()));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        let mut export = KernelTermExport::default();
+        let expected = roots.each_ref().map(|root| export.argument(root).unwrap());
+        let written = ExactMixedCallKey::for_written_arguments("lookup", &expected).unwrap();
+        assert_eq!(key, written);
+        assert_eq!(writes, hash_writes(&written));
+    }
+
     #[test]
     fn mixed_call_keys_keep_the_selected_boxed_arithmetic_operand() {
         let _session = VerificationSession::enter();
