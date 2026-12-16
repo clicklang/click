@@ -1,5 +1,13 @@
 use super::*;
 
+// Expansion fixtures use one-based byte columns.
+fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+    (line, offset - start + 1)
+}
+
 #[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
@@ -12187,17 +12195,7 @@ fn deduce_expands_to_graph_known() {
     let offset = click_source
         .find("deduce")
         .expect("proof should contain deduce");
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[], line, column).expect("deduce should expand");
@@ -12334,17 +12332,7 @@ fn deduce_after_unfold_expands_explicit_conjunction_extraction() {
             }
         "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     verify_c_sources(click_source, &[]).expect("conjunction elimination should verify");
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
@@ -12380,17 +12368,7 @@ fn deduce_expands_strict_order_to_nonstrict_arithmetic() {
             }
         "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("strict-to-nonstrict solve should have an explicit certificate");
@@ -12425,17 +12403,7 @@ fn post_execution_solve_applies_strict_order_rule() {
         }
     "#;
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -12463,17 +12431,7 @@ fn deduce_expands_negated_strict_order_to_greater_equal() {
         }
     "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("negated strict-order solve should expand");
@@ -12506,17 +12464,7 @@ fn post_execution_solve_expands_successor_strict_increase() {
     let verified = verify_c_sources(click_source, &[("increment.c", c_source)]);
     verified.expect("the typed strict-increment rule should verify through the fixed-state Proof");
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("increment.c", c_source)], line, column)
@@ -12587,17 +12535,7 @@ fn post_execution_solve_expands_increment_lower_bound() {
     verified
         .expect("the typed increment-lower-bound rule should verify through the fixed-state Proof");
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -12632,17 +12570,7 @@ fn post_execution_solve_expands_order_equality_closure() {
         }
     "#;
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -12675,17 +12603,7 @@ fn deduce_expands_nonstrict_unequal_order() {
     let verified = verify_click_theorems(click_source);
     verified.expect("nonstrict unequal order should verify through Proof");
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("nonstrict unequal order should expand");
@@ -12720,17 +12638,7 @@ fn post_execution_solve_expands_increment_upper_bound() {
     let verified = verify_c_sources(click_source, &[("increment_below.c", c_source)]);
     verified.expect("the typed increment bound should verify through the fixed-state Proof");
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -12766,17 +12674,7 @@ fn post_execution_solve_expands_strict_transitivity() {
         }
     "#;
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("return_first.c", c_source)], line, column)
@@ -12811,17 +12709,7 @@ fn post_execution_solve_expands_greater_equal_transitivity() {
         }
     "#;
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("return_last.c", c_source)], line, column)
@@ -12861,17 +12749,7 @@ fn post_execution_solve_expands_a_mirrored_increment_lower_bound_alike() {
     "#
         );
         let offset = click_source.rfind("close()").unwrap();
-        let line = click_source[..offset]
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count()
-            + 1;
-        let column = offset
-            - click_source[..offset]
-                .rfind('\n')
-                .map(|offset| offset + 1)
-                .unwrap_or(0)
-            + 1;
+        let (line, column) = source_coordinates(&click_source, offset);
         let expanded = expand_c_tactic_source_at(
             &click_source,
             &[("increment_above.c", c_source)],
@@ -12921,17 +12799,7 @@ fn post_execution_solve_expands_greater_equal_increment_bound() {
         "the typed greater-equal increment rule should verify through the fixed-state Proof",
     );
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("increment_ge.c", c_source)], line, column)
@@ -12967,17 +12835,7 @@ fn post_execution_solve_expands_strict_greater_increment_bound() {
         "the typed strict-greater increment rule should verify through the fixed-state Proof",
     );
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("increment_gt.c", c_source)], line, column)
@@ -13012,17 +12870,7 @@ fn post_execution_solve_expands_greater_order_equality() {
     verified.expect("post-execution >=/not-> equality should verify through Proof");
 
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity_zero.c", c_source)], line, column)
@@ -13058,17 +12906,7 @@ fn post_execution_solve_composes_negated_successor_bound() {
     let verified = verify_c_sources(click_source, &[("identity_at_least_one.c", c_source)]);
     verified.expect("the typed successor-bound Proof should verify");
     let offset = click_source.rfind("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -13106,17 +12944,7 @@ fn deduce_composes_negated_successor_bound() {
     let verified = verify_click_theorems(click_source);
     verified.expect("the restricted successor-bound Proof should verify");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("restricted successor lower bound should expand");
@@ -13159,17 +12987,7 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
         }
     "#;
     let offset = click_source.rfind("ensures").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("compare_swap2.c", c_source)], line, column);
@@ -13245,17 +13063,7 @@ fn deduce_expands_increment_upper_bound_to_ordinary_arithmetic() {
         }
     "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("increment upper-bound solve should expand");
@@ -13309,17 +13117,7 @@ fn deduce_expands_positive_to_nonnegative_arithmetic_steps() {
     let verified = verify_click_theorems(click_source);
     verified.expect("positive-to-nonnegative solve should verify through Proof");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("positive-to-nonnegative solve should expand");
@@ -13351,17 +13149,7 @@ fn deduce_expands_positive_predecessor_to_ordinary_arithmetic() {
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed predecessor-nonnegative rule should verify through the pure Proof");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("positive-predecessor solve should expand");
@@ -13389,17 +13177,7 @@ fn deduce_expands_positive_predecessor_decrease_to_ordinary_arithmetic() {
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed predecessor-decrease rule should verify through the pure Proof");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("positive-predecessor decrease solve should expand");
@@ -13599,17 +13377,7 @@ fn deduce_expands_strict_increment_to_ordinary_arithmetic() {
             }
         "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("strict increment should expand");
@@ -13661,17 +13429,7 @@ fn deduce_expands_increment_lower_bound_to_ordinary_arithmetic() {
         }
     "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("increment lower-bound solve should expand");
@@ -13704,17 +13462,7 @@ fn deduce_expands_increment_order_to_ordinary_arithmetic() {
         }
     "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("increment order solve should expand");
@@ -13750,17 +13498,7 @@ fn deduce_expands_named_successor_order() {
         }
     "#;
     let offset = click_source.find("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -13911,17 +13649,7 @@ fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed adjacent-order rule should verify through the pure Proof");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("adjacent order solve should expand");
@@ -14495,17 +14223,7 @@ fn smart_solve_transcribes_a_three_edge_bitvector_equality_path() {
     verified.expect("the checked equality-path Proof should verify");
 
     let offset = click_source.find("close();").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the retained three-edge equality path should expand");
     assert!(!expanded.contains("solve();"), "{expanded}");
@@ -14537,17 +14255,7 @@ fn smart_solve_retains_both_signed_equality_rules_as_arithmetic_steps() {
     verified.expect("the typed <=/not-< equality rule should verify through Proof");
 
     let offset = click_source.find("close();").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the retained equality theorem should expand");
     assert!(
@@ -14557,17 +14265,7 @@ fn smart_solve_retains_both_signed_equality_rules_as_arithmetic_steps() {
     verify_click_theorems(&expanded).expect("the named equality step should independently check");
 
     let offset = click_source.rfind("close();").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the retained >=/not-> equality theorem should expand");
     assert!(
@@ -14674,17 +14372,7 @@ fn deduce_expands_constant_order_weakening_to_ordinary_arithmetic() {
     let verified = verify_click_theorems(click_source);
     verified.expect("the constant lower-bound weakening should verify");
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("constant order weakening solve should expand");
@@ -14881,17 +14569,7 @@ fn deduce_composes_equalities_with_adjacent_order() {
         }
     "#;
     let offset = click_source.find("deduce").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("rewrites followed by adjacent order should expand");
@@ -14935,17 +14613,7 @@ fn deduce_inside_have_expands_to_graph_known() {
     let offset = click_source
         .find("have x == z")
         .expect("proof should contain deduce have");
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     verify_c_sources(click_source, &[("identity.c", c_source)])
         .expect("restricted have should verify");
@@ -14999,17 +14667,7 @@ fn deduce_expands_computed_subrange_to_ordinary_steps() {
     let offset = click_source
         .find("have viewable(data[index..index + 1])")
         .unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let sources = [("read_at.c", c_source)];
 
     let (verified, flat_units) =
@@ -15107,17 +14765,7 @@ fn deduce_rewrites_pointer_aliases_inside_memory_loads() {
         }
     "#;
     let offset = click_source.find("have alias[index] == value").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let sources = [("alias_value.c", c_source)];
 
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column)
@@ -15186,17 +14834,7 @@ fn post_execution_deduce_expands_without_derive() {
     let offset = click_source
         .find("have to_integer(x + 1) == to_integer(z)")
         .unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let sources = [("identity.c", c_source)];
     verify_c_sources(click_source, &sources).expect("deduce should verify");
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column).unwrap();
@@ -20769,17 +20407,7 @@ fn source_expander_extracts_unfolded_conjuncts_inside_have() {
             }
         "#;
     let offset = click_source.find("have x == z").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -21884,17 +21512,7 @@ fn pure_pointer_add_zero_solve_expands_to_a_checked_certificate() {
             }
         "#;
     let offset = click_source.find("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the pointer-offset identity solve should have an explicit certificate");
@@ -21918,17 +21536,7 @@ fn pure_branching_disjunction_solve_expands_to_left_right() {
             }
         "#;
     let offset = click_source.find("if x <= 0").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the branching disjunction proof should have an explicit certificate");
@@ -21953,17 +21561,7 @@ fn pure_folded_constant_successor_solve_expands_to_successor_bound() {
             }
         "#;
     let offset = click_source.find("close()").unwrap();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("the folded constant successor solve should have an explicit certificate");
