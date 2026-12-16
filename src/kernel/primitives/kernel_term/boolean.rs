@@ -54,24 +54,22 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("operands", &operands)
                 .finish();
         }
-        if let Some((format, relation, operands)) = self.comparison() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        if let Some((format, relation, [left, right])) = self.comparison() {
             return f
                 .debug_struct("Compare")
                 .field("format", &format)
                 .field("relation", &relation)
-                .field("left", left.as_ref())
-                .field("right", right.as_ref())
+                .field("left", &left)
+                .field("right", &right)
                 .finish();
         }
-        if let Some((format, op, operands)) = self.overflow() {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        if let Some((format, op, [left, right])) = self.overflow() {
             return f
                 .debug_struct("Overflows")
                 .field("format", &format)
                 .field("op", &op)
-                .field("left", left.as_ref())
-                .field("right", right.as_ref())
+                .field("left", &left)
+                .field("right", &right)
                 .finish();
         }
         if let Some(predicate) = self.float_predicate() {

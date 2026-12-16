@@ -1936,8 +1936,7 @@ impl TermClasses {
                     kind,
                     kind.byte_width(),
                 );
-                let signed =
-                    self.intern_selected_read(signed, kind, crate::kernel::CarrierWidth::Bits32);
+                let signed = self.intern_selected_read(&signed.written_read(kind));
                 let cast = self.intern_node(Node::Int32Unary(
                     Int32Unary::Cast(
                         crate::kernel::MachineIntegerType::Int32,
@@ -1966,7 +1965,7 @@ impl TermClasses {
                     unsigned_kind,
                     bytes,
                 );
-                let unsigned = self.intern_selected_read(unsigned, unsigned_kind, width);
+                let unsigned = self.intern_selected_read(&unsigned.written_read(unsigned_kind));
                 let cast = if width == W::Bits128 {
                     // The cast node a written `(__int128) u` interns: the
                     // applied generic conversion at 128 bits.
@@ -1995,13 +1994,7 @@ impl TermClasses {
                 ) else {
                     continue;
                 };
-                let source = source.into_word();
-                let source = match bytes {
-                    8 => self.intern_machine(&source, true),
-                    4 => self.intern_machine(&source, false),
-                    1 => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits8),
-                    _ => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits16),
-                };
+                let source = self.intern_selected_read(&source);
                 self.close(vec![(id, source)]);
                 continue;
             }

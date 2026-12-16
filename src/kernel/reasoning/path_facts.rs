@@ -2465,15 +2465,12 @@ fn difference_graph_with_path_facts<'a>(
     assumptions: &'a PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
 ) -> std::borrow::Cow<'a, crate::kernel::difference_graph::DifferenceGraph> {
-    use crate::kernel::MachineOperandView as V;
     let mut graph = std::borrow::Cow::Borrowed(assumptions.condition_difference_graph());
     for fact in facts.fact_iter() {
         let Proposition::ConditionIs(field, value) = fact.proposition() else {
             continue;
         };
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
-            let written = operands.map(V::written_predicate_operand);
-            let operands = written.each_ref().map(|operand| V::Old(operand.as_ref()));
             graph
                 .to_mut()
                 .assume_overflow_operands(format, operation, operands, *value);

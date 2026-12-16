@@ -28,7 +28,8 @@ pub(crate) fn defined_formats() -> impl Iterator<Item = MachineIntegerType> {
 /// read the definedness fact as these bounds
 /// ([`definedness_of_integer_bound`] checks a listed one).
 pub(crate) fn integer_bounds_of_definedness(proposition: &Proposition) -> Vec<Proposition> {
-    with_written_nonoverflow(proposition, bounds_for_operation)
+    nonoverflow_operands(proposition)
+        .and_then(|(format, op, operands)| bounds_for_operation(format, op, operands))
         .into_iter()
         .flatten()
         .collect()
@@ -110,7 +111,20 @@ impl OverflowQueryView {
         Some(Self {
             format,
             operation,
-            operands: operands.map(|operand| ComparisonOperand::retain(format, operand)),
+            // An opaque producer can carry a more precise address class than
+            // its arithmetic identity. Keep the occurrence on the guard.
+            operands: operands.map(|operand| match operand {
+                MachineOperandView::Shared(root)
+                    if root.has_opaque_observation_boundary()
+                        || !root.is_shared_machine_operand() =>
+                {
+                    ComparisonOperand::Stored(
+                        crate::kernel::StoredMachineTerm::from_root(root.clone())
+                            .expect("machine overflow operand"),
+                    )
+                }
+                _ => ComparisonOperand::retain(format, operand),
+            }),
             exact,
         })
     }
@@ -245,41 +259,21 @@ pub(crate) fn ordinary_arithmetic_guard_view(
 /// Read a complete ordinary range domain or an explicitly written
 /// nonoverflow condition, retaining the operand handles in either case.
 pub(crate) fn range_domain_query(proposition: &Proposition) -> Option<OverflowQueryView> {
-    ordinary_arithmetic_guard_view(proposition)
-        .or_else(|| with_written_nonoverflow(proposition, OverflowQueryView::from_operands))
+    ordinary_arithmetic_guard_view(proposition).or_else(|| {
+        let (format, operation, operands) = nonoverflow_operands(proposition)?;
+        OverflowQueryView::from_operands(format, operation, operands)
+    })
 }
 
-pub(in crate::kernel) fn with_written_nonoverflow<R>(
+pub(in crate::kernel) fn nonoverflow_operands(
     proposition: &Proposition,
-    read: impl FnOnce(MachineIntegerType, Operation, [MachineOperandView<'_>; 2]) -> Option<R>,
-) -> Option<R> {
+) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
-    let (format, operation, operands) =
-        representation::overflow_operation(condition.producer_view())?;
-    // Opaque operands retain their written producer or read scope. Some,
-    // including conversions of opaque Integer arguments, cannot be retained
-    // by the shared machine observation store.
-    if operands.iter().any(|operand| {
-        matches!(operand, MachineOperandView::Shared(root)
-        if root.has_opaque_observation_boundary() || !root.is_shared_machine_operand())
-    }) {
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        return read(
-            format,
-            operation,
-            written
-                .each_ref()
-                .map(|operand| MachineOperandView::Old(operand.as_ref())),
-        );
-    }
-    read(format, operation, operands)
+    representation::overflow_operation(condition.producer_view())
 }
 
-/// Private input form for the existing interval proof rules. Stored facts,
-/// obligations and certificate results keep the ordinary propositions. This
-/// adapter reads only the explicit proposition, never the ambient context.
 pub(crate) fn interval_query_form(proposition: &Proposition) -> Option<Proposition> {
     if let Some(condition) = ordinary_arithmetic_guard(proposition) {
         return Some(Proposition::condition_is(condition, false));
@@ -438,7 +432,15 @@ mod shared_query_tests {
                 false,
             );
 
-            range_domain_query(&source).unwrap().stored_condition()
+            let before = crate::kernel::KernelTermExport::machine_export_count();
+            let (_, _, [operand, _]) = nonoverflow_operands(&source).unwrap();
+            assert!(matches!(operand, MachineOperandView::Shared(_)));
+            let output = range_domain_query(&source).unwrap().stored_condition();
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                before
+            );
+            output
         });
         assert_eq!(outputs[0], outputs[1]);
         for (output, class) in outputs.iter().zip(classes) {

@@ -81,19 +81,28 @@ impl TermClasses {
 
     // Exact-cell selection already chose and recorded the version. Reopening the
     // read as a general expression would run comparison-point selection again.
-    pub(super) fn intern_selected_read(
-        &mut self,
-        cell: crate::kernel::KernelMemoryRead,
-        kind: crate::kernel::LoadKind,
-        width: W,
-    ) -> u64 {
+    pub(super) fn intern_selected_read(&mut self, read: &crate::kernel::WrittenMachineRead) -> u64 {
+        let width = W::of_load(read.kind());
+        if width == W::Bits64
+            && Some(read.kind())
+                == crate::kernel::LoadKind::of_type(crate::kernel::ProgramType::UInt64)
+        {
+            return self.intern_uint64_read(read.point(), read.address());
+        }
         let atom = MachineAtom(
             crate::kernel::SharedMachineIntegerTerm::registered_read_observation(
                 graph_format(width),
-                &cell.written_read(kind),
+                read,
             ),
         );
         self.intern_machine_atom(width, atom)
+    }
+
+    fn intern_uint64_read(&mut self, point: &ProgramPoint, address: &Address) -> u64 {
+        let node = self.uint64_read_node(point, address);
+        let id = self.intern_node(node);
+        self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
+        id
     }
 
     fn intern_shared_read(&mut self, term: &KernelTerm, width: W) -> u64 {
@@ -108,10 +117,7 @@ impl TermClasses {
                 MachineOperandView::Shared(&selected),
             )
         {
-            let node = self.uint64_read_node(point, address);
-            let id = self.intern_node(node);
-            self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
-            return id;
+            return self.intern_uint64_read(point, address);
         }
         if matches!(selected.node(), N::MemoryLoad { .. }) {
             self.intern_opaque_shared_machine(&selected, width)
@@ -617,6 +623,9 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let id = classes.intern_shared_machine(&root, width);
             assert_eq!(id, classes.intern_shared_machine(&root, width));
+            let selected = crate::kernel::eval::comparison_cell_of_exact_read(&first, &cell, kind)
+                .written_read(kind);
+            assert_eq!(id, classes.intern_selected_read(&selected), "{kind:?}");
             assert_ne!(id, classes.intern_shared_machine(&sibling, width));
             assert_ne!(id, classes.intern_shared_machine(&later, width));
             if width != W::Bits64 {
@@ -963,6 +972,35 @@ mod tests {
                 assert_eq!(a.map(|n| classes.root(n)), again.map(|n| classes.root(n)));
             }
         }
+    }
+
+    #[test]
+    fn unsized_word_observations_register_their_selected_call_without_output() {
+        use crate::kernel::{KernelTermExport, WrittenWordSlot, test_terms};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let observe = |id| {
+            let slot = WrittenWordSlot::rewritten_argument(test_terms::int32_variable(id)).unwrap();
+            let root = KernelTerm::written_word_call(format, "graph_opaque".into(), [slot]);
+            let input = SharedMachineIntegerTerm::from_selected_word_call(format, &root).unwrap();
+            assert!(input.shared_operand().is_none());
+            input
+        };
+        let input = observe(1_048_145);
+        let other = observe(1_048_146);
+        let exports = KernelTermExport::machine_export_count();
+        let mut classes = TermClasses::default();
+        let first = classes.intern_integer(&IntegerTerm::Machine(input.clone()));
+        let repeated = classes.intern_integer(&IntegerTerm::Machine(observe(1_048_145)));
+        let distinct = classes.intern_integer(&IntegerTerm::Machine(other.clone()));
+        assert_eq!(classes.root(first), classes.root(repeated));
+        assert_ne!(classes.root(first), classes.root(distinct));
+        for term in [input, other] {
+            assert!(!term.has_boxed_operand());
+            let (name, slots) = term.producer().node().written_word_slots().unwrap();
+            assert_eq!((name, slots.len()), ("graph_opaque", 1));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
