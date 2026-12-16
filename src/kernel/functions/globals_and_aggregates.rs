@@ -117,17 +117,18 @@ fn install_static_object(
         Some(name) => SymbolicMemory::static_pointer(name, kernel_name),
         None => SymbolicMemory::global_pointer(kernel_name),
     };
+    let storage = if function.is_some() {
+        "static local"
+    } else {
+        "global"
+    };
     let bytes = match contents {
         Array(element, values) => {
             register_block_alignment(&slot.base, element.abi_alignment());
             values
                 .length()
                 .checked_mul(element.byte_width())
-                .expect(if function.is_some() {
-                    "validated C static local array size"
-                } else {
-                    "validated C global array size"
-                })
+                .unwrap_or_else(|| panic!("validated C {storage} array size"))
         }
         Aggregate(layout, _) => {
             register_block_alignment(&slot.base, layout.alignment_bytes());
@@ -137,11 +138,7 @@ fn install_static_object(
             register_block_alignment(&slot.base, layout.alignment_bytes());
             length
                 .checked_mul(layout.size_bytes())
-                .expect(if function.is_some() {
-                    "validated C static aggregate array size"
-                } else {
-                    "validated C global aggregate array size"
-                })
+                .unwrap_or_else(|| panic!("validated C {storage} aggregate array size"))
         }
     };
     if !state.memory().has_block(&slot.base) {
