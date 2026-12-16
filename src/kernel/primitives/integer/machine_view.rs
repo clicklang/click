@@ -474,6 +474,19 @@ impl std::fmt::Debug for MachineOperandView<'_> {
             Self::Old(word) => word.fmt(f),
             Self::Shared(root) => match self.written_leaf() {
                 Some(leaf) => leaf.fmt_word(f),
+                // Signed and unsigned observations of one address can have
+                // different root ids. Show the address and its selected class.
+                None if let KernelTermNode::IntegerAddress {
+                    address,
+                    object_class,
+                    ..
+                } = root.node() =>
+                {
+                    f.debug_tuple("IntegerAddress")
+                        .field(address)
+                        .field(object_class)
+                        .finish()
+                }
                 None => root.fmt(f),
             },
         }

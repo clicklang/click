@@ -685,22 +685,6 @@ impl TermClasses {
 
     /// The class of a retained machine word: its shared operand, or its
     /// written term where it has none.
-    fn retained_machine_class(&mut self, value: &crate::kernel::SharedMachineIntegerTerm) -> u64 {
-        let width = match value.ty().format().bits() {
-            8 => W::Bits8,
-            16 => W::Bits16,
-            32 => W::Bits32,
-            64 => W::Bits64,
-            128 => W::Bits128,
-            _ => unreachable!("machine argument width"),
-        };
-        if let Some(root) = value.shared_operand() {
-            self.intern_shared_machine(root, width)
-        } else {
-            self.intern_typed_machine(value.value(), width)
-        }
-    }
-
     fn algebraic_root_class(
         &self,
         key: &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
@@ -785,7 +769,6 @@ impl TermClasses {
             RememberInteger(crate::kernel::SharedIntegerTerm),
             Field(&'a crate::kernel::AlgebraicValue),
             Machine(&'a T, W),
-            RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
             CommonMachine(&'a crate::kernel::KernelTerm, W),
             RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             Argument(&'a A),
@@ -1049,37 +1032,19 @@ impl TermClasses {
                             values.push(literal);
                             continue;
                         }
-                        // As the native `Machine` arm: the observation applied
-                        // to its word, a shared word interned directly and a
-                        // written word walked.
                         K::MachineObservation { format, operand } => {
-                            let input = match operand.node() {
-                                K::MachineObservationInput { observation, .. } => Some(observation),
-                                _ => None,
+                            let (ty, root) = match operand.node() {
+                                K::MachineObservationInput { observation, .. } => {
+                                    (observation.ty(), observation.arithmetic_root())
+                                }
+                                _ => (*format, operand),
                             };
-                            let ty = input.map_or(*format, |observation| observation.ty());
                             let head = self
                                 .intern_node(Node::IntegerOperation(IntegerOperation::Observe(ty)));
-                            let width = W::of_machine_type(ty);
-                            match input {
-                                Some(observation) => {
-                                    if let Some(term) = observation.shared_operand() {
-                                        let word = self.intern_shared_machine(term, width);
-                                        values.push(self.intern_node(Node::Apply(head, word)));
-                                    } else {
-                                        pending.push(Work::Call(head, 1));
-                                        pending.push(Work::Machine(observation.value(), width));
-                                    }
-                                }
-                                None => {
-                                    let word = self.intern_shared_machine(operand, width);
-                                    values.push(self.intern_node(Node::Apply(head, word)));
-                                }
-                            }
+                            pending.push(Work::Call(head, 1));
+                            pending.push(Work::CommonMachine(root, W::of_machine_type(ty)));
                             continue;
                         }
-                        // As the native application arm, over the arguments
-                        // the root captured.
                         K::Call { .. } => {
                             let application = root
                                 .captured_machine_application()
@@ -1150,14 +1115,11 @@ impl TermClasses {
                             let head = self.intern_node(Node::IntegerOperation(
                                 IntegerOperation::Observe(value.ty()),
                             ));
-                            let width = W::of_machine_type(value.ty());
-                            if let Some(term) = value.shared_operand() {
-                                let operand = self.intern_shared_machine(term, width);
-                                values.push(self.intern_node(Node::Apply(head, operand)));
-                            } else {
-                                pending.push(Work::Call(head, 1));
-                                pending.push(Work::Machine(value.value(), width));
-                            }
+                            pending.push(Work::Call(head, 1));
+                            pending.push(Work::CommonMachine(
+                                value.arithmetic_root(),
+                                W::of_machine_type(value.ty()),
+                            ));
                             continue;
                         }
                         I::Negate(value) => {
@@ -1201,22 +1163,22 @@ impl TermClasses {
                             pending.push(integer_work(initial.root()));
                             match index {
                                 crate::kernel::IntegerRangeFoldIndex::Int32 { start, end } => {
-                                    pending.push(Work::RetainedMachine(
-                                        end.machine_operand(),
+                                    pending.push(Work::CommonMachine(
+                                        end.machine_operand().arithmetic_root(),
                                         W::Bits32,
                                     ));
-                                    pending.push(Work::RetainedMachine(
-                                        start.machine_operand(),
+                                    pending.push(Work::CommonMachine(
+                                        start.machine_operand().arithmetic_root(),
                                         W::Bits32,
                                     ));
                                 }
                                 crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
-                                    pending.push(Work::RetainedMachine(
-                                        end.machine_operand(),
+                                    pending.push(Work::CommonMachine(
+                                        end.machine_operand().arithmetic_root(),
                                         W::Bits64,
                                     ));
-                                    pending.push(Work::RetainedMachine(
-                                        start.machine_operand(),
+                                    pending.push(Work::CommonMachine(
+                                        start.machine_operand().arithmetic_root(),
                                         W::Bits64,
                                     ));
                                 }
@@ -1362,14 +1324,6 @@ impl TermClasses {
                         .insert((root.id(), width), (root.clone(), class));
                     continue;
                 }
-                Work::RetainedMachine(term, width) => {
-                    if let Some(root) = term.shared_operand() {
-                        values.push(self.intern_shared_machine(root, width));
-                    } else {
-                        pending.push(Work::Machine(term.value(), width));
-                    }
-                    continue;
-                }
                 Work::Machine(term, width) => {
                     // Operator descriptors already retain their child producers.
                     // Use the same width-sensitive registration and memo as an
@@ -1415,11 +1369,7 @@ impl TermClasses {
                             // construction. Other widths or signednesses need
                             // their ordinary range evidence; do not erase them.
                             pending.push(Work::ObservationRoundTrip(*destination));
-                            if let Some(root) = source.shared_operand() {
-                                values.push(self.intern_shared_machine(root, width));
-                            } else {
-                                pending.push(Work::Machine(source.value(), width));
-                            }
+                            pending.push(Work::CommonMachine(source.arithmetic_root(), width));
                             continue;
                         }
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
@@ -1527,16 +1477,9 @@ impl TermClasses {
                     match argument {
                         A::Value(value) => pending.push(Work::Value(value)),
                         A::SharedMachine(value) => {
-                            let width = match value.ty().format().bits() {
-                                8 => W::Bits8,
-                                16 => W::Bits16,
-                                32 => W::Bits32,
-                                64 => W::Bits64,
-                                128 => W::Bits128,
-                                _ => unreachable!("machine argument width"),
-                            };
+                            let width = W::of_machine_type(value.ty());
                             pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
-                            pending.push(Work::RetainedMachine(value, width));
+                            pending.push(Work::CommonMachine(value.arithmetic_root(), width));
                         }
                         A::Algebraic(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Algebraic));
@@ -1656,7 +1599,10 @@ impl TermClasses {
                                     pending.push(Work::Wrap(ArgumentTag::Value(
                                         value.ty().program_type(),
                                     )));
-                                    values.push(self.retained_machine_class(&value));
+                                    values.push(self.intern_shared_machine(
+                                        value.arithmetic_root(),
+                                        W::of_machine_type(value.ty()),
+                                    ));
                                 }
                                 A::Algebraic(term) => {
                                     if tagged {
@@ -1763,8 +1709,8 @@ impl TermClasses {
                                         pending.push(Work::Wrap(ArgumentTag::Value(
                                             value.ty().program_type(),
                                         )));
-                                        pending.push(Work::RetainedMachine(
-                                            value,
+                                        pending.push(Work::CommonMachine(
+                                            value.arithmetic_root(),
                                             W::of_machine_type(value.ty()),
                                         ));
                                     }
@@ -1831,15 +1777,10 @@ impl TermClasses {
                         pending.push(Work::CommonMachine(root, width));
                         continue;
                     }
-                    let scalar = match value {
-                        // A `Bool` travels as its 8-bit carrier (rule C1),
-                        // and an 8- or 16-bit value is a value of its width.
-                        ProgramValue::Bool(t) => Some((ProgramType::Bool, t, W::Bits8)),
-                        _ => None,
-                    };
-                    if let Some((ty, term, width)) = scalar {
-                        pending.push(Work::Wrap(ArgumentTag::Value(ty)));
-                        pending.push(Work::Machine(term.old_form(), width));
+                    // A Bool travels as its byte carrier but keeps its own argument tag (C1).
+                    if let ProgramValue::Bool(term) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Bool)));
+                        pending.push(Work::CommonMachine(term.operand_root(), W::Bits8));
                         continue;
                     }
                     if let ProgramValue::Pointer(pointer) = value {
@@ -2800,16 +2741,9 @@ impl TermClasses {
         let head = self.intern_node(Node::BoolCast(destination));
         let cast = self.intern_node(Node::Apply(head, condition));
         if width != W::Bits128 {
-            let mut constant = |value: u32| {
-                let word = match width {
-                    W::Bits64 if destination.format().is_signed() => {
-                        T::int64_constant(i64::from(value))
-                    }
-                    W::Bits64 => T::uint64_constant(u64::from(value)),
-                    W::Bits8 | W::Bits16 => T::narrow_constant(destination, u128::from(value)),
-                    _ => T::constant(value),
-                };
-                self.intern_typed_machine(&word, width)
+            let mut constant = |bits| {
+                let word = crate::kernel::KernelTerm::written_machine_literal(destination, bits);
+                self.intern_shared_machine(&word, width)
             };
             let zero = constant(0);
             let one = constant(1);
@@ -3548,6 +3482,29 @@ mod root_bool_call_tests {
 
     /// A Boolean call read from its root gets the class of its exported
     /// application, in either interning order, and exports no argument.
+    #[test]
+    fn boolean_argument_uses_the_byte_class_with_its_own_tag() {
+        use crate::kernel::{RetainedBool, VerificationSession};
+        let _session = VerificationSession::enter();
+        let mut classes = TermClasses::default();
+        let guard = C::variable(Variable(1_048_149));
+        let value = ProgramValue::Bool(RetainedBool::cast(MachineIntegerType::UInt8, &guard));
+        let ProgramValue::Bool(byte) = &value else {
+            unreachable!()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let id = classes.intern_expression(None, None, None, Some(&value), None);
+        let carrier = classes.intern_shared_machine(byte.operand_root(), W::Bits8);
+        let mut tagged = |ty| {
+            let tag = classes.intern_node(Node::ArgumentTag(ArgumentTag::Value(ty)));
+            classes.intern_node(Node::Apply(tag, carrier))
+        };
+        assert_eq!(id, tagged(ProgramType::Bool));
+        assert_ne!(id, tagged(ProgramType::UInt8));
+        assert!(!byte.has_compatibility_word());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     #[test]
     fn root_bool_calls_share_their_exported_application_class() {
         for root_first in [false, true] {
