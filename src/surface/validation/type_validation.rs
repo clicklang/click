@@ -3672,37 +3672,13 @@ pub(in crate::surface) fn click_types_compatible(
     actual: InterfaceType,
     expected: InterfaceType,
 ) -> bool {
+    if (actual.is_non_pointer_array() && expected.is_pointer())
+        || (expected.is_non_pointer_array() && actual.is_pointer())
+    {
+        return actual.pointee_type().map(InterfaceType::erase_long_rank)
+            == expected.pointee_type().map(InterfaceType::erase_long_rank);
+    }
     match (actual, expected) {
-        (InterfaceType::Int32Array(_), InterfaceType::Int32Pointer)
-        | (InterfaceType::Int32Pointer, InterfaceType::Int32Array(_)) => true,
-        (InterfaceType::Int8Array(_), InterfaceType::Int8Pointer)
-        | (InterfaceType::Int8Pointer, InterfaceType::Int8Array(_)) => true,
-        (InterfaceType::CharArray(left, _), InterfaceType::CharPointer(right))
-        | (InterfaceType::CharPointer(left), InterfaceType::CharArray(right, _))
-            if left == right =>
-        {
-            true
-        }
-        (InterfaceType::UInt8Array(_), InterfaceType::UInt8Pointer)
-        | (InterfaceType::UInt8Pointer, InterfaceType::UInt8Array(_))
-        | (InterfaceType::Int16Array(_), InterfaceType::Int16Pointer)
-        | (InterfaceType::Int16Pointer, InterfaceType::Int16Array(_))
-        | (InterfaceType::UInt16Array(_), InterfaceType::UInt16Pointer)
-        | (InterfaceType::UInt16Pointer, InterfaceType::UInt16Array(_))
-        | (InterfaceType::UInt32Array(_), InterfaceType::UInt32Pointer)
-        | (InterfaceType::UInt32Pointer, InterfaceType::UInt32Array(_))
-        | (InterfaceType::Int128Array(_), InterfaceType::Int128Pointer)
-        | (InterfaceType::Int64Array(_, _), InterfaceType::Int64Pointer(_))
-        | (InterfaceType::Int128Pointer, InterfaceType::Int128Array(_))
-        | (InterfaceType::Int64Pointer(_), InterfaceType::Int64Array(_, _))
-        | (InterfaceType::UInt128Array(_), InterfaceType::UInt128Pointer)
-        | (InterfaceType::UInt64Array(_, _), InterfaceType::UInt64Pointer(_))
-        | (InterfaceType::UInt128Pointer, InterfaceType::UInt128Array(_))
-        | (InterfaceType::UInt64Pointer(_), InterfaceType::UInt64Array(_, _))
-        | (InterfaceType::Float32Array(_), InterfaceType::Float32Pointer)
-        | (InterfaceType::Float32Pointer, InterfaceType::Float32Array(_))
-        | (InterfaceType::Float64Array(_), InterfaceType::Float64Pointer)
-        | (InterfaceType::Float64Pointer, InterfaceType::Float64Array(_)) => true,
         (actual, InterfaceType::Bool) if actual.is_pointer() => true,
         (
             InterfaceType::Int8
