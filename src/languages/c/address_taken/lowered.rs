@@ -7,23 +7,7 @@ use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, Progra
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
     // A slice is one value, as a pointer is (`design/rust-slice-values.md`).
-    if ty.is_pointer()
-        || ty.is_slice_pointer()
-        || matches!(
-            ty,
-            ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Float32
-                | ProgramType::Float64
-        )
-    {
+    if ty.is_pointer() || ty.is_slice_pointer() || ty.is_bool_or_numeric_up_to_64_bits() {
         summary.scalar_declarations.insert(name.to_owned());
     } else {
         summary.taken.insert(name.to_owned());

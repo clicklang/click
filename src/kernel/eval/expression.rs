@@ -3505,22 +3505,7 @@ pub(in crate::kernel) fn read_program_lvalue_expression_paths(
 }
 
 fn retained_value_accepted(ty: ProgramType, value: &ExecutionValue) -> bool {
-    if value.shared().is_some()
-        && matches!(
-            value.program_type(),
-            ProgramType::Bool
-                | ProgramType::Float32
-                | ProgramType::Float64
-                | ProgramType::Int8
-                | ProgramType::Int16
-                | ProgramType::Int32
-                | ProgramType::Int64
-                | ProgramType::UInt8
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::UInt64
-        )
-    {
+    if value.shared().is_some() && value.program_type().is_bool_or_numeric_up_to_64_bits() {
         return value.program_type() == ty;
     }
     if (ty.is_pointer() || ty.is_slice_pointer())

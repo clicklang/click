@@ -134,21 +134,9 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             budget.consume_expression_step()?;
             return inline_array_address_paths(state, pointer, element_type, assumptions, budget);
         }
-        ProgramExpression::TypedLoad {
-            value_type:
-                ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::Int32
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64
-                | ProgramType::Float32
-                | ProgramType::Float64,
-            ..
-        } => {
+        ProgramExpression::TypedLoad { value_type, .. }
+            if value_type.is_bool_or_numeric_up_to_64_bits() =>
+        {
             budget.consume_expression_step()?;
             return super::expression::read_retained_lvalue_expression_paths(
                 state,
