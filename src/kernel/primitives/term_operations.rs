@@ -698,7 +698,8 @@ impl KernelTerm {
 }
 
 impl OldMachineTerm {
-    pub fn var(var: Variable) -> Self {
+    #[cfg(test)]
+    pub(crate) fn var(var: Variable) -> Self {
         let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), var);
         Self::RetainedVariable(RetainedMachineVariable(root))
     }
@@ -746,27 +747,6 @@ impl OldMachineTerm {
             | Self::AlgebraicMatch { .. }
             | Self::RetainedBinary { .. }
             | Self::RangeFold { .. } => None,
-        }
-    }
-
-    pub fn if_then_else(condition: StoredConditionTerm, then_term: Self, else_term: Self) -> Self {
-        Self::if_then_else_stored(condition, then_term, else_term)
-    }
-
-    pub(crate) fn if_then_else_stored(
-        condition: StoredConditionTerm,
-        then_term: Self,
-        else_term: Self,
-    ) -> Self {
-        match condition.producer_view().constant() {
-            Some(true) => then_term,
-            Some(false) => else_term,
-            _ if then_term == else_term => then_term,
-            None => Self::If {
-                condition,
-                then_term: Box::new(then_term),
-                else_term: Box::new(else_term),
-            },
         }
     }
 }
@@ -1380,15 +1360,6 @@ impl OldMachineTerm {
 
     pub(crate) fn uint64_as_const(&self) -> Option<u64> {
         uint64_constant(self)
-    }
-
-    /// The raw bits of either signed or unsigned 64-bit constant arithmetic.
-    /// Equality is insensitive to the source signedness, so its constructor
-    /// may compare both constant families without changing C semantics.
-    #[cfg(test)]
-    pub(crate) fn bitvector64_as_const(&self) -> Option<u64> {
-        self.uint64_as_const()
-            .or_else(|| self.int64_as_const().map(|value| value as u64))
     }
 }
 

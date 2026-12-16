@@ -2248,8 +2248,15 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let input = OldMachineTerm::literal_word(format, bits);
-            let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &input);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let input = KernelTerm::written_machine_literal(format, bits);
+            let root = KernelTermImport::default()
+                .machine_operator_input(&input, MachineIntegerType::UInt64)
+                .unwrap();
+            assert_eq!(
+                root.ty(),
+                &KernelType::Program(MachineIntegerType::UInt64.program_type())
+            );
             let view = MachineOperandView::Shared(&root);
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
             assert_eq!(
@@ -2262,17 +2269,21 @@ mod tests {
                 (format == MachineIntegerType::UInt32).then_some(1)
             );
             assert!(view.written_literal().is_none());
-            let slot =
-                KernelTerm::from_written_word_slot(format, WrittenWordSlot::from(input.clone()));
+            let slot = KernelTerm::from_written_word_slot(
+                format,
+                WrittenWordSlot::rewritten_argument(input.clone()).unwrap(),
+            );
             assert!(!MachineOperandView::Shared(&slot).accepts_cast_operand(format));
-            assert!(MachineOperandView::from(&input).accepts_cast_operand(format));
+            assert!(MachineOperandView::Shared(&input).accepts_cast_operand(format));
             assert!(view.accepts_cast_operand(format));
             assert!(!view.accepts_cast_operand(MachineIntegerType::UInt128));
             assert!(root.machine_literal().is_none());
             assert!(root.machine_constant_reading().is_none());
+            assert_eq!(root.with_machine_observation_type(format), input);
+            assert!(!root.has_exported_machine_leaf());
             assert_eq!(
-                crate::kernel::KernelTermExport::machine(&root).unwrap(),
-                input
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
             );
         }
     }

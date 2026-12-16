@@ -907,11 +907,13 @@ mod tests {
                     local.shared().clone(),
                     AddressObjectClass::NONE,
                 );
-                let OldMachineTerm::IntegerAddress(exported, _) =
-                    KernelTermExport::machine(&numeric).unwrap()
-                else {
-                    panic!("expected numeric address")
-                };
+                let (selected, class) = MachineOperandView::Shared(&numeric)
+                    .integer_address_parts()
+                    .expect("numeric address");
+                assert!(class.is_none());
+                assert!(selected.same_handle(local.shared()));
+                let exported = selected.written_view();
+                assert!(!numeric.has_exported_machine_leaf());
                 let AddressBase::AutomaticLocal { binding, .. } = &exported.base else {
                     panic!("expected local block")
                 };

@@ -4079,8 +4079,8 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
                         .observe(format)
                         .map(|value| value.value_read().clone()),
                     "condition={condition:?} surface={surface:?} actual={:?} expected={:?}",
-                    actual.operand_view().retain(format).structural_value(),
-                    expected.operand_view().retain(format).structural_value(),
+                    actual.operand_view(),
+                    expected.operand_view(),
                 );
             }
         }

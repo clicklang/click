@@ -486,11 +486,17 @@ mod shared_query_tests {
         };
         // TODO(M5-delete): remove this warm-cache check when the two
         // descriptor output caches disappear.
-        machine.value();
-        let _output = literal.export_word();
-        assert!(machine.has_boxed_operand());
-        assert!(literal.has_written_output());
-        let exports = KernelTermExport::machine_export_count();
+        // Reading a bare variable warms the cache without changing its identity.
+        let observed = IntegerTerm::Machine(machine.clone());
+        assert!(std::ptr::eq(observed.value_read(), &observed));
+        assert_eq!(machine.written_producer(), &variable);
+        assert_eq!(
+            literal.operand_root().scalar_storage_key(),
+            *literal.storage_key()
+        );
+        assert_eq!(literal.operand_view().word32_constant(), Some(1));
+        assert!(!machine.has_boxed_operand());
+        assert!(!literal.has_written_output());
         assert!(
             query
                 .operand_views()

@@ -2805,7 +2805,7 @@ mod owned_integer_tests {
 
                 let boxed = PureFunctionArgument::Value(value);
                 let plain_identity =
-                    SharedMachineIntegerTerm::intern(format, reads[index].clone().into_word());
+                    SharedMachineIntegerTerm::registered_read_observation(format, &reads[index]);
                 assert_eq!(boxed.machine_identity(), Some(plain_identity));
                 word
             });

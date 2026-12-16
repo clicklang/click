@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn predicate_casts_preserve_literal_and_operator_spelling_without_folding() {
-        use crate::kernel::{KernelTermExport, MachineCastSpelling, test_terms as t};
+        use crate::kernel::{MachineCastSpelling, test_terms as t};
         use MachineIntegerType::{Int32, UInt32, UInt64};
         use std::hash::DefaultHasher;
         let _session = crate::kernel::VerificationSession::enter();
@@ -644,7 +644,7 @@ mod tests {
         });
         let originals = roots
             .each_ref()
-            .map(|root| KernelTermExport::machine(root).unwrap());
+            .map(|root| owned_atom_from_root(root).expect("exact nested cast"));
         let words = roots
             .each_ref()
             .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
@@ -655,22 +655,52 @@ mod tests {
         };
         let before = crate::omt_census::conversion_count();
         for (i, word) in words.iter().enumerate() {
-            assert_eq!(hash(*word), hash(PredicateWord::Native(&originals[i])));
+            let mut expected = DefaultHasher::new();
+            originals[i].hash(&mut expected);
+            assert_eq!(hash(*word), expected.finish());
+            assert_eq!(word.variant_rank(), Some(12));
+            assert_eq!(word.exact_written_key().unwrap(), originals[i]);
             for (j, other) in words.iter().enumerate() {
-                let order = originals[i].cmp(&originals[j]);
-                assert_eq!(word.cmp(other), order);
-                assert_eq!(word.cmp(&PredicateWord::Native(&originals[j])), order);
+                assert_eq!(word.cmp(other), originals[i].cmp(&originals[j]));
+                assert_eq!(word.same_without_export(*other), i == j);
             }
+            assert!(!roots[i].has_exported_machine_leaf());
+        }
+        assert_eq!(crate::omt_census::conversion_count(), before);
+    }
+
+    fn assert_arithmetic_fields<const N: usize>(roots: [KernelTerm; N]) {
+        use std::hash::DefaultHasher;
+        let before = crate::omt_census::conversion_count();
+        let keys = roots.each_ref().map(KernelTerm::scalar_storage_key);
+        let words = roots.each_ref().map(|root| {
+            PredicateWord::from_view(MachineOperandView::Shared(root)).expect("retained arithmetic")
+        });
+        for (i, key) in keys.iter().enumerate() {
+            let PredicateWord::Arithmetic(compound) = words[i] else {
+                unreachable!()
+            };
+            let mut expected = DefaultHasher::new();
+            let mut actual = DefaultHasher::new();
+            key.hash_stored_word(&mut expected);
+            words[i].hash(&mut actual);
+            assert_eq!(actual.finish(), expected.finish(), "hash {i}");
+            for (j, other) in keys.iter().enumerate() {
+                assert_eq!(words[i].cmp(&words[j]), key.cmp(other), "{i} against {j}");
+                assert_eq!(words[i].same_without_export(words[j]), i == j);
+            }
+            assert!(!compound.has_cached_native_argument());
+            assert!(!compound.has_exported_machine_leaf());
         }
         assert_eq!(crate::omt_census::conversion_count(), before);
     }
 
     #[test]
     fn retained_predicate_arithmetic_matches_written_order_and_hash() {
+        let _session = crate::kernel::VerificationSession::enter();
         use crate::kernel::test_terms as roots;
         use MachineBinaryOp::{Add, Multiply, Subtract};
         use MachineIntegerType::{Int32, UInt32};
-        use std::hash::DefaultHasher;
 
         let binary = |op, format, left, right| roots::binary(format, op, left, right);
         let nested = || {
@@ -693,41 +723,16 @@ mod tests {
                 roots::int32_literal(1),
             ),
         ];
-        let samples = roots
-            .each_ref()
-            .map(|root| root.written_operator().unwrap());
-        let hash = |operand: PredicateWord<'_>| {
-            let mut state = DefaultHasher::new();
-            operand.hash(&mut state);
-            state.finish()
-        };
-        for (i, sample) in samples.iter().enumerate() {
-            let retained = PredicateWord::from_view(MachineOperandView::Shared(&roots[i]))
-                .expect("retained arithmetic");
-            assert_eq!(hash(retained), hash(PredicateWord::Native(sample)));
-            for other in &samples {
-                assert_eq!(
-                    retained.cmp(&PredicateWord::Native(other)),
-                    sample.cmp(other)
-                );
-            }
-            let PredicateWord::Arithmetic(compound) = retained else {
-                unreachable!()
-            };
-            assert!(!compound.has_cached_native_argument());
-        }
+        assert_arithmetic_fields(roots);
     }
 
-    /// An operator root over casts, nested operators and unaries orders and
-    /// hashes as the written word it exports to, against written words and
-    /// against the other typed roots.
+    /// Exercise order and hash across nested operators, casts and complements.
     #[test]
     fn retained_arithmetic_over_compound_children_matches_written_order_and_hash() {
         use crate::kernel::test_terms as roots;
         use MachineBinaryOp::{Add, Multiply};
         use MachineIntegerType::{Int32, Int64};
         use MachineUnaryOp::BitwiseNot;
-        use std::hash::DefaultHasher;
 
         let _session = crate::kernel::VerificationSession::enter();
         let binary = |op, left, right| roots::binary(Int32, op, left, right);
@@ -752,39 +757,7 @@ mod tests {
                 roots::int32_literal(2),
             ),
         ];
-        let samples = roots
-            .each_ref()
-            .map(|root| root.written_operator().unwrap());
-        let hash = |operand: PredicateWord<'_>| {
-            let mut state = DefaultHasher::new();
-            operand.hash(&mut state);
-            state.finish()
-        };
-        let words = roots.each_ref().map(|root| {
-            PredicateWord::from_view(MachineOperandView::Shared(root)).expect("arithmetic")
-        });
-        for (i, sample) in samples.iter().enumerate() {
-            assert!(matches!(words[i], PredicateWord::Arithmetic(_)));
-            assert_eq!(hash(words[i]), hash(PredicateWord::Native(sample)), "{i}");
-            for (j, other) in samples.iter().enumerate() {
-                assert_eq!(
-                    words[i].cmp(&PredicateWord::Native(other)),
-                    sample.cmp(other),
-                    "{i} against written {j}"
-                );
-                assert_eq!(
-                    words[i].cmp(&words[j]),
-                    sample.cmp(other),
-                    "{i} against {j}"
-                );
-            }
-        }
-        for (root, sample) in roots.iter().zip(&samples) {
-            assert_eq!(
-                &crate::kernel::KernelTermExport::machine(root).unwrap(),
-                sample
-            );
-        }
+        assert_arithmetic_fields(roots);
     }
 }
 
@@ -859,12 +832,62 @@ mod keyed_rank_tests {
             )));
         }
         assert_eq!(KernelTermExport::machine_export_count(), before);
-        let native = application.native_call();
-        assert_eq!(fingerprint, hash(PredicateWord::Native(native)));
-        assert_eq!(
-            order,
-            native.cmp(&KernelTermExport::machine(&reversed).unwrap())
-        );
+        let key = |[a, b]: [u32; 2]| {
+            ExactWrittenKey::mixed_call(name, &[captured_argument(a), captured_argument(b)])
+                .unwrap()
+        };
+        let expected = key([7, 9]);
+        let mut state = DefaultHasher::new();
+        expected.hash(&mut state);
+        assert_eq!(fingerprint, state.finish());
+        assert_eq!(order, expected.cmp(&key([9, 7])));
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    // Compare each predicate with the fields of its declared input class.
+    // The ranks are fixed independently of the predicate implementation.
+    fn assert_call_fields<const N: usize>(
+        roots: &[KernelTerm; N],
+        inputs: &[PredicateWord<'_>; N],
+        ranks: [isize; N],
+    ) {
+        let before = crate::omt_census::conversion_count();
+        let keys = roots.each_ref().map(|root| match root.node() {
+            KernelTermNode::MachineUnary { .. } | KernelTermNode::MachineBinary { .. } => None,
+            KernelTermNode::MachineWordCall { name, arguments } => Some(ExactWrittenKey::Call(
+                std::borrow::Cow::Owned(ExactCallKey::from_roots(name, arguments).unwrap()),
+            )),
+            _ => Some(owned_atom_from_root(root).expect("exact input")),
+        });
+        for (i, input) in inputs.iter().enumerate() {
+            let mut actual = DefaultHasher::new();
+            let mut expected = DefaultHasher::new();
+            input.hash(&mut actual);
+            assert_eq!(input.variant_rank(), Some(ranks[i]));
+            match &keys[i] {
+                Some(key) => key.hash(&mut expected),
+                None => roots[i]
+                    .scalar_storage_key()
+                    .hash_stored_word(&mut expected),
+            }
+            assert_eq!(actual.finish(), expected.finish(), "hash {i}");
+            for (j, other) in inputs.iter().enumerate() {
+                let order = ranks[i]
+                    .cmp(&ranks[j])
+                    .then_with(|| match (&keys[i], &keys[j]) {
+                        (Some(a), Some(b)) => a.cmp(b),
+                        (None, None) => roots[i]
+                            .scalar_storage_key()
+                            .cmp(&roots[j].scalar_storage_key()),
+                        _ => unreachable!("distinct input ranks"),
+                    });
+                assert_eq!(input.cmp(other), order, "{i} against {j}");
+                assert_eq!(input.same_without_export(*other), order.is_eq());
+            }
+            assert!(!roots[i].has_exported_machine_leaf());
+        }
+        assert_eq!(crate::omt_census::conversion_count(), before);
     }
 
     #[test]
@@ -900,11 +923,6 @@ mod keyed_rank_tests {
         let inputs = roots
             .each_ref()
             .map(|root| PredicateWord::from_operand(MachineOperandView::Shared(root)));
-        let hash = |input: PredicateWord<'_>| {
-            let mut hasher = DefaultHasher::new();
-            input.hash(&mut hasher);
-            hasher.finish()
-        };
         let before = KernelTermExport::machine_export_count();
         let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
         let cell = crate::kernel::Address::symbolic(Variable(99_379));
@@ -925,25 +943,9 @@ mod keyed_rank_tests {
         });
         assert!(!read.has_cached_machine_leaf());
         assert_eq!(work, 0);
-        let hashes = inputs.map(hash);
-        let orders = inputs.map(|a| inputs.map(|b| a.cmp(&b)));
         assert_eq!(KernelTermExport::machine_export_count(), before);
         assert!(roots.iter().all(|root| !root.has_machine_leaf_output()));
-        let written = roots
-            .each_ref()
-            .map(|root| KernelTermExport::machine(root).unwrap());
-        let before = KernelTermExport::machine_export_count();
-        for (i, a) in written.iter().enumerate() {
-            assert_eq!(hashes[i], hash(PredicateWord::Native(a)), "hash {i}");
-            for (j, b) in written.iter().enumerate() {
-                let expected = a.cmp(b);
-                let native = PredicateWord::Native(b);
-                assert_eq!(orders[i][j], expected, "{i} vs {j}");
-                assert_eq!(inputs[i].cmp(&native), expected);
-                assert_eq!(native.cmp(&inputs[i]), expected.reverse());
-                assert_eq!(inputs[i].same_without_export(native), expected.is_eq());
-            }
-        }
+        assert_call_fields(&roots, &inputs, [7, 7, 7, 7, 12, 12, 2, 1, 6, 6]);
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
@@ -994,29 +996,12 @@ mod keyed_rank_tests {
                 .iter()
                 .all(|root| !root.node().written_call_has_native_output())
         );
-        let samples = roots
-            .each_ref()
-            .map(|root| crate::kernel::KernelTermExport::machine(root).unwrap());
-        let hash = |word: PredicateWord<'_>| {
-            let mut state = DefaultHasher::new();
-            word.hash(&mut state);
-            state.finish()
-        };
-        for (i, sample) in samples.iter().enumerate() {
-            assert_eq!(hash(words[i]), hash(PredicateWord::Native(sample)), "{i}");
-            for (j, other) in samples.iter().enumerate() {
-                assert_eq!(
-                    words[i].cmp(&words[j]),
-                    sample.cmp(other),
-                    "{i} against {j}"
-                );
-                assert_eq!(
-                    words[i].cmp(&PredicateWord::Native(other)),
-                    sample.cmp(other),
-                    "{i} against written {j}"
-                );
-            }
-        }
+        assert_call_fields(&roots, &words, [6, 6, 2, 2, 3]);
+        assert!(
+            roots[..2]
+                .iter()
+                .all(|root| !root.node().written_call_has_native_output())
+        );
     }
 }
 

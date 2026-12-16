@@ -411,7 +411,7 @@ mod tests {
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(common.result_type(), &KernelType::Integer);
-            assert!(common.export_machine().is_err());
+            assert!(StoredMachineTerm::from_root(common.clone().into_term()).is_none());
             let mut changed = common.clone();
             changed.item = Variable(13);
             assert_ne!(common, changed);

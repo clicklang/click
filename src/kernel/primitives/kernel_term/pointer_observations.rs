@@ -368,6 +368,7 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(1024001));
+        let exports = KernelTermExport::machine_export_count();
         let mut roots = Vec::new();
         for class in [CScalarClass::Int, CScalarClass::Char] {
             let expected = Some(CAccessClass::Scalar(class));
@@ -382,12 +383,17 @@ mod tests {
             assert_eq!(pointer.written().unwrap(), &address);
             assert_eq!(annotation, expected.as_ref());
             assert!(!root.has_cached_machine_leaf());
-            let OldMachineTerm::IntegerAddress(_, actual) =
-                KernelTermExport::machine(&root).unwrap()
-            else {
-                panic!("address");
-            };
-            assert_eq!(actual.class(), expected);
+            let selected =
+                SharedMachineIntegerTerm::from_retained_input(MachineIntegerType::UInt64, &root)
+                    .unwrap();
+            let argument = selected.call_operand().unwrap();
+            assert_eq!(argument, root);
+            let (actual, annotation) = MachineOperandView::Shared(&argument)
+                .integer_address_parts()
+                .unwrap();
+            assert!(actual.same_written_producer(address.shared()));
+            assert_eq!(annotation, expected.as_ref());
+            assert!(!root.has_exported_machine_leaf());
             roots.push(root);
         }
         assert_ne!(roots[0], roots[1], "exact producer payload differs");
@@ -397,9 +403,10 @@ mod tests {
             "numeric observations ignore object annotations"
         );
         assert_eq!(
-            KernelTermExport::machine(&roots[0]).unwrap(),
-            KernelTermExport::machine(&roots[1]).unwrap(),
-            "native numeric equality ignores annotations"
+            roots[0].scalar_storage_key(),
+            roots[1].scalar_storage_key(),
+            "numeric storage equality ignores annotations"
         );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

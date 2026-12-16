@@ -9539,7 +9539,8 @@ mod tests {
             panic!("compound bound key");
         };
         assert!(keys.next().is_none());
-        assert!(key.retained_written_operand().is_none());
+        assert!(!key.has_boxed_operand());
+        assert!(!key.producer().has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_machine_leaf());
 

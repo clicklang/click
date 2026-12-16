@@ -1501,7 +1501,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
         let leaf = crate::kernel::test_terms::int64_var(Variable(997_558));
-        let leaf_writes = hash_writes(&leaf.retained_machine_leaf().unwrap()).len();
+        let leaf_writes =
+            hash_writes(&ExactWrittenKey::Word(leaf.written_operand_leaf().unwrap())).len();
         for depth in [8, 64, 512] {
             let mut parts = Vec::with_capacity(depth + 1);
             parts.extend(

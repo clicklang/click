@@ -334,17 +334,35 @@ fn conversion_fingerprints(root: &KernelTerm) -> [u64; 3] {
     .map(|policy| operand_fingerprint(MachineOperandView::Shared(root), policy))
 }
 
-// Check the compatibility reader only after measuring the cold typed path.
+// Check the call signature and the child policy independently of the cached
+// conversion fingerprint. A conversion never propagates its memory frame.
 #[cfg(test)]
 fn check_written_fingerprints(root: &KernelTerm, actual: [u64; 3]) {
-    let written = crate::kernel::KernelTermExport::machine(root).unwrap();
-    let expected = [
-        OperandFingerprintPolicy::MemoryBlind,
-        OperandFingerprintPolicy::MemoryState(false),
-        OperandFingerprintPolicy::MemoryState(true),
-    ]
-    .map(|policy| operand_fingerprint(MachineOperandView::Old(&written), policy));
-    assert_eq!(actual, expected);
+    let (name, source) = root.numeric_conversion_call().expect("float conversion");
+    let (from, to) =
+        crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+            .expect("numeric conversion signature");
+    let operand = FloatOperandView::from_shared(source).expect("floating operand");
+    assert_eq!(from, operand.format().program_type());
+    assert_eq!(to, ProgramType::Int32);
+    let rebuilt = KernelTerm::rebuilt_machine_word_call(
+        MachineIntegerType::Int32,
+        name.into(),
+        vec![WrittenWordSlot::Float(source.clone())],
+    );
+    assert_eq!(&rebuilt, root);
+
+    let expected = |policy| {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        4u8.hash(&mut hash);
+        from.hash(&mut hash);
+        to.hash(&mut hash);
+        fingerprint(operand, policy).hash(&mut hash);
+        hash.finish()
+    };
+    let blind = expected(OperandFingerprintPolicy::MemoryBlind);
+    let state = expected(OperandFingerprintPolicy::MemoryState(false));
+    assert_eq!(actual, [blind, state, state]);
 }
 
 #[cfg(test)]

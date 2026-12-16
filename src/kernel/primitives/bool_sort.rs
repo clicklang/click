@@ -67,20 +67,6 @@ impl super::StoredConditionTerm {
     }
 }
 
-impl crate::kernel::OldMachineTerm {
-    #[cfg(test)]
-    pub(crate) fn bool_cast_stored(
-        to: super::MachineIntegerType,
-        value: super::StoredConditionTerm,
-    ) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Some(literal) = value.operand_view().constant() {
-            return Self::literal_word(to, u128::from(literal));
-        }
-        Self::BoolCast { to, value }
-    }
-}
-
 impl super::StoredConditionTerm {
     pub(crate) fn negated(self) -> Self {
         let view = self.producer_view();

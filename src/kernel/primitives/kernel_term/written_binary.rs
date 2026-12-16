@@ -252,32 +252,26 @@ mod tests {
             MachineBinaryOp::Add,
             [declaration.clone(), declaration],
         );
-        let native_unary =
-            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, word.clone())
-                .written_operator()
+        let expected_unary =
+            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, word.clone());
+        let expected_binary = roots::binary(format, MachineBinaryOp::Add, word.clone(), word);
+        let exports = KernelTermExport::machine_export_count();
+        for (root, written) in [(unary, expected_unary), (binary, expected_binary)] {
+            let output = KernelTermImport::for_exact_field_inputs()
+                .machine_operator_input(&root, format)
                 .unwrap();
-        let native_binary = roots::binary(format, MachineBinaryOp::Add, word.clone(), word)
-            .written_operator()
-            .unwrap();
-        for (root, written) in [(unary, native_unary), (binary, native_binary)] {
-            let output = KernelTermExport::machine(&root).unwrap();
             let predicate = PredicateWord::from_view(MachineOperandView::Shared(&root)).unwrap();
-            assert_eq!(
-                predicate.cmp(&PredicateWord::Native(&written)),
-                Ordering::Equal
-            );
-            let mut typed_hash = std::hash::DefaultHasher::new();
-            let mut native_hash = std::hash::DefaultHasher::new();
-            predicate.hash(&mut typed_hash);
-            written.hash(&mut native_hash);
-            assert_eq!(typed_hash.finish(), native_hash.finish());
+            let expected = PredicateWord::from_view(MachineOperandView::Shared(&written)).unwrap();
+            assert_eq!(predicate.cmp(&expected), Ordering::Equal);
+            let mut declared_hash = std::hash::DefaultHasher::new();
+            let mut written_hash = std::hash::DefaultHasher::new();
+            predicate.hash(&mut declared_hash);
+            expected.hash(&mut written_hash);
+            assert_eq!(declared_hash.finish(), written_hash.finish());
             assert_eq!(output, written);
-            assert_eq!(output.cmp(&written), Ordering::Equal);
-            assert_eq!(
-                root.scalar_storage_key(),
-                ScalarStorageKey::native(&written)
-            );
+            assert_eq!(root.scalar_storage_key(), written.scalar_storage_key());
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -291,24 +285,22 @@ mod tests {
             MachineBinaryOp::Subtract,
             base.clone(),
             selected.clone(),
-        )
-        .written_operator()
-        .unwrap();
-        let OldMachineTerm::RetainedBinary { left, right, .. } = &difference else {
-            unreachable!()
-        };
+        );
         let exports = KernelTermExport::machine_export_count();
         let survivor = KernelTerm::machine_add_folded32(
             format,
             [
                 MachineOperandView::Shared(&selected),
-                MachineOperandView::Old(&difference),
+                MachineOperandView::Shared(&difference),
             ],
         );
         assert_eq!(survivor, base);
-        assert_eq!(&survivor, left.root());
+        assert_eq!(survivor, difference.children()[0]);
         assert!(
-            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+            difference
+                .children()
+                .iter()
+                .all(|child| !child.has_exported_machine_leaf())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
@@ -317,24 +309,21 @@ mod tests {
             MachineBinaryOp::Add,
             base,
             roots::machine_literal(format, (1u128 << 100) | 3),
-        )
-        .written_operator()
-        .unwrap();
-        let OldMachineTerm::RetainedBinary { left, right, .. } = &sum else {
-            unreachable!()
-        };
-        // Exact matching must reject the high bits. A low-word reader
-        // deliberately truncates them and lends the original base.
-        let view = MachineOperandView::Old(&sum);
+        );
+        let view = MachineOperandView::Shared(&sum);
         assert!(view.int32_add_const_base(3).is_none());
         assert!(
-            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+            sum.children()
+                .iter()
+                .all(|child| !child.has_exported_machine_leaf())
         );
         let (survivor, bits) = view.int32_add_const_parts().unwrap();
         assert_eq!(bits, 3);
-        assert!(matches!(survivor, MachineOperandView::Shared(base) if base == left.root()));
+        assert!(matches!(survivor, MachineOperandView::Shared(base) if base == &sum.children()[0]));
         assert!(
-            !left.root().has_exported_machine_leaf() && !right.root().has_exported_machine_leaf()
+            sum.children()
+                .iter()
+                .all(|child| !child.has_exported_machine_leaf())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -355,13 +344,15 @@ mod tests {
             MachineBinaryOp::Subtract,
             roots::read_root(format, point, pointer, LoadKind::Int32),
             roots::int32_var(name),
-        )
-        .written_operator()
-        .unwrap();
-        let exact = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        );
+        let exact = KernelTermImport::for_exact_field_inputs()
+            .machine_operator_input(&word, format)
+            .unwrap();
         assert_eq!(exact.children()[0], read);
         assert!(matches!(exact.children()[1].node(), KernelTermNode::Variable(id) if *id == name));
-        let numeric = KernelTermImport::default().machine(format, &word);
+        let numeric = KernelTermImport::default()
+            .machine_operator_input(&word, format)
+            .unwrap();
         assert_eq!(numeric.children()[0], read);
         let selected = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
         assert_eq!(numeric.children()[1], selected);
@@ -387,34 +378,29 @@ mod tests {
                 [variable.clone(), count.clone()],
             );
             let exports = KernelTermExport::machine_export_count();
-            let word = KernelTermExport::machine(&root).unwrap();
-            let OldMachineTerm::RetainedBinary { left, right, .. } = &word else {
-                panic!("retained shift");
-            };
-            let (ty, op, [a, b]) = MachineOperandView::from(&word).binary().unwrap();
+            let word = KernelTermImport::for_exact_field_inputs()
+                .machine_operator_input(&root, format)
+                .unwrap();
+            assert_eq!(word, root);
+            let (ty, op, [a, b]) = MachineOperandView::Shared(&word).binary().unwrap();
             assert_eq!((ty, op), (format, MachineBinaryOp::ShiftRight));
             assert!(matches!(a, MachineOperandView::Shared(child) if child == &variable));
             assert!(matches!(b, MachineOperandView::Shared(child) if child == &count));
             assert_eq!(b.binary_right_format(op, ty), count_format);
-            assert_eq!(
-                KernelTermImport::for_exact_field_inputs().machine(format, &word),
-                root
-            );
-            assert!(!left.root().has_exported_machine_leaf());
-            assert!(!right.root().has_exported_machine_leaf());
-            assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
-            assert_eq!(
-                MachineOperandView::Shared(right.root()).written_literal_bits(),
-                Some((count_format, 5))
-            );
-            assert!(format!("{word:?}").contains("ShiftRight"));
-            assert!(!left.root().has_exported_machine_leaf());
-            assert!(!right.root().has_exported_machine_leaf());
-            assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
+            assert!(!variable.has_exported_machine_leaf());
+            assert!(!count.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(b.written_literal_bits(), Some((count_format, 5)));
+            assert!(format!("{:?}", word.node()).contains("ShiftRight"));
+            assert!(!variable.has_exported_machine_leaf());
+            assert!(!count.has_exported_machine_leaf());
+
             let nonword = KernelTerm::integer_literal(5.into());
-            let err = KernelTermExport::machine(&nonword).unwrap_err();
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            assert!(import.machine_operator_input(&nonword, format).is_none());
             let invalid = KernelTerm::machine_binary_shared(format, op, [variable, nonword]);
-            assert_eq!(KernelTermExport::machine(&invalid).unwrap_err(), err);
+            assert!(import.machine_operator_input(&invalid, format).is_none());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

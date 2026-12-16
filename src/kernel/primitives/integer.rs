@@ -4613,9 +4613,9 @@ mod tests {
                 let branch = state
                     .clone()
                     .with_retained_local("result", crate::kernel::ExecutionValue::Shared(root));
-                let observation = SharedMachineIntegerTerm::intern(
+                let observation = SharedMachineIntegerTerm::from_click_application(
                     MachineIntegerType::Int32,
-                    application.native_call().clone(),
+                    application.clone(),
                 );
                 (application, slot, branch, observation)
             };
@@ -4648,7 +4648,9 @@ mod tests {
                 let producer = observation
                     .captured_machine_application()
                     .expect("stored call observation");
-                assert!(std::ptr::eq(observation.value(), producer.native_call()));
+                assert_eq!(producer.payload_id(), application.payload_id());
+                assert!(!producer.has_native_call_output());
+                assert!(!application.has_native_call_output());
                 for argument in [
                     producer.argument(0),
                     selected,
@@ -4703,8 +4705,10 @@ mod tests {
                     panic!("retained observation");
                 };
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert!(selected.retained_written_operand().is_none());
-                assert!(recovered.retained_written_operand().is_none());
+                assert!(!selected.has_boxed_operand());
+                assert!(!selected.producer().has_cached_native_argument());
+                assert!(!recovered.has_boxed_operand());
+                assert!(!recovered.producer().has_cached_native_argument());
                 assert_eq!(recovered.id(), selected.id());
                 let argument = PureFunctionArgument::SharedMachine(selected.clone());
                 let imported = KernelTermImport::default().argument(&argument);
@@ -4732,8 +4736,10 @@ mod tests {
                 let signed = KernelTermImport::default()
                     .argument(&PureFunctionArgument::SharedMachine(other.clone()));
                 assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
-                assert!(other.retained_written_operand().is_none());
-                assert!(selected.retained_written_operand().is_none());
+                assert!(!other.has_boxed_operand());
+                assert!(!other.producer().has_cached_native_argument());
+                assert!(!selected.has_boxed_operand());
+                assert!(!selected.producer().has_cached_native_argument());
                 for producer in [root, recovered.producer(), &imported, &signed] {
                     let KernelTermNode::IntegerAddress {
                         address: pointer,
@@ -6180,26 +6186,31 @@ mod explicit_input_after_lookup_tests {
     }
 
     #[test]
-    fn default_observation_output_borrows_the_existing_structural_value() {
+    fn default_observation_borrows_the_existing_structural_producer() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let children = [993273, 993274].map(crate::kernel::test_terms::int32_variable);
         let root =
             KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Multiply, children.clone());
         let observation = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-        let structural = observation.structural_value();
+        let exports = KernelTermExport::machine_export_count();
+        let structural = observation.written_producer();
+        assert_eq!(structural, &root);
         assert_eq!(
-            MachineOperandView::from(structural).binary_roots(),
+            MachineOperandView::Shared(structural).binary_roots(),
             Some((ty, MachineBinaryOp::Multiply, children.each_ref()))
         );
-        assert!(std::ptr::eq(structural, observation.value()));
+        assert!(std::ptr::eq(structural, observation.producer()));
         let input = KernelTerm::owned_imported_scalar(
             ty.program_type(),
             WrittenWordSlot::rewritten_argument(root).unwrap(),
         );
         let supplied = SharedMachineIntegerTerm::from_retained_input(ty, &input).unwrap();
         assert_eq!(supplied, observation);
-        assert!(std::ptr::eq(structural, supplied.value()));
+        assert_eq!(supplied.written_producer(), structural);
+        assert!(std::ptr::eq(observation.producer(), supplied.producer()));
+        assert!(!structural.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
