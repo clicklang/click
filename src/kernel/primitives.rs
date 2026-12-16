@@ -4116,7 +4116,7 @@ pub enum FloatClassification {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum FloatCondition<T = Box<OldMachineTerm>> {
+pub enum FloatCondition<T> {
     Comparison {
         operator: ComparisonOperator,
         left: T,

@@ -3123,7 +3123,7 @@ mod tests {
     }
 
     #[test]
-    fn exporting_a_stored_literal_lends_its_root_without_retaining_it_forever() {
+    fn a_stored_literal_lends_its_root_without_retaining_it_forever() {
         let bits = (1_u128 << 127) | 0xc3b9_004e_78a1;
         let format = MachineIntegerType::UInt128;
         let root = KernelTerm::machine_word(format, bits)
@@ -3136,14 +3136,21 @@ mod tests {
             (format, bits)
         );
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
-        let output = stored.export_word();
+        let exports = KernelTermExport::machine_export_count();
+        let output = stored.operand_view();
         assert_eq!(output.written_literal_bits(), Some((format, bits)));
+        assert!(std::ptr::eq(
+            output.literal_root().unwrap(),
+            stored.operand_root()
+        ));
         assert_eq!(
-            KernelTermImport::default().machine(MachineIntegerType::Int128, &output),
-            root
+            KernelTermImport::default()
+                .machine_operator_input(stored.operand_root(), MachineIntegerType::Int128),
+            Some(root.clone())
         );
         assert!(!root.has_cached_native_argument());
-        drop(output);
+        assert!(!stored.has_written_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         drop(root);
         assert!(weak.upgrade().is_some());
         drop(stored);
@@ -3316,22 +3323,28 @@ mod tests {
     #[test]
     fn observation_storage_shares_casts_but_keeps_opaque_compatibility_boundaries() {
         let format = MachineIntegerType::Int32;
-        let cast = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: MachineIntegerType::Int8,
-            to: format,
-            value: Box::new(OldMachineTerm::var(Variable(87654326))),
-        };
-        let term = KernelTermImport::default().machine(format, &cast);
+        let exports = KernelTermExport::machine_export_count();
+        let cast = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            MachineIntegerType::Int8,
+            format,
+            roots::machine_variable(MachineIntegerType::Int8, Variable(87654326)),
+        );
+        let term = KernelTermImport::default()
+            .machine_operator_input(&cast, format)
+            .unwrap();
         let shared = SharedMachineIntegerTerm::from_shared(format, term).unwrap();
         assert!(!shared.has_boxed_operand());
         assert!(shared.value_reading().is_some());
         assert!(!shared.has_boxed_operand());
-        let observation = SharedMachineIntegerTerm::intern(format, cast.clone());
-        assert!(observation.shared_operand().is_some());
+        let observation = SharedMachineIntegerTerm::from_retained_input(format, &cast).unwrap();
+        assert_eq!(observation.shared_operand(), Some(&cast));
         assert_eq!(observation.id(), shared.id());
-        assert_eq!(observation.value(), &cast);
+        assert_eq!(observation.written_producer(), &cast);
         assert!(observation.value_reading().is_some());
+        assert!(!cast.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
         let opaque = KernelTerm::owned_imported_scalar(
             format.program_type(),
             WrittenWordSlot::rewritten_argument(roots::int32_variable(87654327)).unwrap(),

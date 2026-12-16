@@ -26,10 +26,11 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
             );
             assert_eq!(application.common_argument(index), Some(root));
         });
-        assert!(application.0.native_output.get().is_none());
-        let ApplicationArguments::Slots { slots, .. } = &application.0.arguments else {
+        assert!(!application.has_native_call_output());
+        let ApplicationArguments::Slots { slots, written, .. } = &application.0.arguments else {
             panic!("retained machine slots");
         };
+        assert!(written.get().is_none());
         assert!(slots[..index].iter().all(
             |slot| matches!(slot, ApplicationSlot::Scalar { output, .. } if output.get().is_none())
         ));

@@ -34,11 +34,14 @@ fn operand(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> Spec
 // opaque operand behind a retained cast rather than a boxed native tree.
 pub(super) fn native_integer(value: &SharedIntegerTerm) -> IntegerTerm {
     match value.as_ref() {
-        IntegerTerm::Machine(m) => IntegerTerm::from_machine(
-            m.ty(),
-            crate::kernel::MachineOperandView::Old(&m.value().clone()),
-        )
-        .unwrap(),
+        IntegerTerm::Machine(m) => {
+            let value = native(m.ty(), m.written_producer().clone());
+            let (format, word) = value
+                .written_integer_operand()
+                .expect("native integer operand");
+            assert_eq!(format, m.ty());
+            IntegerTerm::from_machine(format, word).expect("integer conversion")
+        }
         IntegerTerm::Add(a, b) => IntegerTerm::add(native_integer(a), native_integer(b)),
         IntegerTerm::Subtract(a, b) => IntegerTerm::subtract(native_integer(a), native_integer(b)),
         IntegerTerm::Multiply(a, b) => IntegerTerm::multiply(native_integer(a), native_integer(b)),

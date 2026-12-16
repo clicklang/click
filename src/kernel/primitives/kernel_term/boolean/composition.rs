@@ -203,17 +203,27 @@ mod tests {
             assert!(
                 matches!(cast.node(), KernelTermNode::BoolCast { operand, .. } if operand == &call)
             );
-            for value in &roots[..3] {
+            let exports = KernelTermExport::machine_export_count();
+            for (index, value) in roots[..3].iter().enumerate() {
                 let root = KernelTerm::boolean_cast(format, value.clone());
                 assert!(root.is_shared_machine_operand());
-                assert_eq!(
-                    KernelTermExport::machine(&root).unwrap(),
-                    OldMachineTerm::bool_cast_stored(
-                        format,
-                        StoredConditionTerm::from_root(value.clone()).unwrap()
-                    )
-                );
+                let view = MachineOperandView::Shared(&root);
+                if index < 2 {
+                    assert_eq!(view.written_literal_bits(), Some((format, index as u128)));
+                    assert!(view.boolean_conversion().is_none());
+                } else {
+                    assert_eq!(
+                        view.boolean_conversion(),
+                        Some((
+                            format,
+                            StoredConditionTerm::from_root(value.clone()).unwrap()
+                        ))
+                    );
+                    assert!(view.written_literal_bits().is_none());
+                }
+                assert!(!root.has_exported_machine_leaf());
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 }

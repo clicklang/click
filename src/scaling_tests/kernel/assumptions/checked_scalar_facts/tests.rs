@@ -229,7 +229,15 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
     );
     let retained = roots::int32_add(call(true, false, T::Int32), read.clone());
     for root in [&mixed, &retained] {
-        assert!(!selected_call_expression(MachineOperandView::Shared(root)));
+        let expression = MachineOperandView::Shared(root);
+        assert!(!selected_call_expression(expression));
+        let (format, operator, [left, right]) = expression.binary().expect("sum");
+        assert_eq!(format, T::Int32);
+        assert_eq!(operator, MachineBinaryOp::Add);
+        assert!(left.is_click_function_call());
+        assert!(!right.is_click_function_call());
+        assert_eq!(right.read_kind(), Some(LoadKind::Int32));
+        assert!(root.has_machine_reads());
     }
     assert_eq!(key(&mixed), key(&retained));
     assert_ne!(

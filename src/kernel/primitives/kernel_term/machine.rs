@@ -1685,21 +1685,17 @@ mod word_call_tests {
             vec![PureFunctionArgument::Value(int32_value(&source_root))],
         );
         let literal = KernelTerm::machine_word(MachineIntegerType::UInt32, 5);
-        let words = vec![
-            literal
-                .with_machine_observation_type(format)
-                .retained_machine_leaf()
-                .unwrap(),
-            sum.written_operator().unwrap(),
-            handle.retained_machine_leaf().unwrap(),
-            OldMachineTerm::PureApplicationCount(slice.clone()),
+        let words = [
+            literal.with_machine_observation_type(format),
+            sum.clone(),
+            handle.clone(),
+            KernelTerm::application_count(&slice),
         ];
-        let native = OldMachineTerm::PureFunctionApplication {
-            name: "sample".into(),
-            arguments: words,
-        };
+        let exports = KernelTermExport::machine_export_count();
         let mut import = KernelTermImport::default();
-        let root = import.machine(format, &native);
+        let root = import
+            .machine_word_call(format, "sample", MachineCallWords::Shared(&words))
+            .expect("word arguments");
         let KernelTermNode::MachineWordCall { arguments, .. } = root.node() else {
             panic!("pure word call")
         };
@@ -1711,14 +1707,29 @@ mod word_call_tests {
         assert_eq!(arguments[3], KernelTerm::application_count(&slice));
         let mixed = KernelTerm::fixture_call(root.ty().clone(), "sample".into(), arguments.clone());
         assert_ne!(mixed, root);
-        assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
+        let replay = KernelTermImport::for_exact_field_inputs()
+            .machine_operator_input(&root, format)
+            .unwrap();
+        assert_eq!(replay, root);
+        let declared = KernelTerm::machine_word_call(
+            format,
+            "sample".into(),
+            vec![
+                literal.clone(),
+                sum.clone(),
+                handle.clone(),
+                KernelTerm::application_count(&slice),
+            ],
+        );
         assert!(
-            crate::kernel::machine_operand_syntax_cmp(
+            machine_operand_syntax_cmp(
                 MachineOperandView::Shared(&root),
-                MachineOperandView::Old(&native)
+                MachineOperandView::Shared(&declared),
             )
             .is_eq()
         );
+        assert!(arguments.iter().all(|arg| !arg.has_exported_machine_leaf()));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let replacement = literal.clone();
         let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
             &source_root,
@@ -1762,8 +1773,12 @@ mod word_call_tests {
         let variable = crate::kernel::WrittenWordSlot::rewritten_argument(source_root.clone())
             .expect("unsized variable");
         let ambiguous = KernelTerm::written_word_call(format, "sample".into(), [variable]);
-        let written = KernelTermExport::machine(&ambiguous).unwrap();
-        assert_eq!(import.machine(format, &written), ambiguous);
+        assert_eq!(
+            import.machine_operator_input(&ambiguous, format),
+            Some(ambiguous.clone())
+        );
+        assert!(!ambiguous.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -1995,14 +2010,22 @@ mod tests {
             ),
             (Address::symbolic(Variable(982815)), None),
         ] {
-            let native =
-                OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
-            assert_eq!(native.bitvector64_as_const(), expected);
-            let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
+            let exports = KernelTermExport::machine_export_count();
+            let root = KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                &address,
+                AddressObjectClass::NONE,
+            );
+            let view = MachineOperandView::Shared(&root);
+            assert_eq!(view.integer_address(), Some(address.shared()));
+            assert_eq!(view.uint64_constant(), expected);
             assert_eq!(
-                MachineOperandView::Shared(&root).uint64_constant(),
+                root.written_arithmetic_reading()
+                    .and_then(|value| value.unsigned64()),
                 expected
             );
+            assert!(!root.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

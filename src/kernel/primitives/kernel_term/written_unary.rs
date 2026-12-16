@@ -567,7 +567,7 @@ mod tests {
     use crate::kernel::{VerificationSession, eval};
 
     #[test]
-    fn unary_native_output_retains_a_shared_prefix_and_refuses_a_nonword_child() {
+    fn unary_import_retains_a_shared_prefix_and_refuses_a_nonword_child() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let mut child = KernelTerm::variable(
@@ -584,26 +584,27 @@ mod tests {
         let root =
             KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, child.clone());
         let before = KernelTermExport::machine_export_count();
-        let output = KernelTermExport::machine(&root).unwrap();
-        assert_eq!(KernelTermExport::machine_export_count(), before + 1);
-        let OldMachineTerm::RetainedUnary(unary) = &output else {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let output = import.machine_operator_input(&root, format).unwrap();
+        assert_eq!(output, root);
+        let view = MachineOperandView::Shared(&output);
+        let Some((width, MachineUnaryOp::BitwiseNot, MachineOperandView::Shared(operand))) =
+            view.unary()
+        else {
             panic!("retained complement");
         };
-        assert_eq!(unary.parts().2, &child);
-        assert!(MachineOperandView::Old(&output).cast().is_none());
+        assert_eq!(width, format);
+        assert_eq!(operand, &child);
+        assert!(view.cast().is_none());
+        assert!(format!("{:?}", output.node()).contains("BitwiseNot"));
         assert!(!child.has_exported_machine_leaf());
-        assert_eq!(
-            KernelTermImport::for_exact_field_inputs().machine(format, &output),
-            root
-        );
-        assert!(format!("{output:?}").contains("BitwiseNot"));
-        assert!(!child.has_exported_machine_leaf());
-        assert_eq!(KernelTermExport::machine_export_count(), before + 1);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
 
         let invalid = KernelTerm::integer_literal(12.into());
-        let expected = KernelTermExport::machine(&invalid).unwrap_err();
+        assert!(import.machine_operator_input(&invalid, format).is_none());
         let root = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, invalid);
-        assert_eq!(KernelTermExport::machine(&root).unwrap_err(), expected);
+        assert!(import.machine_operator_input(&root, format).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]
@@ -617,24 +618,37 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let literal = KernelTerm::written_machine_literal(format, bits);
-            let complement =
-                KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, literal)
-                    .written_operator()
-                    .unwrap();
-            let OldMachineTerm::RetainedUnary(unary) = &complement else {
+            let exports = KernelTermExport::machine_export_count();
+            let complement = KernelTerm::machine_unary_shared(
+                format,
+                MachineUnaryOp::BitwiseNot,
+                literal.clone(),
+            );
+            let result = MachineOperandView::Shared(&complement);
+            let Some((width, MachineUnaryOp::BitwiseNot, MachineOperandView::Shared(child))) =
+                result.unary()
+            else {
                 panic!("retained complement")
             };
-            let view = MachineOperandView::Shared(unary.parts().2);
+            assert_eq!(width, format);
+            assert_eq!(child, &literal);
+            let view = MachineOperandView::Shared(child);
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
             assert!(view.written_literal().is_none());
-            if format.format().bits() == 32 {
-                assert_eq!(complement.as_const(), Some(!(bits as u32)));
-            } else {
-                assert_eq!(complement.bitvector64_as_const(), Some(!(bits as u64)));
+            match format {
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                    assert_eq!(result.word32_constant(), Some(!(bits as u32)))
+                }
+                MachineIntegerType::Int64 => {
+                    assert_eq!(result.int64_constant(), Some(!(bits as i64)))
+                }
+                MachineIntegerType::UInt64 => {
+                    assert_eq!(result.uint64_constant(), Some(!(bits as u64)))
+                }
+                _ => unreachable!(),
             }
-            let exports = KernelTermExport::machine_export_count();
-            assert!(format!("{complement:?}").contains(&bits.to_string()));
-            assert!(!unary.parts().2.has_exported_machine_leaf());
+            assert!(format!("{:?}", child.node()).contains(&bits.to_string()));
+            assert!(!child.has_exported_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -658,9 +672,10 @@ mod tests {
         );
         let root =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [read.clone(), cast]);
-        let word = root.written_operator().unwrap();
         let before = KernelTermExport::machine_export_count();
-        let imported = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let imported = KernelTermImport::for_exact_field_inputs()
+            .machine_operator_input(&root, format)
+            .unwrap();
         assert_eq!(imported, root);
         assert_eq!(KernelTermExport::machine_export_count(), before);
         assert!(!read.has_cached_machine_leaf());
@@ -683,19 +698,20 @@ mod tests {
             format,
             MachineUnaryOp::BitwiseNot,
             crate::kernel::test_terms::int32_var(name),
-        )
-        .written_operator()
-        .unwrap();
+        );
         let exports = KernelTermExport::machine_export_count();
-        let numeric = KernelTermImport::default().machine(format, &word);
-        let written = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let mut ordinary = KernelTermImport::default();
+        let mut exact = KernelTermImport::for_exact_field_inputs();
+        let numeric = ordinary.machine_operator_input(&word, format).unwrap();
+        let written = exact.machine_operator_input(&word, format).unwrap();
+        assert_eq!(written, word);
         assert_eq!(
-            KernelTermImport::default().machine_arithmetic(format, &word),
+            ordinary.import_written_operator(&word, format, WrittenOperatorImport::Arithmetic),
             Some(numeric.clone())
         );
         assert!(
-            KernelTermImport::for_exact_field_inputs()
-                .machine_arithmetic(format, &word)
+            exact
+                .import_written_operator(&word, format, WrittenOperatorImport::Arithmetic)
                 .is_none()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -706,10 +722,7 @@ mod tests {
         assert!(
             matches!(written.children()[0].node(), KernelTermNode::Variable(id) if *id == name)
         );
-        let OldMachineTerm::RetainedUnary(unary) = &word else {
-            panic!("retained complement");
-        };
-        let child = unary.parts().2;
+        let child = &word.children()[0];
         assert_eq!(MachineOperandView::Shared(child).variable(), Some(&name));
         assert!(!child.has_exported_machine_leaf());
     }
