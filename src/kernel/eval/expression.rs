@@ -1896,8 +1896,8 @@ pub(super) fn evaluate_native_expression_paths(
             read_program_lvalue_expression_paths(state, expression, assumptions, budget)?
         }
     };
-    // A wide wrapper cannot reinterpret a legacy word or arithmetic node.
-    // Inspect the root only, including values read from locals or call results.
+    // Check that a wide value has the declared carrier, including results
+    // from calls and locals. Inspect only the root.
     for path in &mut paths {
         if let ExpressionOutcome::Value(value) = &path.outcome
             && !valid_expression_carrier(value)

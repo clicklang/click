@@ -1438,7 +1438,7 @@ mod exact_word_address_tests {
                     } else {
                         (CompareRelation::LessEqual, [left, right])
                     };
-                    StoredConditionTerm::from_written_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
                         operands.each_ref().map(MachineOperandView::Shared),

@@ -251,9 +251,8 @@ impl KernelTerm {
         }
     }
 
-    /// The registered read this root owns, without creating a load or a
-    /// compatibility word: the read beside a `Slot` root, or, for an owned
-    /// read of a descriptor format interned as its typed descriptor, its read-site load.
+    /// Borrow a slot read directly or recover the registered load at the
+    /// typed descriptor's read site.
     ///
     /// Ownership is a registered load at the descriptor's point and cell. The
     /// descriptor and that read name one load by construction, so the lookup
@@ -309,7 +308,7 @@ impl KernelTerm {
         (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
     }
 
-    /// A producer's registered read without creating a compatibility word.
+    /// Look up the registered read for this producer.
     pub(in crate::kernel) fn held_written_machine_read(
         &self,
     ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
@@ -356,7 +355,7 @@ impl KernelTerm {
         Some((point, address.written().ok()?, kind))
     }
 
-    /// Own the selected UInt64 read before opening a compatibility word.
+    /// Retain the selected UInt64 read with its program point and kind.
     pub(in crate::kernel) fn retained_uint64_read(&self) -> Option<WrittenMachineRead> {
         if self.ty() != &KernelType::Program(ProgramType::UInt64) {
             return None;

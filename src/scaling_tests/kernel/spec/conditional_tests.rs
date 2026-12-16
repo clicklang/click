@@ -231,7 +231,7 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                 ))
             };
             let guard_value = roots::uint64_var(Variable(999750));
-            let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let guard = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 if relation == CompareRelation::Equal {
                     MachineIntegerType::Int64
                 } else {
@@ -405,7 +405,7 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                 let mut branch_facts = facts.clone();
                 if alias {
                     branch_facts = branch_facts.assume_condition_field(
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
@@ -570,7 +570,7 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                         }
                         if alias {
                             selected = selected.assume_condition_field(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                crate::kernel::StoredConditionTerm::written_machine_comparison(
                                     if format.format().bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
@@ -749,7 +749,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         }
                         if alias {
                             selected = selected.assume_condition_field(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                crate::kernel::StoredConditionTerm::written_machine_comparison(
                                     if format.format().bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {

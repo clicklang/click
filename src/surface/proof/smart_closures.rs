@@ -4774,8 +4774,7 @@ fn source_backed_call_requirement_surface(
             let local = match term {
                 crate::kernel::MachineOperandView::Shared(root) => {
                     locals.names_holding_kernel_integer(root).find(same_carrier)
-                } // TODO(M5-delete): U — an imported scalar still presents its
-                  // written word; it is looked up as its import at this carrier.
+                }
             };
             match local {
                 Some(local) => SyntaxTerm::ProgramExpression(ProgramExpression::Variable(

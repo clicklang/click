@@ -328,7 +328,7 @@ impl AddressOffset {
             }
             _ => return None,
         };
-        // The old path charged once to read the literal before folding.
+        // Charge once for reading the literal before folding it.
         crate::instrumentation::record_deterministic_work(1);
         Some(Self::constant(displacement))
     }

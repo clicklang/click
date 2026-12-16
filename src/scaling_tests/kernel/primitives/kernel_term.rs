@@ -1185,7 +1185,7 @@ fn common_boolean_identity_visits_shared_connectives_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let atom = |format| {
             KernelTermImport::default().stored_condition(
-                &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                &crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     CompareRelation::Equal,
                     [

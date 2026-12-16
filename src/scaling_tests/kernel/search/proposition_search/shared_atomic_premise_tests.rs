@@ -13,7 +13,7 @@ fn solve_retains_recorded_equality_edges_instead_of_connected_aliases() {
         let term = |index| roots::int32_var(Variable(9_320_000 + index));
         let equality = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [

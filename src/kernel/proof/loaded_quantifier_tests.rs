@@ -31,7 +31,7 @@ fn loaded_fact_of_format(
                 .into(),
         )
     } else {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::LessThan,
             [
@@ -134,7 +134,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
         let changed_left =
             roots::read_root(MachineIntegerType::Int32, point.clone(), pointer, kind);
         **conclusion = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
                 [

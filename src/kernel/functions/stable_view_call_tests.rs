@@ -2693,7 +2693,7 @@ fn token_population_reader(name: &str, population: &str) -> ProgramFunction {
 /// route looks at it; that check is unrelated to the planner gap.
 fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
     PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             [
@@ -2930,7 +2930,7 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
     assert_eq!(
         *fact,
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
                 [

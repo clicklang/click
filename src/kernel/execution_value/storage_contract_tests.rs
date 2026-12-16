@@ -2455,7 +2455,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
         .iter()
         .map(|value| ProgramValue::Parameter(Box::new(value.clone())))
         .collect();
-    // The two forms of one word argument are one call.
+    // Constructing a word argument from a value or its observation yields the same call.
     assert_eq!(natives[11], natives[12]);
     let shared: Vec<_> = values
         .iter()
@@ -2681,8 +2681,8 @@ fn deep_pointer_storage_keys_use_a_small_stack() {
         .unwrap();
 }
 
-/// Memory cells holding calls over the two forms of one word argument,
-/// `Value` and `SharedMachine`, are one cell.
+/// Memory cells compare equally when the same word argument was constructed
+/// from a program value in one call and from an observation in the other.
 #[test]
 fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
     let _session = VerificationSession::enter();

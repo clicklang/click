@@ -1623,7 +1623,7 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
     };
     let conditional = |left, right, then_term| {
         roots::int32_if(
-            &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            &crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -1777,7 +1777,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     .into_term();
     let bound = |term, upper| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [

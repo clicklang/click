@@ -86,9 +86,6 @@ impl ScalarAtom {
         }
     }
 
-    // TODO(M5-delete): keys an old word still passed by `MachineOperandView::Old`
-    // callers (assumptions, memory history, integer imports).
-
     fn literal(literal: &KernelMachineLiteral) -> Self {
         let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)
@@ -164,13 +161,8 @@ impl ArrayReadStateKey {
 }
 
 impl ArgumentKey {
-    /// A typed machine word argument keys as the program value it denotes, the
-    /// same key a `Value` argument holding that word gets.
-    ///
-    /// Transitional: integer words have two argument forms, `Value` and
-    /// `SharedMachine`, while `SharedMachine` cannot carry exact producer
-    /// payloads. This keys both forms alike and goes when `Value` stops
-    /// carrying machine-integer words (roadmap/kernel-term-split.md).
+    /// A machine argument uses the program storage key of its arithmetic
+    /// observation. The selected producer stays on the argument for replay.
     pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
             crate::kernel::program_argument!(value) => {
@@ -588,8 +580,6 @@ impl ScalarStorageKey {
         Some(true)
     }
 
-    // TODO(M5-delete): keys an old word for `MachineOperandView::Old`,
-    // `ImportedScalar` and written-call callers; dies with them.
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Bool
             || (root.ty() == &KernelType::Program(ProgramType::Bool)

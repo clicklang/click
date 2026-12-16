@@ -75,8 +75,8 @@ word64_orders! {
     uint64_greater_equal => unsigned_word64_order_views GreaterEqual;
 }
 
-/// The comparison kept as written, without evaluating it: the condition
-/// `StoredConditionTerm::from_written_machine_comparison` builds, over roots.
+/// Build the unevaluated comparison for these roots with
+/// `StoredConditionTerm::written_machine_comparison`.
 pub(crate) fn written_comparison(
     format: MachineIntegerType,
     relation: CompareRelation,

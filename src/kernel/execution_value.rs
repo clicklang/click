@@ -1780,8 +1780,8 @@ mod tests {
         }
     }
 
-    /// Calls over the two forms of one word argument are one native value
-    /// and one stored value, so refresh may keep either payload.
+    /// Calls built from the same word via its value and its observation have
+    /// equal native and stored values. Refresh may keep either payload.
     #[test]
     fn calls_over_the_two_word_argument_forms_are_one_native_value() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2202,9 +2202,6 @@ pub(crate) enum WrittenOperandLeaf {
 }
 
 impl WrittenOperandLeaf {
-    // TODO(M5-delete): import of a written leaf word for the still-old
-    // ingress paths (descriptor admission, exact keys, written slots).
-
     pub(in crate::kernel) fn leaf(&self) -> WrittenMachineLeaf {
         match self {
             Self::Variable(variable) => WrittenMachineLeaf::Variable(*variable.variable()),
@@ -2221,9 +2218,6 @@ impl WrittenOperandLeaf {
             Self::Literal(leaf) | Self::Shared(leaf) => leaf.word_argument(),
         }
     }
-
-    // TODO(M5-delete): the export behind `WrittenWordSlot::written` and the
-    // written compound's word output; dies with those old-word outputs.
 }
 
 /// The registered program value a written read reads at `carrier`.
@@ -2743,7 +2737,6 @@ impl RetainedProgramValue {
 
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
-    // TODO(M5-delete): remove with `StoredMachineTerm::old_form`.
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_form(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)

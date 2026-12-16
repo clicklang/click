@@ -3903,8 +3903,6 @@ pub(crate) fn collect_bitvector_variables<'a>(
     collect_machine_term_variables(operand.into(), false, variables);
 }
 
-// TODO(M5-delete): remove the written dispatch when the remaining
-// imported scalars and call slots carry root operands.
 /// Each question sees the same operands, but treats binders and addresses
 /// differently. In particular, a fresh name must avoid the fold binders
 /// that disappear from a free-variable or capture set.

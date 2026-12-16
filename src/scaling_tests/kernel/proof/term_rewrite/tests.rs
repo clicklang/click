@@ -2397,8 +2397,6 @@ fn retained_rewrite_replacements_do_not_reindex_growing_prefixes() {
     }
 }
 
-// TODO(M5-delete): S2. Stays on written words until an int32 program value
-// can be retained over a read root.
 #[test]
 fn resource_read_collection_scales_with_selected_arguments() {
     let mut work = Vec::new();

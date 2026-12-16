@@ -256,7 +256,7 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
     let x = roots::int64_var(Variable(193_020));
     let y = roots::int64_var(Variable(193_021));
     let cited = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
@@ -288,7 +288,7 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
     });
     for (format, relation) in comparisons {
         let make = |left: &KernelTerm, right: &KernelTerm| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
                 [
@@ -803,7 +803,7 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
             );
         }
         let equality = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -1382,7 +1382,7 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
 fn selected_rewrite_premises_never_rebuild_a_context() {
     let eq = |a: u64, b: u64| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -1436,7 +1436,7 @@ fn selected_rewrite_does_not_discover_a_load_equality_chain() {
     );
     let eq = |a: KernelTerm, b: KernelTerm| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [

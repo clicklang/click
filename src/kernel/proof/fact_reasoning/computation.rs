@@ -865,7 +865,7 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
                     arms.into_iter().any(|arm| match arm {
                         MachineOperandView::Shared(root) => {
                             matches!(root.node(), KernelTermNode::Match(_))
-                        } // TODO(M5-delete): goes with `MachineOperandView::Old` (S).
+                        }
                     })
                 })
     };

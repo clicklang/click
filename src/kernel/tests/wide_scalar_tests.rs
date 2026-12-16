@@ -173,8 +173,6 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             ),
         ] {
             assert!(IntegerTerm::from_machine(ty, view(&term)).is_none());
-            // TODO(M5-delete): this refusal exercises the malformed inputs
-            // the legacy value constructor still accepts at the outer type.
             let observed = term.with_machine_observation_type(ty);
             assert_mismatch(ProgramExpression::value(
                 crate::kernel::ExecutionValue::Shared(observed),

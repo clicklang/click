@@ -5062,9 +5062,6 @@ mod memory_state_alpha_tests {
         assert!(address_output.get().is_none());
     }
 
-    // TODO(M5-delete): needs root API for a written mixed call slot
-    // (`WrittenWordSlot::MixedCall`); `owned_written_machine_operand` takes the
-    // written word.
     #[test]
     fn alpha_call_keys_keep_boxed_integer_arguments_cold() {
         use crate::kernel::{MachineOperandView, SharedPureApplication, WrittenWordSlot};

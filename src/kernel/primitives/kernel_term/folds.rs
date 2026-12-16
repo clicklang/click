@@ -284,9 +284,7 @@ impl KernelFold {
         )
     }
 
-    // TODO(M5-delete): machine.rs imports native RangeFold nodes.
-
-    // TODO(M5-delete): execution_value and descriptor_values still own boxed fold parts.
+    // Rebuild the integer fold with its original binders and bounds.
     pub(crate) fn integer_compatibility(
         &self,
         export: &mut KernelTermExport,

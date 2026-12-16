@@ -1212,12 +1212,7 @@ fn synthesize_read_at_recorded_point(
     })
 }
 
-/// The locals holding `term`, in name order: a root by its own key and a
-/// written variable by its leaf.
-// TODO(M5-delete): U — any other written word is looked up by its recorded
-// key (a written Boolean word), else as its import at its written format;
-// one with neither names no local. This arm goes with
-// `MachineOperandView::Old`.
+/// Iterate through locals holding the supplied operand in name order.
 fn names_holding_view<'a>(
     locals: &'a crate::kernel::LocalEnvironment,
     term: MachineOperandView<'a>,
@@ -2475,7 +2470,7 @@ fn raise_operand_word(
         }
         MachineOperandView::Shared(_) => {
             raise_written_word(operand, parameter_binding, state, bound_variables)
-        } // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
+        }
     }
 }
 
@@ -8957,7 +8952,6 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
         MachineOperandView::Shared(root) => results
             .step_holding_kernel_integer(root)
             .and_then(|step| results.get(&step)),
-        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
     });
     if let Some(value) = step {
         return Some(value.program_type());

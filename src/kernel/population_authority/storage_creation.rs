@@ -59,8 +59,7 @@ fn quantity_root(quantity: MachineOperandView<'_>) -> KernelTerm {
     match quantity {
         MachineOperandView::Shared(root) => {
             root.with_machine_observation_type(MachineIntegerType::Int32)
-        } // TODO(M5-delete): X — a quantity still written as a word imports
-          // through its typed shape.
+        }
     }
 }
 

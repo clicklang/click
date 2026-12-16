@@ -3685,16 +3685,14 @@ impl MemoryRange {
         &self.base
     }
 
-    /// The signed 32-bit start bound in its stored producer form, without
-    /// requesting its old word.
+    /// Borrow the signed 32-bit start bound from the stored producer.
     #[track_caller]
     pub(crate) fn start_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.start_bound.operand_view()
     }
 
-    /// The signed 32-bit end bound in its stored producer form, without
-    /// requesting its old word.
+    /// Borrow the signed 32-bit end bound from the stored producer.
     #[track_caller]
     pub(crate) fn end_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();

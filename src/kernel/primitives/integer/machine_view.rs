@@ -1193,8 +1193,8 @@ impl<'a> MachineOperandView<'a> {
         ))
     }
 
-    /// Inspect a written read already carrying its address's written block
-    /// identity, without opening a compatibility word or interning a block.
+    /// Borrow a read whose address already has its written block identity.
+    /// This lookup never interns a new block.
     pub(in crate::kernel) fn borrowed_written_read_parts(
         self,
     ) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
@@ -2471,7 +2471,6 @@ mod tests {
                     t::uint64_literal(u64::MAX),
                     count,
                 );
-                // TODO(M5-delete): retain the three import checks until written operators disappear.
                 let exports = KernelTermExport::machine_export_count();
                 let arithmetic =
                     SharedMachineIntegerTerm::arithmetic_observation(format, root.clone()).unwrap();

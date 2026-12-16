@@ -759,17 +759,13 @@ impl PureFactContext {
                 (None, Some(_)) => left.cast().is_none(),
                 _ => false,
             };
-        let same = match (left, right) {
-            _ => {
-                Key::for_format(MachineIntegerType::Int32, left)
-                    == Key::for_format(MachineIntegerType::Int32, right)
-                    || (!skip_empty_const_mismatch
-                        && self.equality_graph.are_integer_equal(
-                            &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
-                            &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
-                        ))
-            }
-        };
+        let same = Key::for_format(MachineIntegerType::Int32, left)
+            == Key::for_format(MachineIntegerType::Int32, right)
+            || (!skip_empty_const_mismatch
+                && self.equality_graph.are_integer_equal(
+                    &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
+                    &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
+                ));
         if same {
             return match relation {
                 CompareRelation::LessThan | CompareRelation::GreaterThan => Some(false),
@@ -970,15 +966,11 @@ impl PureFactContext {
     ) -> Option<bool> {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let format = MachineIntegerType::UInt32;
-        let same = match (lower, upper) {
-            _ => {
-                Key::for_format(format, lower) == Key::for_format(format, upper)
-                    || self.equality_graph.are_integer_equal(
-                        &IntegerTerm::Machine(lower.retain(format)),
-                        &IntegerTerm::Machine(upper.retain(format)),
-                    )
-            }
-        };
+        let same = Key::for_format(format, lower) == Key::for_format(format, upper)
+            || self.equality_graph.are_integer_equal(
+                &IntegerTerm::Machine(lower.retain(format)),
+                &IntegerTerm::Machine(upper.retain(format)),
+            );
         if same {
             return Some(!strict);
         }

@@ -2371,8 +2371,6 @@ impl<'a> ResolutionOperand<'a> {
                 crate::kernel::KernelType::Program(carrier.program_type()),
                 *variable,
             )),
-            // TODO(M5-delete): float/arithmetic.rs still owns the bit spelling
-            // of compound float expressions used by bitvector equality.
             // Composite float producers keep their guards, bindings and
             // argument carriers at the word observation.
             KernelTermNode::FloatBinary { .. }

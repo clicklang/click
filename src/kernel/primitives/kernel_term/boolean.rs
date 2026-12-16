@@ -1027,7 +1027,7 @@ mod tests {
         let expected = fold(Variable(971_005), accumulator);
         let source = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(free),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
@@ -1275,7 +1275,7 @@ mod tests {
         let x = crate::kernel::test_terms::int32_variable(961_001);
         let zero = crate::kernel::test_terms::int32_literal(0);
         let comparison = |format| {
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::Equal,
                 [&x, &zero].map(crate::kernel::MachineOperandView::Shared),

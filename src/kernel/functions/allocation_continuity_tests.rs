@@ -86,7 +86,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         assert_eq!(actual, expected);
     }
     let unequal = assumptions.clone().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::Equal,
             sizes,

@@ -75,7 +75,7 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                         roots::folded_add(roots::int32_var(Variable(id)), roots::int32_literal(1))
                     };
                     let condition = |left, right, relation| {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             format,
                             relation,
                             [
@@ -141,7 +141,7 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
             let word =
                 |id| roots::folded_add(roots::int32_var(Variable(id)), roots::int32_literal(1));
             let comparison = |format, left, right| {
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     format,
                     Equal,
                     [

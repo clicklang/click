@@ -564,7 +564,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
         }
         // The refusal reaches a condition that reads the node, so the
         // per-context audit of an assumed fact rejects it too.
-        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::LessThan,
             [

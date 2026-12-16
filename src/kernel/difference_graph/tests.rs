@@ -2121,8 +2121,6 @@ fn retained_wide_residues_keep_wrapping_low_bits_and_require_sources() {
 
 mod retained_equality_scaling_tests {
     use super::*;
-    // TODO(M5-delete): the included scaling test still names an old-term
-    // alias until that file moves to roots.
 
     include!("../../scaling_tests/kernel/difference_graph/retained_equalities.rs");
 }

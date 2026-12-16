@@ -1300,8 +1300,6 @@ impl StoredMachineTerm {
         Self(ExecutionValue::Shared(root.with_machine_observation_type(ty)).into())
     }
 
-    /// Import a written word into its root at `ty`.
-    // TODO(M5-delete): callers still holding written words.
     pub(super) fn from_retained_value(value: &RetainedProgramValue) -> Option<Self> {
         MachineIntegerType::from_program_type(value.program_type())?;
         if value.is_pointer_integer()
@@ -1423,8 +1421,6 @@ impl StoredMachineTerm {
         };
         key
     }
-
-    // TODO(M5-delete): parity tests for written calls still export their arguments.
 }
 impl std::fmt::Debug for StoredMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2472,7 +2468,7 @@ impl StoredConditionTerm {
         ) {
             return Self::constant(relation.holds(a as i32, b as i32));
         }
-        Self::from_written_machine_comparison(MachineIntegerType::Int32, relation, [left, right])
+        Self::written_machine_comparison(MachineIntegerType::Int32, relation, [left, right])
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -2710,18 +2706,6 @@ impl StoredConditionTerm {
             CompareRelation::Equal,
             [MachineOperandView::Shared(&operand), other],
         )
-    }
-
-    /// Two written operands retain raw load descriptors. A comparison
-    /// with a shared input keeps the selected read at its producer boundary.
-    pub(crate) fn from_written_machine_comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        operands: [MachineOperandView<'_>; 2],
-    ) -> Self {
-        match operands {
-            _ => Self::written_machine_comparison(format, relation, operands),
-        }
     }
 
     /// Keep raw load descriptors with their producer's written address and state.

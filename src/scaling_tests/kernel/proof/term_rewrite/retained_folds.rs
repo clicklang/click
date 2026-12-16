@@ -371,7 +371,7 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
 #[test]
 fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
     let guards = [
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [

@@ -5635,9 +5635,8 @@ pub(crate) fn registered_load_read_for_variable(variable: &Variable) -> Option<W
     Some(cell.written_read(kind))
 }
 
-/// The name's selected producer and access width, only when registration
-/// already had a checked load in this arena. Inspecting the name creates no
-/// load, compatibility word, or new observation.
+/// Look up the checked load and access width already registered for this
+/// name in the current arena. The lookup creates no load or observation.
 pub(in crate::kernel) fn registered_written_load_for_variable(
     variable: &Variable,
 ) -> Option<(crate::kernel::WrittenMachineRead, u32)> {

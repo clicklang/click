@@ -129,10 +129,8 @@ impl StoredConditionTerm {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let arguments = match operands {
-            // TODO(M5-delete): written word callers request the width-specific folds.
-            _ => operands.map(|operand| KernelTerm::retained_machine_operand(format, operand)),
-        };
+        let arguments =
+            operands.map(|operand| KernelTerm::retained_machine_operand(format, operand));
         Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
             .expect("machine comparison is Boolean")
     }
@@ -4202,7 +4200,7 @@ mod integer_equality_citation_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
                 [

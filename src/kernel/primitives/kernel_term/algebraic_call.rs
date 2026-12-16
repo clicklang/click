@@ -1,7 +1,6 @@
-//! Algebraic calls retain argument roots and the native numeric carrier forms.
-//! Unlike SharedPureApplication, the native algebraic argument vector distinguishes
-//! Value(machine) from SharedMachine. Preserve the original immutable carrier
-//! handle: reconstructing it from its root can change native argument identity.
+//! Algebraic calls retain each argument root. The selected machine carrier
+//! also records the original producer, which can differ between arguments
+//! with the same arithmetic identity. Keep it through import and replay.
 use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]

@@ -352,7 +352,7 @@ mod tests {
             OverflowOperation::Add,
             [&left, &right].map(MachineOperandView::Shared),
         );
-        let comparison = StoredConditionTerm::from_written_machine_comparison(
+        let comparison = StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::GreaterEqual,
             [&right, &left].map(MachineOperandView::Shared),

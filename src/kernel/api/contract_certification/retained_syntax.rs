@@ -1995,7 +1995,7 @@ mod tests {
         for condition in [
             crate::kernel::StoredConditionTerm::constant(false),
             crate::kernel::StoredConditionTerm::constant(true),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
@@ -2402,7 +2402,7 @@ mod tests {
             )],
             crate::kernel::DeclaredResultType::int32(),
         );
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             format,
             relation,
             [roots::view(&left), roots::view(&right)],

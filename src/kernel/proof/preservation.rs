@@ -927,7 +927,7 @@ mod tests {
         });
         let equality = match format {
             MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     endpoints,
@@ -981,7 +981,7 @@ mod tests {
                     written_format,
                     Variable(8_390_999),
                 );
-                let changed = StoredConditionTerm::from_written_machine_comparison(
+                let changed = StoredConditionTerm::written_machine_comparison(
                     written_format,
                     relation,
                     [
@@ -1451,7 +1451,7 @@ mod tests {
             ),
             8 => {
                 let observed = inputs.map(|root| root.with_machine_observation_type(comparison));
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     comparison,
                     CompareRelation::Equal,
                     observed.each_ref().map(MachineOperandView::Shared),

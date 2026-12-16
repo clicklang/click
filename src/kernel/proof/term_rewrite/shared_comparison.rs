@@ -722,13 +722,13 @@ impl TermRewrite<'_> {
         {
             let root = producer
                 .written_operand_root()
-                .expect("boxed numeric operand");
+                .expect("retained numeric operand");
             let replacement = if let Some(float) = FloatOperandView::from_shared(root) {
                 let rewritten = self.float_root(float);
                 (rewritten != *root).then(|| float.format().retain(rewritten))
             } else {
                 let format = MachineIntegerType::from_program_type(producer.program_type())
-                    .expect("boxed machine integer");
+                    .expect("retained machine integer");
                 self.rewritten_machine_value(format, root)
             };
             let producer = match replacement {

@@ -22,8 +22,6 @@ impl BooleanStorageKey {
         root.scalar_storage_key().into_boolean()
     }
 
-    // TODO(M5-delete): keys the old word `matches_written_integer` compares.
-
     pub(super) fn shared(root: &KernelTerm) -> Self {
         if root.ty() == &KernelType::Program(ProgramType::Bool) {
             return match root.node() {

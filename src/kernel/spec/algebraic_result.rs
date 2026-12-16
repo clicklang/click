@@ -169,8 +169,8 @@ mod storage_tests {
     use super::*;
     use crate::kernel::VerificationSession;
 
-    /// Program fields holding calls over the two forms of one word argument
-    /// are one field, and each keeps its exact payload on the way back out.
+    /// Program fields agree whether the caller supplied a value or its word
+    /// observation. Each field keeps its exact payload on the way back out.
     #[test]
     fn imported_program_fields_over_the_two_word_argument_forms_are_one_field() {
         let _session = VerificationSession::enter();
@@ -226,7 +226,7 @@ mod storage_tests {
                 vec![(call.clone(), None)],
             )),
             ProgramValue::of_stored_bool(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::UInt32,
                     CompareRelation::Equal,
                     [roots::view(&call), roots::view(&roots::uint32_literal(7))],

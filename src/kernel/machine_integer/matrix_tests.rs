@@ -314,7 +314,7 @@ fn every_order_is_native_at_its_own_format() {
             assert!(truth, "{ty:?} {relation:?}");
             assert_eq!(
                 native,
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     filed,
                     compare,
                     [View::Shared(&a), View::Shared(&b)]

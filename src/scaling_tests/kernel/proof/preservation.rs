@@ -129,7 +129,7 @@ fn observed_word_goal(
         }
     });
     Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             crate::kernel::CompareRelation::Equal,
             words.each_ref().map(MachineOperandView::Shared),

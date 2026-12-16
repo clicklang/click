@@ -3,9 +3,6 @@
 use super::*;
 use crate::kernel::primitives::float_conversion::numeric_float_conversion_name;
 
-// TODO(M5-delete): float/arithmetic.rs still schedules native operands in
-// KernelTermImport::float. Both import directions recognize the same signature.
-
 #[derive(Clone, Copy)]
 pub(crate) enum FloatConversionOperand<'a> {
     Shared(&'a KernelTerm),

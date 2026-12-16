@@ -101,7 +101,7 @@ fn rewrite_integer_application(
                         .map(RetainedUInt64::into_operator_root),
                     _ => unreachable!(),
                 };
-                admitted.map_or(Action::Keep, Action::BoxedMachine)
+                admitted.map_or(Action::Keep, Action::MachineRoot)
             }
             _ => Action::Keep,
         })
@@ -1594,7 +1594,7 @@ fn rewrite_comparison_reads(
         rewrite_pointer_reads(operand, scope, &rewrite_pointer).ok_or(POINTER_REWRITE_REFUSAL)
     };
     let operands = [rewrite(left)?, rewrite(right)?];
-    Ok(StoredConditionTerm::from_written_machine_comparison(
+    Ok(StoredConditionTerm::written_machine_comparison(
         format,
         relation,
         operands.each_ref().map(MachineOperandView::Shared),
@@ -4254,7 +4254,7 @@ mod tests {
 
     fn equality(left: KernelTerm, right: KernelTerm) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -4735,7 +4735,7 @@ mod tests {
         ] {
             let condition = |bound| {
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::UInt64,
                         CompareRelation::LessThan,
                         [
@@ -4762,7 +4762,7 @@ mod tests {
             roots::int64_literal(-0x1_0000_0001),
         ] {
             let goal = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::LessThan,
                     [
@@ -5367,7 +5367,7 @@ mod tests {
             let eq = |a, b| {
                 Proposition::condition_is(
                     if wide {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
@@ -5448,7 +5448,7 @@ mod tests {
         };
         let eq = |a, b| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     [
@@ -5742,7 +5742,7 @@ mod wide_bound_equality_reader_tests {
         };
         // Equality of a low word cannot turn a full native endpoint into zero.
         let narrow = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [

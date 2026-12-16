@@ -109,7 +109,7 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
         let (mut context, goal) = chain(8, 0);
         let memory = intern_memory(SymbolicMemory::new().with_block("other", size as u32 * 4));
         for index in 0..size {
-            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -151,7 +151,7 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             branch_work, warm,
             "scalar insertion must share the completed state index"
         );
-        let extra = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let extra = crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
@@ -288,7 +288,7 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 wide: false,
             });
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [

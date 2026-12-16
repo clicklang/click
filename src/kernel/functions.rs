@@ -23667,8 +23667,6 @@ fn matches_member_exchange(
 ) -> bool {
     let expected_quantity = expected_member.owned_quantity_stored();
     let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
-    // TODO(M5-delete): the population delta (`imported_member_delta_since_entry`)
-    // is still a written word.
     let quantity_equals = |actual: &StoredMachineTerm, expected: MachineOperandView<'_>| {
         crate::kernel::quantity_comparison_holds_views(
             assumptions,

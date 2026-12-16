@@ -94,8 +94,7 @@ impl ExactMixedCallKey {
                     if let Some(word) = producer.retained_uint64_payload() {
                         return Some(PureFunctionArgument::from(ProgramValue::UInt64(word)));
                     }
-                    // The boxed machine producer retains its written root,
-                    // so reading an admitted leaf need not open slot output.
+                    // Read the retained root without requesting slot output.
                     Self::for_root(producer.root()?)
                 }
                 _ => None,
@@ -259,8 +258,8 @@ impl ExactMixedCallKey {
         if let KernelType::Program(ty) = root.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
         {
-            // A boxed machine argument is a leaf or an admitted operator.
-            // Keep its selected children when constructing the call key.
+            // Admit leaves and checked arithmetic operators. Keep the selected
+            // children when constructing the call key.
             match root.node() {
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {}
                 KernelTermNode::Variable(_) if root.is_machine_variable() => {}

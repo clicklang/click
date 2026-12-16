@@ -61,8 +61,7 @@ pub(crate) fn clear_arithmetic_comparison_cache() {
 }
 
 fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut CarrierVariables) {
-    // A captured Click call carries its arguments as its compatibility word
-    // would; walk them without building that word.
+    // Walk captured call arguments directly in their original order.
     if let Some(application) = machine.captured_machine_application().or_else(|| {
         machine
             .shared_operand()
@@ -1215,8 +1214,7 @@ fn collect_captured_machine_call_carriers(
     }
 }
 
-/// The retained input is either an entire unsized call or one written
-/// slot. Neither needs a compatibility word to expose its carriers.
+/// Visit the carriers of an unsized call or of one retained slot.
 fn collect_written_machine_carriers(root: &KernelTerm, variables: &mut CarrierVariables) {
     if let Some((_, slots)) = root.node().written_word_slots() {
         collect_written_call_carriers(slots, variables);
@@ -1451,8 +1449,8 @@ fn collect_integer_root_carriers(
     }
 }
 
-/// Read the boxed machine leaves whose native replay is the retained scalar
-/// rewrite. Compound values and declared load names keep their native path.
+/// Read a retained leaf when rewriting it directly preserves the scalar
+/// result. Compound values and registered load names keep their own path.
 fn integer_call_machine_operand(
     application: &SharedPureApplication,
     index: usize,
@@ -1670,9 +1668,8 @@ fn collect_algebraic_value_carriers<'a>(
     }
 }
 
-/// A C Boolean is walked as its compatibility word would be: a stored word
-/// as stored, a cast through its condition and a literal as a leaf. Other
-/// roots keep the compatibility word.
+/// Visit a stored Boolean through its operand, a cast through its
+/// condition and a literal as a leaf.
 fn collect_bool_value_carriers(
     value: &crate::kernel::RetainedBool,
     variables: &mut CarrierVariables,
@@ -2415,7 +2412,6 @@ impl IntegerSubstitutionVariableCollector {
             .into_iter()
     }
 
-    // TODO(M5-delete): the scaling tests still consume rendered read words.
     pub(crate) fn collect(&mut self, proposition: &Proposition) {
         if !self.carriers.exhausted() {
             collect_integer_substitution_variables_with_carriers(proposition, &mut self.carriers);
@@ -3156,8 +3152,7 @@ impl<'a> TermRewrite<'a> {
     }
 
     pub(crate) fn normalize_algebraic(term: &StoredAlgebraicTerm) -> Option<StoredAlgebraicTerm> {
-        // TODO(M5-delete): V. The algebraic rewrite still walks the written
-        // form; it goes when `algebraic()` takes roots.
+        // TODO(M5): Rewrite algebraic inputs from their stored roots.
         let term = term.old_form();
         if !term.is_well_formed() {
             return None;
@@ -5363,7 +5358,7 @@ impl<'a> TermRewrite<'a> {
                 Argument::Keep => Some(Rewrite::Keep),
                 Argument::Scalar(value) => {
                     let (_, root) = Self::machine_argument_root(value)?;
-                    Some(Rewrite::BoxedMachine(root.clone()))
+                    Some(Rewrite::MachineRoot(root.clone()))
                 }
                 Argument::Descriptor(
                     value @ (PureFunctionArgument::Integer(_)
@@ -5485,7 +5480,7 @@ impl<'a> TermRewrite<'a> {
                 if rewritten.id() == root.id() {
                     Rewrite::Keep
                 } else {
-                    Rewrite::BoxedMachine(rewritten)
+                    Rewrite::MachineRoot(rewritten)
                 }
             } else {
                 let original = application.descriptor_argument(index)?;
@@ -8161,7 +8156,6 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        // TODO(M5-delete): X — an overflow operand is always a root.
         let roots = operands.map(|operand| match operand {
             MachineOperandView::Shared(root) => root.clone(),
         });
@@ -9059,8 +9053,8 @@ impl<'a> TermRewrite<'a> {
                         if self.checked_work_exhausted() {
                             return root;
                         }
-                        // The retained descriptor distinguishes a shared
-                        // observation from a boxed argument of the same type.
+                        // Keep the supplied observation when rebuilding a machine argument.
+                        // Its type alone cannot recover the selected carrier.
                         let argument = if let Some(machine) = carrier {
                             let rewritten = self.index_bits(machine);
                             let argument = PureFunctionArgument::from(rewritten.clone());
@@ -13670,8 +13664,8 @@ mod tests {
             );
             assert_eq!(KernelMatch::scalar_output_count(), outputs, "{format:?}");
 
-            // Rewrite a boxed argument as well when its application retains
-            // the match root. The payload keeps the argument's own carrier.
+            // An application that retains the match root must rewrite it in the
+            // original argument carrier.
             let argument = ExecutionValue::Shared(root.clone()).into_native();
             let application = SharedPureApplication::slot_fixture(
                 "matched_argument".into(),
@@ -15544,7 +15538,7 @@ mod comparison_read_batch_tests {
                 (CompareRelation::LessThan, 3, false),
             ] {
                 let input = Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
                         [
