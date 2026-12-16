@@ -77,9 +77,14 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             ScalarStorageKey::for_written_call("f", &slots())
         );
         assert_cold_calls();
-        let written = root.retained_machine_input().unwrap();
-        assert_eq!(ScalarStorageKey::native(written), root.scalar_storage_key());
-        assert!(f.native.get().is_some());
+        let reopened = root.opened_written_machine().unwrap();
+        let (name, args) = reopened.node().written_word_slots().unwrap();
+        assert_eq!(name, "f");
+        assert!(std::ptr::eq(args, f.slots.as_ref()));
+        assert_eq!(reopened.scalar_storage_key(), root.scalar_storage_key());
+        assert!(!reopened.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_cold_calls();
     }
 }
 

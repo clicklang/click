@@ -717,28 +717,32 @@ mod producer_tests {
     #[test]
     fn opaque_integer_fold_endpoints_keep_their_existing_observation_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        // TODO(M5-delete): only SharedMachineIntegerTerm::intern can supply a
-        // word-only endpoint with no shared producer.
-        let call = |id| OldMachineTerm::PureFunctionApplication {
-            name: "opaque_fold_bound".into(),
-            arguments: vec![OldMachineTerm::var(Variable(id))],
-        };
-        // An opaque observation supplied by the Integer interner has no
-        // arithmetic root. Keep that exact observation across the fold boundary.
-        let observe = |word| {
-            let observation = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, word);
+        let exports = KernelTermExport::machine_export_count();
+        let observe = |id| {
+            let variable = crate::kernel::test_terms::int32_variable(id);
+            let input = KernelTerm::written_word_call(
+                MachineIntegerType::Int32,
+                "opaque_fold_bound".into(),
+                [WrittenWordSlot::rewritten_argument(variable).unwrap()],
+            );
+            let observation =
+                SharedMachineIntegerTerm::from_retained_input(MachineIntegerType::Int32, &input)
+                    .unwrap();
+            let (_, supplied) = input.node().written_word_slots().unwrap();
+            let (_, retained) = observation.written_call_parts().unwrap();
+            assert!(std::ptr::eq(supplied, retained));
             SharedIntegerRangeEndpoint::from_shared(KernelTerm::machine_observation_leaf(
                 MachineIntegerType::UInt64,
                 observation,
             ))
             .unwrap()
         };
-        let endpoint = observe(call(990001));
+        let endpoint = observe(990001);
         assert!(endpoint.machine_operand().shared_operand().is_none());
         let input = KernelFold::import_endpoint(MachineIntegerType::UInt64, &endpoint);
         assert!(std::ptr::eq(
-            input.retained_machine_input().unwrap(),
-            endpoint.value(),
+            input.retained_observation_producer(),
+            endpoint.machine_operand().producer(),
         ));
         let produce = |end| {
             IntegerTerm::range_fold(
@@ -753,14 +757,16 @@ mod producer_tests {
             )
         };
         let first = produce(endpoint);
-        let second = produce(observe(call(990001)));
+        let second = produce(observe(990001));
         let first_root = KernelTermImport::default().integer(&first.into());
         let second_root = KernelTermImport::default().integer(&second.into());
         assert_eq!(first_root, second_root);
-        let changed = produce(observe(call(990004)));
+        let changed = produce(observe(990004));
         assert_ne!(
             first_root,
             KernelTermImport::default().integer(&changed.into())
         );
+        assert!(!input.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

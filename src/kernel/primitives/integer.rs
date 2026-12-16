@@ -1159,12 +1159,6 @@ impl SharedIntegerRangeEndpoint {
     pub(crate) fn fingerprint(&self) -> u64 {
         self.node.fingerprint()
     }
-    // TODO(M5-delete): the opaque endpoint import test in kernel_term::folds checks
-    // that compatibility output is borrowed from this same observation.
-    #[cfg(test)]
-    pub(crate) fn value(&self) -> &OldMachineTerm {
-        self.node.value()
-    }
 }
 
 impl Clone for IntegerTerm {
@@ -5785,6 +5779,7 @@ mod tests {
 
     #[test]
     fn range_endpoints_retain_machine_interner_identity_while_live() {
+        let _session = crate::kernel::VerificationSession::enter();
         let first = crate::kernel::test_terms::int32_fold_endpoint(17);
         let first_id = first.id();
         for value in 0..32 {
@@ -5792,7 +5787,16 @@ mod tests {
         }
         let second = crate::kernel::test_terms::int32_fold_endpoint(17);
         assert_eq!(first_id, second.id());
-        assert_eq!(first.value(), second.value());
+        let expected = crate::kernel::test_terms::int32_literal(17);
+        for endpoint in [first, second] {
+            assert_eq!(endpoint.machine_operand().producer(), &expected);
+            assert!(
+                !endpoint
+                    .machine_operand()
+                    .producer()
+                    .has_cached_machine_leaf()
+            );
+        }
     }
 
     #[test]
