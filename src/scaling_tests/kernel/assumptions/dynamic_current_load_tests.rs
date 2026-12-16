@@ -8,14 +8,11 @@ fn memory_load_queries_retain_growing_shared_arithmetic() {
         let _session = VerificationSession::enter();
         let memory = SymbolicMemory::new().store(
             pointer(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                (size as u32).into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(size as u32),
         );
-        let other = memory.clone().store(
-            pointer(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
-        );
+        let other = memory
+            .clone()
+            .store(pointer(), crate::kernel::test_terms::int32_literal_value(1));
         let format = MachineIntegerType::Int32;
         let mut root = conversion_root(load_payload(&memory, format), format);
         let exports = KernelTermExport::machine_export_count();

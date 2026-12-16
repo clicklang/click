@@ -119,9 +119,7 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
         ),
     });
     let scalar = |value: u32| {
-        ProgramExpression::value(ProgramValue::Int32(
-            crate::kernel::RetainedInt32::from_written_word(value.into()),
-        ))
+        ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(value))
     };
     for (name, length, kept) in [("data", 4, true), ("field", 2, false)] {
         let spec = ResourceSpec::owned_memory(MemorySegment::new(

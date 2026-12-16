@@ -118,9 +118,7 @@ mod tests {
         let before = ExecutionState::new();
         let after = before.clone().with_memory(before.memory().clone().store(
             Address::symbolic(Variable(10993685)),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                17u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(17),
         ));
         for (format, kind, cast) in [
             (T::Int8, LoadKind::Int8, Cast::Generic),

@@ -99,7 +99,7 @@ fn wide_reads_keep_type_and_state_in_casts_and_observations() {
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
     let after = crate::kernel::intern_memory(SymbolicMemory::new().store(
         address.clone(),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        crate::kernel::test_terms::int32_literal_value(7),
     ));
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         let kind = crate::kernel::LoadKind::of_type(format.program_type()).unwrap();

@@ -3115,12 +3115,10 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
     let slot = Address::symbolic(Variable(92_399));
     let ty = ProgramType::Int32Pointer;
     let entry = ExecutionState::new().begin_function_entry_memory();
-    let changed = entry.memory().clone().store(
-        slot.offset_by_bytes(4),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            0u32.into(),
-        )),
-    );
+    let changed = entry
+        .memory()
+        .clone()
+        .store(slot.offset_by_bytes(4), uint32_value(int32_literal(0)));
     let before = entry.with_memory(changed);
     let point = before.program_point();
     assert!(point.ordinary_typed_version(&slot, ty).is_none());

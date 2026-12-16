@@ -143,6 +143,15 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
 
     /// Box exact syntax from a compatibility caller. Numeric consumers check
     /// the wide observation profile separately from this written envelope.
+    /// The structural walk replaces reads at the same carrier. Keep the
+    /// original admission even for calls and retyped casts that are not
+    /// admissible as fresh cast operands.
+    pub(in crate::kernel) fn with_structural_reads(&self) -> Self {
+        let root = crate::kernel::memory_history::structural_root(&self.root);
+        Self::from_admitted_root(root)
+    }
+
+    #[cfg(test)]
     pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
         let root = match word {
             OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -216,17 +225,13 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         self.written.get_or_init(|| self.root.scalar_storage_key())
     }
 
-    /// A read whose root has not selected it, at the root
-    /// [`KernelTerm::from_owned_machine_read`] builds for it, admitted as
-    /// [`Self::from_written_word`] admits a written read.
+    /// Retain a written read before selection at this field's format.
     pub(in crate::kernel) fn from_unselected_read(read: WrittenMachineRead) -> Self {
         Self::from_admitted_root(KernelTerm::from_owned_machine_read(Self::FORMAT, read))
     }
 
-    /// A root of a form [`Self::from_written_word`] admits as built at this
-    /// format: a written slot, a machine `match`, a bool cast, or a cast
-    /// observed at this format (its type is this format whatever its
-    /// destination spelling, as the written slot of its export was).
+    /// Keep an already-built slot, match or cast at its observed format.
+    /// A cast may still spell a different destination.
     pub(in crate::kernel) fn from_built_root(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && matches!(
@@ -362,26 +367,14 @@ impl<const SIGNED: bool, const BITS: u8> std::hash::Hash for RetainedWrittenInte
 fn stored_narrow_casts_keep_their_written_order_and_unsized_call() {
     use MachineIntegerType::{Int32, UInt8, UInt32};
     let _session = crate::kernel::VerificationSession::enter();
-    let call = OldMachineTerm::PureFunctionApplication {
-        name: "no_parameter_width".into(),
-        arguments: vec![OldMachineTerm::var(Variable(801_031))],
-    };
-    let mut word = OldMachineTerm::Cast {
-        spelling: MachineCastSpelling::Generic,
-        from: Int32,
-        to: UInt32,
-        value: Box::new(call),
-    };
-    for (from, to) in [(UInt32, Int32), (Int32, UInt8)] {
-        word = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from,
-            to,
-            value: Box::new(word),
-        };
-    }
     let exports = KernelTermExport::machine_export_count();
-    let field = RetainedUInt8::from_written_word(word.clone());
+    let variable = Variable(801_031);
+    let slot = WrittenWordSlot::rewritten_argument(crate::kernel::test_terms::int32_var(variable))
+        .unwrap();
+    let call = KernelTerm::written_word_call(Int32, "no_parameter_width".into(), [slot]);
+    let unsigned = RetainedUInt32::from_checked_cast(Int32, &call);
+    let signed = RetainedInt32::from_checked_cast(UInt32, unsigned.operand_root());
+    let field = RetainedUInt8::from_checked_cast(Int32, signed.operand_root());
     let mut root = field.operand_root();
     for (from, to) in [(Int32, UInt8), (UInt32, Int32), (Int32, UInt32)] {
         assert_eq!(root.ty(), &KernelType::Program(to.program_type()));
@@ -405,10 +398,11 @@ fn stored_narrow_casts_keep_their_written_order_and_unsized_call() {
     assert!(matches!(slots, [WrittenWordSlot::Leaf(_, output)] if output.get().is_none()));
     assert!(!root.node().written_call_has_native_output());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert_eq!(
-        KernelTermExport::machine(field.operand_root()).unwrap(),
-        word
+    assert_eq!(root, &call);
+    assert!(
+        matches!(slots[0].written_leaf(), Some(WrittenMachineLeaf::Variable(id)) if id == variable)
     );
+    assert!(!root.has_cached_native_argument());
 }
 
 #[test]
@@ -497,29 +491,17 @@ fn retained_128_bit_fields_keep_exact_written_order_without_export() {
 
     fn check<const SIGNED: bool>() {
         let format = RetainedWord128::<SIGNED>::FORMAT;
-        let literal = format
-            .constant_term(MachineIntegerConstant::from_term_bits(
-                format.format(),
-                1 << 127,
-            ))
-            .unwrap();
-        let variable = OldMachineTerm::var(Variable(801_128));
-        let integer = KernelTerm::variable(KernelType::Integer, Variable(801_129));
-        let conversion = OldMachineTerm::IntegerToMachine {
-            value: SharedIntegerTerm::from_root(integer),
-            destination: format,
-        };
-        let cast = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(OldMachineTerm::var(Variable(801_130))),
-            from: MachineIntegerType::Int32,
-            to: format,
-        };
-        let written = [literal, variable, conversion, cast];
         let exports = KernelTermExport::machine_export_count();
-        let retained = written
-            .each_ref()
-            .map(|word| RetainedWord128::<SIGNED>::from_written_word(word.clone()));
+        let integer = KernelTerm::variable(KernelType::Integer, Variable(801_129));
+        let conversion = KernelTerm::integer_to_machine(format, integer).unwrap();
+        let source = crate::kernel::test_terms::int32_var(Variable(801_130));
+        // Storage order is literal, variable, conversion, then cast.
+        let retained = [
+            RetainedWord128::<SIGNED>::literal(1 << 127),
+            RetainedWord128::variable(Variable(801_128)),
+            RetainedWord128::from_exact_root(&conversion).unwrap(),
+            RetainedWord128::from_checked_cast(MachineIntegerType::Int32, &source),
+        ];
         let hash = |value: &RetainedWord128<SIGNED>| {
             let mut hasher = DefaultHasher::new();
             value.hash(&mut hasher);
@@ -532,7 +514,8 @@ fn retained_128_bit_fields_keep_exact_written_order_without_export() {
             assert_eq!(value, &matching);
             assert_eq!(hash(value), hash(&matching));
             for (j, other) in retained.iter().enumerate() {
-                assert_eq!(value.cmp(other), written[i].cmp(&written[j]));
+                assert_eq!(value.cmp(other), i.cmp(&j));
+                assert_eq!(value == other, i == j);
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);

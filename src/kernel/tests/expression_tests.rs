@@ -548,9 +548,7 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
                 crate::kernel::program_expression::float64_literal(0x8000_0000_0000_0000),
                 ProgramType::UInt32,
             ),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &uint32_literal(0),
-            ))),
+            uint32_value(uint32_literal(0)),
         ),
     ];
     for (expression, expected) in valid {
@@ -4981,9 +4979,7 @@ fn array_index_conversion_is_independent_of_bounds() {
     );
     for index in [
         crate::kernel::int32(i.clone()),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-            &i.clone(),
-        ))),
+        uint32_value(i.clone()),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(i.clone())),
     ] {
         let expression = SpecExpression::PointerOffset {
@@ -5053,23 +5049,13 @@ fn index_observation_follows_machine_arithmetic() {
             -4,
         ),
         (
-            leaf(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(old_word(&uint32_literal(
-                    u32::MAX,
-                ))),
-            )),
+            leaf(uint32_value(uint32_literal(u32::MAX))),
             4 * i64::from(u32::MAX),
         ),
         (
             SpecExpression::Add(
-                Box::new(leaf(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(old_word(&uint32_literal(
-                        u32::MAX,
-                    ))),
-                ))),
-                Box::new(leaf(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(old_word(&uint32_literal(1))),
-                ))),
+                Box::new(leaf(uint32_value(uint32_literal(u32::MAX)))),
+                Box::new(leaf(uint32_value(uint32_literal(1)))),
             ),
             0,
         ),
@@ -5248,12 +5234,8 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
                 crate::kernel::eval::apply_program_divide
             };
             let paths = apply(
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                    &left.clone(),
-                ))),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                    &right.clone(),
-                ))),
+                uint32_value(left.clone()),
+                uint32_value(right.clone()),
                 vec![].into(),
                 vec![],
                 &assumptions,

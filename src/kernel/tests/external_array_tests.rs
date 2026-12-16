@@ -77,7 +77,7 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
             source.clone(),
             SymbolicMemory::new().store(
                 source.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into())),
+                crate::kernel::test_terms::int32_literal_value(1),
             ),
         ),
         (
@@ -110,9 +110,7 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
                 &target,
                 ProgramType::UInt32,
                 0,
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    1u32.into()
-                )),
+                uint32_value(int32_literal(1)),
                 true,
                 false,
                 &context

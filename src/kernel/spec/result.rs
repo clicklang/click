@@ -1259,9 +1259,7 @@ mod condition_output_tests {
         );
         let state = entry.clone().with_memory(entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::constant(7),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(7)),
         ));
         let ty = ProgramType::UInt32;
         let pointer = SpecValue::Native(ProgramValue::typed_pointer(

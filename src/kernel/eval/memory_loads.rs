@@ -9142,9 +9142,7 @@ mod tests {
             .with_materialized_memory_at_current_point(observed);
         let overwritten = observed.memory().clone().store(
             cell.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         );
         let overwritten = observed.clone().with_memory(overwritten);
         for read in [
@@ -11561,9 +11559,7 @@ mod tests {
         );
         let partial = state.clone().with_memory(state.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         ));
         assert!(!context.pointer_provenance_match(&read(&partial).0, &stored));
     }
@@ -11725,9 +11721,7 @@ mod tests {
         );
         let overwritten = state.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         );
         let overwritten = state.with_memory(overwritten);
         let changed = read(&overwritten, &field);
@@ -11833,9 +11827,7 @@ mod tests {
         let before = read(&memory);
         let overwritten = memory.store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         );
         assert!(
             overwritten.known_value(&field).is_some(),
@@ -12074,7 +12066,7 @@ mod tests {
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
             .store(
                 write.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
         assert!(memory.known_value(&slot).is_none());
         let variable = load_variable_for_exact_cell(
@@ -12564,9 +12556,7 @@ mod tests {
         );
         let overwritten = observed.memory().clone().store(
             address.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                0u32.into(),
-            )),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::int32_literal(0)),
         );
         let overwritten = observed.with_memory(overwritten);
         let changed = read(&overwritten, &context);
@@ -13777,9 +13767,7 @@ mod structural_read_connective_tests {
         let address = Address::symbolic(Variable(989_031));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -13901,9 +13889,7 @@ mod structural_read_connective_tests {
         let address = Address::symbolic(Variable(989_038));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         ));
         let read = OldMachineTerm::read_named(ProgramPoint::at(&memory), address, LoadKind::Int32);
         let right = OldMachineTerm::constant(3);
@@ -14049,9 +14035,7 @@ mod structural_read_connective_tests {
         let address = Address::symbolic(Variable(989_032));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -14098,9 +14082,7 @@ mod structural_read_connective_tests {
         let address = Address::symbolic(Variable(989_031));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                37u32.into(),
-            )),
+            crate::kernel::test_terms::int32_literal_value(37),
         ));
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),

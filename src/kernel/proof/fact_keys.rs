@@ -3747,10 +3747,9 @@ mod proposition_identity_tests {
             .with_uninitialized_block(other.base.clone(), 4)
             .store(array.clone(), crate::kernel::uint8(7u32));
         let key = proposition_identity_key(&local_definedness_fact(&before, 81_001)).unwrap();
-        let disjoint = before.clone().store(
-            other,
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
-        );
+        let disjoint = before
+            .clone()
+            .store(other, crate::kernel::test_terms::int32_literal_value(9));
         assert_eq!(
             Some(key.clone()),
             proposition_identity_key(&local_definedness_fact(&disjoint, 81_002))
@@ -3762,7 +3761,7 @@ mod proposition_identity_tests {
         let resized = before.clone().with_block(array.base.clone(), 8);
         let unknown_write = before.clone().store(
             Address::symbolic(Variable(81_003)),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         for changed in [affected, retired, resized, unknown_write] {
             assert_ne!(

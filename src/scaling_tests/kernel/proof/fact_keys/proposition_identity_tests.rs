@@ -48,9 +48,7 @@ fn local_definedness_identity_ignores_unrelated_store_history() {
                     format!("local:defined-unrelated-{index}").into(),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    index.into(),
-                )),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
         }
         let goal = local_definedness_fact(&memory, 82_001);

@@ -563,9 +563,7 @@ fn definedness_preservation_ignores_history_and_ambient_facts() {
                 at: None,
                 memory: memory.clone().store(
                     pointer.clone(),
-                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                        (i as u32).into(),
-                    )),
+                    crate::kernel::test_terms::int32_literal_value(i as u32),
                 ),
                 pointer: pointer.clone(),
                 value_type: *value_type,

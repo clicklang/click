@@ -1042,7 +1042,7 @@ mod separated_range_frame_tests {
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
             data.offset_by_elements(crate::kernel::MachineOperandView::Shared(&actual_index), 4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         (
             Address::loaded_value(&before, &field),
@@ -1073,7 +1073,7 @@ mod separated_range_frame_tests {
         }
         let partial = crate::kernel::intern_memory(memory.memory().clone().store(
             field.offset_by_bytes(4),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(2u32.into())),
+            crate::kernel::test_terms::int32_literal_value(2),
         ));
         let overwritten = Address::loaded_value(&partial, &field);
         assert!(

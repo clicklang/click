@@ -773,7 +773,7 @@ mod tests {
         let before = SymbolicMemory::new();
         let after = before.clone().store(
             base.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let mut labels = MemoryStateLabels::default();
         for memory in [before, after] {

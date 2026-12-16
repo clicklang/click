@@ -13165,8 +13165,7 @@ mod pending_reallocation_diagnostics_tests {
             zeroed_prefix: Some(4),
             copied_cells: vec![(
                 AddressOffset::constant(0),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9.into()))
-                    .into(),
+                crate::kernel::test_terms::int32_literal_value(9).into(),
             )],
             initialized_prefix: vec![(0, 4)],
         };

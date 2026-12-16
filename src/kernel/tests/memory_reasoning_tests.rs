@@ -1548,9 +1548,7 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
     for offset in [0, 4] {
         let after = before.memory().clone().store(
             field.offset_by_bytes(offset),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &int32_literal(7),
-            ))),
+            uint32_value(int32_literal(7)),
         );
         assert!(
             prove_program_condition_fact_transport(

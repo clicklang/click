@@ -164,9 +164,7 @@ fn read_validity_state_buckets_keep_exact_hits_and_bounded_misses() {
         for index in 0..size {
             memory = memory.store(
                 other.clone(),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    (index as u32).into(),
-                )),
+                crate::kernel::test_terms::int32_literal_value(index as u32),
             );
             context = context.assume_proposition(Proposition::MemoryReadDefined {
                 point: Default::default(),
