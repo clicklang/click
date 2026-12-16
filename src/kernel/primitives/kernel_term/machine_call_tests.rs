@@ -444,10 +444,11 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     );
     let second_root = KernelTermImport::default().machine_call(format, &second);
     for (call, producer) in [(&root, &application), (&second_root, &second)] {
-        assert!(std::ptr::eq(
-            call.machine_conversion_leaf().unwrap(),
-            producer.native_call(),
-        ));
+        assert_eq!(
+            call.captured_machine_application().unwrap().payload_id(),
+            producer.payload_id()
+        );
+        assert!(!producer.has_native_call_output());
     }
     for (call, expected) in [(&root, None), (&second_root, Some(class))] {
         let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
@@ -617,7 +618,13 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         );
         let imported = KernelTermImport::default().machine_call(format, &application);
         if warm {
-            imported.machine_conversion_leaf().unwrap();
+            let identity = imported.machine_call_identity().unwrap();
+            assert_eq!(identity, application.identity());
+            let arguments = KernelTermExport::default().machine_call_arguments(imported.children());
+            assert!(matches!(
+                arguments.as_slice(),
+                [PureFunctionArgument::SharedMachine(_)]
+            ));
         }
         let child = imported.children()[0].clone();
         let retained = SharedPureApplication::intern_fixture(
@@ -629,15 +636,13 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         let exports = KernelTermExport::machine_export_count();
         let produced = KernelTermImport::default().machine_call(format, &retained);
         assert_eq!(imported, produced);
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } =
-            produced.machine_conversion_leaf().unwrap()
-        else {
-            panic!()
-        };
-        let [PureFunctionArgument::SharedMachine(argument)] = arguments.as_slice() else {
-            panic!("an earlier native input must not materialize a retained prefix");
+        let producer = produced.captured_machine_application().unwrap();
+        assert_eq!(producer.payload_id(), retained.payload_id());
+        let PureFunctionArgument::SharedMachine(argument) = producer.argument(0) else {
+            panic!("an earlier input must not materialize a retained prefix");
         };
         assert_eq!(argument.shared_operand(), Some(&child));
+        assert!(!producer.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

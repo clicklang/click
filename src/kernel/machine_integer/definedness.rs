@@ -165,12 +165,12 @@ pub(crate) fn overflow_query_of_integer_bound(
                     view.observe(ty).map(SharedIntegerTerm::from)
                         == Some(SharedIntegerTerm::from_root(side.clone()))
                 };
-                let view = machine.operand_view_preserving_casts();
+                let view = machine.operand_view();
                 if machine.ty().format().bits() == ty.format().bits() && reads_side(view) {
                     return Some(ComparisonOperand::Observation(view.retain(ty)));
                 }
                 let widened = machine.cast_operand(ty);
-                reads_side(widened.operand_view_preserving_casts())
+                reads_side(widened.operand_view())
                     .then_some(ComparisonOperand::Observation(widened))
             }
             KernelTermNode::IntegerLiteral(value) => ComparisonOperand::literal_at(ty, value),

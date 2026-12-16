@@ -36,8 +36,7 @@ pub(crate) fn explicit_mathematical(
         return None;
     };
     let ty = machine.ty();
-    let (operation, [left, right]) =
-        representation::view_operation(ty, machine.operand_view_preserving_casts())?;
+    let (operation, [left, right]) = representation::view_operation(ty, machine.operand_view())?;
     Some((ty, operation.exact(left.observe(ty)?, right.observe(ty)?)))
 }
 
@@ -86,7 +85,7 @@ fn mathematical_operation_of(
     // an observation of a stored read needs the read-over-write adapter;
     // recursively expanding an explicit operation changes the identity the
     // source expression asks for.
-    let view = machine.operand_view_preserving_casts();
+    let view = machine.operand_view();
     if let Some((operation, [left, right])) = representation::view_operation(ty, view) {
         return Some((
             operation,
@@ -290,19 +289,15 @@ pub(crate) fn machine_operation_of_integer_value_shared(
         let reading = IntegerTerm::Machine(machine.clone());
         if machine.ty().format().bits() == ty.format().bits()
             && machine
-                .operand_view_preserving_casts()
+                .operand_view()
                 .observe(ty)
                 .is_some_and(|observed| *observed.value_read() == reading)
         {
-            return Some((
-                machine.operand_view_preserving_casts().retain(ty),
-                low,
-                high,
-            ));
+            return Some((machine.operand_view().retain(ty), low, high));
         }
         let widened = machine.cast_operand(ty);
         widened
-            .operand_view_preserving_casts()
+            .operand_view()
             .observe(ty)
             .filter(|observed| *observed.value_read() == reading)?;
         Some((widened, low, high))

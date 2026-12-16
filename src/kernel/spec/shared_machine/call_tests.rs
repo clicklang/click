@@ -215,25 +215,21 @@ fn common_call_root_readings_keep_wide_refusals_and_borrow_arguments() {
             &crate::kernel::DeclaredResultType::int32()
         );
         assert_eq!(root.children(), &[roots::int32_variable(995810)]);
-        // TODO(M5-delete): machine_conversion_leaf returns a borrowed word.
-        // Inspect the compatibility output itself. The call node need not
-        // retain an application object for each result width.
-        let leaf = root.machine_conversion_leaf().unwrap();
-        let OldMachineTerm::ClickFunctionApplication {
-            name,
-            arguments,
-            declared,
-        } = leaf
-        else {
+        let KernelTermNode::Call { name, arguments } = root.node() else {
             panic!("a machine call")
         };
         assert_eq!(name, "borrowed_call");
-        assert_eq!(declared, root.declared_result());
-        let [PureFunctionArgument::SharedMachine(arg)] = arguments.as_slice() else {
+        let identity = root.machine_call_identity().unwrap();
+        let selected = KernelTermExport::default().machine_call_arguments(arguments);
+        let [PureFunctionArgument::SharedMachine(arg)] = selected.as_slice() else {
             panic!("retained machine argument")
         };
         assert_eq!(arg.shared_operand(), Some(&roots::int32_variable(995810)));
-        assert!(std::ptr::eq(leaf, root.machine_conversion_leaf().unwrap()));
+        assert!(std::sync::Arc::ptr_eq(
+            &identity,
+            &root.machine_call_identity().unwrap()
+        ));
+        assert!(!root.has_exported_machine_leaf());
         assert_eq!(MachineOperandView::Shared(&root).root_width(), None);
         assert_eq!(
             MachineOperandView::Shared(&root).accepts_cast_operand(format),

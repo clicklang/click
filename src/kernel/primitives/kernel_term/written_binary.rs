@@ -32,18 +32,13 @@ impl StoredBinaryOperand {
             return input;
         }
         self.0.written.get_or_init(|| {
-            root.written_machine_atom()
+            root.written_atom_or_address()
                 .or_else(|| {
                     root.cache_descriptor_read()
                         .map(|read| read.clone().into_word())
                 })
                 .or_else(|| root.written_machine_input().cloned())
-                .or_else(|| match root.node() {
-                    KernelTermNode::IntegerAddress { .. } => {
-                        root.machine_conversion_leaf().cloned()
-                    }
-                    _ => root.written_operator(),
-                })
+                .or_else(|| root.written_operator())
                 .unwrap_or_else(|| KernelTermExport::machine(root).expect("written binary operand"))
         })
     }

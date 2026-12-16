@@ -818,7 +818,7 @@ mod handle_tests {
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
         assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
-        assert!(shared.machine_conversion_leaf().is_none());
+        assert!(!shared.has_cached_machine_leaf());
         let exports = KernelTermExport::machine_export_count();
         let stored = super::super::StoredProgramValue::from(super::super::ExecutionValue::from(
             shared.clone(),

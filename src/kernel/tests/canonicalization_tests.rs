@@ -438,7 +438,7 @@ fn canonical_offset_term_is_complete_and_idempotent_at_multiple_depths() {
         assert!(
             matches!(leaf.view(),
                 crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-                    if value.operand_view_preserving_casts().same_written_cell(view(&read))
+                    if value.operand_view().same_written_cell(view(&read))
             ),
             "the deepest scaled index should retain its read at depth {depth}: {leaf:?}",
         );

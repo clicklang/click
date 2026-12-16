@@ -6372,16 +6372,26 @@ mod machine_integer_substitution_tests {
             LoadKind::Int32,
         )
         .unwrap();
-        let address_root = KernelTerm::numeric_address_term(
-            MachineIntegerType::UInt64,
-            &before,
-            AddressObjectClass::new(Some(class.clone())),
+        // The symbolic block can lend its address. A range bound on a
+        // non-inline block instead needs a cached address after selection.
+        let bound = Address::range_bound(
+            &crate::kernel::AddressBase::Concrete("indexed-range".into()),
+            before.offset.clone(),
         );
+        let addresses = [&before, &bound].map(|pointer| {
+            KernelTerm::numeric_address_term(
+                MachineIntegerType::UInt64,
+                pointer,
+                AddressObjectClass::new(Some(class.clone())),
+            )
+        });
         let replacement_root = crate::kernel::test_terms::int32_literal(7);
         for warm in [false, true] {
             if warm {
                 read_root.cache_descriptor_read();
-                address_root.machine_conversion_leaf();
+                for (root, pointer) in addresses.iter().zip([&before, &bound]) {
+                    assert_eq!(root.written_integer_address(), Some(pointer));
+                }
             }
             let rewrite = |root: &KernelTerm| {
                 let word =
@@ -6393,13 +6403,18 @@ mod machine_integer_substitution_tests {
             assert_eq!(site.read_version_id(), point.read_version_id());
             assert_eq!(site.seen_memory(), point.seen_memory());
             assert_eq!((pointer, kind), (&after, LoadKind::Int32));
-            let next_address = rewrite(&address_root);
-            let (pointer, object_class) =
-                next_address.operand_view().integer_address_parts().unwrap();
-            assert_eq!(pointer.written().unwrap(), &after);
-            assert_eq!(object_class, Some(&class));
+            let range_after = bound.with_offset(after.offset.clone());
+            for (root, expected) in addresses.iter().zip([&after, &range_after]) {
+                let next_address = rewrite(root);
+                let (pointer, object_class) =
+                    next_address.operand_view().integer_address_parts().unwrap();
+                assert_eq!(pointer.written().unwrap(), expected);
+                assert_eq!(object_class, Some(&class));
+                assert!(!root.has_exported_machine_leaf());
+            }
             assert_eq!(read_root.has_cached_machine_leaf(), warm);
-            assert_eq!(address_root.has_cached_machine_leaf(), warm);
+            assert!(!addresses[0].has_cached_machine_leaf());
+            assert_eq!(addresses[1].has_cached_machine_leaf(), warm);
         }
         assert_eq!(
             substitute_bitvector_variable_in_proposition(

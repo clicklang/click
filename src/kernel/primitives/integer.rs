@@ -4440,10 +4440,18 @@ mod tests {
         let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
             .with_declared_object_class(Some(class.clone()));
         let arguments = vec![
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt16,
-                OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt16),
-            )),
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_selected_read_root(
+                    MachineIntegerType::UInt16,
+                    crate::kernel::test_terms::machine_read(
+                        MachineIntegerType::UInt16,
+                        point.clone(),
+                        address.clone(),
+                        LoadKind::UInt16,
+                    ),
+                )
+                .unwrap(),
+            ),
             PureFunctionArgument::ArrayRef {
                 point: Some(point.clone()),
                 pointer: ProgramValue::Pointer(pointer),
@@ -4490,8 +4498,9 @@ mod tests {
         assert!(!call.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let written = root.machine_conversion_leaf().unwrap();
-        assert!(std::ptr::eq(written, call.native_call()));
+        assert_eq!(call.payload_id(), application.payload_id());
+        let written = call.native_call();
+        assert!(std::ptr::eq(written, application.native_call()));
         let OldMachineTerm::ClickFunctionApplication {
             name, arguments, ..
         } = written

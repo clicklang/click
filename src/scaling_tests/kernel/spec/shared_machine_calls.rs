@@ -146,14 +146,11 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
         let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
         assert!(at.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (cell, LoadKind::UInt16));
-        let numeric = cast
-            .operand_view_preserving_casts()
-            .observe(destination)
-            .unwrap();
+        let numeric = cast.operand_view().observe(destination).unwrap();
         assert_eq!(numeric.value_read(), &IntegerTerm::Machine(value.clone()));
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let (spelling, from, to, inner) = cast.operand_view_preserving_casts().cast().unwrap();
+        let (spelling, from, to, inner) = cast.operand_view().cast().unwrap();
         assert_eq!(
             (spelling, from, to),
             (

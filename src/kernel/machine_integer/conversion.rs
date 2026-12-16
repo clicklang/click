@@ -302,8 +302,7 @@ pub(crate) fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
         return Vec::new();
     };
     use crate::kernel::MachineCastSpelling as E;
-    let Some((encoding, source, _, operand)) = machine.operand_view_preserving_casts().cast()
-    else {
+    let Some((encoding, source, _, operand)) = machine.operand_view().cast() else {
         return Vec::new();
     };
     let candidates = match encoding {
@@ -379,7 +378,7 @@ pub(crate) fn widened_narrow_word(
     let IntegerTerm::Machine(machine) = observed else {
         return None;
     };
-    let view = machine.operand_view_preserving_casts();
+    let view = machine.operand_view();
     match machine.ty().format().bits() {
         16 | 32 => Some(match view.cast() {
             Some((E::Generic, source, destination, operand))
@@ -416,7 +415,7 @@ pub(crate) fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) ->
     if source.bits() >= 32 || destination == source || !destination.contains(source) {
         return false;
     }
-    match machine.operand_view_preserving_casts().cast() {
+    match machine.operand_view().cast() {
         Some((MachineCastSpelling::Generic, from, _, value)) => {
             from == operand.ty() && value.retain(operand.ty()) == *operand
         }
@@ -447,7 +446,7 @@ fn cast_of_written_sign_cast(
     else {
         return None;
     };
-    let (encoding, source, destination, _) = written.operand_view_preserving_casts().cast()?;
+    let (encoding, source, destination, _) = written.operand_view().cast()?;
     if encoding != MachineCastSpelling::Generic
         || source.format().bits() != 32
         || destination.format().bits() != 32
@@ -504,7 +503,7 @@ fn cast_through_readings(
     // destination range, the conversion leaves that word unchanged.
     // The same bounds are still required.
     if let Some((MachineCastSpelling::Generic, through, destination, inner)) =
-        machine.operand_view_preserving_casts().cast()
+        machine.operand_view().cast()
         && destination == machine.ty()
         && through.format().bits() <= 32
         && through.format().contains(destination.format())
@@ -555,7 +554,7 @@ fn masked_narrowing(
         return false;
     }
     let Some((format, MachineBinaryOp::BitwiseAnd, [left, right])) =
-        machine.operand_view_preserving_casts().binary()
+        machine.operand_view().binary()
     else {
         return false;
     };
@@ -564,9 +563,7 @@ fn masked_narrowing(
     }
     let mask = (1u32 << machine.ty().format().bits()) - 1;
     let is_mask = |bits: crate::kernel::MachineOperandView<'_>| bits.written_word32() == Some(mask);
-    let source = operand
-        .operand_view_preserving_casts()
-        .retain(MachineIntegerType::Int32);
+    let source = operand.operand_view().retain(MachineIntegerType::Int32);
     (is_mask(right) && left.retain(MachineIntegerType::Int32) == source)
         || (is_mask(left) && right.retain(MachineIntegerType::Int32) == source)
 }
@@ -577,10 +574,7 @@ fn cast_operand_identity(
 ) -> Option<crate::kernel::MachineIntegerFormat> {
     use crate::kernel::{KernelTermNode as N, MachineBinaryOp, MachineCastSpelling as E};
     let (source, destination) = (operand.ty(), machine.ty());
-    if !operand
-        .operand_view_preserving_casts()
-        .accepts_cast_operand(source)
-    {
+    if !operand.operand_view().accepts_cast_operand(source) {
         return None;
     }
     let term = operand.producer_root();
@@ -603,7 +597,7 @@ fn cast_operand_identity(
             return false;
         };
         machine
-            .operand_view_preserving_casts()
+            .operand_view()
             .written_word32()
             .is_some_and(|bits| literal.word32() == Some(bits))
     };
@@ -627,7 +621,7 @@ fn cast_operand_identity(
         && !source.format().is_signed()
         && destination.format().bits() == 32
         && operand
-            .operand_view_preserving_casts()
+            .operand_view()
             .binary()
             .is_some_and(|(format, op, children)| {
                 format.format().bits() == 32

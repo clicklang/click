@@ -941,7 +941,7 @@ fn constant_comparison_subject(
     {
         use crate::kernel::machine_integer::comparison::ComparisonOperand;
         let [left, right] = view.operands.each_ref().map(|operand| match operand {
-            ComparisonOperand::Observation(machine) => machine.operand_view_preserving_casts(),
+            ComparisonOperand::Observation(machine) => machine.operand_view(),
             _ => operand.operand_view(),
         });
         match (
