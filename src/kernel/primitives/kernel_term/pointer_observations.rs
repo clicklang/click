@@ -92,20 +92,6 @@ impl KernelTerm {
         }
     }
 
-    /// Read the single word required by a native cast or rewrite result.
-    // TODO(M5-delete): term_operations.rs still constructs native pointer casts.
-    #[cfg(test)]
-    pub(in crate::kernel) fn written_object_pointer_word(
-        format: MachineIntegerType,
-        address: &Address,
-        class: Option<crate::kernel::effective_type::CAccessClass>,
-    ) -> OldMachineTerm {
-        let word = Self::rewritten_integer_address(format, address, class);
-        word.written_machine_atom()
-            .or_else(|| word.machine_conversion_leaf().cloned())
-            .expect("pointer observation or folded null")
-    }
-
     pub(crate) fn shared_pointer_address_observation(
         format: MachineIntegerType,
         address: SharedAddress,

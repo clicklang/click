@@ -2618,6 +2618,7 @@ impl KernelTerm {
         Self::from_written_word_input(format, WrittenWordInput::from_call(name, slots))
     }
 
+    #[cfg(test)]
     pub(in crate::kernel::primitives) fn from_owned_machine_leaf(
         format: MachineIntegerType,
         leaf: WrittenOperandLeaf,
