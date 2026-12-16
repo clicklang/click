@@ -2079,12 +2079,7 @@ impl TermClasses {
         width: crate::kernel::CarrierWidth,
         operands: [crate::kernel::MachineOperandView<'_>; N],
     ) -> [u64; N] {
-        let ids = operands.map(|operand| match operand {
-            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
-            crate::kernel::MachineOperandView::Shared(root) => {
-                self.intern_shared_machine(root, width)
-            }
-        });
+        let ids = operands.map(|operand| self.intern_machine_operand(operand, width));
         self.register_pending_loads();
         ids
     }
@@ -2160,14 +2155,7 @@ impl TermClasses {
         lower: i64,
         upper: i64,
     ) {
-        let node = match term {
-            crate::kernel::MachineOperandView::Shared(term) => {
-                self.intern_shared_machine(term, crate::kernel::CarrierWidth::Bits32)
-            }
-            crate::kernel::MachineOperandView::Old(term) => {
-                self.intern_typed_machine(term, crate::kernel::CarrierWidth::Bits32)
-            }
-        };
+        let node = self.intern_machine_operand(term, crate::kernel::CarrierWidth::Bits32);
         self.register_pending_loads();
         let root = self.root(node);
         let previous = self

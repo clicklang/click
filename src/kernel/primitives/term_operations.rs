@@ -1,8 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::OverflowOperation;
-#[cfg(test)]
-use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
@@ -714,30 +712,6 @@ impl KernelTerm {
 }
 
 impl OldMachineTerm {
-    pub(crate) fn address_pointer(&self) -> Option<&Address> {
-        match self {
-            Self::IntegerAddress(pointer, _) => Some(pointer),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn opaque_conversion(name: impl Into<String>, value: Self) -> Self {
-        let name = name.into();
-        if let Some((carrier, bits)) = value.written_literal_bits()
-            && let Some((format, bits)) =
-                crate::kernel::primitives::float_conversion::folded_word_conversion(
-                    &name, carrier, bits,
-                )
-        {
-            return Self::literal_word(format, bits);
-        }
-        Self::PureFunctionApplication {
-            name,
-            arguments: vec![value],
-        }
-    }
-
     pub fn var(var: Variable) -> Self {
         let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), var);
         Self::RetainedVariable(RetainedMachineVariable(root))
@@ -1429,34 +1403,6 @@ impl OldMachineTerm {
     pub(crate) fn bitvector64_as_const(&self) -> Option<u64> {
         self.uint64_as_const()
             .or_else(|| self.int64_as_const().map(|value| value as u64))
-    }
-
-    /// Construct the binary operator as written, without evaluating either operand.
-    #[cfg(test)]
-    pub(crate) fn written_binary(
-        format: MachineIntegerType,
-        op: MachineBinaryOp,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        let right_format = MachineOperandView::from(&right).binary_right_format(op, format);
-        Self::RetainedBinary {
-            format,
-            op,
-            left: kernel_term::StoredBinaryOperand::new(machine_word_root(format, left)),
-            right: kernel_term::StoredBinaryOperand::new(machine_word_root(right_format, right)),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn written_unary(
-        format: MachineIntegerType,
-        op: MachineUnaryOp,
-        operand: OldMachineTerm,
-    ) -> Self {
-        let child = machine_word_root(format, operand);
-        let root = KernelTerm::machine_unary_shared(format, op, child);
-        Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
     }
 }
 

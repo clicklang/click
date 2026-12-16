@@ -214,19 +214,6 @@ impl MachineAtom {
     }
     /// K1 gives an unsigned 32-bit literal the same class as the signed
     /// spelling of its low word.
-    fn int32(value: crate::kernel::MachineOperandView<'_>) -> Self {
-        use crate::kernel::MachineIntegerType::{Int32, UInt32};
-        if let Some((UInt32, bits)) = value.written_literal_bits() {
-            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-            format_audit::record(
-                WordIdentity::UInt32ConstantPeeled,
-                std::panic::Location::caller(),
-            );
-            return Self::literal(Int32, u128::from(crate::kernel::constant_u32(bits)));
-        }
-        Self::from_operand(Int32, value)
-    }
-
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         self.0.operand_view()
     }
