@@ -126,7 +126,16 @@ pub(super) fn load_free(root: V<'_>) -> bool {
             pending.extend(operands.iter().map(|child| (V::Shared(child), true)));
             continue;
         }
-        if written_argument && let V::Shared(root) = view {
+        let retained = matches!(view, V::Shared(root) if matches!(root.node(),
+            N::MachineObservationInput { .. } | N::WrittenMachine(_)));
+        let view = if retained {
+            view.written_producer()
+        } else {
+            view
+        };
+        if (written_argument || retained)
+            && let V::Shared(root) = view
+        {
             match root.node() {
                 N::FloatLiteral { .. } => continue,
                 N::FloatConvert { operand, .. } => {
@@ -137,19 +146,21 @@ pub(super) fn load_free(root: V<'_>) -> bool {
             }
         }
         if (written_argument
+            || retained
             || matches!(view, V::Old(_))
             || matches!(view, V::Shared(root) if root.node().written_word_slots().is_some()))
             && let Some((_, arguments)) = view.word_call()
         {
-            pending.extend(arguments.iter().map(|arg| (arg, true)));
+            if !push_index_arguments(arguments, &mut pending) {
+                return false;
+            }
             continue;
         }
         let child = |operand| (operand, written_argument);
-        if let V::Shared(root) = view
-            && let Some(word) = root.retained_machine_input()
-        {
-            pending.push(child(V::Old(word)));
-        } else if let Some((_, arms)) = view.conditional_view() {
+        if retained && view.written_leaf().is_some() {
+            continue;
+        }
+        if let Some((_, arms)) = view.conditional_view() {
             pending.extend(arms.map(child));
         } else if let Some((_, _, _, operand)) = view.cast() {
             pending.push(child(operand));
@@ -164,6 +175,12 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                 V::Shared(root) => match root.node() {
                     N::MachineLiteral(_) | N::Variable(_) => continue,
                     N::ThreadHandle(_) if written_argument => continue,
+                    node if let Some(address) = node
+                        .written_word_slot()
+                        .and_then(|slot| slot.written_address()) =>
+                    {
+                        address
+                    }
                     N::IntegerAddress { address, .. } => {
                         let Ok(address) = address.written() else {
                             return false;
@@ -185,6 +202,45 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                     .into_iter()
                     .map(|index| (index.operand_view(), false)),
             );
+        }
+    }
+    true
+}
+
+/// Inspect the selected operands of nested word calls. An unsized
+/// argument can carry a read or an address without a typed expression.
+fn push_index_arguments<'a>(
+    arguments: crate::kernel::MachineCallWords<'a>,
+    pending: &mut Vec<(V<'a>, bool)>,
+) -> bool {
+    use crate::kernel::MachineCallWords;
+    let mut calls = vec![arguments];
+    while let Some(words) = calls.pop() {
+        let MachineCallWords::Written(slots) = words else {
+            pending.extend(words.iter().map(|arg| (arg, true)));
+            continue;
+        };
+        for (index, slot) in slots.iter().enumerate() {
+            if let Some(root) = slot.syntax_root() {
+                pending.push((V::Shared(root), true));
+                continue;
+            }
+            if !consume_surface_synthesis_work("local-index") {
+                return false;
+            }
+            if let Some((_, arguments)) = words.retained_untyped_call(index) {
+                calls.push(arguments);
+            } else if let Some(address) = slot.written_address() {
+                pending.extend(
+                    address
+                        .offset
+                        .scaled_operands()
+                        .into_iter()
+                        .map(|index| (index.operand_view(), false)),
+                );
+            } else {
+                return false;
+            }
         }
     }
     true
@@ -256,6 +312,36 @@ mod tests {
             assert_eq!(load_free(V::Shared(&root)), expected, "{root:?}");
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.node().written_call_has_native_output());
+        }
+    }
+
+    #[test]
+    fn local_index_follows_selected_calls_and_casts_without_producing_words() {
+        use crate::kernel::test_terms as t;
+        let _session = VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let ty = MachineIntegerType::Int32;
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let read = t::int32_read(point, Address::symbolic(Variable(1014022)));
+        for (source, expected) in [(t::int32_variable(1014023), true), (read, false)] {
+            let nested = t::nested_word_call(ty, "outer", "inner", [source]);
+            let slot = t::selected_word_call(ty, &nested);
+            let observed = KernelTerm::machine_observation_leaf(ty, slot);
+            let cast = KernelTerm::fixture_written_cast(
+                ty,
+                MachineIntegerType::Int64,
+                t::int32_variable(1014024),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            for root in [&nested, &observed] {
+                assert_eq!(load_free(V::Shared(root)), expected);
+                assert!(!root.node().written_call_has_native_output());
+            }
+            assert!(load_free(V::Shared(&cast)));
+            assert!(!cast.written_compound_has_native_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

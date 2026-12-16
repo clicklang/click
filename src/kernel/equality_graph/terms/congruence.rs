@@ -637,6 +637,24 @@ impl TermClasses {
         )
     }
 
+    pub(super) fn intern_written_machine_call(
+        &mut self,
+        name: &str,
+        slots: &[ApplicationSlot],
+        width: W,
+    ) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((
+                CallInput::WrittenMachine(name, slots),
+                CallHead::Machine(width),
+            )),
+        )
+    }
+
     pub(super) fn intern_retained_machine_call(
         &mut self,
         name: &str,

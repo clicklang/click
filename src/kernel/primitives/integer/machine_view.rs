@@ -1970,8 +1970,11 @@ impl<'a> MachineOperandView<'a> {
                 }
                 _ => {}
             }
-            if let Some(value) = term.retained_machine_input() {
-                return Self::Old(value).observe(ty);
+            if matches!(
+                term.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
+            ) {
+                return self.observe_retained(ty);
             }
         }
         crate::kernel::machine_integer::format_audit::record_word_operator(ty, self);
@@ -2017,8 +2020,49 @@ impl<'a> MachineOperandView<'a> {
                     )?,
                 ))
             }
-            Self::Old(value) => IntegerTerm::from_written_machine(ty, value.clone()),
+            Self::Old(_) => self.observe_retained(ty),
         }
+    }
+
+    /// Read literal casts at their source width. Nonliteral inputs retain
+    /// the outer spelling, even when the numeric reading skips a cast.
+    fn observe_retained(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
+        if ty.format().bits() == 128 {
+            crate::instrumentation::record_deterministic_work(1);
+            if !ty.accepts_wide_operand(self) {
+                return None;
+            }
+        }
+        let mut input = self;
+        let mut reading = ty;
+        let mut observed = ty;
+        let mut outer = true;
+        while let Some((spelling, from, to, child)) = input.cast() {
+            match cast_reading(reading, spelling, from, to)? {
+                CastReading::Keep => break,
+                CastReading::Destination => {
+                    if outer {
+                        observed = to;
+                    }
+                    reading = to;
+                }
+                CastReading::Operand(format) => {
+                    reading = format;
+                    input = child;
+                }
+            }
+            outer = false;
+        }
+        if input.written_literal_bits().is_some() {
+            let value = input.written_literal()?.constant_at(reading)?;
+            return Some(IntegerTerm::constant(value.to_integer()));
+        }
+        Some(IntegerTerm::Machine(match self {
+            Self::Shared(source) => {
+                SharedMachineIntegerTerm::from_retained_input(observed, source)?
+            }
+            Self::Old(word) => SharedMachineIntegerTerm::intern(observed, word.clone()),
+        }))
     }
 
     /// Whether a source can be selected as one atom. Keep literal roots
@@ -2420,6 +2464,44 @@ mod tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
+    }
+
+    #[test]
+    fn observing_retained_casts_uses_source_width_and_keeps_the_supplied_spelling() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt128};
+        let _session = crate::kernel::VerificationSession::enter();
+        let literal = KernelTerm::fixture_written_cast(Int32, Int64, int32_literal(u32::MAX));
+        let variable = int32_variable(990_402);
+        let named = KernelTerm::fixture_written_cast(Int32, Int64, variable.clone());
+        let typed =
+            KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, Int32, Int64, variable);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            MachineOperandView::Shared(&literal).observe(Int64),
+            Some(IntegerTerm::constant_i64(-1))
+        );
+        assert!(
+            MachineOperandView::Shared(&literal)
+                .observe(UInt32)
+                .is_none()
+        );
+        assert!(
+            MachineOperandView::Shared(&named)
+                .observe(UInt128)
+                .is_none()
+        );
+        let Some(IntegerTerm::Machine(observation)) =
+            MachineOperandView::Shared(&named).observe(Int64)
+        else {
+            panic!("named widening");
+        };
+        assert_eq!(observation.ty(), Int64);
+        assert_eq!(observation.shared_operand(), Some(&typed));
+        assert_eq!(observation.written_producer(), &named);
+        assert!(!named.written_compound_has_native_output());
+        assert!(!literal.written_compound_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

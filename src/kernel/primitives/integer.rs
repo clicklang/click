@@ -1668,13 +1668,13 @@ impl SharedMachineIntegerTerm {
         })
     }
 
-    fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
+    fn with_exact_slot(identity: Self, slot: WrittenWordSlot) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
             fingerprint: identity.0.fingerprint,
             ty: identity.ty(),
             operand: MachineIntegerOperand::ExactWritten {
-                root: KernelTerm::from_written_word_slot(identity.ty(), value.into()),
+                root: KernelTerm::from_written_word_slot(identity.ty(), slot),
                 _identity: identity,
             },
             reading: OnceLock::new(),
@@ -1689,10 +1689,93 @@ impl SharedMachineIntegerTerm {
             OldMachineTerm::MemoryLoad(read) => Self::registered_read_observation(ty, &read),
             call @ OldMachineTerm::PureFunctionApplication { .. } => {
                 let identity = Self::intern_numeric(ty, call.clone());
-                Self::with_exact_word(identity, call)
+                Self::with_exact_slot(identity, call.into())
             }
             word => Self::intern_numeric(ty, word),
         }
+    }
+
+    /// Observe an input whose producer still has a selected spelling.
+    /// A call can admit an arithmetic identity while its unsized argument
+    /// descriptors remain part of the exact input.
+    pub(in crate::kernel) fn from_retained_input(
+        ty: MachineIntegerType,
+        mut source: &KernelTerm,
+    ) -> Option<Self> {
+        use KernelTermNode as N;
+        use WrittenWordSlot as Slot;
+        while let N::MachineObservationInput { observation, .. } = source.node() {
+            source = observation.written_producer();
+        }
+        if let N::ImportedScalar(input) = source.node() {
+            MachineIntegerType::from_program_type(input.carrier())?;
+        }
+        match source.node() {
+            N::ApplicationCount(count) => {
+                return Some(Self::count_observation(ty, &count.application));
+            }
+            N::IntegerAddress {
+                address,
+                object_class,
+                ..
+            } => {
+                return Some(Self::address_observation(
+                    ty,
+                    address,
+                    AddressObjectClass::new(object_class.clone()),
+                ));
+            }
+            N::MemoryLoad { .. } => {
+                return Self::from_selected_read_root(ty, source.with_machine_observation_type(ty));
+            }
+            N::Call { .. } => {
+                if let Some(application) = source.captured_machine_application() {
+                    return Some(Self::from_click_application(ty, application.clone()));
+                }
+                return Self::observe_call_root(ty, source.with_machine_observation_type(ty));
+            }
+            _ => {}
+        }
+        match source.node().written_word_slot() {
+            Some(Slot::Read(read, _)) => return Some(Self::registered_read_observation(ty, read)),
+            Some(Slot::Address(address, class, _)) => {
+                return Some(Self::address_observation(
+                    ty,
+                    address.shared(),
+                    class.clone(),
+                ));
+            }
+            Some(Slot::MixedCall(call)) => {
+                return Some(Self::from_click_application(ty, call.application()));
+            }
+            Some(slot @ Slot::Float(_)) => {
+                let root = KernelTerm::from_written_word_slot(ty, slot.retained_input());
+                return Some(Self::with_exact_slot(
+                    Self::opaque_identity(ty, root),
+                    slot.retained_input(),
+                ));
+            }
+            _ => {}
+        }
+        let root = KernelTermImport::default().machine_operator_input(source, ty)?;
+        let identity = if root.node().written_word_slots().is_some() {
+            Self::word_call_identity(ty, &root)
+        } else {
+            Self::observe_shared(ty, root)?
+        };
+        if let Some(slot) = source.node().selected_call_input() {
+            return Some(Self::with_exact_slot(identity, slot));
+        }
+        if let MachineIntegerOperand::Shared { native_source, .. } = &identity.0.operand
+            && native_source.get().is_none()
+            && let Some(slot) = source.node().written_word_slot()
+        {
+            let supplied = KernelTerm::from_written_word_slot(ty, slot.retained_input());
+            let _ = native_source.set(MachineIntegerNativeSource::Written(
+                MachineWordSpelling::Supplied(supplied),
+            ));
+        }
+        Some(identity)
     }
 
     pub(super) fn from_selected_read_root(
@@ -1945,7 +2028,7 @@ impl SharedMachineIntegerTerm {
         // It is never an operation at an integer format.
         if matches!(value, OldMachineTerm::FloatArithmetic(_)) {
             let root = KernelTerm::written_machine_operand(ty, &value);
-            return Self::with_exact_word(Self::opaque_identity(ty, root), value);
+            return Self::with_exact_slot(Self::opaque_identity(ty, root), value.into());
         }
         // Observe the complete syntax, including calls below operators.
         // Arithmetic admission is checked separately by the caller.
@@ -3258,57 +3341,6 @@ impl IntegerTerm {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<Self> {
         value.observe(ty)
-    }
-
-    /// TODO(M5-delete): the written-word observation, until written operands are gone.
-    #[track_caller]
-    pub(crate) fn from_written_machine(
-        ty: MachineIntegerType,
-        value: OldMachineTerm,
-    ) -> Option<Self> {
-        if ty.format().bits() == 128 {
-            crate::instrumentation::record_deterministic_work(1);
-            if !ty.accepts_wide_operand(MachineOperandView::from(&value)) {
-                return None;
-            }
-        }
-        use machine_view::CastReading;
-        let mut input = &value;
-        let mut reading = ty;
-        let mut observed = ty;
-        let mut outer = true;
-        while let OldMachineTerm::Cast {
-            spelling,
-            from,
-            to,
-            value: child,
-        } = input
-        {
-            match machine_view::cast_reading(reading, *spelling, *from, *to)? {
-                CastReading::Keep => break,
-                CastReading::Destination => {
-                    if outer {
-                        observed = *to;
-                    }
-                    reading = *to;
-                }
-                CastReading::Operand(format) => {
-                    reading = format;
-                    input = child;
-                }
-            }
-            outer = false;
-        }
-        if input.written_literal_bits().is_some() {
-            return Some(Self::constant(
-                MachineOperandView::from(input)
-                    .constant_at(reading)?
-                    .to_integer(),
-            ));
-        }
-        Some(Self::Machine(SharedMachineIntegerTerm::intern(
-            observed, value,
-        )))
     }
 
     pub(crate) fn is_mathematical(&self) -> bool {

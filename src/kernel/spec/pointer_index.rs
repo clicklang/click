@@ -18,9 +18,10 @@ pub(super) fn pointer_index_displacement(
         }
         match root.node() {
             KernelTermNode::Variable(_) => Some(root.bool_word_truth()),
-            KernelTermNode::ImportedScalar(input) => Some(
+            KernelTermNode::ImportedScalar(_) => Some(
                 crate::kernel::KernelTermImport::for_exact_field_inputs()
-                    .truth_of_bool_word(input.value()),
+                    .open_machine_input(T::UInt8, root)
+                    .bool_word_truth(),
             ),
             _ => match root.written_argument()? {
                 PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(word.truth()),
@@ -194,6 +195,32 @@ mod tests {
                 Some(bytes)
             );
         }
+    }
+
+    #[test]
+    fn specification_boolean_index_keeps_an_imported_guard_cold() {
+        use crate::kernel::{StoredConditionTerm, WrittenWordSlot};
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = StoredConditionTerm::variable(Variable(10993686));
+        let input = KernelTerm::owned_imported_scalar(
+            ProgramType::Bool,
+            WrittenWordSlot::BoolCast(T::UInt8, guard.clone(), Default::default()),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let offset = pointer_index_displacement(&input.clone().into(), 4).unwrap();
+        let OffsetView::Int32Scaled {
+            index,
+            byte_width: 4,
+        } = offset.view()
+        else {
+            panic!("scaled Boolean displacement")
+        };
+        assert_eq!(
+            index.producer(),
+            &KernelTerm::boolean_cast(T::Int32, guard.kernel_operand())
+        );
+        assert!(!input.node().written_boolean_cast_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

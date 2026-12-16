@@ -156,6 +156,14 @@ pub(super) enum WrittenOperatorImport {
 }
 
 impl KernelTermImport {
+    pub(in crate::kernel::primitives) fn machine_operator_input(
+        &mut self,
+        root: &KernelTerm,
+        result: MachineIntegerType,
+    ) -> Option<KernelTerm> {
+        self.import_written_operator(root, result, WrittenOperatorImport::Machine)
+    }
+
     pub(in crate::kernel::primitives) fn retained_operator_input(
         &mut self,
         root: &KernelTerm,

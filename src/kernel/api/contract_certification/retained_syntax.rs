@@ -493,7 +493,10 @@ impl Comparison {
                 if an != bn || aa.len() != ba.len() {
                     return false;
                 }
-                pending.extend(aa.iter().zip(ba.iter()).map(|(a, b)| (a, b, [false; 2])));
+                // Word arguments inherit the admission policy of a stored
+                // call. Identical unsupported children still need to fail.
+                let stored = [left_boxed, right_boxed];
+                pending.extend(aa.iter().zip(ba.iter()).map(|(a, b)| (a, b, stored)));
                 continue;
             }
             // Common machine calls use the same argument reader as retained
@@ -585,7 +588,7 @@ impl Comparison {
                 if (ae, af, at) != (be, bf, bt) {
                     return false;
                 }
-                pending.push((a, b, [false; 2]));
+                pending.push((a, b, [left_boxed, right_boxed]));
                 continue;
             }
             if let (Some((af, ao, a)), Some((bf, bo, b))) = (left.unary(), right.unary()) {
@@ -1870,32 +1873,43 @@ mod tests {
             Address, IntegerTerm, KernelAddressOffset, Pointer, SharedAddress, SharedPointer,
         };
         let _session = VerificationSession::enter();
-        let index = roots::written_word_call(
-            MachineIntegerType::Int32,
-            "opaque_index",
-            [roots::integer_to_machine(
-                MachineIntegerType::Int32,
-                IntegerTerm::Variable(Variable(999975)),
-            )],
+        let width = MachineIntegerType::Int32;
+        let opaque = roots::integer_to_machine(width, IntegerTerm::Variable(Variable(999975)));
+        let cast = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            width,
+            MachineIntegerType::UInt32,
+            opaque.clone(),
         );
-        assert!(matches!(index.node(), N::WrittenMachine(_)));
         let base = Pointer::new(Address::null(), ProgramType::Int32Pointer).into_shared();
-        let mut value = base.node().clone();
-        value.address = SharedAddress::new(
-            value.address.block(),
-            KernelAddressOffset::Int32Scaled {
-                value: index,
-                byte_width: 4,
-            }
-            .into_shared()
-            .unwrap(),
-        );
-        value.provenance = value.address.clone();
-        let root = KernelTerm::shared_pointer_value(SharedPointer::new(value));
-        assert!(
-            !Comparison::default()
-                .call_argument(CallArgument::Shared(&root), CallArgument::Shared(&root))
-        );
+        for (child, expected) in [
+            (opaque, false),
+            (cast, false),
+            (roots::int32_literal(7), true),
+        ] {
+            let index = roots::written_word_call(width, "opaque_index", [child]);
+            assert!(matches!(index.node(), N::WrittenMachine(_)));
+            let exports = KernelTermExport::machine_export_count();
+            let mut value = base.node().clone();
+            value.address = SharedAddress::new(
+                value.address.block(),
+                KernelAddressOffset::Int32Scaled {
+                    value: index.clone(),
+                    byte_width: 4,
+                }
+                .into_shared()
+                .unwrap(),
+            );
+            value.provenance = value.address.clone();
+            let root = KernelTerm::shared_pointer_value(SharedPointer::new(value));
+            assert_eq!(
+                Comparison::default()
+                    .call_argument(CallArgument::Shared(&root), CallArgument::Shared(&root)),
+                expected
+            );
+            assert!(!index.node().written_call_has_native_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]

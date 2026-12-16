@@ -365,6 +365,28 @@ impl WrittenWordSlot {
         ))
     }
 
+    /// The selected expression of an argument that has a root. Unsized
+    /// calls, addresses and descriptors keep their own operand forms.
+    pub(crate) fn syntax_root(&self) -> Option<&KernelTerm> {
+        match self {
+            Self::Produced(value) => Some(value.operand_root()),
+            Self::Compound(value) => Some(value.argument_root()),
+            Self::Float(root) => Some(root),
+            Self::Leaf(leaf, _) => {
+                let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
+                    unreachable!("retained leaf")
+                };
+                Some(root)
+            }
+            Self::Call(_)
+            | Self::MixedCall(_)
+            | Self::Read(..)
+            | Self::Address(..)
+            | Self::IntegerConversion(..)
+            | Self::BoolCast(..) => None,
+        }
+    }
+
     /// The address this slot retains for a written `p as uint64`.
     pub(crate) fn written_address(&self) -> Option<&Address> {
         match self {
@@ -984,6 +1006,12 @@ impl KernelTermNode {
         let call = self.written_word_call_input()?;
         call.exact_key()
             .map(|key| ExactWrittenKey::Call(std::borrow::Cow::Borrowed(key)))
+    }
+
+    pub(in crate::kernel::primitives) fn selected_call_input(&self) -> Option<WrittenWordSlot> {
+        Some(WrittenWordSlot::Call(
+            self.written_word_call_input()?.retained_input(),
+        ))
     }
 
     pub(super) fn written_word_call_input(&self) -> Option<&WrittenWordCall> {
