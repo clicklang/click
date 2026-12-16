@@ -1101,17 +1101,24 @@ fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     else {
         panic!("symbolic float addition should produce a float value");
     };
-    let ProgramValue::Float32(term) = stored_outcome_value.old_form() else {
-        panic!("symbolic float addition should produce a float value");
+    let Some(crate::kernel::FloatOperandView::Shared(root)) = stored_outcome_value.value().float()
+    else {
+        panic!("symbolic float addition should retain its producer");
     };
-    assert!(matches!(
-        term.old_form().as_binary(),
-        Some((
-            crate::kernel::BitvectorBinaryOp::Float32(FloatBinaryOperator::Add),
-            _,
-            _
-        ))
-    ));
+    assert_eq!(stored_outcome_value.program_type(), ProgramType::Float32);
+    let crate::kernel::KernelTermNode::FloatBinary {
+        operator: FloatBinaryOperator::Add,
+        arguments: [left, right],
+    } = root.node()
+    else {
+        panic!("symbolic float addition should retain its operation");
+    };
+    assert!(
+        matches!(left.node(), crate::kernel::KernelTermNode::Variable(name) if *name == variable)
+    );
+    assert!(
+        matches!(right.node(), crate::kernel::KernelTermNode::FloatLiteral { bits, .. } if *bits == u128::from(1.0f32.to_bits()))
+    );
 }
 
 #[test]

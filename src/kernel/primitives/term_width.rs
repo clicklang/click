@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
-use crate::kernel::{FloatOperandView, KernelFloatType, MachineCastSpelling, cast_term};
+use crate::kernel::{FloatOperandView, KernelFloatType, MachineCastSpelling};
 
 /// The width of the carrier a term's value occupies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -389,26 +389,14 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | T::PureFunctionApplication { .. }
         | T::ClickFunctionApplication { .. }
         | T::AlgebraicMatch { .. } => return None,
-        crate::kernel::binary_bitvector32_term!(_l, _r) => Bits32,
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0.format().bits() == 32 =>
-        {
-            Bits32
-        }
         T::MemoryLoad(_, _, kind) => CarrierWidth::of_load(*kind),
         T::IntegerToMachine { destination, .. } => CarrierWidth::of_machine_type(*destination),
         T::BoolCast { to, .. } => CarrierWidth::of_machine_type(*to),
-        T::Cast {
-            spelling: MachineCastSpelling::Generic,
-            to: destination,
-            ..
-        } => CarrierWidth::of_machine_type(*destination),
-        cast_term!(Int64From32, _)
-        | cast_term!(UInt64From32, _)
-        | cast_term!(Int64FromUInt32, _)
-        | cast_term!(UInt64FromInt32, _)
-        | cast_term!(UInt64FromInt64, _) => Bits64,
-        cast_term!(UInt32From64, _) => Bits32,
+        T::Cast { spelling, to, .. } => CarrierWidth::of_machine_type(
+            spelling
+                .legacy_formats()
+                .map_or(*to, |(_, destination)| destination),
+        ),
         T::RetainedBinary { format, .. } => CarrierWidth::native(*format),
         T::RetainedUnary(unary) => CarrierWidth::native(unary.parts().0),
         T::FloatArithmetic(operation) => match operation.format() {

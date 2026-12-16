@@ -83,17 +83,6 @@ impl StoredBinaryOperand {
             .get_or_init(|| ScalarStorageKey::written_arithmetic_child(self.root()))
     }
 }
-impl AsRef<OldMachineTerm> for StoredBinaryOperand {
-    fn as_ref(&self) -> &OldMachineTerm {
-        self.written()
-    }
-}
-impl std::ops::Deref for StoredBinaryOperand {
-    type Target = OldMachineTerm;
-    fn deref(&self) -> &Self::Target {
-        self.written()
-    }
-}
 impl std::fmt::Debug for StoredBinaryOperand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.written().fmt(f)

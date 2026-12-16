@@ -2815,9 +2815,12 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
                 held_term_atom(operand.written(), &mut hasher);
             }
         }
-    } else if let Some((_, left, right)) = term.as_binary() {
-        held_term_atom(left, &mut hasher);
-        held_term_atom(right, &mut hasher);
+    } else if let OldMachineTerm::FloatArithmetic(operation) = term
+        && operation.operator().is_some()
+    {
+        for operand in operation.written_operands() {
+            held_term_atom(operand, &mut hasher);
+        }
     }
     hasher.finish()
 }
