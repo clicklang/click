@@ -933,9 +933,18 @@ pub(super) enum SpecCallArgument {
 }
 
 impl SpecCallArgument {
+    /// Keep the written producer until a consumer asks for its observation.
+    /// A registered name is still a name here, even when used as a fold bound.
+    fn integer_argument(value: &ProgramValue) -> Option<Self> {
+        let (format, root) = value.written_integer_root()?;
+        (format.format().bits() <= 32 && root.is_shared_machine_operand())
+            .then(|| Self::Shared(root.clone()))
+    }
+
     pub(super) fn from_value(value: SpecValue) -> Self {
         match value {
-            SpecValue::Native(value) => Self::Native(PureFunctionArgument::Value(value)),
+            SpecValue::Native(value) => Self::integer_argument(&value)
+                .unwrap_or_else(|| Self::Native(PureFunctionArgument::Value(value))),
             SpecValue::Shared(root) if matches!(root.ty(), KernelType::Algebraic(_)) => {
                 Self::Shared(KernelTerm::program_parameter(root))
             }
@@ -1059,6 +1068,11 @@ impl crate::kernel::StoredProgramValue {
         if let Some(root) = self.root()
             && let Some(argument) = root.written_argument()
         {
+            if let PureFunctionArgument::Value(value) = argument
+                && let Some(integer) = SpecCallArgument::integer_argument(value)
+            {
+                return integer.into_payload();
+            }
             return argument.clone();
         }
         if self.value().written_machine().is_some() {
