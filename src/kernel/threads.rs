@@ -1328,7 +1328,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        deferred.quantity.old_form(),
+                        deferred.quantity.operand_view(),
                         assumptions,
                     )
                 } else {
@@ -1336,7 +1336,7 @@ impl ThreadContext {
                         &deferred.block,
                         &deferred.description,
                         deferred.produce,
-                        deferred.quantity.old_form(),
+                        deferred.quantity.operand_view(),
                         assumptions,
                     )
                 }

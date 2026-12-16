@@ -1133,7 +1133,6 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
                 )
             }
         };
-        let quantity = quantity.old_form();
         // A declared consumption under an authority this proof holds is a
         // death the caller applies, so the body must have recorded it with a
         // checked spend. Otherwise a returned control could state its counter
@@ -1172,7 +1171,7 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
             .creation
             .as_ref()
             .and_then(|events| events.imported_member_delta_since_entry(&description));
-        let quantity = crate::kernel::MachineOperandView::from(quantity);
+        let quantity = quantity.operand_view();
         let consumed = (zero(quantity)
             && delta
                 .as_ref()

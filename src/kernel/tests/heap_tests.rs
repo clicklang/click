@@ -169,7 +169,7 @@ fn heap_allocate_has_null_or_fresh_uninitialized_outcomes() {
     assert!(matches!(
         derivation.as_ref(),
         MemoryDerivation::HeapAllocated { block, bytes, .. }
-            if block == &pointer.base && bytes.written_literal_bits() == Some((MachineIntegerType::Int32,16))
+            if block == &pointer.base && bytes.byte_operand().written_literal_bits() == Some((MachineIntegerType::Int32,16))
     ));
     assert!(
         success
@@ -650,6 +650,51 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
 }
 
 #[test]
+fn pending_and_successful_heap_edges_keep_the_wide_byte_producer() {
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, StoredMachineTerm};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let root = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            machine_variable(format, Variable(1_048_131)),
+            uint64_literal(1u64 << 40),
+        ],
+    );
+    let expected = AllocationSize::uint64(StoredMachineTerm::from_root(root.clone()).unwrap());
+    let exports = KernelTermExport::machine_export_count();
+    let pending_base = Address::symbolic(Variable(1_048_132));
+    let pending = SymbolicMemory::new().with_pending_heap_allocation(
+        pending_base.clone(),
+        expected.clone(),
+        false,
+    );
+    let edge = intern_memory_ref(&pending)
+        .derivation()
+        .expect("pending allocation");
+    let MemoryDerivation::HeapAllocationPending { bytes, .. } = edge.as_ref() else {
+        panic!("pending allocation edge");
+    };
+    assert_eq!(bytes, &expected);
+    assert_eq!(bytes.byte_root(), &root);
+    let (allocated, size, base) = pending
+        .resolve_pending_heap_allocation(&pending_base, true)
+        .unwrap();
+    let edge = intern_memory_ref(&allocated)
+        .derivation()
+        .expect("allocation");
+    let MemoryDerivation::HeapAllocated { bytes, block, .. } = edge.as_ref() else {
+        panic!("allocation edge");
+    };
+    assert_eq!(block, &base.base);
+    assert_eq!(size, expected);
+    assert_eq!(bytes, &expected);
+    assert_eq!(bytes.byte_root(), &root);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     let existing = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
@@ -697,7 +742,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     assert_eq!(base.as_ref(), state.memory());
     assert_eq!(allocation_base, pending_pointer.address());
     assert_eq!(
-        bytes.written_literal_bits(),
+        bytes.byte_operand().written_literal_bits(),
         Some((MachineIntegerType::Int32, 16))
     );
     assert!(checked_memory_load_equality(
@@ -749,7 +794,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     assert_eq!(base.as_ref(), &pending_memory);
     assert!(matches!(block, AddressBase::Heap(_)));
     assert_eq!(
-        bytes.written_literal_bits(),
+        bytes.byte_operand().written_literal_bits(),
         Some((MachineIntegerType::Int32, 16))
     );
     assert!(checked_memory_load_equality(

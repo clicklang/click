@@ -87,7 +87,7 @@ pub(crate) fn admit_declared_entry_resources(
                     CompareRelation::GreaterThan,
                     [
                         quantity.operand_view(),
-                        MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
                     ],
                 )
             });

@@ -10283,12 +10283,6 @@ impl AllocationSize {
         self.bytes.as_const()
     }
 
-    /// The byte count as its written word.
-    // TODO(M5-delete): heap allocation derivations and the diagnostic legend still use written counts.
-    pub fn bytes(&self) -> &OldMachineTerm {
-        self.bytes.old_form()
-    }
-
     /// Whether the byte count is `sizeof(parameter)`.
     pub(crate) fn is_size_of(&self, parameter: crate::kernel::TypeParameterName) -> bool {
         parameter.matches_size_operand(self.bytes.operand_view())
@@ -11154,7 +11148,7 @@ pub enum MemoryDerivation {
     HeapAllocated {
         base: SharedMemory,
         block: AddressBase,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with one unresolved allocation result registered. Pending
     /// metadata changes no program-observable memory, so every existing load
@@ -11162,7 +11156,7 @@ pub enum MemoryDerivation {
     HeapAllocationPending {
         base: SharedMemory,
         allocation_base: Address,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with a failed pending allocation removed. No storage was
     /// allocated or written; existing reads retain their validity and value.

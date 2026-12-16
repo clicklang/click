@@ -5650,7 +5650,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationPending {
                     base: prior,
                     allocation_base: base,
-                    bytes: bytes.bytes().clone(),
+                    bytes,
                 },
             );
         }
@@ -5849,7 +5849,7 @@ impl SymbolicMemory {
                     MemoryDerivation::HeapAllocated {
                         base: prior,
                         block: resolved_base.base.clone(),
-                        bytes: bytes.bytes().clone(),
+                        bytes: bytes.clone(),
                     },
                 );
             }
@@ -11366,7 +11366,7 @@ impl ExecutionState {
             };
             let detail = allocation.map(|(pointer, bytes)| {
                 let anchor = pointer.address();
-                let bytes = bytes.bytes();
+                let bytes = bytes.byte_operand();
                 let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
                 detail.chars().take(256).collect::<String>()
             });
@@ -11726,7 +11726,7 @@ impl ExecutionState {
                 &anchor.base,
                 &description,
                 produce,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
         } else {
@@ -11734,7 +11734,7 @@ impl ExecutionState {
                 &anchor.base,
                 &description,
                 produce,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
         };
