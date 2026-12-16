@@ -14489,32 +14489,11 @@ impl Parser {
                     Some(Token::Arrow | Token::Dot | Token::LBracket)
                 )
             {
-                if let Some(base_union_name) = &union_name
+                let mut field = if let Some(base_union_name) = &union_name
                     && self.union_layouts.contains_key(base_union_name)
                 {
-                    let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            union_name: None,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
-                    self.validate_field_place(&field)?;
-                    let segment = Self::field_segment_from_metadata(
-                        base,
-                        Some(surface_base.clone()),
-                        &field_name,
-                        &field,
-                    );
-                    return Ok(vec![segment]);
-                }
-                if let Some(base_struct_name) = &struct_name
+                    self.resolve_union_field_metadata(base_union_name, &field_name)?
+                } else if let Some(base_struct_name) = &struct_name
                     && self.struct_layouts.contains_key(base_struct_name)
                 {
                     let field =
@@ -14532,30 +14511,26 @@ impl Parser {
                             &field,
                         );
                     }
-                    // Owning a union field covers its opaque storage in ABI byte units.
-                    // It does not authorize reading or copying a typed union value.
-                    let field = if field.union_name.is_some() {
-                        ResolvedField {
-                            interface_type: InterfaceType::UInt8,
-                            byte_width: 1,
-                            union_name: None,
-                            ..field
-                        }
-                    } else {
-                        field
-                    };
-                    self.validate_field_place(&field)?;
-                    let segment = Self::field_segment_from_metadata(
-                        base,
-                        Some(surface_base.clone()),
-                        &field_name,
-                        &field,
-                    );
+                    field
+                } else {
+                    let segment =
+                        self.resolve_field_segment(base, Some(surface_base), &field_name)?;
                     return Ok(vec![segment]);
+                };
+                // Owning a union field covers its opaque storage in ABI byte units.
+                // It does not authorize reading or copying a typed union value.
+                if field.union_name.is_some() {
+                    field.interface_type = InterfaceType::UInt8;
+                    field.byte_width = 1;
+                    field.union_name = None;
                 }
-                let segment =
-                    self.resolve_field_segment(base, Some(surface_base.clone()), &field_name)?;
-                return Ok(vec![segment]);
+                self.validate_field_place(&field)?;
+                return Ok(vec![Self::field_segment_from_metadata(
+                    base,
+                    Some(surface_base),
+                    &field_name,
+                    &field,
+                )]);
             }
             let mut field_type = None;
             let mut scalar_field = false;
