@@ -85,31 +85,9 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                         MachineOperandView::Old(conversion.native().expect("native conversion"))
                     }
                 };
-                // The existing scalar selector owns integer syntax. Scoped scalar
-                // forms retain its selected native boundary until the closure audit.
-                let scalar = if let MachineOperandView::Shared(root) = operand
-                    && matches!(
-                        root.node(),
-                        KernelTermNode::ImportedScalar(_)
-                            | KernelTermNode::MachineObservationInput { .. }
-                            | KernelTermNode::WrittenMachine(_)
-                    ) {
-                    operand_fingerprint(MachineOperandView::Old(legacy_numeric(root)), policy)
-                } else if let MachineOperandView::Shared(root) = operand
-                    && matches!(
-                        root.node(),
-                        KernelTermNode::If { .. }
-                            | KernelTermNode::Fold(_)
-                            | KernelTermNode::Match(_)
-                    )
-                {
-                    let native = crate::kernel::KernelTermExport::machine(root)
-                        .expect("scoped integer operand");
-                    operand_fingerprint(MachineOperandView::Old(&native), policy)
-                } else {
-                    operand_fingerprint(operand, policy)
-                };
-                scalar.hash(&mut hash);
+                // Follow the selected producer before reading the integer
+                // shape. Its scalar key already includes binders and guards.
+                operand_fingerprint(operand.written_producer(), policy).hash(&mut hash);
                 Vec::new()
             }
         } else if let Some(operand) = value.negate() {
@@ -346,13 +324,6 @@ fn collect_slot_keys(
     }
 }
 
-fn legacy_numeric(root: &KernelTerm) -> &OldMachineTerm {
-    if let KernelTermNode::ImportedScalar(input) = root.node() {
-        return input.value();
-    }
-    root.retained_machine_input().expect("numeric input")
-}
-
 #[cfg(test)]
 fn conversion_fingerprints(root: &KernelTerm) -> [u64; 3] {
     [
@@ -556,49 +527,61 @@ mod tests {
     fn conversion_index_fingerprints_preserve_integer_source_forms() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = roots::int32_variable(999986);
-        for (source, scoped) in [
-            (variable.clone(), false),
-            (
-                roots::word_call(
-                    MachineIntegerType::Int32,
-                    "integer_source",
-                    vec![roots::int32_add(variable.clone(), roots::int32_literal(1))],
-                ),
-                false,
+        let ty = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(999987));
+        let cast = KernelTerm::from_written_word_slot(
+            ty,
+            WrittenWordSlot::BoolCast(ty, guard.clone(), Default::default()),
+        );
+        let integer = KernelTerm::from_written_word_slot(
+            ty,
+            WrittenWordSlot::IntegerConversion(
+                crate::kernel::IntegerTerm::constant_i64(7).into(),
+                ty,
+                Default::default(),
             ),
-            (
-                roots::machine_if(
-                    &crate::kernel::StoredConditionTerm::variable(Variable(999987)),
+        );
+        for source in [
+            variable.clone(),
+            roots::word_call(
+                ty,
+                "integer_source",
+                vec![roots::int32_add(variable.clone(), roots::int32_literal(1))],
+            ),
+            roots::machine_if(&guard, variable.clone(), roots::int32_literal(0)),
+            roots::int32_range_fold(
+                Variable(999988),
+                Variable(999989),
+                [
+                    roots::int32_literal(0),
                     variable.clone(),
                     roots::int32_literal(0),
-                ),
-                true,
+                    variable,
+                ],
             ),
-            (
-                roots::int32_range_fold(
-                    Variable(999988),
-                    Variable(999989),
-                    [
-                        roots::int32_literal(0),
-                        variable.clone(),
-                        roots::int32_literal(0),
-                        variable,
-                    ],
-                ),
-                true,
-            ),
+            cast,
+            integer,
         ] {
             let root = to_int32(
-                KernelTerm::float_convert(KernelFloatType::Float32, ProgramType::Int32, source)
-                    .unwrap(),
+                KernelTerm::float_convert(
+                    KernelFloatType::Float32,
+                    ProgramType::Int32,
+                    source.clone(),
+                )
+                .unwrap(),
             );
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             let hashes = conversion_fingerprints(&root);
-            if !scoped {
-                assert_eq!(
-                    crate::kernel::KernelTermExport::machine_export_count(),
-                    exports
-                );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            if let Some(
+                WrittenWordSlot::BoolCast(_, _, output)
+                | WrittenWordSlot::IntegerConversion(_, _, output),
+            ) = source.node().written_word_slot()
+            {
+                assert!(output.get().is_none());
             }
             check_written_fingerprints(&root, hashes);
         }
