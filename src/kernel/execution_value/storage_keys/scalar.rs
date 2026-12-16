@@ -188,22 +188,12 @@ impl ArgumentKey {
     /// `SharedMachine`, while `SharedMachine` cannot carry exact producer
     /// payloads. This keys both forms alike and goes when `Value` stops
     /// carrying machine-integer words (roadmap/kernel-term-split.md).
-    pub(in crate::kernel) fn shared_machine(value: &SharedMachineIntegerTerm) -> Self {
-        let memo = SHARED_MACHINE_KEYS.with(|keys| keys.borrow().get(&value.id()).cloned());
-        let key = memo.unwrap_or_else(|| {
-            let key = match value.operand_view() {
-                MachineOperandView::Old(word) => ScalarStorageKey::native(word),
-                MachineOperandView::Shared(root) => root.scalar_storage_key(),
-            };
-            SHARED_MACHINE_KEYS.with(|keys| keys.borrow_mut().insert(value.id(), key.clone()));
-            key
-        });
-        Self::Program(ProgramStorageKey::Scalar(value.ty().program_type(), key))
-    }
     pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
             PureFunctionArgument::Value(value) => Self::Program(ProgramStorageKey::native(value)),
-            PureFunctionArgument::SharedMachine(value) => Self::shared_machine(value),
+            PureFunctionArgument::SharedMachine(value) => Self::Program(
+                ProgramStorageKey::machine(value.ty(), value.arithmetic_root()),
+            ),
             PureFunctionArgument::Integer(value) => Self::Integer(value.clone()),
             PureFunctionArgument::Algebraic(value) => {
                 Self::Algebraic(AlgebraicStorageKey::argument_native(value))
@@ -1051,7 +1041,10 @@ impl ScalarStorageKey {
                     .iter()
                     .zip(&call.shared_machine_arguments)
                     .map(|(root, carrier)| match carrier {
-                        Some(carrier) => ArgumentKey::shared_machine(carrier),
+                        Some(carrier) => ArgumentKey::Program(ProgramStorageKey::machine(
+                            carrier.ty(),
+                            carrier.arithmetic_root(),
+                        )),
                         None => ArgumentKey::shared(root),
                     })
                     .collect(),
@@ -1386,7 +1379,6 @@ thread_local! {
 }
 pub(super) fn clear_session_key_memos() {
     SCALAR_KEYS.with(|keys| keys.borrow_mut().clear());
-    SHARED_MACHINE_KEYS.with(|keys| keys.borrow_mut().clear());
     let previous = INTERNED.with(|interned| std::mem::take(&mut *interned.borrow_mut()));
     drop(previous);
 }
@@ -1411,9 +1403,6 @@ impl Default for Interner {
 
 thread_local! {
     static INTERNED: std::cell::RefCell<Interner> = Default::default();
-    /// Scalar keys of typed machine arguments, by observation id, for this session.
-    static SHARED_MACHINE_KEYS: std::cell::RefCell<crate::id_hash::U64Map<ScalarStorageKey>> =
-        Default::default();
 }
 
 impl ScalarShape {

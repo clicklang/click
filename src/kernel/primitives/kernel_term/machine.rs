@@ -1020,17 +1020,6 @@ impl KernelTerm {
     }
 }
 
-pub(super) fn native_constant_reading(operand: &OldMachineTerm) -> Option<KernelMachineLiteral> {
-    operand
-        .uint64_as_const()
-        .map(KernelMachineLiteral::UInt64)
-        .or_else(|| operand.int64_as_const().map(KernelMachineLiteral::Int64))
-        .or_else(|| operand.as_const().map(KernelMachineLiteral::Word32))
-}
-
-/// Cached checking metadata, never a replacement for the structural node.
-/// Apply the existing constant readers to one operator over literal children;
-/// signed overflow and undefined division/shift readings remain absent.
 pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLiteral> {
     match node {
         KernelTermNode::MachineLiteral(KernelMachineLiteral::Unmasked(..)) => None,
@@ -1058,23 +1047,6 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             // An observation reuses the producer's checked reading. Opening its
             // numeric output here would export even symbolic Integer conversions.
             observation.producer().observed_machine_constant()
-        }
-        node if node.written_word_slots().is_some()
-            || node
-                .written_word_slot()
-                .is_some_and(WrittenWordSlot::is_float_arithmetic)
-            || matches!(
-                node.written_word_slot(),
-                Some(WrittenWordSlot::MixedCall(_))
-            ) =>
-        {
-            None
-        }
-        KernelTermNode::WrittenMachine(_) => {
-            // Read the selected native leaf once, on introduction. Shared
-            // parents reuse this metadata, including a literal-conditioned
-            // native `If`, instead of exporting the enclosing DAG to read it.
-            native_constant_reading(retained_machine_input(node)?)
         }
         KernelTermNode::MachineBinary {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),

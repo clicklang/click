@@ -1841,19 +1841,13 @@ impl KernelTerm {
             .0
             .machine_constant
             .get_or_init(|| {
-                if let Some(WrittenWordSlot::Produced(word)) = self.node().written_word_slot() {
-                    return word.operand_root().observed_machine_constant();
-                }
                 if let Some(producer) = self.written_machine_slot() {
                     return producer
                         .written_operand_root()?
                         .machine_constant_reading()
                         .cloned();
                 }
-                let word = self
-                    .retained_non_call_input()
-                    .or_else(|| self.written_machine_input())?;
-                machine::native_constant_reading(word)
+                self.node().written_word_slot()?.constant_reading()
             })
             .as_ref()
     }

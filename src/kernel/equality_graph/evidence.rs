@@ -162,13 +162,8 @@ impl EqualityGraph {
         }
         seen.remove(&start);
         seen.remove(&term.retain(MachineIntegerType::Int32));
-        // This legacy search API orders candidates by native syntax, not by
-        // the allocation order of retained handles.
-        fn written(term: &SharedMachineIntegerTerm) -> MachineOperandView<'_> {
-            term.retained_written_operand()
-                .map(MachineOperandView::Old)
-                .unwrap_or_else(|| term.operand_view())
-        }
+        // Order the candidates by syntax, independently of allocation order.
+        let written = SharedMachineIntegerTerm::evidence_operand;
         let mut members: Vec<_> = seen.into_iter().collect();
         members.sort_by(|a, b| crate::kernel::machine_operand_syntax_cmp(written(a), written(b)));
         members.dedup_by(|a, b| {

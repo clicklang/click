@@ -132,8 +132,7 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
         assert_eq!(left_carrier.id(), right_carrier.id());
         let (equal, first) = crate::instrumentation::measure_deterministic_work(|| {
             use crate::kernel::execution_value::storage_keys::ArgumentKey;
-            let keyed = ArgumentKey::shared_machine(left_carrier)
-                == ArgumentKey::shared_machine(right_carrier);
+            let keyed = ArgumentKey::native(&left_argument) == ArgumentKey::native(&right_argument);
             keyed && roots[0].algebraic_syntax_equal(&roots[1])
         });
         assert!(equal);

@@ -2668,6 +2668,7 @@ enum HeldMachineShape {
     Read,
     Address,
     Fold,
+    Match,
 }
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
@@ -2695,6 +2696,7 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         OldMachineTerm::MemoryLoad(..) => HeldMachineShape::Read,
         OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
         OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
+        OldMachineTerm::AlgebraicMatch { .. } => HeldMachineShape::Match,
         other => return std::mem::discriminant(other).hash(hasher),
     };
     shape.hash(hasher);
@@ -2811,9 +2813,8 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
     held_term_atom(term, &mut hasher);
     if let OldMachineTerm::RetainedBinary { left, right, .. } = term {
         for operand in [left, right] {
-            if held_kernel_term_atom(operand.root(), &mut hasher).is_none() {
-                held_term_atom(operand.written(), &mut hasher);
-            }
+            held_kernel_term_atom(operand.root(), &mut hasher)
+                .expect("a stored binary operand has a machine head");
         }
     } else if let OldMachineTerm::FloatArithmetic(operation) = term
         && operation.operator().is_some()
@@ -2890,6 +2891,10 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::BoolCast { .. } => HeldMachineShape::BoolCast,
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
         N::If { .. } => HeldMachineShape::Conditional,
+        N::Match(_) => HeldMachineShape::Match,
+        N::FloatConvert { .. } if matches!(term.ty(),KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) => {
+            HeldMachineShape::WordCall
+        }
         N::MemoryLoad { .. } => HeldMachineShape::Read,
         N::IntegerAddress { .. } => HeldMachineShape::Address,
         N::Fold(_) => HeldMachineShape::Fold,
@@ -2908,6 +2913,7 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
                     }
                     Some(WrittenCompoundPart::Choice(_)) => Some(HeldMachineShape::Conditional),
                     Some(WrittenCompoundPart::Fold(..)) => Some(HeldMachineShape::Fold),
+                    Some(WrittenCompoundPart::Match(..)) => Some(HeldMachineShape::Match),
                     _ => None,
                 },
                 _ => None,
@@ -14074,6 +14080,45 @@ mod local_variable_spelling_tests {
                 assert!(!application.has_native_call_output());
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn held_binary_heads_keep_matches_and_numeric_conversions_in_the_same_bucket() {
+        use crate::kernel::{KernelMatch, WrittenWordSlot, test_terms};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let slot = WrittenWordSlot::fixture_match_arm(
+            KernelMatch::test_scrutinee(vec![]),
+            "Arm",
+            vec![],
+            BindingNames::default(),
+            test_terms::int32_variable(971_032),
+        );
+        let matched = KernelTerm::from_written_word_slot(format, slot);
+        let conversion = KernelTerm::numeric_float_convert(
+            ProgramType::Int32,
+            ProgramType::Float32,
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(971_033)),
+        )
+        .unwrap();
+        let op = MachineBinaryOp::Add;
+        let mut expected = DefaultHasher::new();
+        HeldMachineShape::Binary(format, op).hash(&mut expected);
+        HeldMachineShape::Match.hash(&mut expected);
+        HeldMachineShape::WordCall.hash(&mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(matched.machine_constant_reading().is_none());
+        assert!(!matched.written_compound_has_native_output());
+        for child in [matched.clone(), matched.opened_written_machine().unwrap()] {
+            let root = KernelTerm::machine_binary_shared(format, op, [child, conversion.clone()]);
+            let written = root.written_operator().unwrap();
+            assert_eq!(held_term_fingerprint(&written), expected.finish());
+            assert_eq!(held_kernel_term_fingerprint(&root), Some(expected.finish()));
+        }
+        assert!(!matched.written_compound_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

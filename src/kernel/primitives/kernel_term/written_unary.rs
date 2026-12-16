@@ -54,7 +54,6 @@ pub struct StoredMachineUnary(Arc<UnaryData>);
 
 struct UnaryData {
     key: NodeKey,
-    written_child: OnceLock<OldMachineTerm>,
     storage_key: OnceLock<ScalarStorageKey>,
 }
 
@@ -63,7 +62,6 @@ impl StoredMachineUnary {
         debug_assert!(matches!(root.node(), KernelTermNode::MachineUnary { .. }));
         Self(Arc::new(UnaryData {
             key: root.0.key.clone(),
-            written_child: OnceLock::new(),
             storage_key: OnceLock::new(),
         }))
     }
@@ -90,21 +88,15 @@ impl StoredMachineUnary {
         };
         (*format, *operator, operand)
     }
-
-    pub(crate) fn written_child(&self) -> &OldMachineTerm {
-        self.0.written_child.get_or_init(|| {
-            KernelTermExport::machine(self.parts().2).expect("written unary operand")
-        })
-    }
 }
 
 impl std::fmt::Debug for StoredMachineUnary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (format, op, _) = self.parts();
+        let (format, op, child) = self.parts();
         f.debug_struct("Unary")
             .field("format", &format)
             .field("op", &op)
-            .field("operand", self.written_child())
+            .field("operand", &MachineOperandView::Shared(child))
             .finish()
     }
 }
@@ -375,12 +367,15 @@ mod tests {
         };
         assert_eq!(unary.parts().2, &child);
         assert!(MachineOperandView::Old(&output).cast().is_none());
-        assert!(unary.0.written_child.get().is_none());
+        assert!(!child.has_exported_machine_leaf());
         assert_eq!(
             KernelTermImport::for_exact_field_inputs().machine(format, &output),
             root
         );
-        assert!(unary.0.written_child.get().is_none());
+        assert!(format!("{output:?}").contains("BitwiseNot"));
+        assert!(!child.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before + 1);
+
         let invalid = KernelTerm::integer_literal(12.into());
         let expected = KernelTermExport::machine(&invalid).unwrap_err();
         let root = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, invalid);
@@ -413,11 +408,10 @@ mod tests {
             } else {
                 assert_eq!(complement.bitvector64_as_const(), Some(!(bits as u64)));
             }
-            assert!(unary.0.written_child.get().is_none());
-            assert_eq!(
-                unary.written_child().written_literal_bits(),
-                Some((format, bits))
-            );
+            let exports = KernelTermExport::machine_export_count();
+            assert!(format!("{complement:?}").contains(&bits.to_string()));
+            assert!(!unary.parts().2.has_exported_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
@@ -480,7 +474,8 @@ mod tests {
         let OldMachineTerm::RetainedUnary(unary) = &word else {
             panic!("retained complement");
         };
-        assert!(unary.0.written_child.get().is_none());
-        assert_eq!(unary.written_child().written_variable(), Some(&name));
+        let child = unary.parts().2;
+        assert_eq!(MachineOperandView::Shared(child).variable(), Some(&name));
+        assert!(!child.has_exported_machine_leaf());
     }
 }

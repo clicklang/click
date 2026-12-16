@@ -175,10 +175,8 @@ impl AlgebraicStorageKey {
         use super::scalar::ArgumentKey;
 
         if let Some(carrier) = carrier {
-            let ArgumentKey::Program(value) = ArgumentKey::shared_machine(carrier) else {
-                unreachable!("a machine carrier keys as a program value")
-            };
-            return Self::list(vec![Self::tag(0), Self::program_payload(value)]);
+            let key = ProgramStorageKey::machine(carrier.ty(), carrier.arithmetic_root());
+            return Self::stored_program_field(&key);
         }
         if matches!(root.ty(), KernelType::Algebraic(_)) {
             return Self::list(vec![Self::tag(3), for_root(root)]);

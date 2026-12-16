@@ -306,9 +306,15 @@ impl ProgramStorageKey {
         }
     }
 
+    /// The argument supplies its carrier. Its observed root supplies the
+    /// scalar key, including any exact inputs of a captured application.
+    pub(in crate::kernel) fn machine(format: MachineIntegerType, root: &KernelTerm) -> Self {
+        Self::Scalar(format.program_type(), root.scalar_storage_key())
+    }
+
     pub(in crate::kernel) fn native(value: &ProgramValue) -> Self {
         if let Some((format, root)) = value.written_integer_root() {
-            return Self::Scalar(format.program_type(), root.scalar_storage_key());
+            return Self::machine(format, root);
         }
         match value {
             crate::kernel::integer_c_value!(_) => unreachable!("handled machine integer"),

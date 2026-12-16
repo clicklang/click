@@ -466,6 +466,20 @@ pub(crate) enum MachineOperandView<'a> {
     Old(&'a OldMachineTerm),
 }
 
+// Keep the spelling of a literal or declared variable. Other children use
+// the root's bounded debug representation, even for a shared arithmetic DAG.
+impl std::fmt::Debug for MachineOperandView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Old(word) => word.fmt(f),
+            Self::Shared(root) => match self.written_leaf() {
+                Some(leaf) => leaf.fmt_word(f),
+                None => root.fmt(f),
+            },
+        }
+    }
+}
+
 impl OldMachineTerm {
     /// The format a word's own head writes, when it writes one: a literal's,
     /// an operator's or a cast's, a read's kind, an element count's `usize`,
@@ -573,7 +587,7 @@ impl SharedMachineIntegerTerm {
 
     /// Arithmetic reads a selected value through its observation identity.
     /// A call with its own producer keeps the exact argument spellings.
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub(in crate::kernel) fn arithmetic_root(&self) -> &KernelTerm {
         let mut observation = self;
         while let MachineIntegerOperand::Selected {
             identity: Some(identity),
@@ -582,7 +596,11 @@ impl SharedMachineIntegerTerm {
         {
             observation = identity;
         }
-        MachineOperandView::Shared(observation.producer())
+        observation.producer()
+    }
+
+    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(self.arithmetic_root())
     }
 }
 
