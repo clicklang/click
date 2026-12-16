@@ -1339,6 +1339,48 @@ pub(super) fn evaluate_native_expression_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     budget.consume_expression_step()?;
+    type BinaryOp = fn(
+        ProgramValue,
+        ProgramValue,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+        &PureFactContext,
+    ) -> Vec<ExpressionPath>;
+    let binary = |left: &ProgramExpression,
+                  right: &ProgramExpression,
+                  apply: BinaryOp,
+                  budget: &mut ExecutionBudget| {
+        evaluate_program_value_binary_paths(
+            state,
+            left,
+            right,
+            assumptions,
+            budget,
+            |left, right, facts, obligations| apply(left, right, facts, obligations, assumptions),
+        )
+    };
+    let bitwise = |left: &ProgramExpression,
+                   right: &ProgramExpression,
+                   operation,
+                   budget: &mut ExecutionBudget| {
+        evaluate_program_value_binary_paths(
+            state,
+            left,
+            right,
+            assumptions,
+            budget,
+            |left, right, facts, obligations| {
+                apply_program_bitwise_binary(
+                    left,
+                    right,
+                    facts,
+                    obligations,
+                    assumptions,
+                    operation,
+                )
+            },
+        )
+    };
     let mut paths = match expression {
         ProgramExpression::Value(value) if value.program_type() == ProgramType::Void => {
             vec![ExpressionPath {
@@ -1788,127 +1830,36 @@ pub(super) fn evaluate_native_expression_paths(
         ProgramExpression::Subtract(left, right) => {
             evaluate_program_subtract_paths(state, left, right, assumptions, budget)?
         }
-        ProgramExpression::Multiply(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_multiply(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::Divide(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_divide(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::Remainder(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_remainder(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::ShiftLeft(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_shift_left(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::RustShiftLeft(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_rust_shift_left(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::ShiftRight(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_shift_right(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::RustShiftRight(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_rust_shift_right(left, right, facts, obligations, assumptions)
-            },
-        )?,
-        ProgramExpression::BitwiseAnd(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::And,
-                )
-            },
-        )?,
-        ProgramExpression::BitwiseOr(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Or,
-                )
-            },
-        )?,
-        ProgramExpression::BitwiseXor(left, right) => evaluate_program_value_binary_paths(
-            state,
-            left,
-            right,
-            assumptions,
-            budget,
-            |left, right, facts, obligations| {
-                apply_program_bitwise_binary(
-                    left,
-                    right,
-                    facts,
-                    obligations,
-                    assumptions,
-                    BitwiseOperation::Xor,
-                )
-            },
-        )?,
+        ProgramExpression::Multiply(left, right) => {
+            binary(left, right, apply_program_multiply, budget)?
+        }
+        ProgramExpression::Divide(left, right) => {
+            binary(left, right, apply_program_divide, budget)?
+        }
+        ProgramExpression::Remainder(left, right) => {
+            binary(left, right, apply_program_remainder, budget)?
+        }
+        ProgramExpression::ShiftLeft(left, right) => {
+            binary(left, right, apply_program_shift_left, budget)?
+        }
+        ProgramExpression::RustShiftLeft(left, right) => {
+            binary(left, right, apply_rust_shift_left, budget)?
+        }
+        ProgramExpression::ShiftRight(left, right) => {
+            binary(left, right, apply_program_shift_right, budget)?
+        }
+        ProgramExpression::RustShiftRight(left, right) => {
+            binary(left, right, apply_rust_shift_right, budget)?
+        }
+        ProgramExpression::BitwiseAnd(left, right) => {
+            bitwise(left, right, BitwiseOperation::And, budget)?
+        }
+        ProgramExpression::BitwiseOr(left, right) => {
+            bitwise(left, right, BitwiseOperation::Or, budget)?
+        }
+        ProgramExpression::BitwiseXor(left, right) => {
+            bitwise(left, right, BitwiseOperation::Xor, budget)?
+        }
         ProgramExpression::BitwiseNot(expression) => {
             let mut paths = Vec::new();
             for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
