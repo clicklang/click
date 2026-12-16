@@ -211,18 +211,8 @@ fn collect_predicate_root(
                         atoms,
                     );
                 }
-                KernelTermNode::Call { name, arguments } => {
-                    if let Some(application) = leaf.captured_machine_application() {
-                        atoms.insert(click_function_atom_key(
-                            application.name(),
-                            application.arguments(),
-                        ));
-                    } else {
-                        atoms.insert(click_function_atom_key(
-                            name,
-                            &KernelTermExport::default().machine_call_arguments(arguments),
-                        ));
-                    }
+                KernelTermNode::Call { name, .. } => {
+                    atoms.insert(machine_call_atom(name, leaf));
                 }
                 KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::MachineObservationInput { .. } => {
@@ -313,10 +303,10 @@ fn collect_slots(
             Slot::Call(call) => inputs.extend(call.parts().1.iter().rev()),
             Slot::MixedCall(call) => {
                 let (name, arguments) = call.parts();
-                atoms.insert(click_function_atom_key(
-                    name,
-                    arguments.iter().map(|slot| slot.written()),
-                ));
+                atoms.insert(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                    name: name.into(),
+                    identity: SharedPureApplication::identity_for_written_slots(name, arguments),
+                });
             }
             Slot::Compound(compound) => {
                 // Parts are stored in prefix order. The list already includes
@@ -515,14 +505,9 @@ fn collect_fold_conversion_leaf_atoms(
         KernelTermNode::IntegerAddress { address, .. } => {
             collect_pointer_bitvector_atoms(address.written().expect("address observation"), atoms)
         }
-        KernelTermNode::Call { name, arguments }
-            if matches!(leaf.ty(), KernelType::Program(ty)
-                if MachineIntegerType::from_program_type(*ty).is_some()) =>
+        KernelTermNode::Call { name, .. } if matches!(leaf.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) =>
         {
-            atoms.insert(click_function_atom_key(
-                name,
-                &KernelTermExport::default().machine_call_arguments(arguments),
-            ));
+            atoms.insert(machine_call_atom(name, leaf));
         }
         KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. } => {
             collect_predicate_word(leaf, atoms, &mut BTreeSet::new());
@@ -982,6 +967,44 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), before);
         assert!(!address.has_cached_machine_leaf());
         assert!(!call.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn guarded_call_atoms_share_the_selected_identity_and_keep_argument_widths() {
+        let _session = VerificationSession::enter();
+        let name = "guarded_call_atom";
+        let id = Variable(1005413);
+        let application = crate::kernel::SharedPureApplication::intern_carried(
+            name.into(),
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_value(int32_var(id)),
+            )],
+            DeclaredResultType::int32(),
+        );
+        let source = crate::kernel::KernelTermImport::click_call_root(
+            crate::kernel::MachineIntegerType::Int32,
+            &application,
+        );
+        let [signed, unsigned] = [ProgramType::Int32, ProgramType::UInt32].map(|ty| {
+            KernelTerm::fixture_call(
+                KernelType::Program(ProgramType::Int32),
+                name.into(),
+                vec![KernelTerm::variable(KernelType::Program(ty), id)],
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let key =
+            |root| guarded_implication_operand_atom(MachineOperandView::Shared(root)).unwrap();
+        assert_eq!(key(&source), key(&signed));
+        assert_ne!(key(&source), key(&unsigned));
+        assert!(
+            !source
+                .captured_machine_application()
+                .unwrap()
+                .has_native_call_output()
+        );
+        assert!(!signed.has_exported_machine_leaf() && !unsigned.has_exported_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -384,9 +384,7 @@ impl GuardedTermRaiser<'_, '_> {
             if let Some(root) = value.shared()
                 && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
             {
-                return root.machine_conversion_leaf().is_some_and(|word| {
-                    operand.same_predicate_operand(crate::kernel::MachineOperandView::Old(word))
-                });
+                return operand.written_scalar_key() == root.machine_call_result_key();
             }
             return operand.same_predicate_operand(held);
         }

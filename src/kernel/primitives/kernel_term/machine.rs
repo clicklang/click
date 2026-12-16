@@ -454,6 +454,18 @@ impl KernelTerm {
     pub(in crate::kernel) fn machine_call_identity(
         &self,
     ) -> Option<std::sync::Arc<PureApplicationIdentity>> {
+        if let KernelTermNode::MachineObservationInput { observation, .. } = self.node() {
+            if let Some(application) = observation.captured_machine_application() {
+                return Some(application.identity());
+            }
+            return self.retained_observation_producer().machine_call_identity();
+        }
+        if let Some(call) = self.node().written_word_mixed_call() {
+            let (name, slots) = call.parts();
+            return Some(SharedPureApplication::identity_for_written_slots(
+                name, slots,
+            ));
+        }
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
         };

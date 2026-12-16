@@ -371,9 +371,8 @@ enum BitvectorEqualityAtomKey {
     PointerReadSource(u64),
     ClickFunctionApplication {
         name: String,
-        arguments_hash: u64,
-        // Keep ID-based numeric keys alive as long as the indexed fact.
-        machine_identities: Vec<SharedMachineIntegerTerm>,
+        // The application interner retains the numeric argument keys for this identity.
+        identity: Arc<PureApplicationIdentity>,
     },
     MemoryLoad {
         memory: (u32, u32),
@@ -2870,8 +2869,24 @@ fn guarded_implication_operand_atom(
             let (point, address, kind) = read.written_read_parts();
             Some(bitvector_read_atom_key(point, address, kind))
         }
+        KernelTermNode::Call { name, .. } => Some(machine_call_atom(name, root)),
+        KernelTermNode::MachineObservationInput { observation, .. }
+            if let Some(call) = observation.captured_machine_application() =>
+        {
+            Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                name: call.name().into(),
+                identity: call.identity(),
+            })
+        }
+        node if let Some(call) = node.written_word_mixed_call() => {
+            let (name, slots) = call.parts();
+            Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
+                name: name.into(),
+                identity: SharedPureApplication::identity_for_written_slots(name, slots),
+            })
+        }
         _ => root
-            .machine_conversion_leaf()
+            .retained_non_call_input()
             .and_then(bitvector_equality_atom_key)
             .or_else(|| operand.variable().map(bitvector_variable_atom_key))
             .or_else(|| {
@@ -3060,54 +3075,20 @@ fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey 
 }
 
 /// The atom of a typed call, keyed by its name and argument identities.
-fn click_function_atom_key<'a>(
+fn click_function_atom_key(
     name: &str,
-    arguments: impl IntoIterator<Item = &'a PureFunctionArgument>,
+    arguments: &[PureFunctionArgument],
 ) -> BitvectorEqualityAtomKey {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let mut machine_identities = Vec::new();
-    for argument in arguments {
-        if let Some(value) = argument.machine_identity() {
-            4u8.hash(&mut hasher);
-            value.hash(&mut hasher);
-            machine_identities.push(value);
-            continue;
-        }
-        match argument {
-            PureFunctionArgument::SharedMachine(_) => {
-                unreachable!("machine argument identity")
-            }
-            PureFunctionArgument::Value(value) => {
-                0u8.hash(&mut hasher);
-                value.hash(&mut hasher);
-            }
-            PureFunctionArgument::Algebraic(value) => {
-                1u8.hash(&mut hasher);
-                value.hash(&mut hasher);
-            }
-            PureFunctionArgument::Integer(value) => {
-                3u8.hash(&mut hasher);
-                value.hash(&mut hasher);
-            }
-            PureFunctionArgument::ArrayRef {
-                point: memory,
-                pointer,
-                element_type,
-            } => {
-                2u8.hash(&mut hasher);
-                memory
-                    .as_ref()
-                    .map(ProgramPoint::read_key)
-                    .hash(&mut hasher);
-                pointer.hash(&mut hasher);
-                element_type.hash(&mut hasher);
-            }
-        }
-    }
     BitvectorEqualityAtomKey::ClickFunctionApplication {
         name: name.into(),
-        arguments_hash: hasher.finish(),
-        machine_identities,
+        identity: SharedPureApplication::identity_for(name, arguments),
+    }
+}
+
+fn machine_call_atom(name: &str, root: &KernelTerm) -> BitvectorEqualityAtomKey {
+    BitvectorEqualityAtomKey::ClickFunctionApplication {
+        name: name.into(),
+        identity: root.machine_call_identity().expect("machine application"),
     }
 }
 
