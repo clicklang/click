@@ -300,6 +300,8 @@ impl TrailingLiterals {
     }
 }
 
+#[cfg(test)]
+pub(in crate::kernel) use kernel_term::StoredBinaryOperand;
 pub(crate) use kernel_term::{
     BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
     KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
@@ -1953,9 +1955,7 @@ impl CompareRelation {
 /// [`OldMachineTerm::RetainedBinary`].
 ///
 /// `Bits32` in place of the format matches the operation at either 32-bit
-/// format, for a rule that reads only the operation's bits; `Bits32 @ f`
-/// also binds the matched format to `f`, so a rule that rebuilds the node
-/// keeps it (`design/machine-integers.md`, "Every format its own nodes").
+/// format for a rule that reads only the operation's bits.
 /// A rule that reads a signed result, an order or an interval names its
 /// format.
 macro_rules! binary_term {
@@ -1972,16 +1972,6 @@ macro_rules! binary_term {
             op: $crate::kernel::MachineBinaryOp::$op,
             format: $crate::kernel::MachineIntegerType::Int32
                 | $crate::kernel::MachineIntegerType::UInt32,
-            left: $left,
-            right: $right,
-        }
-    };
-    (Bits32 @ $bound:ident, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::RetainedBinary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format:
-                $bound @ ($crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32),
             left: $left,
             right: $right,
         }
@@ -2003,19 +1993,6 @@ macro_rules! binary_term {
     };
 }
 pub(crate) use binary_term;
-
-/// Build an unfolded binary operation for tests that inspect its spelling.
-#[cfg(test)]
-macro_rules! binary_node {
-    (@ $format:expr, $op:ident, $left:expr, $right:expr $(,)?) => {
-        $crate::kernel::OldMachineTerm::written_binary($format, $crate::kernel::MachineBinaryOp::$op, $left, $right)
-    };
-    ($format:ident, $op:ident, $left:expr, $right:expr $(,)?) => {
-        $crate::kernel::binary_node!(@ $crate::kernel::MachineIntegerType::$format, $op, $left, $right)
-    };
-}
-#[cfg(test)]
-pub(crate) use binary_node;
 
 /// The low 32 bits of a written word.
 pub(crate) const fn constant_u32(bits: u128) -> u32 {

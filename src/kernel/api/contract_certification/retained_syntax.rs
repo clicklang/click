@@ -166,7 +166,7 @@ impl<'a> CallArgument<'a> {
 
 fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
     match value {
-        ProgramValue::Bool(term) => Some(Operand::Old(term.old_form())),
+        ProgramValue::Bool(term) => Some(term.operand_view()),
         ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
         ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
@@ -718,10 +718,10 @@ impl Comparison {
                 KernelType::Bool | KernelType::Program(ProgramType::Bool)
             )
         {
-            let Some(word) = boolean_argument_word(root) else {
+            let Some(byte) = boolean_argument_byte(root) else {
                 return false;
             };
-            return self.call_argument(Scalar(ProgramType::Bool, Operand::Old(&word)), right);
+            return self.call_argument(Scalar(ProgramType::Bool, byte.operand_view()), right);
         }
         if let Shared(root) = right
             && matches!(
@@ -729,10 +729,10 @@ impl Comparison {
                 KernelType::Bool | KernelType::Program(ProgramType::Bool)
             )
         {
-            let Some(word) = boolean_argument_word(root) else {
+            let Some(byte) = boolean_argument_byte(root) else {
                 return false;
             };
-            return self.call_argument(left, Scalar(ProgramType::Bool, Operand::Old(&word)));
+            return self.call_argument(left, Scalar(ProgramType::Bool, byte.operand_view()));
         }
         if let Some(equal) = self.pointer_arguments(left, right) {
             return equal;
@@ -897,17 +897,15 @@ impl Comparison {
     }
 }
 
-fn boolean_argument_word(root: &KernelTerm) -> Option<OldMachineTerm> {
-    if let Some(value) = crate::kernel::BooleanOperandView::Shared(root).constant() {
-        return Some(OldMachineTerm::bool_literal_word(
-            MachineIntegerType::UInt8,
-            value,
-        ));
+fn boolean_argument_byte(root: &KernelTerm) -> Option<crate::kernel::RetainedBool> {
+    use crate::kernel::{BooleanOperandView, RetainedBool};
+    if let Some(value) = BooleanOperandView::Shared(root).constant() {
+        return Some(RetainedBool::literal(value));
     }
     if root.ty() == &KernelType::Program(ProgramType::Bool)
         && let N::Variable(variable) = root.node()
     {
-        return Some(OldMachineTerm::var(*variable));
+        return Some(RetainedBool::byte_variable(*variable));
     }
     None
 }
@@ -1731,6 +1729,23 @@ mod tests {
         ));
         let admitted = [true, true, false, false, false, true, true];
         assert_eq!(cases.len(), admitted.len());
+        // Distinguish false, true, a byte variable and the noncanonical byte 2.
+        let exports = KernelTermExport::machine_export_count();
+        let bytes = cases
+            .iter()
+            .zip(admitted)
+            .filter_map(|(pair, allowed)| allowed.then_some(pair));
+        for (left, _) in bytes.clone() {
+            for (right, native) in bytes.clone() {
+                for other in [CallArgument::Shared(right), CallArgument::Native(native)] {
+                    assert_eq!(
+                        Comparison::default().call_argument(CallArgument::Shared(left), other),
+                        left == right
+                    );
+                }
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         for ((root, native), expected) in cases.into_iter().zip(admitted) {
             assert_eq!(Comparison::default().argument(&native, &native), expected);
             let exports = KernelTermExport::machine_export_count();
@@ -1742,6 +1757,10 @@ mod tests {
                 assert_eq!(Comparison::default().call_argument(left, right), expected);
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let A::Value(ProgramValue::Bool(byte)) = native else {
+                panic!("Boolean argument");
+            };
+            assert!(!byte.has_compatibility_word());
         }
     }
 

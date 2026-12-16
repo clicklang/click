@@ -830,18 +830,18 @@ fn call_key_checks_compare_algebraic_arguments_without_reimport() {
                 },
             };
         }
-        // TODO(M5-delete): this measures ScalarStorageKey::matches_native
-        // over cloned calls. Comparing two stored keys would skip that lookup.
-        let word = OldMachineTerm::ClickFunctionApplication {
-            name: "probe".into(),
-            arguments: vec![PureFunctionArgument::algebraic(written)],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let key = ScalarStorageKey::native(&word);
+        let args = [PureFunctionArgument::algebraic(written)];
+        let call =
+            crate::kernel::SharedPureApplication::intern_fixture("probe".into(), args.to_vec());
+        let key = ScalarStorageKey::captured_call(&call);
         let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {
-            (0..32).all(|_| key.matches_native(&word.clone()))
+            (0..32).all(|_| key.matches_call("probe", &args.clone()))
         });
-        assert!(matched, "size {size}: the written call matches its own key");
+        assert!(matched, "size {size}: the call matches its own key");
+        assert!(!key.matches_call("other", &args));
+        assert!(!key.matches_call("probe", &[]));
+        assert!(!key.matches_call("probe", &[PureFunctionArgument::algebraic(leaf)]));
+        assert!(!call.has_native_call_output());
         assert_eq!(
             *repeated.get_or_insert(again),
             again,
@@ -1052,21 +1052,20 @@ fn retained_complement_in_a_written_sum_preserves_its_shared_operands() {
         let root =
             KernelTerm::machine_unary_shared(ty, MachineUnaryOp::BitwiseNot, operand.clone());
         let exports = KernelTermExport::machine_export_count();
-        // TODO(M5-delete): the single export and owned_written_machine_operand
-        // import are both measured here. A shared sum would skip that import.
+        // Keep the explicit export separate from the measured import of the sum.
         let (unary, export_work) = crate::instrumentation::measure_deterministic_work(|| {
             KernelTermExport::machine(&root).unwrap()
         });
         assert_eq!(export_work, 1);
         assert_eq!(KernelTermExport::machine_export_count(), exports + 1);
-        let sum = OldMachineTerm::written_binary(
-            ty,
-            MachineBinaryOp::Add,
-            unary,
-            OldMachineTerm::constant(1),
-        );
+        let operands = [
+            machine_word_root(ty, unary),
+            crate::kernel::test_terms::int32_literal(1),
+        ]
+        .map(crate::kernel::primitives::StoredBinaryOperand::new);
         let (stored, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let stored = KernelTerm::owned_written_machine_operand(ty, sum);
+            let stored =
+                KernelTerm::from_stored_binary(ty, ty, MachineBinaryOp::Add, operands.each_ref());
             stored
                 .scalar_storage_key()
                 .hash(&mut std::collections::hash_map::DefaultHasher::new());

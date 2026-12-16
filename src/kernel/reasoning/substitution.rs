@@ -9908,6 +9908,7 @@ mod integer_match_substitution_scope_tests {
         let body = machine_variable(formats[1], unsigned);
         let slot = WrittenWordSlot::fixture_match_arm(
             scrutinee,
+            "Arm",
             bindings,
             BindingNames::written(&["signed".into(), "unsigned".into()]),
             body.clone(),

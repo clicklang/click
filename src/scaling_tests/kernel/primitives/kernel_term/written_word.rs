@@ -185,8 +185,7 @@ fn written_address_leaves_keep_their_object_class() {
 #[test]
 fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-        KernelMatch, ProgramType,
+        AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, ProgramType,
     };
     use std::hash::{Hash, Hasher};
     /// Counts the bytes a key writes: its hashing work.
@@ -199,10 +198,7 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             self.0 += bytes.len();
         }
     }
-    // TODO(M5-delete): the measured import builds a written match key.
-    // A typed KernelMatch imports the scrutinee before the measurement,
-    // and WrittenMatchDeclaration can only be built inside compound.rs.
-    let match_word = |size: u64, variant: &str| {
+    let scrutinee = |size: u64| {
         let field = |index: u64| {
             AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(
                 988_000 + index,
@@ -217,34 +213,30 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
             variant: "Arm".into(),
             fields: (0..size).map(field).collect(),
         };
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(scrutinee),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: variant.into(),
-                bindings: vec![],
-                body: OldMachineTerm::var(Variable(987_999)),
-                binding_names: Default::default(),
-            }],
-        }
+        scrutinee
     };
+    let format = MachineIntegerType::UInt64;
     let (mut builds, mut hashes) = (Vec::new(), Vec::new());
     for size in [4, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = match_word(size, "Arm");
-        let (first, build) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word)
-        });
-        // Another native copy of the same match is the same leaf; another
-        // arm variant is another leaf.
-        let again = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            match_word(size, "Arm"),
-        );
+        let body = crate::kernel::test_terms::machine_variable(format, Variable(987_999));
+        let import = |value, variant| {
+            let slot = crate::kernel::WrittenWordSlot::fixture_match_arm(
+                value,
+                variant,
+                vec![],
+                Default::default(),
+                body.clone(),
+            );
+            KernelTerm::from_written_word_slot(format, slot)
+        };
+        // Allocate fields outside the measurement, keeping the import and key construction inside.
+        let value = scrutinee(size);
+        let (first, build) =
+            crate::instrumentation::measure_deterministic_work(|| import(value, "Arm"));
+        let again = import(scrutinee(size), "Arm");
         assert_eq!(first, again);
-        let other = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            match_word(size, "Other"),
-        );
+        let other = import(scrutinee(size), "Other");
         assert_ne!(first, other);
         let KernelTermNode::WrittenMachine(leaf) = first.node() else {
             panic!("written match leaf")

@@ -2504,12 +2504,7 @@ impl KernelTerm {
                 left,
                 right,
             }) => {
-                let root = Self::machine_binary_shared_as(
-                    format,
-                    *operator_format,
-                    *op,
-                    [left.root().clone(), right.root().clone()],
-                );
+                let root = Self::from_stored_binary(format, *operator_format, *op, [left, right]);
                 import
                     .import_written_operator(
                         &root,
@@ -2599,12 +2594,7 @@ impl KernelTerm {
             right,
         } = &value
         {
-            return Self::machine_binary_shared_as(
-                format,
-                *operator_format,
-                *op,
-                [left.root().clone(), right.root().clone()],
-            );
+            return Self::from_stored_binary(format, *operator_format, *op, [left, right]);
         }
         if let OldMachineTerm::RetainedUnary(unary) = &value {
             return unary.root().with_machine_observation_type(format);

@@ -219,24 +219,28 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
         Address::null(),
         LoadKind::Int32,
     );
-    let mixed = OldMachineTerm::written_binary(
+    let operands = [call(false, true, T::Int32), read.clone()]
+        .map(crate::kernel::primitives::StoredBinaryOperand::new);
+    let mixed = KernelTerm::from_stored_binary(
+        T::Int32,
         T::Int32,
         MachineBinaryOp::Add,
-        OldMachineTerm::ClickFunctionApplication {
-            name: name.into(),
-            arguments: vec![argument(false)],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        },
-        roots::stored(read).old_form().clone(),
+        operands.each_ref(),
     );
-    assert!(!selected_call_expression(MachineOperandView::Old(&mixed)));
-    assert_eq!(
-        ScalarOperandKey::new(MachineOperandView::Old(&mixed)),
-        key(&KernelTerm::retained_native_machine_operand(
-            T::Int32,
-            &mixed
+    let retained = roots::int32_add(call(true, false, T::Int32), read.clone());
+    for root in [&mixed, &retained] {
+        assert!(!selected_call_expression(MachineOperandView::Shared(root)));
+    }
+    assert_eq!(key(&mixed), key(&retained));
+    assert_ne!(
+        key(&mixed),
+        key(&roots::int32_add(
+            call(false, true, T::Int32),
+            roots::int32_literal(0)
         ))
     );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!read.has_cached_native_argument());
     assert_ne!(
         key(&roots::int32_add(
             call(false, true, T::Int32),
