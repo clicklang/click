@@ -4126,6 +4126,25 @@ mod tests {
         )
         .unwrap()
     }
+
+    fn assert_matches_native(expression: &ProgramExpression, paths: Vec<ExecutionValuePath>) {
+        let native = super::super::expression::evaluate_native_expression_paths(
+            &ExecutionState::new(),
+            expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            paths
+                .into_iter()
+                .map(ExecutionValuePath::into_native)
+                .collect::<Vec<_>>(),
+            native,
+            "{expression:?}"
+        );
+    }
+
     #[test]
     fn retained_float_arithmetic_keeps_written_children_through_both_negations() {
         use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermExport, KernelTermNode};
@@ -5119,21 +5138,7 @@ mod tests {
                         assert!(value.shared().is_some());
                     }
                 }
-                let native = super::super::expression::evaluate_native_expression_paths(
-                    &ExecutionState::new(),
-                    &expression,
-                    &PureFactContext::new(),
-                    &mut ExecutionBudget::new(),
-                )
-                .unwrap();
-                assert_eq!(
-                    paths
-                        .into_iter()
-                        .map(ExecutionValuePath::into_native)
-                        .collect::<Vec<_>>(),
-                    native,
-                    "{expression:?}"
-                );
+                assert_matches_native(&expression, paths);
             }
         }
     }
@@ -5177,21 +5182,7 @@ mod tests {
                     assert!(value.shared().is_some());
                 }
             }
-            let native = super::super::expression::evaluate_native_expression_paths(
-                &ExecutionState::new(),
-                &expression,
-                &PureFactContext::new(),
-                &mut ExecutionBudget::new(),
-            )
-            .unwrap();
-            assert_eq!(
-                paths
-                    .into_iter()
-                    .map(ExecutionValuePath::into_native)
-                    .collect::<Vec<_>>(),
-                native,
-                "{expression:?}"
-            );
+            assert_matches_native(&expression, paths);
         }
     }
 
@@ -5270,21 +5261,7 @@ mod tests {
                             assert!(value.shared().is_some());
                         }
                     }
-                    let native = super::super::expression::evaluate_native_expression_paths(
-                        &ExecutionState::new(),
-                        &expression,
-                        &PureFactContext::new(),
-                        &mut ExecutionBudget::new(),
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        paths
-                            .into_iter()
-                            .map(ExecutionValuePath::into_native)
-                            .collect::<Vec<_>>(),
-                        native,
-                        "{expression:?}"
-                    );
+                    assert_matches_native(&expression, paths);
                 }
             }
         }
@@ -5325,21 +5302,7 @@ mod tests {
                         assert!(value.shared().is_some(), "{expression:?}");
                     }
                 }
-                let native = super::super::expression::evaluate_native_expression_paths(
-                    &ExecutionState::new(),
-                    &expression,
-                    &PureFactContext::new(),
-                    &mut ExecutionBudget::new(),
-                )
-                .unwrap();
-                assert_eq!(
-                    paths
-                        .into_iter()
-                        .map(ExecutionValuePath::into_native)
-                        .collect::<Vec<_>>(),
-                    native,
-                    "{expression:?}"
-                );
+                assert_matches_native(&expression, paths);
             }
         }
     }
