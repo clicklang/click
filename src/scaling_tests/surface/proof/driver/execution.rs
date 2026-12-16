@@ -227,6 +227,85 @@ int32 id(int32 x) {
     assert_eq!(count, 1);
 }
 
+/// A resource operation or a new local must not send the continuation
+/// back through one contract proof per private exit.
+#[test]
+fn return_block_checks_each_operation_once() {
+    let fixture = include_str!("../../../../../mdtests/partial_join_return_block.md");
+    let block = |start: &str| {
+        fixture
+            .split_once(start)
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0
+    };
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(
+            block("```click\n"),
+            &[("block.c", block("```c filename=block.c\n"))],
+        )
+    });
+    result.unwrap_or_else(|error| panic!("{}", error.report()));
+    let mut sites = std::collections::BTreeSet::new();
+    for event in events {
+        if let VerificationEvent::TacticFinished { tactic, .. } = event
+            && matches!(
+                tactic.tactic_name.as_str(),
+                "obtain" | "unfold" | "fold" | "observe" | "have"
+            )
+        {
+            assert!(
+                sites.insert((tactic.tactic_name, tactic.source_index)),
+                "replayed source {}",
+                tactic.source_index
+            );
+        }
+    }
+    for (name, count) in [
+        ("obtain", 1),
+        ("unfold", 2),
+        ("fold", 4),
+        ("observe", 1),
+        ("have", 3),
+    ] {
+        assert_eq!(
+            sites.iter().filter(|(tactic, _)| tactic == name).count(),
+            count,
+            "{name}"
+        );
+    }
+}
+
+/// When every descendant finishes, the shared prefix still has an owner.
+#[test]
+fn returned_private_exits_share_their_arm_prefix() {
+    let source = r#"verifying "id.c";
+resource cell() { field model: int32; }
+int32 id(int32 x, int32 y) {
+    owns r: cell();
+    ensures result == x;
+} by {
+    step();
+    if x == 1 {
+        unfold(r);
+        if y == 2 { finish(); fold(r); close(); }
+        else { finish(); fold(r); close(); }
+    } else { finish(); close(); }
+}
+"#;
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(source, &[("id.c", "int id(int x, int y) { return x; }")])
+    });
+    result.unwrap_or_else(|error| panic!("{}", error.report()));
+    let visits = |name: &str| {
+        events.iter().filter(|event|matches!(event, VerificationEvent::TacticFinished{tactic,..} if tactic.tactic_name==name)).count()
+    };
+    assert_eq!(visits("unfold"), 1);
+    assert_eq!(visits("fold"), 2);
+}
+
 /// Each level contributes a private finish and another survivor of the
 /// same return. Count actual interpretations, independent of serialization.
 #[test]
@@ -287,5 +366,51 @@ fn returned_partial_joins_run_the_shared_suffix_once() {
             }
         }
         assert_eq!(visited.len(), if sequential { size } else { 1 });
+    }
+}
+
+/// A written cases block has one continuation regardless of the number
+/// or positions of private exits, including exits nested inside an if.
+#[test]
+fn returned_cases_run_the_shared_suffix_once() {
+    for width in [2, 3, 6] {
+        let cover = (0..width)
+            .map(|i| format!("x == {i}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let arms = (0..width)
+            .map(|i| {
+                let body = match i {
+                    0 => "if y == 0 { finish(); close(); } else {}",
+                    _ if i % 2 == 1 && i + 1 < width => "finish(); close();",
+                    _ => "",
+                };
+                format!("x == {i} => {{ {body} }}")
+            })
+            .collect::<Vec<_>>()
+            .join(",\n");
+        let source = format!(
+            r#"verifying "id.c";
+        int32 id(int32 x, int32 y) {{
+            requires {cover};
+            ensures result == x;
+        }} by {{
+            step();
+            cases {{ {arms} }}
+            have result == x by close();
+            close();
+        }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("id.c", "int id(int x, int y) { return x; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("width {width}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "width {width}");
     }
 }

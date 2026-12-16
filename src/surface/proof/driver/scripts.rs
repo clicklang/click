@@ -87,7 +87,7 @@ impl ReturnJoinFacts {
         self.include_with_case(entry, end, None)
     }
 
-    fn include_with_case(
+    pub(in crate::surface::proof) fn include_with_case(
         &mut self,
         entry: &Proof<'_>,
         end: &Proof<'_>,
@@ -623,7 +623,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )
     }
 
-    fn check_interface_arm(
+    pub(in crate::surface::proof) fn check_interface_arm(
         &self,
         proposition: SyntaxProposition,
         tactics: &[ProofTactic],

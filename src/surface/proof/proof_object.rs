@@ -1109,14 +1109,31 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
         .map_err(|_| ClickError::new("terminal execution route identities exhausted"))
 }
 
+pub(in crate::surface::proof) struct ReturnStepEvidence {
+    pub(in crate::surface::proof) certificate: ProofCertificate,
+    locals: Arc<ProofLocals>,
+}
+impl ReturnStepEvidence {
+    pub(in crate::surface::proof) fn new(
+        proof: &Proof<'_>,
+        certificate: ProofCertificate,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            locals: Arc::new(proof.state.locals().clone()),
+            certificate,
+        })
+    }
+}
+
 /// Keeps source order for certificate stitching and an exact-condition index
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
-    /// A checked outcome may stand for several paths through one logical split.
-    joined: PersistentMap<usize, Arc<Vec<Vec<bool>>>>,
+    /// Edges taken in this partition, including paths with no continuation.
+    return_sites: PersistentSequence<(usize, bool)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
-    sequence_steps: PersistentMap<usize, Arc<ProofCertificate>>,
+    sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
+    sequence_locals: Option<Arc<ProofLocals>>,
     departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm
@@ -1473,7 +1490,7 @@ pub(super) struct OutcomeEvidence {
     branch_decisions: ExecutionBranchDecisions,
     match_arms: OutcomeMatchArms,
     /// Ordinary exhaustiveness proofs completed before either case arm.
-    case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    case_obligations: PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     /// Explicit source haves already checked while preparing a later split.
     checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
     surface_propositions: SurfacePropositionMap,
@@ -2927,7 +2944,8 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// The arm each `match` deferred after execution took on this path, by
     /// the match's source occurrence, with that arm's field bindings.
     pub(in crate::surface::proof) match_arms: OutcomeMatchArms,
-    pub(in crate::surface::proof) case_obligations: PersistentMap<usize, Arc<ProofCertificate>>,
+    pub(in crate::surface::proof) case_obligations:
+        PersistentMap<usize, Arc<(Proposition, ProofCertificate)>>,
     pub(in crate::surface::proof) checked_haves: PersistentMap<usize, Arc<ProofCertificate>>,
 }
 

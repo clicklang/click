@@ -15,6 +15,13 @@ use crate::kernel::{Proposition, Sort, Variable};
 use std::ops::Deref;
 use std::sync::Arc;
 
+/// Evidence for the fresh witness bodies introduced by one checked obtain.
+#[derive(Clone)]
+pub(crate) struct CheckedOpening {
+    pub(super) source: Proposition,
+    pub(super) bodies: Vec<Proposition>,
+}
+
 /// The immutable state shared by checked proof successors. Its fields stay
 /// private to the proof implementation so Source can inspect the state but
 /// cannot assemble a whole semantic successor.
@@ -1358,12 +1365,23 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// Opens exactly the stated, available existential. Each binder adds a
     /// fresh variable and its instantiated body; no requirement index or
     /// search for an implied existential is involved.
+    #[cfg(test)]
     pub(crate) fn check_exists_bindings(
         &self,
         source: &Proposition,
         count: usize,
         hint: Variable,
     ) -> Result<Vec<(Proposition, Variable, Sort)>, PropositionCloseError> {
+        self.open_exists_bindings(source, count, hint)
+            .map(|(opened, _)| opened)
+    }
+
+    pub(crate) fn open_exists_bindings(
+        &self,
+        source: &Proposition,
+        count: usize,
+        hint: Variable,
+    ) -> Result<(Vec<(Proposition, Variable, Sort)>, CheckedOpening), PropositionCloseError> {
         let branch = self
             .state
             .open_branches
@@ -1386,7 +1404,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     .matching_quantified_fact(source)
                     .ok_or(PropositionCloseError::IntegerChoiceSourceUnavailable)?
             };
-        let mut current = available;
+        let mut current = available.clone();
         let mut next = hint;
         let mut opened = Vec::with_capacity(count);
         for _ in 0..count {
@@ -1465,7 +1483,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     .ok_or(PropositionCloseError::IntegerChoiceFresheningExhausted)?,
             );
         }
-        Ok(opened)
+        let opening = CheckedOpening {
+            source: available,
+            bodies: opened.iter().map(|(body, _, _)| body.clone()).collect(),
+        };
+        Ok((opened, opening))
     }
 
     pub(crate) fn apply_preserve(

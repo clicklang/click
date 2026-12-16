@@ -7034,7 +7034,15 @@ mod proof_case_evidence_tests {
                 .fork_outcome_evidence(&[rejoin(true, vec![1, 2])])
                 .is_err()
         );
-        for leaves in [vec![], vec![1], vec![1, 1], vec![1, 3], vec![2, 0]] {
+        let mut sole = core.clone();
+        sole.fork_outcome_evidence(&[rejoin(false, vec![1])])
+            .unwrap();
+        assert_eq!(sole.execution_evidence.len(), 3);
+        assert_eq!(sole.execution_evidence[2].len(), 2);
+        assert!(proof_case_partitions_are_exhaustive(
+            sole.execution_evidence.as_slice()
+        ));
+        for leaves in [vec![], vec![1, 1], vec![1, 3], vec![2, 0]] {
             assert!(
                 joined
                     .fork_outcome_evidence(&[rejoin(false, leaves)])

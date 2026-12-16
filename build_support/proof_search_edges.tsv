@@ -53,6 +53,7 @@ src/surface/proof/driver/branches.rs	driver	ProofDriver::try_split_source_succes
 src/surface/proof/driver/claims.rs	driver	::checked_return_join	driver	1
 src/surface/proof/driver/claims.rs	driver	::check_return_step	driver	2
 src/surface/proof/driver/claims.rs	driver	::check_selected_return_arm_interface	driver	1
+src/surface/proof/driver/claims.rs	driver	::interpret_return_split	driver	1
 src/surface/proof/driver/claims.rs	driver	::begin_outcome_claim_proof	driver	1
 src/surface/proof/driver/claims.rs	driver	::close_claim_directly_from_outcome	driver	1
 src/surface/proof/driver/claims.rs	driver	::close_claim_directly_from_outcome	try_direct_logical_closure	1
@@ -116,6 +117,7 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_expanded_execution_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_nested_scope	driver	1
+src/surface/proof/driver/scopes.rs	driver	Proof::check_return_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_contract_claim	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1
