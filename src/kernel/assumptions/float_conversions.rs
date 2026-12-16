@@ -187,8 +187,7 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
             // Without memory states a float leaf is identified only by this
             // tag; each candidate is checked exactly after lookup.
             if let OperandFingerprintPolicy::MemoryState(_) = policy {
-                let native = value.written_operand().expect("float fingerprint operand");
-                native.hash(&mut hash);
+                value.written_storage_key().hash_stored_word(&mut hash);
             }
             Vec::new()
         };
@@ -486,6 +485,49 @@ mod tests {
     }
 
     #[test]
+    fn float_leaf_fingerprints_keep_literal_carriers_without_writing_a_word() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, signed, unsigned, bits) in [
+            (
+                KernelFloatType::Float32,
+                T::Int32,
+                T::UInt32,
+                0x8000_0000u128,
+            ),
+            (
+                KernelFloatType::Float64,
+                T::Int64,
+                T::UInt64,
+                0x7ff8_0000_0000_0042u128,
+            ),
+        ] {
+            let [a, b] = [signed, unsigned].map(|carrier| {
+                let value = format.written_literal(carrier, bits);
+                // A signed 64-bit carrier retains its spelling but has no float reading.
+                assert_eq!(
+                    FloatOperandView::Shared(&value).literal_bits(),
+                    (carrier != T::Int64).then_some(bits as u64)
+                );
+                let root = KernelTerm::numeric_float_convert(
+                    ProgramType::Int32,
+                    format.program_type(),
+                    value.clone(),
+                )
+                .unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let hashes = conversion_fingerprints(&root);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(!value.has_exported_machine_leaf());
+                check_written_fingerprints(&root, hashes);
+                hashes
+            });
+            assert_eq!(a[0], b[0]);
+            assert_ne!(a[1], b[1]);
+        }
+    }
+
+    #[test]
     fn conversion_index_fingerprints_preserve_float_operator_policy() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut fingerprints = Vec::new();
@@ -674,11 +716,12 @@ mod tests {
                 KernelTerm::float_binary(
                     KernelFloatType::Float32,
                     crate::kernel::FloatBinaryOperator::Add,
-                    [read, float_variable(999980)],
+                    [read.clone(), float_variable(999980)],
                 )
                 .unwrap(),
             );
             let hashes = conversion_fingerprints(&root);
+            assert!(!read.has_exported_machine_leaf());
             policies.push((hashes[0], hashes[1]));
             let expected = BTreeSet::from([(
                 pointer.base.clone(),

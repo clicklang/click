@@ -10091,7 +10091,11 @@ fn describe_float_diagnostic_operand(
     operand: crate::kernel::FloatOperandView<'_>,
     binding: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::{BitvectorBinaryOp, FloatOperandView, KernelFloatType};
+    use crate::kernel::{
+        BitvectorBinaryOp, BooleanOperandView, FloatOperandView, KernelFloatType,
+        KernelTermNode as Node,
+    };
+    let operand = operand.producer();
     if let Some(child) = operand.negate() {
         return format!("-{}", describe_float_diagnostic_operand(child, binding));
     }
@@ -10132,8 +10136,32 @@ fn describe_float_diagnostic_operand(
             return describe_parameter_machine_operand(MachineOperandView::Shared(root), binding)
                 .unwrap_or_else(|| describe_machine_variable(variable, binding));
         }
+        if let Some((name, source)) = root.numeric_conversion_parts() {
+            let source = match FloatOperandView::from_shared(source) {
+                Some(value) => describe_float_diagnostic_operand(value, binding),
+                None => describe_machine_operand(MachineOperandView::Shared(source), binding),
+            };
+            return format!("{name}({source})");
+        }
+        match root.node() {
+            Node::If {
+                arguments: [guard, yes, no],
+            } => {
+                return format!(
+                    "(if {} {{ {} }} else {{ {} }})",
+                    describe_condition_with_context(BooleanOperandView::Shared(guard), binding),
+                    describe_float_diagnostic_operand(FloatOperandView::Shared(yes), binding),
+                    describe_float_diagnostic_operand(FloatOperandView::Shared(no), binding),
+                );
+            }
+            Node::Match(_) => return "match <algebraic value> { ... }".to_string(),
+            _ => {}
+        }
     }
-    describe_bitvector_with_context(operand.written_operand().expect("float operand"), binding)
+    let Err(word) = operand.scalar_operand() else {
+        unreachable!("unhandled retained float operand")
+    };
+    describe_machine_operand(word, binding)
 }
 
 #[cfg(test)]
@@ -10449,6 +10477,40 @@ mod float_diagnostic_tests {
             }
         }
         let format = KernelFloatType::Float32;
+        let from_int = KernelTerm::float_convert(
+            format,
+            crate::kernel::ProgramType::Int32,
+            crate::kernel::test_terms::int32_literal(7),
+        )
+        .unwrap();
+        let selection = KernelTerm::conditional_raw(
+            KernelType::Program(format.program_type()),
+            [
+                KernelTerm::boolean_literal(true),
+                from_int.clone(),
+                float_literal(format, MachineIntegerType::UInt32, 17),
+            ],
+        );
+        let wide = KernelTerm::float_convert(
+            KernelFloatType::Float64,
+            format.program_type(),
+            selection.clone(),
+        )
+        .unwrap();
+        let exports = KernelTermExport::float_export_count();
+        let machine = KernelTermExport::machine_export_count();
+        assert_eq!(
+            describe_float_diagnostic_operand(
+                crate::kernel::FloatOperandView::Shared(&wide),
+                names
+            ),
+            "c_float32_to_float64((if true { c_int32_to_float32(7) } else { 17u32 }))"
+        );
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert_eq!(KernelTermExport::machine_export_count(), machine);
+        for root in [from_int, selection, wide] {
+            assert!(!root.has_cached_native_argument());
+        }
         let literal = float_literal(format, MachineIntegerType::Int32, 1);
         let negate = KernelTerm::float_negate(format, literal.clone()).unwrap();
         assert_eq!(

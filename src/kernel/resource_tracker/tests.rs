@@ -731,6 +731,37 @@ fn complete_pointer_conditions_keep_read_order() {
 }
 
 #[test]
+fn float_predicate_reads_keep_their_order_and_width_without_word_outputs() {
+    use crate::kernel::{BooleanOperandView, KernelFloatType, KernelTerm, KernelTermExport};
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = intern_memory(entry_memory());
+    for (format, bytes) in [(KernelFloatType::Float32, 4), (KernelFloatType::Float64, 8)] {
+        let point = ProgramPoint::at(&memory);
+        let pointers = ["global:h", "global:g"].map(|name| at(block(name), 0));
+        let operands = pointers
+            .each_ref()
+            .map(|pointer| KernelTerm::float_read(format, point.clone(), pointer.shared().clone()));
+        let condition = KernelTerm::float_identity(format, operands.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let mut reads = Vec::new();
+        collect_condition_operand_reads(BooleanOperandView::Shared(&condition), &mut reads);
+        assert_eq!(reads.len(), 2);
+        for ((pointer, root), read) in pointers.into_iter().zip(&operands).zip(reads) {
+            assert_eq!(
+                read.resource,
+                OwnedResource::Cell {
+                    pointer,
+                    bytes: bytes.into()
+                }
+            );
+            assert_eq!(read.point.seen_memory(), point.seen_memory());
+            assert!(!root.has_exported_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn boolean_reads_report_only_the_one_byte_cell() {
     let memory = intern_memory(entry_memory());
     let pointer = Address::new(

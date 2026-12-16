@@ -151,19 +151,22 @@ impl<'a> MachineOperandView<'a> {
 impl<'a> FloatOperandView<'a> {
     /// Follow a retained argument to its producer. A supplied scalar can
     /// still carry a machine expression at a float operand position.
-    pub(crate) fn scalar_operand(mut self) -> Result<Self, MachineOperandView<'a>> {
-        while let Self::Shared(root) = self {
-            if let KernelTermNode::ImportedScalar(input) = root.node() {
-                return Err(input.value().into());
-            }
-            let Some(producer) = Self::argument_root(root) else {
-                break;
-            };
+    pub(crate) fn producer(mut self) -> Self {
+        while let Self::Shared(root) = self
+            && let Some(producer) = Self::argument_root(root)
+        {
             self = Self::Shared(producer);
         }
-        match self {
+        self
+    }
+
+    pub(crate) fn scalar_operand(self) -> Result<Self, MachineOperandView<'a>> {
+        match self.producer() {
             Self::Native(_, word) => Err(word.into()),
-            Self::Shared(_) => Ok(self),
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ImportedScalar(input) => Err(input.value().into()),
+                _ => Ok(Self::Shared(root)),
+            },
         }
     }
 

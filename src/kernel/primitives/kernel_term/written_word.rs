@@ -468,6 +468,11 @@ impl WrittenWordSlot {
         }
     }
 
+    pub(in crate::kernel) fn is_float_arithmetic(&self) -> bool {
+        matches!(self, Self::Float(root)
+            if matches!(root.node(), KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }))
+    }
+
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
             Self::Leaf(leaf, _) => Some(leaf.leaf()),
@@ -676,7 +681,7 @@ impl WrittenWordSlot {
     // Keep the producer of an unchanged input when another argument changes.
     // Calls are rebuilt by the worklist, so copying a sibling never traverses
     // a nested word call or fills a native cache.
-    fn retained_input(&self) -> Self {
+    pub(in crate::kernel) fn retained_input(&self) -> Self {
         match self {
             Self::Produced(producer) => Self::Produced(producer.clone()),
             Self::Call(_) => unreachable!("built in postorder"),

@@ -960,7 +960,7 @@ impl<'a> MachineOperandView<'a> {
                 if let Some(address) = root.written_integer_address() {
                     return Some(address);
                 }
-                root.retained_machine_input()?
+                root.retained_non_call_input()?
             }
         };
         match word {

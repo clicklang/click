@@ -2753,22 +2753,13 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
                 retained_folds::FoldVariableRead::ExpressionFree,
                 variables,
             );
-        } else if let Some(predicate) = leaf.float_predicate() {
-            for operand in predicate.operands() {
-                if let crate::kernel::FloatOperandView::Shared(root) = operand
-                    && let KernelTermNode::Match(matched) = root.node()
-                {
-                    retained_matches::collect_match_variables(
-                        matched,
-                        retained_folds::FoldVariableRead::ExpressionFree,
-                        variables,
-                    );
-                } else {
-                    collect_bitvector_variables(
-                        operand.written_operand().expect("float operand"),
-                        variables,
-                    );
-                }
+        } else if let Some(operands) = leaf.float_operand_roots() {
+            for root in operands {
+                collect_float_variables(
+                    root,
+                    retained_folds::FoldVariableRead::ExpressionFree,
+                    variables,
+                );
             }
         } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
@@ -4582,14 +4573,11 @@ pub(super) fn visit_checked_condition_inputs(
             if crate::instrumentation::checked_collection_exhausted() {
                 return Err(());
             }
-        } else if let Some(predicate) = leaf.float_predicate() {
-            for operand in predicate.operands() {
+        } else if let Some(operands) = leaf.float_operand_roots() {
+            for root in operands {
                 if crate::instrumentation::checked_collection_exhausted() {
                     return Err(());
                 }
-                let crate::kernel::FloatOperandView::Shared(root) = operand else {
-                    unreachable!("a retained float predicate has root operands");
-                };
                 visit(ConditionInput::FloatOperand(root));
             }
         } else if let Some(sides) = leaf.written_algebraic_equality() {
