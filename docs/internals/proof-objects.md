@@ -380,6 +380,17 @@ entry premises, and contract registration consumes the retained clause and
 producer-path identities. It does not lower the ensure again, including
 quantified ensures whose binders belong to the original obligation.
 
+Pure proposition proofs use the same arm and sequence interpreter as
+post-return proofs. For `if`, `cases` and `match`, each arm retains the
+kernel proof needed to focus its sibling and build the split certificate.
+Only live arms contribute newly established facts to the intersection.
+The kernel still checks each binary disjunction in a wide `cases` and
+each constructor binding in a `match`.
+
+Closing an `ensuring` fact completes that local obligation. A following
+`finish()` can still take the arm out of the join to prove its enclosing
+goal. A refutation must cover the whole arm before it can retire that goal.
+
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,
 including local bindings and resource exchanges. A nested `finish()`
