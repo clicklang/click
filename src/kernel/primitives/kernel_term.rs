@@ -32,7 +32,7 @@ pub use float::{KernelFloatCall, KernelFloatType, RetainedFloat, StoredFloatArit
 pub(in crate::kernel::primitives) use written_word::ExactWrittenKey;
 pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
-pub(crate) use written_word::{WrittenCompoundPart, WrittenMixedCall, WrittenWordSlot};
+pub(crate) use written_word::{WrittenMixedCall, WrittenWordSlot};
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};

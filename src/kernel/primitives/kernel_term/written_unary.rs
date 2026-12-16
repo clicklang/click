@@ -31,7 +31,6 @@ impl WrittenArithmetic {
             }
             other => match other.written_word_slot() {
                 Some(WrittenWordSlot::Leaf(..)) => Self::Leaves,
-                Some(WrittenWordSlot::Compound(word)) if !word.has_written_source() => Self::Cast,
                 _ => Self::Source,
             },
         }
@@ -404,7 +403,6 @@ impl KernelTermImport {
                     // same worklist and load policy as direct operator children.
                     let child = match slot {
                         Slot::Produced(value) => Some(value.operand_root()),
-                        Slot::Compound(word) => Some(word.argument_root()),
                         Slot::Leaf(WrittenOperandLeaf::Variable(name), ..) => Some(name.root()),
                         _ => None,
                     };
@@ -726,7 +724,7 @@ mod tests {
                 assert_eq!(numeric.children()[0], guard.kernel_operand());
                 assert_eq!(numeric.children()[2], exact.children()[2]);
             }
-            assert!(!input.written_compound_has_native_output());
+            assert!(!input.has_exported_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

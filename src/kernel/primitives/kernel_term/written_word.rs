@@ -3,12 +3,11 @@ use super::*;
 use crate::kernel::execution_value::WrittenOperandLeaf;
 use std::sync::OnceLock;
 
-pub(super) mod compound;
+#[cfg(test)]
+mod compound;
 mod exact_call;
 mod exact_key;
 mod predicate;
-use compound::WrittenCompound;
-pub(crate) use compound::WrittenCompoundPart;
 pub(in crate::kernel::primitives) use exact_key::ExactWrittenKey;
 pub(super) use exact_key::owned_atom_from_root as exact_atom_from_root;
 pub(in crate::kernel) use predicate::PredicateWord;
@@ -203,7 +202,6 @@ pub(crate) enum WrittenWordSlot {
     /// A floating argument keeps its own width, including when a rewrite
     /// selects an atom in place of an arithmetic operation.
     Float(KernelTerm),
-    Compound(Arc<WrittenCompound>),
     BoolCast(
         MachineIntegerType,
         StoredConditionTerm,
@@ -252,6 +250,46 @@ impl KernelTerm {
 }
 
 impl WrittenWordSlot {
+    /// Follow unary conversion signatures to the innermost input. Each
+    /// conversion fixes the source type of its child, even when the
+    /// surrounding call has no argument signature.
+    pub(in crate::kernel) fn numeric_operand(&self, mut ty: ProgramType) -> KernelTerm {
+        use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
+
+        let mut slot = self;
+        let mut conversions = Vec::new();
+        let mut value = loop {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Self::Call(call) = slot {
+                if let [argument] = call.slots.as_ref()
+                    && let Some((source, target)) = numeric_float_conversion_types(&call.name)
+                    && target == ty
+                {
+                    conversions.push((source, target));
+                    slot = argument;
+                    ty = source;
+                    continue;
+                }
+                let input = WrittenWordInput::Call(call.retained_input());
+                break match MachineIntegerType::from_program_type(ty) {
+                    Some(machine) => KernelTerm::from_written_word_input(machine, input),
+                    None => KernelTerm::exact_scalar_input(ty, input),
+                };
+            }
+            break match MachineIntegerType::from_program_type(ty) {
+                Some(machine) => slot.opened(machine),
+                None => slot
+                    .float_input(KernelFloatType::from_program_type(ty).expect("numeric source")),
+            };
+        };
+        for (source, target) in conversions.into_iter().rev() {
+            crate::instrumentation::record_deterministic_work(1);
+            value = KernelTerm::numeric_float_convert(target, source, value)
+                .expect("conversion signature");
+        }
+        value
+    }
+
     /// Borrow a conversion's retained operand. Nested signatures determine
     /// their own source types, independently of the outer observation.
     fn float_input(&self, format: KernelFloatType) -> KernelTerm {
@@ -333,7 +371,6 @@ impl WrittenWordSlot {
     pub(crate) fn syntax_root(&self) -> Option<&KernelTerm> {
         match self {
             Self::Produced(value) => Some(value.operand_root()),
-            Self::Compound(value) => Some(value.argument_root()),
             Self::Float(root) => Some(root),
             Self::Leaf(leaf, ..) => {
                 let (_, MachineOperandView::Shared(root)) = leaf.argument();
@@ -354,16 +391,6 @@ impl WrittenWordSlot {
             Self::Address(address, ..) => Some(address),
             _ => None,
         }
-    }
-
-    pub(crate) fn match_scrutinee(&self) -> Option<&StoredAlgebraicTerm> {
-        let Self::Compound(word) = self else {
-            return None;
-        };
-        let Some(WrittenCompoundPart::Match(scrutinee, _)) = word.parts().first() else {
-            return None;
-        };
-        Some(scrutinee)
     }
 
     /// Supply a retained call for an argument whose result has no known carrier.
@@ -438,15 +465,6 @@ impl WrittenWordSlot {
                 Some(*format),
                 MachineOperandView::Shared(root.get_or_init(|| self.opened(*format))),
             ),
-            Self::Compound(operation) => {
-                // A cast declares its result. A fold, match or choice can still
-                // use a typed root for inspection without declaring a slot width.
-                let width = match operation.parts().first() {
-                    Some(WrittenCompoundPart::Cast(_, _, destination)) => Some(*destination),
-                    _ => None,
-                };
-                (width, MachineOperandView::Shared(operation.argument_root()))
-            }
             Self::Float(root) => {
                 let FloatOperandView::Shared(producer) = FloatOperandView::Shared(root).producer();
                 if let Some(slot) = producer.node().written_word_slot() {
@@ -522,23 +540,6 @@ impl WrittenWordSlot {
         }
     }
 
-    pub(in crate::kernel) fn has_written_source(&self) -> bool {
-        match self {
-            Self::Leaf(..) => false,
-            Self::Compound(word) => word.has_written_source(),
-            Self::Produced(producer)
-                if let MachineOperandView::Shared(root) = producer.operand_view()
-                    && matches!(
-                        root.node(),
-                        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-                    ) =>
-            {
-                root.retains_written_arithmetic_source()
-            }
-            _ => true,
-        }
-    }
-
     pub(in crate::kernel) fn written_read_point(
         &self,
     ) -> Option<(&ProgramPoint, Address, LoadKind)> {
@@ -551,6 +552,72 @@ impl WrittenWordSlot {
             _ => None,
         }
     }
+}
+
+impl WrittenWordSlot {
+    pub(in crate::kernel::primitives::kernel_term) fn constant_reading(
+        &self,
+    ) -> Option<KernelMachineLiteral> {
+        use KernelMachineLiteral as Literal;
+        match self {
+            Self::Produced(producer) => producer.operand_root().observed_machine_constant(),
+            Self::Address(address, ..) if address.shared().is_null() => Some(Literal::UInt64(0)),
+            Self::Leaf(atom, ..) => written_constant(atom),
+            Self::Float(root) => {
+                let mut input = root;
+                loop {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match input.node() {
+                        KernelTermNode::If { arguments } => {
+                            let KernelTermNode::BoolLiteral(condition) = arguments[0].node() else {
+                                return None;
+                            };
+                            input = &arguments[if *condition { 1 } else { 2 }];
+                        }
+                        KernelTermNode::ImportedScalar(_) => {
+                            return input.node().written_word_slot()?.constant_reading();
+                        }
+                        KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_) => {
+                            input = FloatOperandView::argument_root(input)?
+                        }
+                        KernelTermNode::FloatLiteral { carrier, bits } => {
+                            return written_literal_constant(*carrier, *bits);
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            Self::Address(..)
+            | Self::Read(..)
+            | Self::Call(_)
+            | Self::MixedCall(_)
+            | Self::BoolCast(..)
+            | Self::IntegerConversion(..) => None,
+        }
+    }
+}
+
+fn written_literal_constant(
+    format: MachineIntegerType,
+    bits: u128,
+) -> Option<KernelMachineLiteral> {
+    use MachineIntegerType as T;
+    Some(match format {
+        T::Int32 | T::UInt32 => KernelMachineLiteral::Word32(bits as u32),
+        T::Int64 => KernelMachineLiteral::Int64(bits as i64),
+        T::UInt64 => KernelMachineLiteral::UInt64(bits as u64),
+        _ => return None,
+    })
+}
+
+fn written_constant(atom: &WrittenOperandLeaf) -> Option<KernelMachineLiteral> {
+    let WrittenMachineLeaf::Literal(ty, bits) = atom.leaf() else {
+        return None;
+    };
+    if matches!(atom, WrittenOperandLeaf::Shared(_)) && ty.format().bits() == 32 {
+        return None;
+    }
+    written_literal_constant(ty, bits)
 }
 
 impl KernelWrittenMachine {
@@ -619,7 +686,6 @@ impl KernelTerm {
                 Step::Slot(slot) => {
                     let root = match slot {
                         Slot::Produced(producer) => producer.operand_root().clone(),
-                        Slot::Compound(compound) => compound.argument_root().clone(),
                         Slot::Address(..) => slot.opened(MachineIntegerType::UInt64),
                         Slot::Leaf(WrittenOperandLeaf::Variable(_), ..) => {
                             slot.opened(MachineIntegerType::Int32)
@@ -709,7 +775,6 @@ impl WrittenWordSlot {
                 Self::IntegerConversion(value.clone(), *format, OnceLock::new())
             }
             Self::Float(root) => Self::Float(root.clone()),
-            Self::Compound(compound) => Self::Compound(compound.clone()),
             Self::BoolCast(format, guard, _) => {
                 Self::BoolCast(*format, guard.clone(), OnceLock::new())
             }
@@ -802,27 +867,20 @@ impl WrittenWordSlot {
     /// result's observation width says nothing about an unsized operand.
     pub(super) fn arithmetic_call_argument(&self) -> Option<KernelTerm> {
         crate::instrumentation::record_deterministic_work(1);
-        let root = match self {
+        match self {
             Self::Leaf(leaf, ..) => {
                 let (format, MachineOperandView::Shared(root)) = leaf.argument();
-                return Some(root.with_machine_observation_type(format?));
+                Some(root.with_machine_observation_type(format?))
             }
-            Self::Produced(producer) => return producer.operand_root().arithmetic_call_argument(),
-            Self::Compound(compound) => {
-                let WrittenCompoundPart::Cast(_, _, destination) = compound.parts().first()? else {
-                    return None;
-                };
-                compound.opened(*destination)
-            }
+            Self::Produced(producer) => producer.operand_root().arithmetic_call_argument(),
             Self::Call(_)
             | Self::MixedCall(_)
             | Self::Read(..)
             | Self::Address(..)
             | Self::IntegerConversion(..)
             | Self::BoolCast(..)
-            | Self::Float(_) => return None,
-        };
-        (!root.has_machine_conversions()).then_some(root)
+            | Self::Float(_) => None,
+        }
     }
 
     pub(in crate::kernel) fn opened(&self, result: MachineIntegerType) -> KernelTerm {
@@ -882,7 +940,6 @@ impl WrittenWordSlot {
             Self::Address(..) => {
                 unreachable!("integer address observed at machine format {result:?}")
             }
-            Self::Compound(compound) => compound.opened(result),
             Self::Float(root) => KernelTerm::from_written_word_input(
                 result,
                 WrittenWordInput::Word(Self::Float(root.clone())),
@@ -917,26 +974,6 @@ impl KernelTermNode {
             WrittenWordSlot::MixedCall(call) => Some(call),
             _ => None,
         }
-    }
-
-    /// Surface raises casts and choices over leaves through their typed
-    /// roots. Folds and matches still use their binder-aware raising path.
-    pub(crate) fn written_word_compound_term(
-        &self,
-        format: MachineIntegerType,
-    ) -> Option<KernelTerm> {
-        let WrittenWordSlot::Compound(word) = self.written_word_slot()? else {
-            return None;
-        };
-        word.parts()
-            .iter()
-            .all(|part| {
-                !matches!(
-                    part,
-                    WrittenCompoundPart::Fold(..) | WrittenCompoundPart::Match(..)
-                )
-            })
-            .then(|| word.opened(format))
     }
 
     /// Inspect the guard and destination of a written Boolean cast.
@@ -1216,7 +1253,6 @@ mod tests {
                 ),
             ))],
         );
-        use WrittenCompoundPart as Part;
         use WrittenWordSlot as Slot;
         let integer = KernelTerm::variable(KernelType::Integer, Variable(997_604));
         let guard = StoredConditionTerm::variable(Variable(997_605));
@@ -1255,11 +1291,14 @@ mod tests {
                 sum,
             ),
             (
-                "compound",
-                Slot::Compound(Arc::new(WrittenCompound::from_parts(vec![
-                    Part::Cast(cast, Ty::UInt32, Ty::UInt64),
-                    Part::Atom(value.written_operand_leaf().unwrap()),
-                ]))),
+                "cast",
+                WrittenWordSlot::rewritten_argument(KernelTerm::machine_cast_shared(
+                    cast,
+                    Ty::UInt32,
+                    Ty::UInt64,
+                    value.clone(),
+                ))
+                .unwrap(),
                 KernelTerm::machine_cast_shared(cast, Ty::UInt32, Ty::UInt64, value),
             ),
         ];
@@ -1296,8 +1335,9 @@ mod tests {
                     producer.with_machine_observation_type(format),
                     "{name} as {format:?}"
                 );
-                if let Some(Slot::Compound(compound)) = root.node().written_word_slot() {
-                    assert!(!compound.has_native_output());
+                if let Some(WrittenWordSlot::Produced(held)) = root.node().written_word_slot() {
+                    assert_eq!(held.operand_root(), producer);
+                    assert!(!held.has_written_output());
                 }
             }
             for (site, kind) in [
@@ -1493,7 +1533,6 @@ mod tests {
     fn nested_written_slots_preserve_leaf_constructors_in_call_and_cast_children() {
         let _session = crate::kernel::VerificationSession::enter();
         use MachineIntegerType::{Int64, UInt64};
-        use WrittenCompoundPart as Part;
         let literal = crate::kernel::test_terms::uint64_literal(17)
             .written_operand_leaf()
             .unwrap();
@@ -1502,15 +1541,17 @@ mod tests {
         };
         let inputs = [literal.clone(), WrittenOperandLeaf::Shared(leaf.clone())];
         let [left_slot, right_slot] = inputs.clone().map(|leaf| {
-            let cast = WrittenCompound::from_parts(vec![
-                Part::Cast(MachineCastSpelling::Generic, UInt64, Int64),
-                Part::Atom(leaf.clone()),
-            ]);
+            let child = KernelTerm::from_written_word_slot(
+                UInt64,
+                WrittenWordSlot::leaf_slot(leaf.clone()),
+            );
+            let cast =
+                KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, UInt64, Int64, child);
             let inner = WrittenWordSlot::untyped_call(
                 "inner".into(),
                 [
                     WrittenWordSlot::leaf_slot(leaf),
-                    WrittenWordSlot::Compound(Arc::new(cast)),
+                    WrittenWordSlot::rewritten_argument(cast).unwrap(),
                 ],
             );
             WrittenWordSlot::untyped_call("outer".into(), [inner])
@@ -1551,22 +1592,30 @@ mod tests {
                 "inner",
                 [
                     WrittenWordSlot::Leaf(first, output),
-                    WrittenWordSlot::Compound(cast),
+                    WrittenWordSlot::Produced(cast),
                 ],
             ) = inner.parts()
             else {
                 panic!("call inputs")
             };
-            let [
-                Part::Cast(MachineCastSpelling::Generic, UInt64, Int64),
-                Part::Atom(second),
-            ] = cast.parts()
+            let KernelTermNode::MachineCast {
+                encoding: MachineCastSpelling::Generic,
+                source: UInt64,
+                destination: Int64,
+                operand,
+            } = cast.operand_root().node()
             else {
                 panic!("cast child")
             };
+            let Some(WrittenWordSlot::Leaf(second, child_output)) =
+                operand.node().written_word_slot()
+            else {
+                panic!("cast input")
+            };
+            assert!(child_output.get().is_none());
             assert_eq!(first, &expected);
             assert_eq!(second, &expected);
-            assert!(output.get().is_none() && !cast.has_native_output());
+            assert!(output.get().is_none() && !cast.has_written_output());
             assert!(!inner.has_native_output() && !outer.has_native_output());
         }
     }
@@ -1776,7 +1825,7 @@ mod tests {
     }
 
     #[test]
-    fn unsized_match_slots_keep_selected_binders_fold_bounds_and_choice_arms() {
+    fn match_slots_keep_selected_binders_fold_bounds_and_choice_arms() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
 
         for exact_first in [false, true] {
@@ -1799,51 +1848,59 @@ mod tests {
                 }
             };
             use crate::kernel::test_terms::{int32_literal, int32_variable};
-            use WrittenCompoundPart as Part;
             use WrittenWordSlot as Slot;
             let accumulator = Variable(997557);
             let item = Variable(997558);
             let guard = StoredConditionTerm::variable(Variable(997559));
-            let atom = |root: KernelTerm| Part::Atom(root.written_operand_leaf().unwrap());
             let make = |exact, item, end| {
                 let (site, name, class) = selection(exact);
                 let read = KernelMemoryRead::at(site, &address).written_read(LoadKind::Int32);
-                // The address under this unsized choice is a written field.
-                // Opening the entire fold would assign an Int32 carrier to it.
-                let parts = vec![
-                    Part::fixture_match(
-                        scrutinee.clone(),
-                        "Arm",
-                        vec![AlgebraicValue::Integer(IntegerTerm::Variable(binder))],
-                        BindingNames::written(&[name.into()]),
-                    ),
-                    Part::Fold(accumulator, item),
-                    Part::Leaf(Slot::Read(read, OnceLock::new())),
-                    atom(int32_literal(end)),
-                    atom(int32_literal(0)),
-                    Part::Choice(guard.clone()),
-                    Part::Leaf(Slot::Address(
+                let format = MachineIntegerType::Int32;
+                let start =
+                    KernelTerm::from_written_word_slot(format, Slot::Read(read, OnceLock::new()));
+                // Keep the address and access class on the selected field,
+                // independently of the enclosing fold's observation.
+                let address = KernelTerm::from_written_word_slot(
+                    format,
+                    Slot::Address(
                         Box::new(address.clone()),
                         AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
                         OnceLock::new(),
-                    )),
-                    atom(int32_variable(binder.0)),
-                ];
-                let slot = Slot::Compound(Arc::new(WrittenCompound::from_parts(parts)));
+                    ),
+                );
+                let choice = KernelTerm::machine_if_shared(
+                    format,
+                    [guard.kernel_operand(), address, int32_variable(binder.0)],
+                );
+                let fold = crate::kernel::test_terms::int32_fold_node(
+                    start,
+                    int32_literal(end),
+                    int32_literal(0),
+                    accumulator,
+                    item,
+                    choice,
+                );
+                let slot = Slot::fixture_match_arm(
+                    scrutinee.clone(),
+                    "Arm",
+                    vec![AlgebraicValue::Integer(IntegerTerm::Variable(binder))],
+                    BindingNames::written(&[name.into()]),
+                    fold,
+                );
                 let expected = ScalarStorageKey::for_written_slot(&slot);
                 let root = KernelTerm::from_written_word_slot(MachineIntegerType::UInt64, slot);
                 assert_eq!(root.scalar_storage_key(), expected);
-                assert!(!root.written_compound_has_native_output());
+                assert!(!root.has_exported_machine_leaf());
                 root
             };
             let roots = [exact_first, !exact_first].map(|exact| make(exact, item, 1));
             let key = roots[0].scalar_storage_key();
             assert_eq!(key, roots[1].scalar_storage_key());
-            assert!(
-                roots
-                    .iter()
-                    .all(|root| MachineOperandView::Shared(root).is_written_match())
-            );
+            assert!(roots.iter().all(|root| {
+                MachineOperandView::Shared(root)
+                    .written_producer()
+                    .is_match()
+            }));
             assert_ne!(
                 key,
                 make(exact_first, Variable(997560), 1).scalar_storage_key()
@@ -1851,46 +1908,55 @@ mod tests {
             assert_ne!(key, make(exact_first, item, 2).scalar_storage_key());
             for (root, exact) in [(&roots[1], !exact_first), (&roots[0], exact_first)] {
                 let (_, name, class) = selection(exact);
-                let Some(Slot::Compound(compound)) = root.node().written_word_slot() else {
+                let Some(Slot::Produced(stored)) = root.node().written_word_slot() else {
                     panic!("stored match")
                 };
-                let [
-                    Part::Match(selected, arms),
-                    Part::Fold(acc, index),
-                    Part::Leaf(Slot::Read(read, read_output)),
-                    Part::Atom(end),
-                    Part::Atom(initial),
-                    Part::Choice(condition),
-                    Part::Leaf(Slot::Address(pointer, declaration, address_output)),
-                    Part::Atom(otherwise),
-                ] = compound.parts()
-                else {
-                    panic!("match with a conditional fold body")
+                let KernelTermNode::Match(matched) = stored.operand_root().node() else {
+                    panic!("typed match")
                 };
-                assert_eq!(selected.old_form(), &scrutinee);
-                let [arm] = arms.as_ref() else {
+                assert_eq!(
+                    matched.arguments[0],
+                    KernelTermImport::for_exact_field_inputs().algebraic(&scrutinee)
+                );
+                let [arm] = matched.arms.as_slice() else {
                     panic!("one declaration")
                 };
                 assert_eq!(arm.variant, "Arm");
-                assert_eq!(arm.binding_name(0), Some(name));
-                assert_eq!((*acc, *index), (accumulator, item));
+                assert_eq!(arm.binding_names.get(0), Some(name));
+                assert_eq!(
+                    arm.bindings,
+                    [KernelTerm::variable(KernelType::Integer, binder)]
+                );
+                let KernelTermNode::Fold(fold) = matched.arguments[1].node() else {
+                    panic!("fold")
+                };
+                assert_eq!((fold.accumulator, fold.item), (accumulator, item));
+                let [start, end, initial, body] = &fold.arguments;
+                let Some(Slot::Read(read, read_output)) = start.node().written_word_slot() else {
+                    panic!("retained read")
+                };
+                let KernelTermNode::If {
+                    arguments: [condition, yes, otherwise],
+                } = body.node()
+                else {
+                    panic!("conditional body")
+                };
+                let Some(Slot::Address(pointer, declaration, address_output)) =
+                    yes.node().written_word_slot()
+                else {
+                    panic!("retained address")
+                };
                 assert_eq!(read.point().is_exact_read(), exact);
                 assert_eq!(read.written_read_parts().1, &address);
                 assert_eq!(read.written_read_parts().2, LoadKind::Int32);
-                assert_eq!(
-                    end.leaf(),
-                    WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 1)
-                );
-                assert_eq!(
-                    initial.leaf(),
-                    WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0)
-                );
-                assert_eq!(condition.kernel_operand(), guard.kernel_operand());
+                assert_eq!(end, &int32_literal(1));
+                assert_eq!(initial, &int32_literal(0));
+                assert_eq!(condition, &guard.kernel_operand());
                 assert_eq!(pointer.as_ref(), &address);
                 assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
-                assert_eq!(otherwise.leaf(), WrittenMachineLeaf::Variable(binder));
+                assert_eq!(otherwise, &int32_variable(binder.0));
                 assert!(read_output.get().is_none() && address_output.get().is_none());
-                assert!(!compound.has_native_output());
+                assert!(!stored.has_written_output());
             }
         }
     }
@@ -1909,7 +1975,6 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                use WrittenCompoundPart as Part;
                 let read = crate::kernel::test_terms::read_root(
                     MachineIntegerType::Int32,
                     point,
@@ -1928,26 +1993,22 @@ mod tests {
                     unary.clone(),
                 )
                 .scalar_storage_key();
-                let parts = vec![
-                    Part::Cast(
-                        MachineCastSpelling::Generic,
-                        MachineIntegerType::Int32,
-                        MachineIntegerType::UInt64,
-                    ),
-                    Part::Leaf(WrittenWordSlot::rewritten_argument(unary).unwrap()),
-                ];
-                let root = KernelTerm::from_written_word_input(
-                    MachineIntegerType::Int128,
-                    WrittenWordInput::Word(WrittenWordSlot::Compound(Arc::new(
-                        WrittenCompound::from_parts(parts),
-                    ))),
+                let cast = KernelTerm::fixture_written_cast(
+                    MachineIntegerType::Int32,
+                    MachineIntegerType::UInt64,
+                    unary,
                 );
-                let Some(WrittenWordSlot::Compound(operation)) = root.node().written_word_slot()
+                let root = KernelTerm::from_written_word_slot(
+                    MachineIntegerType::Int128,
+                    WrittenWordSlot::rewritten_argument(cast.clone()).unwrap(),
+                );
+                let Some(WrittenWordSlot::Produced(operation)) = root.node().written_word_slot()
                 else {
-                    panic!("written compound operand");
+                    panic!("retained cast operand")
                 };
+                assert_eq!(operation.operand_root(), &cast);
                 assert_eq!(root.scalar_storage_key(), key);
-                assert!(!operation.has_native_output());
+                assert!(!operation.has_written_output());
                 root
             });
             assert_eq!(roots[0].scalar_storage_key(), roots[1].scalar_storage_key());
@@ -1975,7 +2036,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(cell, address);
                 assert_eq!(kind, LoadKind::Int32);
-                assert!(!root.written_compound_has_native_output());
+                assert!(!root.has_exported_machine_leaf());
                 assert_eq!(point.is_exact_read(), exact);
             }
         }
@@ -2130,15 +2191,15 @@ mod tests {
         let y = Variable(997541);
         let guard = Variable(997542);
         use crate::kernel::test_terms::int32_var;
-        use WrittenCompoundPart as Part;
         use WrittenWordSlot as Slot;
         let variable = |name| Slot::rewritten_argument(int32_var(name)).unwrap();
         let g = Slot::untyped_call("g".into(), [variable(x)]);
-        let choice = Slot::Compound(Arc::new(WrittenCompound::from_parts(vec![
-            Part::Choice(StoredConditionTerm::variable(guard)),
-            Part::Atom(int32_var(x).written_operand_leaf().unwrap()),
-            Part::Atom(int32_var(y).written_operand_leaf().unwrap()),
-        ])));
+        let choice = Slot::rewritten_argument(KernelTerm::fixture_written_choice(
+            MachineIntegerType::Int32,
+            StoredConditionTerm::variable(guard),
+            [int32_var(x), int32_var(y)],
+        ))
+        .unwrap();
         let outer = MachineIntegerType::UInt8;
         let raw = KernelTerm::written_word_call(
             outer,
@@ -2159,8 +2220,8 @@ mod tests {
                 panic!("bare x")
             };
             assert_eq!(arg.variable(), Some(&x));
-            let (None, nested) = slots.argument(1).unwrap() else {
-                panic!("untyped conditional")
+            let (Some(MachineIntegerType::Int32), nested) = slots.argument(1).unwrap() else {
+                panic!("typed conditional")
             };
             let (condition, arms) = nested.conditional_view().unwrap();
             assert_eq!(condition.variable(), Some(&guard));

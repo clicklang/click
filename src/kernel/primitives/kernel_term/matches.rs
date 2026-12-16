@@ -562,7 +562,7 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), machine_outputs);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
             assert_eq!(roots[0], roots[1]);
-            assert!(!input.written_compound_has_native_output());
+            assert!(!input.has_exported_machine_leaf());
         }
     }
 
@@ -684,7 +684,7 @@ mod tests {
                 SharedMachineIntegerTerm::from_retained_input(other, &input).unwrap()
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(!input.written_compound_has_native_output());
+            assert!(!input.has_exported_machine_leaf());
         }
     }
 
@@ -714,7 +714,7 @@ mod tests {
                     observed,
                     SharedMachineIntegerTerm::from_retained_input(format, &input).unwrap()
                 );
-                assert!(!input.written_compound_has_native_output());
+                assert!(!input.has_exported_machine_leaf());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
@@ -747,7 +747,7 @@ mod tests {
             observed,
             SharedMachineIntegerTerm::from_retained_input(format, &input).unwrap()
         );
-        assert!(!input.written_compound_has_native_output());
+        assert!(!input.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -789,7 +789,7 @@ mod tests {
             );
             assert!(common.export_integer(&mut export).is_err());
             assert_eq!(restored, expected);
-            assert!(!input.written_compound_has_native_output());
+            assert!(!input.has_exported_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 

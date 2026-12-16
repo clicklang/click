@@ -406,21 +406,8 @@ pub(crate) fn machine_operand_syntax_cmp(
     }
 
     fn family(view: V<'_>) -> Family {
-        use crate::kernel::WrittenCompoundPart as Part;
-
-        // Inspect just the head of a stored prefix sequence. Opening a cast
-        // or a conditional here would also walk all of its children.
         {
             let V::Shared(root) = view.written_producer();
-            if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() {
-                return match word.parts().first().expect("compound head") {
-                    Part::Cast(..) => Family::Cast,
-                    Part::Choice(_) => Family::Conditional,
-                    Part::Fold(..) => Family::Fold,
-                    Part::Match(..) => Family::Match,
-                    Part::Atom(_) | Part::Leaf(_) => unreachable!("operation head"),
-                };
-            }
             if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
                 return Family::WordCall;
             }
@@ -471,28 +458,7 @@ pub(crate) fn machine_operand_syntax_cmp(
             V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
                 algebraic_for_root(&matched.arguments[0])
             }
-            V::Shared(root) => {
-                let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() else {
-                    unreachable!("machine match")
-                };
-                let Some(crate::kernel::WrittenCompoundPart::Match(scrutinee, _)) =
-                    word.parts().first()
-                else {
-                    unreachable!("machine match scrutinee")
-                };
-                algebraic_for_root(&scrutinee.kernel_operand())
-            }
-        }
-    }
-
-    fn match_input(view: V<'_>) -> V<'_> {
-        match view.written_producer() {
-            V::Shared(root)
-                if let Some(WrittenWordSlot::Compound(word)) = root.node().written_word_slot() =>
-            {
-                V::Shared(word.argument_root())
-            }
-            input => input,
+            _ => unreachable!("machine match"),
         }
     }
 
@@ -657,7 +623,11 @@ pub(crate) fn machine_operand_syntax_cmp(
                 if !order.is_eq() {
                     return order;
                 }
-                pending.push(Task::MatchArms(match_input(a), match_input(b), 0));
+                pending.push(Task::MatchArms(
+                    a.written_producer(),
+                    b.written_producer(),
+                    0,
+                ));
                 continue;
             }
             Family::Fold => {

@@ -232,9 +232,7 @@ fn conversion_operand(
     use std::borrow::Cow;
     let root = root.retained_observation_producer();
     match root.node().written_word_slot() {
-        Some(slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::Produced(_))) => {
-            Cow::Owned(slot.opened(source))
-        }
+        Some(slot @ WrittenWordSlot::Produced(_)) => Cow::Owned(slot.opened(source)),
         _ => Cow::Borrowed(root),
     }
 }
@@ -333,12 +331,12 @@ fn execution_cast_reverses_a_stored_reinterpretation_without_writing_the_operand
     let signed = KernelTerm::fixture_written_cast(T::UInt64, T::Int64, original.clone());
     let input = ExecutionValue::Shared(signed.clone());
     let exports = KernelTermExport::machine_export_count();
-    assert!(!signed.written_compound_has_native_output());
+    assert!(!signed.has_exported_machine_leaf());
     assert_eq!(
         execution_machine_cast(&input, T::UInt64, IntegerCastMode::CConversion),
         Some(original),
     );
-    assert!(!signed.written_compound_has_native_output());
+    assert!(!signed.has_exported_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 

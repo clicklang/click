@@ -3234,7 +3234,6 @@ impl<'a> MemoryLoadCollector<'a> {
             }
             Slot::BoolCast(_, guard, _) => self.condition_operand(guard.producer_view()),
             Slot::Float(root) => self.common(vec![(root, width)]),
-            Slot::Compound(value) => self.shared_machine_root(value.argument_root(), width),
             Slot::Call(_) => Err("opaque pure function may hide a current memory load".into()),
             Slot::MixedCall(_) => {
                 Err("opaque Click function may hide a current memory load".into())

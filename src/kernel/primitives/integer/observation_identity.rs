@@ -90,7 +90,7 @@ fn retained_operation(term: &KernelTerm, format: MachineIntegerType) -> Option<K
     let source = machine_source(term)?;
     let root = match source.node().written_word_slot() {
         Some(WrittenWordSlot::Produced(value)) => value.operand_root(),
-        Some(WrittenWordSlot::Compound(word)) => word.argument_root(),
+
         Some(WrittenWordSlot::Read(read, _)) => return Some(read.producer(format)),
         _ => source,
     };
@@ -641,10 +641,11 @@ mod recursive_call_tests {
             assert_eq!(normalize(&held), normalize(&producer));
             assert_eq!(normalize(&held), producer);
         }
-        for held in [cast, choice] {
-            let expected = held.opened_written_machine().unwrap();
+        for (format, expected) in [(MachineIntegerType::UInt64, cast), (ty, choice)] {
+            let held = t::written_slot(format, expected.clone());
+            assert_ne!(held, expected);
             assert_eq!(normalize(&held), normalize(&expected));
-            assert!(!held.written_compound_has_native_output());
+            assert!(!held.has_exported_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

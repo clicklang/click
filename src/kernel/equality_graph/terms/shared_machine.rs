@@ -20,16 +20,11 @@ fn graph_format(width: W) -> MachineIntegerType {
 /// Follow operators on the graph work stack. Retained folds, matches and
 /// choices remain opaque at the boundary where an atom was supplied.
 fn graph_producer(term: &KernelTerm) -> Option<&KernelTerm> {
-    use crate::kernel::primitives::{WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+    use crate::kernel::primitives::WrittenWordSlot as Slot;
     match term.node() {
         N::MachineObservationInput { observation, .. } => Some(observation.written_producer()),
         N::WrittenMachine(_) => match term.node().written_word_slot()? {
             Slot::Produced(producer) => Some(producer.operand_root()),
-            Slot::Compound(compound)
-                if matches!(compound.parts().first(), Some(Part::Cast(..))) =>
-            {
-                Some(compound.argument_root())
-            }
             slot @ Slot::Leaf(..) => slot.syntax_root(),
             _ => None,
         },

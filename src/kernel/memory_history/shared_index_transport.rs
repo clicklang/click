@@ -234,13 +234,7 @@ fn map_index_input(
         || matches!(node.node(), KernelTermNode::MachineObservationInput { .. })
         || matches!(
             node.node().written_word_slot(),
-            Some(
-                Slot::Compound(_)
-                    | Slot::Produced(_)
-                    | Slot::BoolCast(..)
-                    | Slot::Float(_)
-                    | Slot::Leaf(..)
-            )
+            Some(Slot::Produced(_) | Slot::BoolCast(..) | Slot::Float(_) | Slot::Leaf(..))
         )
     {
         return Some(Visit::Replace(node.map_word_slot_roots(map)?));

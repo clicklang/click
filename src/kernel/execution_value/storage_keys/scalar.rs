@@ -1,9 +1,7 @@
 //! Scalar storage identity follows the native variant and field order.
 //! Shared arithmetic projects each selected DAG node once.
 use super::*;
-use crate::kernel::primitives::{
-    ApplicationArgumentView, ApplicationSlot, WrittenCompoundPart, WrittenWordSlot,
-};
+use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 use std::rc::Rc;
 
@@ -328,7 +326,6 @@ impl ScalarStorageKey {
                 Self::integer_conversion(value, *destination)
             }
             WrittenWordSlot::Float(root) => root.scalar_storage_key(),
-            WrittenWordSlot::Compound(operation) => Self::written_compound(operation.parts()),
             WrittenWordSlot::BoolCast(to, value, _) => Self::new(ScalarShape::BoolCast(
                 *to,
                 ConditionStorageKey::stored(value),
@@ -419,54 +416,6 @@ impl ScalarStorageKey {
             _ => unreachable!("float arithmetic"),
         };
         Self::new(shape)
-    }
-
-    fn written_compound(parts: &[WrittenCompoundPart]) -> Self {
-        use WrittenCompoundPart as Part;
-
-        let mut keys = Vec::new();
-        for part in parts.iter().rev() {
-            let key = match part {
-                Part::Cast(spelling, from, to) => Self::new(ScalarShape::Cast(
-                    *spelling,
-                    keys.pop().expect("cast operand"),
-                    *from,
-                    *to,
-                )),
-                Part::Choice(condition) => Self::new(ScalarShape::If(
-                    ConditionStorageKey::stored(condition),
-                    [
-                        keys.pop().expect("then branch"),
-                        keys.pop().expect("else branch"),
-                    ],
-                )),
-                Part::Fold(accumulator, item) => Self::new(ScalarShape::Fold(
-                    [
-                        keys.pop().expect("fold start"),
-                        keys.pop().expect("fold end"),
-                        keys.pop().expect("fold initial value"),
-                        keys.pop().expect("fold body"),
-                    ],
-                    *accumulator,
-                    *item,
-                )),
-                Part::Match(scrutinee, declarations) => {
-                    let arms = declarations
-                        .iter()
-                        .map(|arm| MatchArmKey {
-                            variant: arm.variant.clone(),
-                            bindings: arm.bindings.iter().map(|binding| binding.key()).collect(),
-                            body: keys.pop().expect("match arm"),
-                        })
-                        .collect();
-                    Self::new(ScalarShape::Match(scrutinee.storage_key(), arms))
-                }
-                Part::Atom(leaf) => Self::written_leaf(leaf.leaf()),
-                Part::Leaf(slot) => Self::for_written_slot(slot),
-            };
-            keys.push(key);
-        }
-        keys.pop().expect("written compound key")
     }
 
     pub(in crate::kernel) fn hash_written_binary(

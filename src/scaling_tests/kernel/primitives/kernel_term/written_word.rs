@@ -281,8 +281,8 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
         };
         let mut bytes = Bytes(0);
         leaf.hash(&mut bytes);
-        assert!(!first.written_compound_has_native_output());
-        assert!(!other.written_compound_has_native_output());
+        assert!(!first.has_exported_machine_leaf());
+        assert!(!other.has_exported_machine_leaf());
         builds.push(build);
         hashes.push(bytes.0);
     }
@@ -302,23 +302,24 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
 }
 
 #[test]
-fn opening_nested_compound_casts_visits_each_part_once() {
+fn building_nested_casts_visits_each_operand_once() {
     use MachineIntegerType::{Int32, UInt64};
-    use WrittenCompoundPart as Part;
     let mut samples = Vec::new();
     for depth in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut parts = Vec::new();
-        for _ in 0..depth {
-            parts.push(Part::Cast(MachineCastSpelling::Generic, UInt64, Int32));
-            parts.push(Part::Cast(MachineCastSpelling::Generic, Int32, UInt64));
-        }
         let input = crate::kernel::test_terms::int32_variable(997668);
-        parts.push(Part::Atom(input.written_operand_leaf().unwrap()));
-        let compound = WrittenCompound::from_parts(parts);
         let exports = KernelTermExport::machine_export_count();
-        let (root, work) =
-            crate::instrumentation::measure_deterministic_work(|| compound.opened(Int32));
+        let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..depth).fold(input.clone(), |root, _| {
+                let wide = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    Int32,
+                    UInt64,
+                    root,
+                );
+                KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, UInt64, Int32, wide)
+            })
+        });
         let mut word = &root;
         for _ in 0..2 * depth {
             let KernelTermNode::MachineCast { operand, .. } = word.node() else {
@@ -327,7 +328,7 @@ fn opening_nested_compound_casts_visits_each_part_once() {
             word = operand;
         }
         assert_eq!(word, &input);
-        assert!(!compound.has_native_output());
+        assert!(!root.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }

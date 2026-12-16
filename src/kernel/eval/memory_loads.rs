@@ -6901,19 +6901,11 @@ fn observation_may_read(observation: &crate::kernel::SharedMachineIntegerTerm) -
 }
 
 fn written_call_slot_may_read(slot: &WrittenWordSlot) -> bool {
-    use crate::kernel::WrittenCompoundPart as Part;
-
     crate::instrumentation::record_deterministic_work(1);
     match slot {
         WrittenWordSlot::Call(call) => call.parts().1.iter().any(written_call_slot_may_read),
         WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Read(..) => true,
         WrittenWordSlot::Produced(value) => operand_mentions_a_memory_load(value.operand_view()),
-        WrittenWordSlot::Compound(compound) => compound.parts().iter().any(|part| match part {
-            Part::Leaf(slot) => written_call_slot_may_read(slot),
-            Part::Choice(guard) => guard_mentions_a_memory_load(guard.producer_view()),
-            Part::Fold(..) => true,
-            Part::Cast(..) | Part::Match(..) | Part::Atom(_) => false,
-        }),
         WrittenWordSlot::Address(address, ..) => offset_mentions_a_memory_load(&address.offset),
         WrittenWordSlot::IntegerConversion(..) => true,
         WrittenWordSlot::BoolCast(_, guard, _) => {

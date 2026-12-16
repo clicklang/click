@@ -170,8 +170,6 @@ pub(super) fn has_written_arithmetic_children_in(
                 ) => {}
                 Some(WrittenWordSlot::MixedCall(_))
                     if root.exact_written_scalar_atom().is_some() => {}
-                Some(slot @ WrittenWordSlot::Compound(..))
-                    if ExactWrittenKey::from_slot(slot).is_some() => {}
                 Some(WrittenWordSlot::Produced(producer)) => {
                     if let Some(child) = producer.root() {
                         pending.push(child);

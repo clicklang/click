@@ -1653,7 +1653,6 @@ fn collect_memory_load_work_with<'a>(
 ) {
     use crate::kernel::KernelTermNode as Node;
     use MemoryLoadFootprintWork as Work;
-    use WrittenCompoundPart as Part;
     use WrittenWordSlot as Slot;
 
     let mut work = initial.into_iter().collect::<Vec<_>>();
@@ -1764,7 +1763,7 @@ fn collect_memory_load_work_with<'a>(
                     }
                 }
             }
-            Work::Slot(slot, mut depth) => {
+            Work::Slot(slot, depth) => {
                 if depth > MAX_MEMORY_LOAD_FOOTPRINT_DEPTH {
                     *uncertain = true;
                     continue;
@@ -1788,30 +1787,6 @@ fn collect_memory_load_work_with<'a>(
                     }
                     Slot::Address(address, ..) => {
                         work.push(Work::Offset(&address.offset, depth + 1));
-                    }
-                    Slot::Compound(compound) => {
-                        // Only a chain of casts ending at a single operand is
-                        // transparent. Its casts each count towards the limit.
-                        for part in compound.parts() {
-                            crate::instrumentation::record_deterministic_work(1);
-                            match part {
-                                Part::Cast(..) if depth < MAX_MEMORY_LOAD_FOOTPRINT_DEPTH => {
-                                    depth += 1;
-                                }
-                                Part::Leaf(child) => {
-                                    work.push(Work::Slot(child, depth));
-                                    break;
-                                }
-                                Part::Atom(_) => break,
-                                Part::Cast(..)
-                                | Part::Choice(_)
-                                | Part::Fold(..)
-                                | Part::Match(..) => {
-                                    *uncertain = true;
-                                    break;
-                                }
-                            }
-                        }
                     }
                     Slot::Call(_)
                     | Slot::MixedCall(_)

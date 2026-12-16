@@ -4,7 +4,6 @@
 //! a nested slot is compared through its own key, one level down. Nothing
 //! here imports, exports or walks a native tree: a part that arrived as a
 //! native input was imported once when its leaf was built.
-use super::written_word::compound::WrittenCompound;
 use super::written_word::{WrittenWordCall, WrittenWordInput};
 use super::*;
 use crate::kernel::RetainedProgramValue;
@@ -50,7 +49,7 @@ impl Hash for LeafKey<'_> {
 /// One written slot's key. A read is keyed by its selected read; an address
 /// by its handle and the object class an integer-to-pointer cast reads,
 /// which address equality ignores; a conversion or cast by its operand's
-/// root; a call by its name and its slots' keys; a compound by its parts.
+/// root; a call by its name and its slots' keys.
 pub(super) enum SlotKey<'a> {
     Produced(&'a StoredMachineTerm),
     Call(&'a WrittenWordCall),
@@ -60,7 +59,6 @@ pub(super) enum SlotKey<'a> {
     Address(&'a Address, &'a AddressObjectClass),
     IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
     Float(&'a KernelTerm),
-    Compound(&'a WrittenCompound),
     BoolCast(MachineIntegerType, &'a KernelTerm),
 }
 
@@ -77,7 +75,6 @@ impl<'a> SlotKey<'a> {
                 Self::IntegerConversion(value, *format)
             }
             WrittenWordSlot::Float(root) => Self::Float(root),
-            WrittenWordSlot::Compound(compound) => Self::Compound(compound),
             WrittenWordSlot::BoolCast(format, condition, _) => Self::BoolCast(
                 *format,
                 condition
@@ -123,7 +120,6 @@ impl PartialEq for SlotKey<'_> {
                 Self::IntegerConversion(right, right_format),
             ) => left_format == right_format && left == right,
             (Self::Float(left), Self::Float(right)) => left == right,
-            (Self::Compound(left), Self::Compound(right)) => same_compound(left, right),
             (Self::BoolCast(left_format, left), Self::BoolCast(right_format, right)) => {
                 left_format == right_format && left == right
             }
@@ -165,7 +161,6 @@ impl Hash for SlotKey<'_> {
                 format.hash(state);
             }
             Self::Float(root) => root.hash(state),
-            Self::Compound(compound) => hash_compound(compound, state),
             Self::BoolCast(format, root) => {
                 format.hash(state);
                 root.hash(state);
@@ -263,67 +258,6 @@ impl<'a> ArgumentKey<'a> {
                     element_type,
                 } => Self::ArrayRef(point.as_ref().map(ReadKey), pointer, element_type),
             },
-        }
-    }
-}
-
-/// A compound is keyed by its parts in order: each cast, choice root, fold
-/// binder, atom and nested slot key, and each match's declared variants and
-/// binding names with its [`MatchKey`].
-fn same_compound(left: &WrittenCompound, right: &WrittenCompound) -> bool {
-    let (left_parts, right_parts) = (left.parts(), right.parts());
-    left_parts.len() == right_parts.len()
-        && left.match_keys() == right.match_keys()
-        && left_parts
-            .iter()
-            .zip(right_parts)
-            .all(|(left, right)| same_part(left, right))
-}
-
-fn same_part(left: &WrittenCompoundPart, right: &WrittenCompoundPart) -> bool {
-    use WrittenCompoundPart as Part;
-    match (left, right) {
-        (Part::Cast(ls, lf, lt), Part::Cast(rs, rf, rt)) => (ls, lf, lt) == (rs, rf, rt),
-        (Part::Choice(left), Part::Choice(right)) => left.root() == right.root(),
-        (Part::Fold(la, li), Part::Fold(ra, ri)) => (la, li) == (ra, ri),
-        (Part::Match(_, left), Part::Match(_, right)) => {
-            left.len() == right.len()
-                && left.iter().zip(right.iter()).all(|(left, right)| {
-                    left.variant == right.variant
-                        && left.bindings.len() == right.bindings.len()
-                        && (0..left.bindings.len())
-                            .all(|index| left.binding_name(index) == right.binding_name(index))
-                })
-        }
-        (Part::Atom(left), Part::Atom(right)) => left == right,
-        (Part::Leaf(left), Part::Leaf(right)) => SlotKey::of(left) == SlotKey::of(right),
-        _ => false,
-    }
-}
-
-fn hash_compound(compound: &WrittenCompound, state: &mut impl Hasher) {
-    use WrittenCompoundPart as Part;
-    let parts = compound.parts();
-    parts.len().hash(state);
-    compound.match_keys().hash(state);
-    for part in parts {
-        std::mem::discriminant(part).hash(state);
-        match part {
-            Part::Cast(spelling, from, to) => (spelling, from, to).hash(state),
-            Part::Choice(condition) => condition.root().hash(state),
-            Part::Fold(accumulator, item) => (accumulator, item).hash(state),
-            Part::Match(_, declarations) => {
-                declarations.len().hash(state);
-                for declaration in declarations.iter() {
-                    declaration.variant.hash(state);
-                    declaration.bindings.len().hash(state);
-                    for index in 0..declaration.bindings.len() {
-                        declaration.binding_name(index).hash(state);
-                    }
-                }
-            }
-            Part::Atom(leaf) => leaf.hash(state),
-            Part::Leaf(slot) => SlotKey::of(slot).hash(state),
         }
     }
 }

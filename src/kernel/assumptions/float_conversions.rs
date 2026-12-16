@@ -258,7 +258,6 @@ fn collect_slot_keys(
             }
             Slot::Float(root) => pending.push(root.clone()),
             Slot::BoolCast(_, guard, _) => pending.push(guard.kernel_operand()),
-            Slot::Compound(value) => pending.push(value.argument_root().clone()),
         }
     }
 }

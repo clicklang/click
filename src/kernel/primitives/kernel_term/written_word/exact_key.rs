@@ -22,7 +22,7 @@ const FLOAT_ARITHMETIC_RANK: isize = 13;
 pub(in crate::kernel::primitives) enum ExactWrittenKey<'a> {
     Word(WrittenOperandLeaf),
     Read(Load, LoadKind),
-    Cast(Cow<'a, ExactCastKey>),
+    Cast(ExactCastKey),
     Call(Cow<'a, ExactCallKey>),
     ProjectedAddress(Address),
     BooleanCast(MachineIntegerType, StoredConditionTerm),
@@ -357,40 +357,6 @@ fn hash_read(load: &Load, kind: &LoadKind, state: &mut impl Hasher) {
 }
 
 impl ExactCastKey {
-    pub(super) fn from_parts(parts: &[WrittenCompoundPart]) -> Option<Self> {
-        let (terminal, chain) = parts.split_last()?;
-        let leaf = match terminal {
-            WrittenCompoundPart::Atom(leaf) => ExactLeaf::Word(leaf.clone()),
-            WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
-                let (load, kind) = read.identity();
-                ExactLeaf::Read(load, kind)
-            }
-            WrittenCompoundPart::Leaf(WrittenWordSlot::Call(call)) => {
-                ExactLeaf::Call(call.exact_key()?.clone())
-            }
-            WrittenCompoundPart::Leaf(WrittenWordSlot::MixedCall(call)) => {
-                ExactLeaf::MixedCall(ExactMixedCallKey::for_slots(call)?)
-            }
-            WrittenCompoundPart::Leaf(
-                slot @ (WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..)),
-            ) => ExactLeaf::Scalar(Box::new(owned_atom_from_slot(slot)?)),
-            WrittenCompoundPart::Leaf(WrittenWordSlot::Produced(producer)) => {
-                ExactLeaf::Arithmetic(
-                    RetainedArithmeticWord::from_cast_source(producer.root()?.clone()).ok()?,
-                )
-            }
-            _ => return None,
-        };
-        let casts = chain
-            .iter()
-            .map(|part| match part {
-                WrittenCompoundPart::Cast(spelling, from, to) => Some((*spelling, *from, *to)),
-                _ => None,
-            })
-            .collect::<Option<_>>()?;
-        Some(Self { casts, leaf })
-    }
-
     fn compare(&self, other: &Self) -> Ordering {
         for (left, right) in self.casts.iter().zip(&other.casts) {
             let order = left.0.cmp(&right.0);
@@ -427,15 +393,12 @@ impl ExactCastKey {
 }
 
 impl<'a> ExactWrittenKey<'a> {
-    pub(in crate::kernel::primitives) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
+    pub(super) fn from_slot(slot: &WrittenWordSlot) -> Option<Self> {
         match slot {
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
                 Some(Self::Read(load, kind))
             }
-            WrittenWordSlot::Compound(compound) => compound
-                .exact_cast_key()
-                .map(|key| ExactWrittenKey::Cast(Cow::Borrowed(key))),
             _ => None,
         }
     }
@@ -461,11 +424,7 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
             ExactWrittenKey::IntegerConversion(value.clone(), *destination),
         ),
         WrittenWordSlot::Float(root) => float_argument_key(root),
-        _ => match ExactWrittenKey::from_slot(slot)? {
-            ExactWrittenKey::Read(load, kind) => Some(ExactWrittenKey::Read(load, kind)),
-            ExactWrittenKey::Cast(key) => Some(ExactWrittenKey::Cast(Cow::Owned(key.into_owned()))),
-            _ => None,
-        },
+        _ => ExactWrittenKey::from_slot(slot),
     }
 }
 
@@ -520,10 +479,10 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
     {
         let leaf =
             ExactLeaf::Arithmetic(RetainedArithmeticWord::from_cast_source(root.clone()).ok()?);
-        return Some(ExactWrittenKey::Cast(Cow::Owned(ExactCastKey {
+        return Some(ExactWrittenKey::Cast(ExactCastKey {
             casts: casts.into_boxed_slice(),
             leaf,
-        })));
+        }));
     }
     let atom = match root.node() {
         KernelTermNode::MachineLiteral(_) => {
@@ -584,16 +543,12 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         atom @ (ExactWrittenKey::ProjectedAddress(_) | ExactWrittenKey::IntegerConversion(..)) => {
             ExactLeaf::Scalar(Box::new(atom))
         }
-        ExactWrittenKey::Cast(key) => {
-            casts.extend_from_slice(&key.casts);
-            key.into_owned().leaf
-        }
         _ => return None,
     };
-    Some(ExactWrittenKey::Cast(Cow::Owned(ExactCastKey {
+    Some(ExactWrittenKey::Cast(ExactCastKey {
         casts: casts.into_boxed_slice(),
         leaf,
-    })))
+    }))
 }
 
 impl ExactWrittenKey<'_> {
@@ -942,7 +897,6 @@ mod tests {
     fn written_predicate_cast_and_read_keys_keep_field_order_and_producers_cold() {
         use crate::kernel::test_terms::{int32_literal, int32_variable};
         use MachineIntegerType::{Int32, Int64, UInt32};
-        use WrittenCompoundPart::{Atom, Cast, Leaf};
         let _session = VerificationSession::enter();
         let point = crate::kernel::ExecutionState::new()
             .begin_function_entry_memory()
@@ -965,49 +919,30 @@ mod tests {
         };
         let generic = MachineCastSpelling::Generic;
         let extension = MachineCastSpelling::Int64From32;
-        let literal = || {
-            Atom(WrittenOperandLeaf::Literal(SharedMachineLeaf(
-                int32_literal(17),
-            )))
-        };
-        let shared = Atom(WrittenOperandLeaf::Shared(SharedMachineLeaf(
-            int32_literal(17),
+        let literal = || int32_literal(17);
+        let input = |slot| KernelTerm::from_written_word_slot(Int32, slot);
+        let shared = input(WrittenWordSlot::leaf_slot(WrittenOperandLeaf::Shared(
+            SharedMachineLeaf(literal()),
         )));
-        let cast = |parts| {
-            KernelTerm::from_written_word_slot(
-                Int64,
-                WrittenWordSlot::Compound(Arc::new(WrittenCompound::from_parts(parts))),
-            )
-        };
-        let head = || Cast(generic, Int32, Int64);
+        let cast = |root| KernelTerm::machine_cast_shared(generic, Int32, Int64, root);
         let operands = [
-            cast(vec![head(), literal()]),
-            cast(vec![head(), shared]),
-            cast(vec![head(), Leaf(exact())]),
-            cast(vec![head(), Leaf(indexed())]),
-            cast(vec![
-                head(),
-                Leaf(read(
-                    point.clone().for_exact_read(),
-                    &first,
-                    LoadKind::UInt32,
-                )),
-            ]),
-            cast(vec![
-                head(),
-                Leaf(read(
-                    point.clone().for_exact_read(),
-                    &second,
-                    LoadKind::Int32,
-                )),
-            ]),
-            cast(vec![Cast(extension, Int32, Int64), literal()]),
-            cast(vec![
-                head(),
-                head(),
-                Atom(int32_variable(997_554).written_operand_leaf().unwrap()),
-            ]),
-            cast(vec![Cast(generic, UInt32, Int64), literal()]),
+            cast(literal()),
+            cast(shared),
+            cast(input(exact())),
+            cast(input(indexed())),
+            cast(input(read(
+                point.clone().for_exact_read(),
+                &first,
+                LoadKind::UInt32,
+            ))),
+            cast(input(read(
+                point.clone().for_exact_read(),
+                &second,
+                LoadKind::Int32,
+            ))),
+            KernelTerm::machine_cast_shared(extension, Int32, Int64, literal()),
+            cast(cast(int32_variable(997_554))),
+            KernelTerm::machine_cast_shared(generic, UInt32, Int64, literal()),
             KernelTerm::from_written_word_slot(Int64, exact()),
             KernelTerm::from_written_word_slot(Int64, indexed()),
         ];
@@ -1047,16 +982,12 @@ mod tests {
         // Reads precede casts. Casts compare spelling, then the operand
         // (literal, read, nested cast, shared leaf), then format pairs.
         let order = [1, 7, 3, 3, 4, 5, 8, 6, 2, 0, 0];
-        let keys = operands.each_ref().map(|root| {
-            ExactWrittenKey::from_slot(root.node().written_word_slot().unwrap()).unwrap()
-        });
+        let keys = operands
+            .each_ref()
+            .map(|root| owned_atom_from_root(root).unwrap());
         let exports = KernelTermExport::machine_export_count();
         assert_ne!(keys[0], keys[1]);
-        let storage = |i: usize| {
-            crate::kernel::execution_value::storage_keys::ScalarStorageKey::for_written_slot(
-                operands[i].node().written_word_slot().unwrap(),
-            )
-        };
+        let storage = |i: usize| operands[i].scalar_storage_key();
         assert_eq!(storage(0), storage(1));
         assert_eq!(storage(2), storage(3));
         assert_eq!(keys[2], keys[3]);
@@ -1079,19 +1010,16 @@ mod tests {
             }
         }
         for (root, exact) in [(&operands[2], true), (&operands[3], false)] {
-            let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot() else {
-                panic!("cast slot");
+            let KernelTermNode::MachineCast { operand, .. } = root.node() else {
+                panic!("cast")
             };
-            let [
-                _,
-                WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, output)),
-            ] = compound.parts()
+            let Some(WrittenWordSlot::Read(read, output)) = operand.node().written_word_slot()
             else {
-                panic!("read cast");
+                panic!("read cast")
             };
             assert_eq!(read.written_read_parts().0.is_exact_read(), exact);
             assert!(output.get().is_none());
-            assert!(!compound.has_native_output());
+            assert!(!root.has_exported_machine_leaf());
         }
         for (root, exact) in [(&operands[9], true), (&operands[10], false)] {
             let Some(crate::kernel::IntegerReadForm::Slot(read, output)) = root.integer_read_form()
@@ -1570,31 +1498,24 @@ mod tests {
         let leaf_writes =
             hash_writes(&ExactWrittenKey::Word(leaf.written_operand_leaf().unwrap())).len();
         for depth in [8, 64, 512] {
-            let mut parts = Vec::with_capacity(depth + 1);
-            parts.extend(
-                (0..depth).map(|_| {
-                    WrittenCompoundPart::Cast(MachineCastSpelling::Generic, format, format)
-                }),
-            );
-            parts.push(WrittenCompoundPart::Atom(
-                leaf.written_operand_leaf().unwrap(),
-            ));
-            let compound = WrittenCompound::from_parts(parts);
-            let root = KernelTerm::from_written_word_input(
-                format,
-                WrittenWordInput::Word(WrittenWordSlot::Compound(Arc::new(compound))),
-            );
-            let Some(WrittenWordSlot::Compound(compound)) = root.node().written_word_slot() else {
-                panic!("cast chain");
+            let root = (0..depth).fold(leaf.clone(), |operand, _| {
+                KernelTerm::fixture_written_cast(format, format, operand)
+            });
+            let ExactWrittenKey::Cast(key) = owned_atom_from_root(&root).unwrap() else {
+                panic!("cast chain")
             };
-            let key = compound.exact_cast_key().unwrap();
-            assert!(std::ptr::eq(key, compound.exact_cast_key().unwrap()));
+            // The retained call owns the reusable exact key for its argument.
+            let slot = WrittenWordSlot::rewritten_argument(root.clone()).unwrap();
+            let call = WrittenWordCall::new("chain".into(), [slot]);
+            let held = call.exact_key().unwrap();
+            assert!(std::ptr::eq(held, call.exact_key().unwrap()));
+            assert!(!call.has_native_output());
             assert_eq!(key.casts.len(), depth);
             assert_eq!(
                 hash_writes(&PredicateWord::Root(&root)).len(),
                 leaf_writes + 4 * depth
             );
-            assert!(!compound.has_native_output());
+            assert!(!root.has_exported_machine_leaf());
         }
     }
 }
