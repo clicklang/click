@@ -2,6 +2,14 @@ use super::diagnostics::describe_contract_expression;
 use super::*;
 use crate::kernel::{AlgebraicValueType, int32};
 
+// Expansion fixtures use one-based byte columns.
+fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
+    let prefix = &source[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+    (line, offset - start + 1)
+}
+
 /// Preserve the comparison a fixture supplied, even for literal or identical operands.
 pub(super) fn raw_root_comparison(
     format: crate::kernel::MachineIntegerType,

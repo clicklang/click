@@ -1945,17 +1945,7 @@ fn expanded_read_step_uses_contextual_range_separation() {
     let execute_offset = click_source
         .find("step_until(function.exit)")
         .expect("proof should contain execute_rest");
-    let line = click_source[..execute_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = execute_offset
-        - click_source[..execute_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, execute_offset);
     let (expanded, _events) = crate::instrumentation::collect(|| {
         expand_c_tactic_source_at(
             click_source,

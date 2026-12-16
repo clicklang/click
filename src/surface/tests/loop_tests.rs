@@ -1310,17 +1310,7 @@ fn loop_initialization_theorem_search_retains_checked_fixed_state_proof() {
     let offset = click_source
         .find("apply(nonnegative_is_acceptable(x));")
         .expect("initialization proof should contain its smart theorem application");
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(
         click_source,
         &[("initialize_with_theorem.c", c_source)],
@@ -1373,17 +1363,7 @@ fn loop_initialization_solve_retains_checked_fixed_state_proof() {
         .find("initialize by close()")
         .expect("initialization proof should contain its smart solve")
         + "initialize by ".len();
-    let line = click_source[..offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = offset
-        - click_source[..offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, offset);
     let expanded = expand_c_tactic_source_at(
         click_source,
         &[("initialize_by_solve.c", c_source)],
@@ -1781,17 +1761,7 @@ fn frontier_loop_step_expansion_uses_the_current_invariant_lowering() {
                 .map(|step| offset + step)
         })
         .expect("proof should contain a preservation step");
-    let line = click_source[..preserve_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = preserve_step
-        - click_source[..preserve_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, preserve_step);
 
     let expanded = expand_c_tactic_source_at(click_source, &[("fill_n.c", c_source)], line, column)
         .expect("the preservation store should expand");
@@ -1883,17 +1853,7 @@ fn frontier_local_loop_keyword_expands_omitted_phases() {
     let loop_offset = click_source
         .find("loop {")
         .expect("proof should contain its loop keyword");
-    let line = click_source[..loop_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = loop_offset
-        - click_source[..loop_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, loop_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("count_to_n.c", c_source)], line, column)
@@ -1943,17 +1903,7 @@ fn loop_exit_solve_expands_invariant_conjuncts_explicitly() {
     let solve_offset = click_source
         .rfind("close();")
         .expect("proof should contain its final solve");
-    let line = click_source[..solve_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = solve_offset
-        - click_source[..solve_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, solve_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("count_to_n.c", c_source)], line, column)
@@ -2005,17 +1955,7 @@ fn frontier_local_loop_does_not_leak_phase_tactics_into_a_later_expansion() {
     let post_loop_step = click_source
         .rfind("step();")
         .expect("proof should contain a post-loop step");
-    let line = click_source[..post_loop_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = post_loop_step
-        - click_source[..post_loop_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, post_loop_step);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -2072,17 +2012,7 @@ fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
         .find("initialize by close()")
         .expect("proof should contain explicit initialization")
         + "initialize by ".len();
-    let line = click_source[..initialize_solve]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = initialize_solve
-        - click_source[..initialize_solve]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, initialize_solve);
     let inventory = c_smart_tactic_source_sites(click_source, &[("count_to_three.c", c_source)])
         .expect("frontier-local nested tactics should be inventoried without verification");
     let matching_inventory = inventory
@@ -2213,17 +2143,7 @@ fn frontier_local_loop_expands_a_tactic_inside_preservation_at_its_own_location(
                 .map(|step| offset + step)
         })
         .expect("proof should contain a preservation step");
-    let line = click_source[..preserve_step]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = preserve_step
-        - click_source[..preserve_step]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, preserve_step);
 
     let expanded = expand_c_tactic_source_at(
         click_source,

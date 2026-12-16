@@ -1427,17 +1427,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
     let have_offset = click_source
         .find("have exists (j: int32)")
         .expect("source should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let rewritten =
         expand_c_tactic_source_at(click_source, &[("current_have.c", c_source)], line, column)
             .expect("the checked witness/solve path should expand at its source site");
@@ -1499,17 +1489,7 @@ fn mid_execution_obtain_witness_close_retains_the_checked_proof_path() {
     let have_offset = click_source
         .find("have exists (j: int32)")
         .expect("source should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let rewritten = expand_c_tactic_source_at(
         click_source,
         &[("choose_witness.c", c_source)],

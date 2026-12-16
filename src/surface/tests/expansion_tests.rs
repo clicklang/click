@@ -1,14 +1,6 @@
 use super::*;
 use crate::surface::claim_labels::replay_expanded_claim;
 
-// Expansion fixtures use one-based byte columns.
-fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
-    (line, offset - start + 1)
-}
-
 #[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
@@ -9014,17 +9006,7 @@ fn selected_post_execution_solve_waits_for_its_surface_closer() {
     let solve_offset = click_source
         .find("close();")
         .expect("proof should contain the selected solve");
-    let line = click_source[..solve_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = solve_offset
-        - click_source[..solve_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, solve_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -9279,17 +9261,7 @@ fn selected_post_execution_smart_have_uses_its_path_certificate() {
     let have_offset = click_source
         .find("have result")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -9430,17 +9402,7 @@ fn selected_post_execution_have_expands_after_finalization() {
     let have_offset = click_source
         .rfind("have result == x")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -10099,17 +10061,7 @@ fn selected_post_execution_smart_apply_uses_exact_path_premises() {
     let apply_offset = click_source
         .find("apply(int32")
         .expect("proof should contain the selected apply");
-    let line = click_source[..apply_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = apply_offset
-        - click_source[..apply_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, apply_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -10223,17 +10175,7 @@ fn bare_apply_preserves_statement_states_in_arguments() {
     let apply_offset = click_source
         .find("apply(changed_one_to_zero")
         .expect("proof should contain the selected apply");
-    let line = click_source[..apply_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = apply_offset
-        - click_source[..apply_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, apply_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("decrement.c", c_source)], line, column)
@@ -10562,17 +10504,7 @@ fn source_expander_locates_frontier_local_have_proofs() {
     let have_offset = click_source
         .find("have x == x by close()")
         .expect("frontier-local proof should exist");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -10638,17 +10570,7 @@ fn smart_apply_uses_ambient_loadability_only_for_argument_lowering() {
     let apply_offset = click_source
         .find("apply(pointer_equality_transitive")
         .expect("proof should contain the selected apply");
-    let line = click_source[..apply_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = apply_offset
-        - click_source[..apply_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, apply_offset);
 
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -10703,17 +10625,7 @@ fn smart_tactic_in_an_infeasible_branch_arm_expands_by_removal() {
         .find("step(); close();")
         .expect("proof should contain the arm's selected solve")
         + "step(); ".len();
-    let line = click_source[..selected]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = selected
-        - click_source[..selected]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, selected);
 
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column)
         .expect("a smart tactic on a dropped C path should expand");
@@ -10748,17 +10660,7 @@ fn source_expander_lowers_smart_solve_inside_have() {
     let have_offset = click_source
         .find("have x == x")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -14089,17 +13991,7 @@ fn source_expander_lowers_smart_apply_inside_have() {
     let have_offset = click_source
         .find("have x == x")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -14150,17 +14042,7 @@ fn fixed_state_have_bare_apply_retains_and_checks_its_exact_premise() {
     let have_offset = click_source
         .find("have second == first")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[("choose.c", c_source)], line, column)
         .expect("checked fixed-state apply should expand");
@@ -14220,17 +14102,7 @@ fn fixed_state_have_mixed_linear_smart_script_continues_on_checked_successors() 
     let have_offset = click_source
         .find("have second == first and first == second")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let expanded = expand_c_tactic_source_at(click_source, &[("choose.c", c_source)], line, column)
         .expect("the retained apply-then-solve path should expand");
     let expanded_have = &expanded[expanded
@@ -19339,17 +19211,7 @@ fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
     let have_offset = click_source
         .find("have reflexive(x)")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
@@ -19446,17 +19308,7 @@ fn source_expander_preserves_pointer_field_form_inside_smart_have() {
     let have_offset = click_source
         .find("have owner->data == data")
         .expect("proof should contain the selected pointer have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[("holder.c", c_source)], line, column)
         .expect("the pointer-valued smart have should expand");
@@ -19513,17 +19365,7 @@ fn source_expander_synthesizes_an_indexed_load_through_a_pointer_field() {
     let have_offset = click_source
         .find("have data[1] == value")
         .expect("proof should contain the selected indexed have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded = expand_c_tactic_source_at(click_source, &[("holder.c", c_source)], line, column)
         .expect("the indexed pointer-field fact should have a surface form");
@@ -19562,17 +19404,7 @@ fn smart_have_uses_transport_planned_at_the_mutation_boundary() {
     let have_offset = click_source
         .find("have p[0] == 7")
         .expect("proof should contain the selected have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
@@ -19638,17 +19470,7 @@ fn source_expander_recalls_a_fact_at_a_recorded_statement_entry() {
     let have_offset = click_source
         .find("have at(region(1).entry")
         .expect("proof should contain the selected state have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
 
     let c_sources = [
         ("preserve.c", preserve_c_source),
@@ -19745,17 +19567,7 @@ fn source_expander_derives_separation_from_call_postconditions() {
     let have_offset = click_source
         .find("have separate(")
         .expect("proof should contain the selected separation have");
-    let line = click_source[..have_offset]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = have_offset
-        - click_source[..have_offset]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(click_source, have_offset);
     let c_sources = [("init.c", init_c_source), ("pipeline.c", pipeline_c_source)];
 
     verify_c_sources(click_source, &c_sources)

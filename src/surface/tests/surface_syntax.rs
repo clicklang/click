@@ -3527,17 +3527,7 @@ fn loop_diverges_round_trips_through_expansion() {
     let closer = click_source
         .rfind("close();")
         .expect("proof should contain its direct closer");
-    let line = click_source[..closer]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1;
-    let column = closer
-        - click_source[..closer]
-            .rfind('\n')
-            .map(|offset| offset + 1)
-            .unwrap_or(0)
-        + 1;
+    let (line, column) = source_coordinates(&click_source, closer);
     let in_place = expand_c_tactic_source_at(&click_source, &[("spin.c", c_source)], line, column)
         .expect("a marked signature must not hide the proof body");
     verify_c_sources(&in_place, &[("spin.c", c_source)])
