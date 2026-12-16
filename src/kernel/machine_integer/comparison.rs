@@ -13,17 +13,17 @@ use crate::kernel::test_terms as terms;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, IntegerTerm,
     KernelIntegerOperator, KernelTerm, KernelTermImport, KernelTermNode, MachineIntegerType,
-    MachineOperandView, OldMachineTerm, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
-    StoredConditionTerm,
+    MachineOperandView, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
+    StoredConditionTerm, StoredMachineTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
 /// preserves direction and performs no arithmetic cancellation or evaluation.
-pub(crate) struct StructuralComparisonView<'a> {
+pub(crate) struct StructuralComparisonView {
     pub(crate) format: MachineIntegerType,
     pub(crate) relation: crate::kernel::CompareRelation,
     pub(crate) negated: bool,
-    pub(crate) operands: [ComparisonOperand<'a>; 2],
+    pub(crate) operands: [ComparisonOperand; 2],
 }
 
 /// Read a retained primitive comparison without exporting its machine operands.
@@ -31,7 +31,7 @@ pub(crate) struct StructuralComparisonView<'a> {
 /// are deliberately not opened by that classifier.
 pub(crate) fn structural_boolean_comparison_view(
     condition: crate::kernel::BooleanOperandView<'_>,
-) -> Option<StructuralComparisonView<'_>> {
+) -> Option<StructuralComparisonView> {
     if let Some(view) = structural_machine_comparison_view(condition) {
         return Some(view);
     }
@@ -41,13 +41,13 @@ pub(crate) fn structural_boolean_comparison_view(
 
 pub(crate) fn structural_machine_comparison_view(
     condition: BooleanOperandView<'_>,
-) -> Option<StructuralComparisonView<'_>> {
-    let (format, relation, operands) = condition.comparison()?;
-    let [left, right] = operands.map(|operand| {
-        if let crate::kernel::MachineOperandView::Old(value) = operand {
-            return Some(ComparisonOperand::Written(value));
+) -> Option<StructuralComparisonView> {
+    let (format, relation, roots) = condition.comparison_roots()?;
+    let [left, right] = roots.map(|root| {
+        if matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
+            return StoredMachineTerm::from_root(root.clone()).map(ComparisonOperand::Stored);
         }
-        operand
+        MachineOperandView::Shared(root)
             .try_retain(format)
             .map(ComparisonOperand::Observation)
     });
@@ -114,7 +114,7 @@ pub(in crate::kernel) fn written_integer_operand_root(root: &KernelTerm) -> &Ker
 pub(crate) fn structural_integer_comparison_view(
     operator: IntegerComparisonOperator,
     operands: [&SharedIntegerTerm; 2],
-) -> Option<StructuralComparisonView<'static>> {
+) -> Option<StructuralComparisonView> {
     use crate::kernel::CompareRelation as R;
     use IntegerComparisonOperator as Op;
     let (relation, negated) = match operator {
@@ -1109,32 +1109,41 @@ pub(crate) fn retained_operand_comparison(
 /// A comparison query retaining its original shared operand identities.
 /// Boxed conditions are an explicit compatibility output for unmigrated callers.
 #[derive(Clone)]
-pub(crate) struct NativeComparisonView<'a> {
+pub(crate) struct NativeComparisonView {
     pub(crate) format: MachineIntegerType,
     pub(crate) relation: Relation,
-    pub(crate) operands: [ComparisonOperand<'a>; 2],
+    pub(crate) operands: [ComparisonOperand; 2],
 }
 
 #[derive(Clone)]
-pub(crate) enum ComparisonOperand<'a> {
+pub(crate) enum ComparisonOperand {
     Observation(SharedMachineIntegerTerm),
-    Literal(crate::kernel::StoredMachineTerm),
-    Owned(OldMachineTerm),
-    Written(&'a OldMachineTerm),
+    /// A literal or a producer whose written spelling is part of the comparison.
+    Stored(StoredMachineTerm),
 }
 
-impl ComparisonOperand<'_> {
+impl ComparisonOperand {
+    pub(in crate::kernel) fn retain(
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Self {
+        match operand {
+            MachineOperandView::Shared(_) => Self::Observation(operand.retain(format)),
+            MachineOperandView::Old(_) => Self::Stored(
+                StoredMachineTerm::from_operand(format, operand)
+                    .expect("written comparison operand"),
+            ),
+        }
+    }
+
     pub(in crate::kernel) fn literal_at(
         format: MachineIntegerType,
         integer: &num_bigint::BigInt,
     ) -> Option<Self> {
         let value = crate::kernel::MachineIntegerConstant::from_integer(format.format(), integer)?;
-        Some(Self::Literal(
-            crate::kernel::StoredMachineTerm::from_root(KernelTerm::machine_word(
-                format,
-                value.bits(),
-            ))
-            .expect("typed comparison literal"),
+        Some(Self::Stored(
+            StoredMachineTerm::from_root(KernelTerm::machine_word(format, value.bits()))
+                .expect("typed comparison literal"),
         ))
     }
 
@@ -1153,17 +1162,15 @@ impl ComparisonOperand<'_> {
     pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         match self {
             Self::Observation(machine) => machine.operand_view(),
-            Self::Literal(value) => value.operand_view(),
-            Self::Owned(value) => crate::kernel::MachineOperandView::Old(value),
-            Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
+            Self::Stored(value) => value.operand_view(),
         }
     }
 }
 
-impl NativeComparisonView<'_> {
+impl NativeComparisonView {
     /// A shared reading of the existing 32-bit additive cancellation rule.
     /// Only the selected roots and at most four child identities are inspected.
-    pub(crate) fn cancelled_equality(&self) -> Option<NativeComparisonView<'static>> {
+    pub(crate) fn cancelled_equality(&self) -> Option<NativeComparisonView> {
         use crate::kernel::{KernelTermImport, MachineBinaryOp, MachineOperandView as V};
         if self.format.format().bits() != 32
             || !matches!(self.relation, Relation::Equal | Relation::NotEqual)
@@ -1189,10 +1196,7 @@ impl NativeComparisonView<'_> {
                     == Some(a)
             }
         };
-        let owned = |view: V<'_>| match view {
-            V::Shared(_) => ComparisonOperand::Observation(view.retain(self.format)),
-            V::Old(term) => ComparisonOperand::Owned(term.clone()),
-        };
+        let owned = |view| ComparisonOperand::retain(self.format, view);
         let result = |a, b| NativeComparisonView {
             format: self.format,
             relation: self.relation,
@@ -1239,7 +1243,7 @@ impl NativeComparisonView<'_> {
 
     /// The value-preserving 32-bit reading of a narrow comparison, retaining
     /// shared operands. Checking folds only the two cast roots.
-    pub(crate) fn widened(&self) -> Option<NativeComparisonView<'static>> {
+    pub(crate) fn widened(&self) -> Option<NativeComparisonView> {
         if self.format.format().bits() >= 32 {
             return None;
         }
@@ -1392,7 +1396,7 @@ impl NativeComparisonView<'_> {
 pub(crate) fn comparison_field_view(
     condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<NativeComparisonView<'_>> {
+) -> Option<NativeComparisonView> {
     if condition.is_integer_comparison() {
         return native_comparison_view(condition, value).map(NativeComparisonView::cancelled_form);
     }
@@ -1409,7 +1413,7 @@ pub(crate) fn comparison_field_view(
 pub(crate) fn structural_comparison_field_view(
     condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<NativeComparisonView<'_>> {
+) -> Option<NativeComparisonView> {
     if condition.is_integer_comparison() {
         structural_native_comparison_view(condition, value)
     } else {
@@ -1420,9 +1424,9 @@ pub(crate) fn structural_comparison_field_view(
 pub(in crate::kernel) fn machine_comparison_view(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
-    [left, right]: [ComparisonOperand<'_>; 2],
+    [left, right]: [ComparisonOperand; 2],
     value: bool,
-) -> NativeComparisonView<'_> {
+) -> NativeComparisonView {
     let (relation, operands) = directed_machine_comparison(relation, [left, right], value);
     NativeComparisonView {
         format,
@@ -1451,7 +1455,7 @@ pub(crate) fn directed_machine_comparison<T>(
 pub(crate) fn native_comparison_view(
     condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     let (operator, operands) = written_integer_comparison(condition)?;
     native_comparison_from_integer_operands(operator, operands.each_ref(), value)
 }
@@ -1463,7 +1467,7 @@ pub(crate) fn retained_integer_observation_comparison(
     operator: IntegerComparisonOperator,
     arguments: &[KernelTerm; 2],
     value: bool,
-) -> Option<Option<NativeComparisonView<'static>>> {
+) -> Option<Option<NativeComparisonView>> {
     use KernelTermNode as Node;
     if !arguments
         .iter()
@@ -1508,7 +1512,7 @@ pub(crate) fn native_comparison_from_integer_operands(
     operator: IntegerComparisonOperator,
     written: [&SharedIntegerTerm; 2],
     value: bool,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     // Numeric evaluation belongs in the checking comparison form. Surface
     // lowering uses the structural reading below, retaining arithmetic.
     // An observation is read through its value relations (rule W):
@@ -1645,7 +1649,7 @@ fn ordered_machine_spelling(
 pub(crate) fn structural_native_comparison_view(
     condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     let (operator, operands) = written_integer_comparison(condition)?;
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)
 }
@@ -1654,7 +1658,7 @@ pub(crate) fn structural_comparison_from_integer_operands(
     operator: IntegerComparisonOperator,
     operands: [&SharedIntegerTerm; 2],
     value: bool,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     let (relation, left, right) = order_integer_operands(operator, operands, value);
     structural_native_comparison_from_roots(relation, left.root(), right.root())
 }
@@ -1693,7 +1697,7 @@ fn structural_native_comparison_from_roots(
     relation: Relation,
     left: &KernelTerm,
     right: &KernelTerm,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     let (left, right) = (
         ComparisonSide::of_root(left)?,
         ComparisonSide::of_root(right)?,
@@ -1732,7 +1736,7 @@ fn comparison_view_at_format_from_handles(
     relation: Relation,
     left: &SharedIntegerTerm,
     right: &SharedIntegerTerm,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     comparison_view_at_format_from_sides(
         relation,
         ComparisonSide::of_root(left.root())?,
@@ -1744,7 +1748,7 @@ fn comparison_view_at_format_from_operands(
     relation: Relation,
     left: &IntegerTerm,
     right: &IntegerTerm,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     comparison_view_at_format_from_sides(
         relation,
         ComparisonSide::of_native(left)?,
@@ -1756,7 +1760,7 @@ fn comparison_view_at_format_from_sides(
     relation: Relation,
     left: ComparisonSide<'_>,
     right: ComparisonSide<'_>,
-) -> Option<NativeComparisonView<'static>> {
+) -> Option<NativeComparisonView> {
     let ty = match (&left, &right) {
         (ComparisonSide::Observation(left), ComparisonSide::Observation(right))
             if left.ty() == right.ty() =>
@@ -1772,7 +1776,7 @@ fn comparison_view_at_format_from_sides(
     // whose operand is a word of another width (the byte of a 32-bit sum)
     // has no native comparison: its root width, read in O(1), decides.
     let narrow = ty.format().bits() < 32;
-    let carrier = |side: ComparisonSide<'_>| -> Option<ComparisonOperand<'static>> {
+    let carrier = |side: ComparisonSide<'_>| -> Option<ComparisonOperand> {
         match side {
             ComparisonSide::Observation(machine)
                 if narrow
@@ -1831,7 +1835,7 @@ pub(crate) fn comparison_view_through_integer_operations(
     condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(
-    NativeComparisonView<'static>,
+    NativeComparisonView,
     Vec<identity::IntegerOperationRangeBound>,
 )> {
     let (operator, operands) = written_integer_comparison(condition)?;

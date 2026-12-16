@@ -386,7 +386,7 @@ impl CheckedOrderBounds {
     pub(in crate::kernel) fn sole_symbolic_signed_lower_bound(
         &self,
         term: MachineOperandView<'_>,
-    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
         crate::instrumentation::record_deterministic_work(1);
         let bounds = self.endpoints[0].get(&Self::word_key(term))?;
         let sources = &bounds.symbolic_lower;

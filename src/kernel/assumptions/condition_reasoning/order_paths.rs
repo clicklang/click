@@ -2641,7 +2641,7 @@ pub(in crate::kernel) fn order_view_at_format<'a>(
     condition: impl Into<BooleanOperandView<'a>>,
     value: bool,
     format: MachineIntegerType,
-) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'a>> {
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
     let view = super::super::retained_order_bounds::order_view(condition, value)?;
     (view.format == format).then_some(view)
 }
@@ -2730,7 +2730,7 @@ impl PureFactContext {
         if !reinterpreted(left) && !reinterpreted(right) {
             return None;
         }
-        let as_signed = |term: MachineOperandView<'_>| -> Option<ComparisonOperand<'static>> {
+        let as_signed = |term: MachineOperandView<'_>| -> Option<ComparisonOperand> {
             if let Some((Cast::UInt64FromInt64, _, _, value)) = term.cast() {
                 let zero = literal64(MachineIntegerType::Int64, 0);
                 let nonnegative = self.decide_operand_comparison(
@@ -2739,12 +2739,8 @@ impl PureFactContext {
                     MachineOperandView::Shared(&zero),
                     value,
                 ) == Some(true);
-                return nonnegative.then(|| match value {
-                    MachineOperandView::Shared(_) => {
-                        ComparisonOperand::Observation(value.retain(MachineIntegerType::Int64))
-                    }
-                    MachineOperandView::Old(value) => ComparisonOperand::Owned(value.clone()),
-                });
+                return nonnegative
+                    .then(|| ComparisonOperand::retain(MachineIntegerType::Int64, value));
             }
             let constant = i64::try_from(term.uint64_constant()?).ok()?;
             Some(ComparisonOperand::Observation(

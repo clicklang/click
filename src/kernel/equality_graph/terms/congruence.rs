@@ -314,7 +314,7 @@ impl TermClasses {
     /// The caller retains the original Integer source for restriction/replay.
     pub(in crate::kernel::equality_graph) fn admit_observation_comparison(
         &mut self,
-        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView,
     ) -> bool {
         let mut next = Some(view.clone());
         let mut changed = false;
@@ -327,7 +327,7 @@ impl TermClasses {
 
     fn admit_observation_comparison_leaf(
         &mut self,
-        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView,
     ) -> bool {
         use crate::kernel::machine_integer::Relation;
         if matches!(view.relation, Relation::Less | Relation::LessEqual)
@@ -3509,7 +3509,7 @@ impl TermClasses {
 
     pub(in crate::kernel::equality_graph) fn may_know_observation_comparison(
         &self,
-        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView,
         value: bool,
     ) -> bool {
         use crate::kernel::machine_integer::Relation;
@@ -3547,7 +3547,7 @@ impl TermClasses {
 
     pub(in crate::kernel::equality_graph) fn knows_observation_comparison(
         &mut self,
-        view: &crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+        view: &crate::kernel::machine_integer::comparison::NativeComparisonView,
         value: bool,
     ) -> bool {
         use crate::kernel::machine_integer::Relation;

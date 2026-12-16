@@ -12417,8 +12417,10 @@ mod tests {
                 assert!(carriers.algebraic.is_empty());
                 assert_eq!(carriers.pointer_terms, pointer_terms);
             }
+            assert!(
+                matches!(machine.operand_view(), MachineOperandView::Shared(operand) if operand == &root)
+            );
             assert!(!root.has_machine_leaf_output());
-            assert!(matches!(machine.operand_view(), MachineOperandView::Old(_)));
         }
     }
 

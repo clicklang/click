@@ -69,9 +69,7 @@ fn other(format: Ty) -> Ty {
     }
 }
 
-fn comparison<'a>(
-    condition: impl Into<BooleanOperandView<'a>>,
-) -> Option<NativeComparisonView<'a>> {
+fn comparison<'a>(condition: impl Into<BooleanOperandView<'a>>) -> Option<NativeComparisonView> {
     let view = structural_comparison_field_view(condition.into(), true)?;
     matches!(view.format, Ty::Int32 | Ty::UInt32).then_some(view)
 }
@@ -87,14 +85,14 @@ fn division_operands(term: View<'_>) -> Option<(Ty, Op, [View<'_>; 2])> {
     (format == source && matches!(op, Op::Divide | Op::Remainder)).then_some((source, op, operands))
 }
 
-fn cast_operand(source: Ty, destination: Ty, value: View<'_>) -> ComparisonOperand<'static> {
+fn cast_operand(source: Ty, destination: Ty, value: View<'_>) -> ComparisonOperand {
     ComparisonOperand::Observation(value.retain(source).checking_cast_operand(destination))
 }
 
 /// `left op right` at the 32-bit `format`: folded when both sides are
 /// literals, the dividend itself for a divisor of one, and otherwise the
 /// retained division of the two operands.
-fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonOperand<'static> {
+fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonOperand {
     use crate::kernel::KernelTerm;
     let literal = |operand: View<'_>| {
         operand
@@ -204,10 +202,7 @@ impl PureFactContext {
         if left.is_none() && right.is_none() {
             return None;
         }
-        let retain = |operand| match operand {
-            View::Old(term) => ComparisonOperand::Owned(term.clone()),
-            View::Shared(_) => ComparisonOperand::Observation(operand.retain(view.format)),
-        };
+        let retain = |operand| ComparisonOperand::retain(view.format, operand);
         let results = [
             left.unwrap_or_else(|| retain(operands[0])),
             right.unwrap_or_else(|| retain(operands[1])),
@@ -228,7 +223,7 @@ impl PureFactContext {
     /// the operator there over σ of its operands, when this context decides
     /// the dividend's `int32` reading nonnegative and the divisor's
     /// positive. `None` otherwise.
-    fn sign_cast_division_reading(&self, term: View<'_>) -> Option<ComparisonOperand<'static>> {
+    fn sign_cast_division_reading(&self, term: View<'_>) -> Option<ComparisonOperand> {
         let (source, op, operands) = division_operands(term)?;
         let destination = other(source);
         let casted = operands.map(|operand| cast_operand(source, destination, operand));

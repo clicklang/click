@@ -96,7 +96,7 @@ pub(crate) fn overflow_fact_of_integer_bound(
 pub(crate) struct OverflowQueryView {
     pub(crate) format: MachineIntegerType,
     pub(crate) operation: Operation,
-    pub(crate) operands: [ComparisonOperand<'static>; 2],
+    pub(crate) operands: [ComparisonOperand; 2],
     exact: SharedIntegerTerm,
 }
 
@@ -110,12 +110,7 @@ impl OverflowQueryView {
         Some(Self {
             format,
             operation,
-            operands: operands.map(|operand| match operand {
-                MachineOperandView::Old(term) => ComparisonOperand::Owned(term.clone()),
-                MachineOperandView::Shared(_) => {
-                    ComparisonOperand::Observation(operand.retain(format))
-                }
-            }),
+            operands: operands.map(|operand| ComparisonOperand::retain(format, operand)),
             exact,
         })
     }
@@ -162,27 +157,26 @@ pub(crate) fn overflow_query_of_integer_bound(
     if !observes(left) && !observes(right) {
         return None;
     }
-    let carrier =
-        |ty: MachineIntegerType, side: &KernelTerm| -> Option<ComparisonOperand<'static>> {
-            match side.node() {
-                KernelTermNode::MachineObservation { .. } => {
-                    let machine = side.exact_shared_integer_observation()?;
-                    let reads_side = |view: MachineOperandView<'_>| {
-                        view.observe(ty).map(SharedIntegerTerm::from)
-                            == Some(SharedIntegerTerm::from_root(side.clone()))
-                    };
-                    let view = machine.operand_view_preserving_casts();
-                    if machine.ty().format().bits() == ty.format().bits() && reads_side(view) {
-                        return Some(ComparisonOperand::Observation(view.retain(ty)));
-                    }
-                    let widened = machine.cast_operand(ty);
-                    reads_side(widened.operand_view_preserving_casts())
-                        .then_some(ComparisonOperand::Observation(widened))
+    let carrier = |ty: MachineIntegerType, side: &KernelTerm| -> Option<ComparisonOperand> {
+        match side.node() {
+            KernelTermNode::MachineObservation { .. } => {
+                let machine = side.exact_shared_integer_observation()?;
+                let reads_side = |view: MachineOperandView<'_>| {
+                    view.observe(ty).map(SharedIntegerTerm::from)
+                        == Some(SharedIntegerTerm::from_root(side.clone()))
+                };
+                let view = machine.operand_view_preserving_casts();
+                if machine.ty().format().bits() == ty.format().bits() && reads_side(view) {
+                    return Some(ComparisonOperand::Observation(view.retain(ty)));
                 }
-                KernelTermNode::IntegerLiteral(value) => ComparisonOperand::literal_at(ty, value),
-                _ => None,
+                let widened = machine.cast_operand(ty);
+                reads_side(widened.operand_view_preserving_casts())
+                    .then_some(ComparisonOperand::Observation(widened))
             }
-        };
+            KernelTermNode::IntegerLiteral(value) => ComparisonOperand::literal_at(ty, value),
+            _ => None,
+        }
+    };
     formats.find_map(|format| {
         let operands = [carrier(format, left)?, carrier(format, right)?];
         let query = OverflowQueryView {
@@ -483,7 +477,7 @@ mod shared_query_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let [
             ComparisonOperand::Observation(machine),
-            ComparisonOperand::Literal(literal),
+            ComparisonOperand::Stored(literal),
         ] = &query.operands
         else {
             panic!("expected an observation and its literal bound");

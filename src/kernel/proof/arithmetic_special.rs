@@ -681,7 +681,7 @@ fn signed_constant_bound_on_key(
 /// which marks that premise used.
 pub(crate) type SignedDefinedOperation<'a> = (
     SignedDefinedWidth,
-    [crate::kernel::machine_integer::comparison::ComparisonOperand<'a>; 2],
+    [crate::kernel::machine_integer::comparison::ComparisonOperand; 2],
     bool,
 );
 
@@ -946,7 +946,7 @@ fn matches_selected_guards(premises: &[Proposition], required: &[Proposition]) -
 
 fn int32_order(
     proposition: &Proposition,
-) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
     use crate::kernel::machine_integer::comparison::structural_comparison_field_view;
     let Proposition::ConditionIs(condition, truth) = proposition else {
         return None;
@@ -2266,7 +2266,7 @@ fn pointer_tag_read_equal<'a>(
 fn word_comparison(
     proposition: &Proposition,
 ) -> Option<(
-    crate::kernel::machine_integer::comparison::StructuralComparisonView<'_>,
+    crate::kernel::machine_integer::comparison::StructuralComparisonView,
     bool,
 )> {
     let Proposition::ConditionIs(condition, truth) = proposition else {
@@ -2941,7 +2941,7 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
     use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     fn numeric_view(
         claim: &Proposition,
-    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView> {
         let Proposition::ConditionIs(condition, truth) = claim else {
             return None;
         };
