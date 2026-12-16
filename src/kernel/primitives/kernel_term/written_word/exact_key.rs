@@ -127,7 +127,7 @@ impl ExactMixedCallKey {
                     && let Some(format) = MachineIntegerType::from_program_type(*ty)
                 {
                     return crate::kernel::wrap_machine_root(format, root)
-                        .map(PureFunctionArgument::Value);
+                        .map(PureFunctionArgument::from_program_value);
                 }
                 Self::for_root(root)
             })
@@ -277,7 +277,8 @@ impl ExactMixedCallKey {
                 }
                 _ => return None,
             }
-            return crate::kernel::wrap_machine_root(format, root).map(PureFunctionArgument::Value);
+            return crate::kernel::wrap_machine_root(format, root)
+                .map(PureFunctionArgument::from_program_value);
         }
         if root.ty() == &KernelType::Integer {
             return Some(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(
@@ -1313,7 +1314,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_call_keys_keep_the_selected_boxed_arithmetic_operand() {
+    fn mixed_call_keys_keep_the_selected_arithmetic_producer() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let name = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(997_696));
@@ -1326,10 +1327,16 @@ mod tests {
         let key = ExactMixedCallKey::for_roots("boxed", &[sum.clone(), name.clone(), sum.clone()])
             .unwrap();
         for (argument, original) in key.arguments.iter().zip([&sum, &name, &sum]) {
-            let PureFunctionArgument::Value(ProgramValue::Int32(value)) = argument else {
-                panic!("boxed int32 argument");
+            let PureFunctionArgument::SharedMachine(word) = argument else {
+                panic!("retained Int32 argument");
             };
-            assert_eq!(value.operand_root().id(), original.id());
+            assert_eq!(word.ty(), MachineIntegerType::Int32);
+            assert_eq!(word.producer().id(), original.id());
+            let expected = PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(
+                original.clone(),
+            ));
+            assert_eq!(argument, &expected);
+            assert_eq!(hash_writes(argument), hash_writes(&expected));
             assert!(!original.has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);

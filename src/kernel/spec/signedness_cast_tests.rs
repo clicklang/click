@@ -10,15 +10,14 @@ const PAIRS: [(MachineIntegerType, MachineIntegerType); 4] = [
 ];
 
 pub(super) fn check_native_parity(root: KernelTerm, destination: MachineIntegerType) {
-    // Compare explicit tree exports, independently of native handoffs that
-    // retain shared numeric call arguments.
+    // Ask for each program result separately. A call argument can
+    // retain the same producer without constructing a program value.
     let export = |root: &KernelTerm| {
-        let PureFunctionArgument::Value(value) =
-            KernelTermExport::default().argument(root).unwrap()
-        else {
+        let crate::kernel::KernelType::Program(ty) = root.ty() else {
             panic!("machine result")
         };
-        value
+        let format = MachineIntegerType::from_program_type(*ty).expect("integer format");
+        KernelTermExport::machine_program_value(format, root).unwrap()
     };
     let native = export(&root);
     let expected =

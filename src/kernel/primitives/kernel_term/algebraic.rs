@@ -203,6 +203,27 @@ impl KernelTerm {
 }
 
 impl KernelTermExport {
+    /// Constructor fields and match declarations hold program results.
+    /// A call can instead carry the machine producer through to its caller.
+    pub(in crate::kernel) fn algebraic_field(
+        argument: PureFunctionArgument,
+        unsupported: &'static str,
+    ) -> Result<AlgebraicValue, &'static str> {
+        match argument {
+            PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
+            PureFunctionArgument::SharedMachine(word) => {
+                Self::machine_program_value(word.ty(), word.producer()).map(AlgebraicValue::Program)
+            }
+            PureFunctionArgument::Integer(value) => {
+                Ok(AlgebraicValue::Integer(value.as_ref().clone()))
+            }
+            PureFunctionArgument::Algebraic(value) => {
+                Ok(AlgebraicValue::Algebraic(value.into_old_form()))
+            }
+            PureFunctionArgument::ArrayRef { .. } => Err(unsupported),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn algebraic_export_count() -> usize {
         ALGEBRAIC_EXPORT_COUNT.with(std::cell::Cell::get)
@@ -221,6 +242,7 @@ impl KernelTermExport {
             Constructor(&'a KernelConstructor),
             Call(&'a KernelAlgebraicCall),
             SharedMachine(&'a SharedMachineIntegerTerm),
+            ProgramWord(MachineIntegerType, &'a KernelTerm),
         }
         fn algebraic(value: PureFunctionArgument) -> Result<AlgebraicTerm, &'static str> {
             match value {
@@ -274,6 +296,13 @@ impl KernelTermExport {
                                 .map(|(arg, shared)| {
                                     if let Some(value) = shared {
                                         Task::SharedMachine(value)
+                                    } else if let KernelType::Program(ty) = arg.ty()
+                                        && let Some(format) =
+                                            MachineIntegerType::from_program_type(*ty)
+                                    {
+                                        // This call retained a program argument. Keep its exact
+                                        // syntax even when the word also admits a shared input.
+                                        Task::ProgramWord(format, arg)
                                     } else {
                                         Task::Enter(arg)
                                     }
@@ -316,6 +345,11 @@ impl KernelTermExport {
                         Box::new(operand),
                     )));
                 }
+                Task::ProgramWord(format, root) => {
+                    values.push(PureFunctionArgument::Value(Self::machine_program_value(
+                        format, root,
+                    )?));
+                }
                 Task::SharedMachine(value) => {
                     values.push(PureFunctionArgument::SharedMachine(value.clone()));
                 }
@@ -343,18 +377,7 @@ impl KernelTermExport {
                                 .ok_or("missing constructor field")?,
                         )
                         .into_iter()
-                        .map(|value| match value {
-                            PureFunctionArgument::Value(value) => {
-                                Ok(AlgebraicValue::Program(value))
-                            }
-                            PureFunctionArgument::Integer(value) => {
-                                Ok(AlgebraicValue::Integer(value.as_ref().clone()))
-                            }
-                            PureFunctionArgument::Algebraic(value) => {
-                                Ok(AlgebraicValue::Algebraic(value.into_old_form()))
-                            }
-                            _ => Err("unsupported constructor field"),
-                        })
+                        .map(|value| Self::algebraic_field(value, "unsupported constructor field"))
                         .collect::<Result<Vec<_>, _>>()?;
                     values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                         algebraic_type: constructor.algebraic_type.clone(),
@@ -393,18 +416,10 @@ impl KernelTermExport {
                     for (arm, body) in matched.arms.iter().zip(bodies) {
                         let mut bindings = Vec::with_capacity(arm.bindings.len());
                         for _ in &arm.bindings {
-                            bindings.push(match children.next().ok_or("missing declaration")? {
-                                PureFunctionArgument::Value(value) => {
-                                    AlgebraicValue::Program(value)
-                                }
-                                PureFunctionArgument::Integer(value) => {
-                                    AlgebraicValue::Integer(value.as_ref().clone())
-                                }
-                                PureFunctionArgument::Algebraic(value) => {
-                                    AlgebraicValue::Algebraic(value.into_old_form())
-                                }
-                                _ => return Err("unsupported match declaration"),
-                            });
+                            bindings.push(Self::algebraic_field(
+                                children.next().ok_or("missing declaration")?,
+                                "unsupported match declaration",
+                            )?);
                         }
                         arms.push(AlgebraicResultMatchArm {
                             variant: arm.variant.clone(),
@@ -708,6 +723,59 @@ impl KernelTerm {
 mod algebraic_root_walk_tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn machine_call_arguments_and_algebraic_fields_keep_the_same_typed_producers() {
+        use crate::kernel::{VerificationSession, test_terms as roots};
+
+        let _session = VerificationSession::enter();
+        let formats = [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ];
+        let mut source = KernelMatch::test_scrutinee(
+            formats
+                .into_iter()
+                .map(|format| AlgebraicValueType::Program(format.program_type()))
+                .collect(),
+        );
+        source.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: formats
+                .into_iter()
+                .map(|format| AlgebraicValue::Program(roots::machine_literal_value(format, 5)))
+                .collect(),
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let root = KernelTermImport::for_exact_field_inputs().algebraic(&source);
+        let KernelTermNode::Constructor(constructor) = root.node() else {
+            panic!("retained fields")
+        };
+        assert_eq!(constructor.fields.len(), formats.len());
+        for (field, format) in constructor.fields.iter().zip(formats) {
+            let arg = KernelTermExport::default().argument(field).unwrap();
+            let PureFunctionArgument::SharedMachine(word) = &arg else {
+                panic!("shared {format:?}")
+            };
+            assert_eq!(word.ty(), format);
+            assert_eq!(word.producer().id(), field.id());
+            assert_eq!(KernelTermImport::default().argument(&arg), *field);
+            assert!(!field.has_cached_machine_leaf());
+        }
+        assert_eq!(
+            KernelTermExport::default().algebraic(&root).unwrap(),
+            source
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     fn constructor() -> AlgebraicTerm {
         let mut term = KernelMatch::test_scrutinee(vec![
