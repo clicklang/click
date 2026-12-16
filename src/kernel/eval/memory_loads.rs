@@ -1264,11 +1264,10 @@ fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
 fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
     let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
-    let native_read =
-        |word| written_read_operand(MachineOperandView::Old(word)).is_some_and(own_address);
     let Some(root) = value.shared() else {
         return holds_its_own_read(value.native_payload().expect("native cell"), pointer);
     };
+    let root = root.written_machine_producer();
     match root.node() {
         KernelTermNode::MemoryLoad { address, .. } => {
             AddressKey::native(pointer) == AddressKey::shared(address)
@@ -1279,8 +1278,10 @@ fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -
         KernelTermNode::Variable(variable) if value.program_type() != ProgramType::Bool => {
             registered_load_read_for_variable(variable).is_some_and(own_address)
         }
-        KernelTermNode::ImportedScalar(input) => native_read(input.value()),
-        _ => root.retained_machine_input().is_some_and(native_read),
+        KernelTermNode::ImportedScalar(_) | KernelTermNode::WrittenMachine(_) => {
+            written_read_operand(MachineOperandView::Shared(root)).is_some_and(own_address)
+        }
+        _ => false,
     }
 }
 
@@ -1461,35 +1462,22 @@ fn read_value_equation(
             wide_integer_comparison_condition(ComparisonOperator::Equal, written, selected)?
         }
         _ => {
-            let format = MachineIntegerType::from_program_type(written.program_type())?;
-            if MachineIntegerType::from_program_type(selected.program_type())? != format {
+            let (format, left) = written.written_integer_operand()?;
+            let (selected_format, right) = selected.written_integer_operand()?;
+            if selected_format != format {
                 return None;
             }
-            let left = crate::kernel::spec::program_value_bitvector_input(written)?;
-            let right = crate::kernel::spec::program_value_bitvector_input(selected)?;
             // A 64-bit equality compares bits. Use the same predicate as a
             // written equality and keep each read at its declared type.
             let format = match format {
                 MachineIntegerType::UInt64 => MachineIntegerType::Int64,
                 format => format,
             };
-            match (left, right) {
-                (MachineOperandView::Old(left), MachineOperandView::Old(right)) => {
-                    StoredConditionTerm::from_written_machine_comparison(
-                        format,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(left),
-                            crate::kernel::MachineOperandView::Old(right),
-                        ],
-                    )
-                }
-                _ => StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                    format,
-                    CompareRelation::Equal,
-                    [left, right],
-                ),
-            }
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [left, right],
+            )
         }
     };
     Some(ExecutionPureFact {
@@ -4733,9 +4721,14 @@ fn with_selected_read_over_write<T>(
     let value = crate::kernel::spec::program_value_bitvector_input(read)?;
     let same_read = match (read, value) {
         (ProgramValue::UInt64(word), _) => word.written_read().is_some_and(is_same_read),
-        (_, MachineOperandView::Old(word)) => match name {
-            Some(name) => word.written_variable() == Some(&name),
-            None => matches!(word, OldMachineTerm::MemoryLoad(read) if is_same_read(read)),
+        (ProgramValue::Float32(_) | ProgramValue::Float64(_), operand) => match name {
+            Some(name) => operand.variable() == Some(&name),
+            None => {
+                operand.read_kind().is_some()
+                    && written_read_operand(operand)
+                        .as_ref()
+                        .is_some_and(is_same_read)
+            }
         },
         _ => false,
     };
@@ -6128,34 +6121,19 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
     if let Some(variable) = operand.variable() {
         return registered_load_read_for_variable(variable);
     }
-    let word = match operand {
-        MachineOperandView::Old(word) => word,
-        MachineOperandView::Shared(root) => {
-            if let Some(read) = root.held_written_machine_read() {
-                return Some(read.into_owned());
+    match operand {
+        MachineOperandView::Old(OldMachineTerm::MemoryLoad(read)) => Some(read.clone()),
+        MachineOperandView::Old(_) => None,
+        MachineOperandView::Shared(root) => match root.node() {
+            KernelTermNode::FloatRead(read) => {
+                let format = FloatOperandView::from_shared(root)?.format();
+                Some(read.written_read(format.load_kind()))
             }
-            // A slice count observes the whole slice load. It is never an
-            // ordinary UInt64 cell read. Keep the descriptor's own kind.
-            if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
-                return root.read_for_output();
-            }
-            // Only an observation or a floating input can still hide a load.
-            // In particular a match, fold, cast or call cannot be one.
-            if !matches!(root.node(), KernelTermNode::MachineObservationInput { .. })
-                && !matches!(
-                    root.node().written_word_slot(),
-                    Some(WrittenWordSlot::Float(_))
-                )
-            {
-                return None;
-            }
-            root.retained_non_call_input()?
-        }
-    };
-    let OldMachineTerm::MemoryLoad(read) = word else {
-        return None;
-    };
-    Some(read.clone())
+            _ if let Some(read) = root.held_written_machine_read() => Some(read.into_owned()),
+            KernelTermNode::MemoryLoad { .. } => root.read_for_output(),
+            _ => None,
+        },
+    }
 }
 
 /// Conservative read presence for transport planning: structural reads and

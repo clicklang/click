@@ -14,7 +14,6 @@ use super::{
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
-use crate::kernel::constant_u32;
 use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
@@ -2442,12 +2441,8 @@ impl PureFactStore {
     }
 
     #[cfg(test)]
-    pub(crate) fn equality_atom_lookup_comparisons<'a>(
-        &self,
-        term: impl Into<MachineOperandView<'a>>,
-    ) -> usize {
-        let key =
-            selected_atoms::root_atom(term.into()).expect("test term should be an indexed atom");
+    pub(crate) fn equality_atom_lookup_comparisons(&self, term: &KernelTerm) -> usize {
+        let key = selected_atoms::root_atom(term).expect("test term should be an indexed atom");
         self.bitvector_equalities_by_atom.lookup_comparisons(&key)
     }
 
@@ -2836,7 +2831,7 @@ fn index_guarded_implication_fact(
         return index;
     }
     for operand in &view.operands {
-        let Some(key) = guarded_implication_operand_atom(operand.operand_view()) else {
+        let Some(key) = guarded_implication_operand_atom(operand.operand_root()) else {
             continue;
         };
         let mut bucket = index.get(&key).cloned().unwrap_or_default();
@@ -2848,34 +2843,24 @@ fn index_guarded_implication_fact(
     index
 }
 
-fn guarded_implication_operand_atom(
-    operand: MachineOperandView<'_>,
-) -> Option<BitvectorEqualityAtomKey> {
-    let root = match operand {
-        MachineOperandView::Old(word) => return bitvector_equality_atom_key(word),
-        MachineOperandView::Shared(root) => root,
-    };
+fn guarded_implication_operand_atom(root: &KernelTerm) -> Option<BitvectorEqualityAtomKey> {
+    // An observation can carry a call whose exact argument widths differ
+    // from its arithmetic identity. Keep those widths when choosing the key.
+    if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
+        && let Some(call) = observation.captured_machine_application()
+    {
+        return Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
+            name: call.name().into(),
+            identity: call.identity(),
+        });
+    }
+    let root = root.written_machine_producer();
+    let operand = MachineOperandView::Shared(root);
     match root.node() {
         KernelTermNode::MemoryLoad { .. }
         | KernelTermNode::ApplicationCount(_)
-        | KernelTermNode::MachineLiteral(_) => selected_atoms::root_atom(operand),
-        KernelTermNode::Variable(variable) => Some(bitvector_variable_atom_key(variable)),
-        KernelTermNode::IntegerAddress { .. }
-        | KernelTermNode::IntegerToMachine { .. }
-        | KernelTermNode::BoolCast { .. } => None,
-        KernelTermNode::WrittenMachine(_) if let Some(read) = root.held_written_machine_read() => {
-            let (point, address, kind) = read.written_read_parts();
-            Some(bitvector_read_atom_key(point, address, kind))
-        }
+        | KernelTermNode::MachineLiteral(_) => selected_atoms::root_atom(root),
         KernelTermNode::Call { name, .. } => Some(machine_call_atom(name, root)),
-        KernelTermNode::MachineObservationInput { observation, .. }
-            if let Some(call) = observation.captured_machine_application() =>
-        {
-            Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
-                name: call.name().into(),
-                identity: call.identity(),
-            })
-        }
         node if let Some(call) = node.written_word_mixed_call() => {
             let (name, slots) = call.parts();
             Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
@@ -2883,17 +2868,17 @@ fn guarded_implication_operand_atom(
                 identity: SharedPureApplication::identity_for_written_slots(name, slots),
             })
         }
-        _ => root
-            .retained_non_call_input()
-            .and_then(bitvector_equality_atom_key)
-            .or_else(|| operand.variable().map(bitvector_variable_atom_key))
+        node if let Some(WrittenWordSlot::Read(read, _)) = node.written_word_slot() => {
+            let (point, address, kind) = read.written_read_parts();
+            Some(bitvector_read_atom_key(point, address, kind))
+        }
+        _ => operand
+            .variable()
+            .map(bitvector_variable_atom_key)
             .or_else(|| {
-                let (format, bits) = operand.direct_literal()?.written_bits();
-                matches!(
-                    format,
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                )
-                .then(|| BitvectorEqualityAtomKey::Constant(constant_u32(bits)))
+                operand
+                    .written_word32()
+                    .map(BitvectorEqualityAtomKey::Constant)
             }),
     }
 }
@@ -3073,6 +3058,7 @@ fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey 
 }
 
 /// The atom of a typed call, keyed by its name and argument identities.
+#[cfg(test)]
 fn click_function_atom_key(
     name: &str,
     arguments: &[PureFunctionArgument],
@@ -3087,30 +3073,6 @@ fn machine_call_atom(name: &str, root: &KernelTerm) -> BitvectorEqualityAtomKey 
     BitvectorEqualityAtomKey::ClickFunctionApplication {
         name: name.into(),
         identity: root.machine_call_identity().expect("machine application"),
-    }
-}
-
-fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
-    match term {
-        // A `uint32` constant is its word's `Constant` (rule K1).
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            Some(BitvectorEqualityAtomKey::Constant(constant_u32(*value)))
-        }
-        OldMachineTerm::RetainedVariable(variable) => {
-            Some(bitvector_variable_atom_key(variable.variable()))
-        }
-        OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } => Some(click_function_atom_key(name, arguments)),
-        OldMachineTerm::MemoryLoad(read) => Some(bitvector_read_atom_key(
-            read.point(),
-            read.address(),
-            read.kind(),
-        )),
-        OldMachineTerm::PureApplicationCount(application) => Some(
-            BitvectorEqualityAtomKey::PureApplicationCount(application.clone()),
-        ),
-        _ => None,
     }
 }
 
@@ -3300,7 +3262,7 @@ fn collect_load_address_atoms(
             }
             OffsetView::Int32Scaled { index: value, .. }
             | OffsetView::Int64Scaled { index: value, .. } => {
-                if let Some(atom) = selected_atoms::root_atom(value.operand_view()) {
+                if let Some(atom) = selected_atoms::root_atom(value.arithmetic_root()) {
                     atoms.insert(atom);
                 }
                 if let Some(inner) = value.operand_view().variable() {
@@ -3656,22 +3618,19 @@ mod integer_equality_fact_index_tests {
         let point = ProgramPoint::starting_at(&memory);
         let read =
             WrittenMachineRead::named(point.clone(), Box::new(address.clone()), LoadKind::Int32);
-        let expected = selected_atoms::root_atom(MachineOperandView::Shared(&read_root(
+        let expected = selected_atoms::root_atom(&read_root(
             format,
             point.clone(),
             address.clone(),
             LoadKind::Int32,
-        )));
+        ));
         assert!(matches!(
             expected,
             Some(BitvectorEqualityAtomKey::MemoryLoad { .. })
         ));
         let raw = KernelTerm::scalar_read_descriptor(format, &point, &address, LoadKind::Int32)
             .expect("typed read descriptor");
-        assert_eq!(
-            guarded_implication_operand_atom(MachineOperandView::Shared(&raw)),
-            expected
-        );
+        assert_eq!(guarded_implication_operand_atom(&raw), expected);
         assert!(!raw.has_cached_machine_leaf());
 
         let held = KernelTerm::from_owned_machine_read(format, read);
@@ -3681,11 +3640,15 @@ mod integer_equality_fact_index_tests {
             Some(crate::kernel::IntegerReadForm::Descriptor { .. })
         ));
         assert!(held.owned_integer_read().is_some(), "held read");
-        assert_eq!(
-            guarded_implication_operand_atom(MachineOperandView::Shared(&held)),
-            expected
-        );
+        assert_eq!(guarded_implication_operand_atom(&held), expected);
         assert!(!held.has_cached_machine_leaf());
+
+        let selected =
+            KernelTerm::machine_observation_leaf(format, shared_machine(format, held.clone()));
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(guarded_implication_operand_atom(&selected), expected);
+        assert!(!held.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

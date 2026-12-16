@@ -2,6 +2,7 @@
 //! No arithmetic observation, fact lookup, or read resolution. Selected native
 //! adapters preserve the existing certification admission policy.
 use super::*;
+use crate::kernel::spec::program_value_bitvector_input as scalar;
 use crate::kernel::{KernelTermNode as N, PureFunctionArgument as A, WrittenWordSlot};
 use std::collections::HashSet;
 mod pointers;
@@ -16,6 +17,9 @@ enum CallArgument<'a> {
 enum CallArguments<'a> {
     Native(&'a [A]),
     Shared(&'a [KernelTerm]),
+    // A float value preserves which machine arguments were already
+    // observations. Other scalar arguments follow value admission rules.
+    FloatValues(&'a [KernelTerm], &'a [Option<SharedMachineIntegerTerm>]),
     Captured(&'a crate::kernel::SharedPureApplication),
 }
 
@@ -23,7 +27,7 @@ impl<'a> CallArguments<'a> {
     fn len(&self) -> usize {
         match self {
             Self::Native(arguments) => arguments.len(),
-            Self::Shared(arguments) => arguments.len(),
+            Self::Shared(arguments) | Self::FloatValues(arguments, _) => arguments.len(),
             Self::Captured(application) => application.arity(),
         }
     }
@@ -32,6 +36,24 @@ impl<'a> CallArguments<'a> {
         match self {
             Self::Native(arguments) => CallArgument::Native(&arguments[index]),
             Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
+            Self::FloatValues(arguments, observations) => {
+                if let Some(machine) = &observations[index] {
+                    return CallArgument::Shared(machine.arithmetic_root());
+                }
+                let root = &arguments[index];
+                if let Some(argument) = root.written_argument() {
+                    return CallArgument::Native(argument);
+                }
+                match root.ty() {
+                    KernelType::Program(ty)
+                        if MachineIntegerType::from_program_type(*ty).is_some()
+                            || KernelFloatType::from_program_type(*ty).is_some() =>
+                    {
+                        CallArgument::Scalar(*ty, Operand::Shared(root))
+                    }
+                    _ => CallArgument::Shared(root),
+                }
+            }
             Self::Captured(application) => {
                 if let Some(source) = application.written_machine_argument(index)
                     && let Some(argument) = CallArgument::retained_uint64(source)
@@ -164,15 +186,6 @@ impl<'a> CallArgument<'a> {
     }
 }
 
-fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
-    match value {
-        ProgramValue::Bool(term) => Some(term.operand_view()),
-        ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
-        ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
-        _ => value.written_integer_operand().map(|(_, word)| word),
-    }
-}
-
 #[derive(Default)]
 struct Comparison {
     seen: HashSet<(u64, u64)>,
@@ -272,10 +285,20 @@ impl Comparison {
         width: bool,
         boxed: [bool; 2],
     ) -> bool {
-        let mut boundary = Some(boxed);
-        let mut pending = vec![(left, right)];
-        while let Some((left, right)) = pending.pop() {
-            let [left_boxed, right_boxed] = boundary.take().unwrap_or_default();
+        let mut pending = vec![(left, right, boxed)];
+        while let Some((left, right, [left_boxed, right_boxed])) = pending.pop() {
+            // A stored float was certified as a value all the way through
+            // its conversions and choices. Equal root IDs alone cannot admit
+            // unsupported syntax below one of those operators.
+            let float_value = |boxed: bool, operand| {
+                boxed
+                    && matches!(operand, Operand::Shared(root)
+                    if crate::kernel::FloatOperandView::from_shared(root).is_some())
+            };
+            let floats = [
+                float_value(left_boxed, left),
+                float_value(right_boxed, right),
+            ];
             crate::instrumentation::record_deterministic_work(1);
             // A boxed program value was subject to the written grammar even
             // when both boxes held the same word. Preserve that admission.
@@ -330,7 +353,10 @@ impl Comparison {
                         if observation.captured_machine_application().is_some()))
             };
             if (observed_call(left) || observed_call(right))
-                && let (Some(a), Some(b)) = (numeric_call(left), numeric_call(right))
+                && let (Some(a), Some(b)) = (
+                    numeric_call(left, floats[0]),
+                    numeric_call(right, floats[1]),
+                )
             {
                 if !self.numeric_calls_equal(a, b, width) {
                     return false;
@@ -344,7 +370,7 @@ impl Comparison {
                 // A typed choice requires the same retained guard. Written
                 // choices admit only the guards the native certificate checks.
                 let typed = |view| matches!(view, Operand::Shared(root) if matches!(root.node(), N::If { .. }));
-                let equal = match (typed(left), typed(right)) {
+                let equal = match (typed(left) && !floats[0], typed(right) && !floats[1]) {
                     (true, true) => matches!((a, b),
                         (crate::kernel::BooleanOperandView::Shared(a), crate::kernel::BooleanOperandView::Shared(b)) if a == b),
                     (false, false) => match (a.variable(), b.variable()) {
@@ -358,7 +384,12 @@ impl Comparison {
                 if !equal {
                     return false;
                 }
-                pending.extend(left_arms.into_iter().zip(right_arms));
+                pending.extend(
+                    left_arms
+                        .into_iter()
+                        .zip(right_arms)
+                        .map(|(a, b)| (a, b, floats)),
+                );
                 continue;
             }
             // A machine export reads the explicitly stored input at these
@@ -390,7 +421,11 @@ impl Comparison {
                 if !self.width_guards(guard, other) {
                     return false;
                 }
-                pending.extend(arms.into_iter().zip(others));
+                pending.extend(
+                    arms.into_iter()
+                        .zip(others)
+                        .map(|(a, b)| (a, b, [false; 2])),
+                );
                 continue;
             }
             if matches!(left, Operand::Shared(root) if matches!(root.node(), N::FloatConvert { .. }))
@@ -404,14 +439,14 @@ impl Comparison {
                 if a != b {
                     return false;
                 }
-                pending.push((av, bv));
+                pending.push((av, bv, floats));
                 continue;
             }
             if let (Some((an, aa)), Some((bn, ba))) = (left.word_call(), right.word_call()) {
                 if an != bn || aa.len() != ba.len() {
                     return false;
                 }
-                pending.extend(aa.iter().zip(ba.iter()));
+                pending.extend(aa.iter().zip(ba.iter()).map(|(a, b)| (a, b, [false; 2])));
                 continue;
             }
             // Common machine calls use the same argument reader as retained
@@ -424,7 +459,10 @@ impl Comparison {
                             if MachineIntegerType::from_program_type(*ty).is_some()))
             };
             if retained_call(left) || retained_call(right) {
-                let (Some(a), Some(b)) = (numeric_call(left), numeric_call(right)) else {
+                let (Some(a), Some(b)) = (
+                    numeric_call(left, floats[0]),
+                    numeric_call(right, floats[1]),
+                ) else {
                     return false;
                 };
                 if !self.numeric_calls_equal(a, b, width) {
@@ -442,6 +480,17 @@ impl Comparison {
             }
             // The selected float atoms have direct readers below. Other float inputs
             // retain the same admission as their written syntax.
+            // Value matches use written equality of the whole scrutinee,
+            // declarations and bodies. Their stored keys retain that syntax.
+            if floats == [true, true]
+                && let (Operand::Shared(a), Operand::Shared(b)) = (left, right)
+                && matches!((a.node(), b.node()), (N::Match(_), N::Match(_)))
+            {
+                if a.scalar_storage_key() != b.scalar_storage_key() {
+                    return false;
+                }
+                continue;
+            }
             let atom = |view| match view {
                 Operand::Shared(root)
                     if matches!(
@@ -479,21 +528,21 @@ impl Comparison {
                     }
                     continue;
                 }
-                pending.extend([(al, bl), (ar, br)]);
+                pending.extend([(al, bl, [false; 2]), (ar, br, [false; 2])]);
                 continue;
             }
             if let (Some((ae, af, at, a)), Some((be, bf, bt, b))) = (left.cast(), right.cast()) {
                 if (ae, af, at) != (be, bf, bt) {
                     return false;
                 }
-                pending.push((a, b));
+                pending.push((a, b, [false; 2]));
                 continue;
             }
             if let (Some((af, ao, a)), Some((bf, bo, b))) = (left.unary(), right.unary()) {
                 if (af, ao) != (bf, bo) {
                     return false;
                 }
-                pending.push((a, b));
+                pending.push((a, b, [false; 2]));
                 continue;
             }
             let literal = |value: Operand<'_>| match value {
@@ -772,22 +821,14 @@ impl Comparison {
             (Shared(a), Native(A::Value(b))) | (Native(A::Value(b)), Shared(a))
                 if a.ty() == &KernelType::Program(b.program_type()) =>
             {
-                match b {
-                    ProgramValue::Float32(bits) => {
-                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
-                    }
-                    ProgramValue::Float64(bits) => {
-                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
-                    }
-                    value => value.written_integer_operand().is_some_and(|(_, word)| {
-                        self.machine_operands_at_boundary(
-                            Operand::Shared(a),
-                            word,
-                            false,
-                            [false, true],
-                        )
-                    }),
-                }
+                scalar(b).is_some_and(|word| {
+                    self.machine_operands_at_boundary(
+                        Operand::Shared(a),
+                        word,
+                        false,
+                        [false, true],
+                    )
+                })
             }
             _ => false,
         }
@@ -910,9 +951,13 @@ fn boolean_argument_byte(root: &KernelTerm) -> Option<crate::kernel::RetainedBoo
     None
 }
 
-fn numeric_call(view: Operand<'_>) -> Option<(&str, CallArguments<'_>)> {
+fn numeric_call(view: Operand<'_>, float_value: bool) -> Option<(&str, CallArguments<'_>)> {
     match view {
         Operand::Shared(root) => match root.node() {
+            N::FloatCall(call) if float_value => Some((
+                &call.name,
+                CallArguments::FloatValues(&call.arguments, &call.shared_machine_arguments),
+            )),
             N::FloatCall(call) => Some((&call.name, CallArguments::Shared(&call.arguments))),
             N::Call { name, arguments }
                 if matches!(root.ty(), KernelType::Program(ty)
@@ -2409,6 +2454,57 @@ mod tests {
 #[cfg(test)]
 mod float_call_tests {
     use super::*;
+    #[test]
+    fn certifying_stored_floats_checks_the_syntax_inside_identical_calls_and_conversions() {
+        use crate::kernel::KernelFloatType::{Float32, Float64};
+        use crate::kernel::{KernelTermExport, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = KernelTerm::variable(
+            KernelType::Program(ProgramType::Float32),
+            Variable(1_048_172),
+        );
+        let negation = KernelTerm::float_negate(Float32, variable.clone()).unwrap();
+        let exports = KernelTermExport::float_export_count();
+        for (input, admitted) in [(variable, true), (negation, false)] {
+            let conversion =
+                KernelTerm::float_convert(Float64, ProgramType::Float32, input.clone()).unwrap();
+            let call = KernelTerm::float_call(Float64, "nested_value".into(), vec![(input, None)]);
+            for root in [conversion, call] {
+                let value = A::Value(Float64.retain(root.clone()));
+                assert_eq!(Comparison::default().argument(&value, &value), admitted);
+                let mixed = [CallArgument::Shared(&root), CallArgument::Native(&value)];
+                for [a, b] in [mixed, [mixed[1], mixed[0]]] {
+                    assert_eq!(Comparison::default().call_argument(a, b), admitted);
+                }
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+
+    #[test]
+    fn stored_float_match_certification_checks_the_body_without_opening_the_word() {
+        use crate::kernel::{
+            KernelFloatType, KernelMatch, KernelTermExport, KernelTermImport, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let scrutinee =
+            KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(Vec::new()));
+        let value = |id| {
+            let format = KernelFloatType::Float32;
+            let body =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+            let root = KernelMatch::test_arm(scrutinee.clone(), vec![], Default::default(), body)
+                .into_term();
+            A::Value(format.retain(root))
+        };
+        let input = value(1_048_174);
+        let exports = KernelTermExport::float_export_count();
+        assert!(Comparison::default().argument(&input, &value(1_048_174)));
+        assert!(!Comparison::default().argument(&input, &value(1_048_175)));
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+
     #[test]
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();

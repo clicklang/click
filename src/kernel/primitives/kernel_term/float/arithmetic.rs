@@ -605,7 +605,9 @@ impl KernelTermImport {
 
 impl KernelTermExport {
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(super) fn float_machine(source: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
+    pub(in crate::kernel::primitives::kernel_term) fn float_machine(
+        source: &KernelTerm,
+    ) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("float_machine");
         #[cfg(test)]
         FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));

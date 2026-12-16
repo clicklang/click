@@ -586,14 +586,16 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
     // The read keeps its own term (lowering is fact-stable); the alias makes
     // it equal to the explicitly recorded value in the context's equality graph.
     let equals = |read: ExpressionOutcome, context: &PureFactContext, expected: &ProgramValue| {
-        let (ExpressionOutcome::Value(read), Some(expected)) = (
-            read,
-            crate::kernel::spec::program_value_bitvector_term(expected),
+        let ExpressionOutcome::Value(read) = read else {
+            return false;
+        };
+        let (Some((_, read)), Some((_, expected))) = (
+            read.numeric_value().written_integer_root(),
+            expected.numeric_value().written_integer_root(),
         ) else {
             return false;
         };
-        crate::kernel::spec::program_value_bitvector_term(&read)
-            .is_some_and(|read| context.equality_graph.are_uint64_equal(&read, &expected))
+        context.equality_graph.are_uint64_equal(read, expected)
     };
     let mut samples = Vec::new();
     for size in [8u64, 64, 512] {

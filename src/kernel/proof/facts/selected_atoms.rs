@@ -47,7 +47,7 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                     .with_value(BitvectorEqualityAtomKey::Variable(*variable)),
                 KernelTermNode::MachineLiteral(_) => {
                     let mut atoms = PersistentSet::default();
-                    if let Some(atom) = root_atom(MachineOperandView::Shared(term)) {
+                    if let Some(atom) = root_atom(term) {
                         atoms = atoms.with_value(atom);
                     }
                     atoms
@@ -55,8 +55,9 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                 KernelTermNode::ApplicationCount(count) => PersistentSet::default().with_value(
                     BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
                 ),
-                KernelTermNode::MemoryLoad { .. } => PersistentSet::default()
-                    .with_value(root_atom(MachineOperandView::Shared(term)).expect("read atom")),
+                KernelTermNode::MemoryLoad { .. } => {
+                    PersistentSet::default().with_value(root_atom(term).expect("read atom"))
+                }
                 // Native conversions are opaque. Fold children are collected
                 // below with one query-local seen set.
                 KernelTermNode::ThreadHandle(_)
@@ -514,26 +515,20 @@ fn collect_fold_conversion_leaf_atoms(
     }
 }
 
-pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqualityAtomKey> {
-    match operand {
-        MachineOperandView::Old(term) => bitvector_equality_atom_key(term),
-        MachineOperandView::Shared(root) => match root.node() {
-            KernelTermNode::ApplicationCount(count) => Some(
-                BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
-            ),
-            KernelTermNode::Variable(variable) => {
-                Some(BitvectorEqualityAtomKey::Variable(*variable))
-            }
-            KernelTermNode::MachineLiteral(_) => operand
-                .written_word32()
-                .map(BitvectorEqualityAtomKey::Constant),
-            KernelTermNode::MemoryLoad { .. } => {
-                let (point, address, kind) =
-                    root.written_read_descriptor().expect("read descriptor");
-                Some(bitvector_read_atom_key(point, &address, kind))
-            }
-            _ => None,
-        },
+pub(super) fn root_atom(root: &KernelTerm) -> Option<BitvectorEqualityAtomKey> {
+    match root.node() {
+        KernelTermNode::ApplicationCount(count) => Some(
+            BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
+        ),
+        KernelTermNode::Variable(variable) => Some(BitvectorEqualityAtomKey::Variable(*variable)),
+        KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(root)
+            .written_word32()
+            .map(BitvectorEqualityAtomKey::Constant),
+        KernelTermNode::MemoryLoad { .. } => {
+            let (point, address, kind) = root.written_read_descriptor().expect("read descriptor");
+            Some(bitvector_read_atom_key(point, &address, kind))
+        }
+        _ => None,
     }
 }
 
@@ -585,7 +580,7 @@ mod tests {
         ] {
             let term = read_root(format, point.clone(), address.clone(), kind);
             assert!(!term.has_cached_machine_leaf());
-            let expected = root_atom(MachineOperandView::Shared(&term)).unwrap();
+            let expected = root_atom(&term).unwrap();
             assert!(matches!(
                 expected,
                 BitvectorEqualityAtomKey::MemoryLoad { memory: source, .. }
@@ -1031,8 +1026,7 @@ mod tests {
             )
         });
         let exports = KernelTermExport::machine_export_count();
-        let key =
-            |root| guarded_implication_operand_atom(MachineOperandView::Shared(root)).unwrap();
+        let key = |root| guarded_implication_operand_atom(root).unwrap();
         assert_eq!(key(&source), key(&signed));
         assert_ne!(key(&source), key(&unsigned));
         assert!(
@@ -1099,7 +1093,7 @@ mod tests {
         let (load_point, load_pointer) =
             crate::kernel::registered_load_point_for_variable(&load).expect("registered load");
         let read = crate::kernel::test_terms::read_word(load_point, load_pointer, LoadKind::Int32);
-        let read_atom = root_atom(MachineOperandView::Shared(&read)).expect("read atom");
+        let read_atom = root_atom(&read).expect("read atom");
         let native = binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,

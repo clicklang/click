@@ -1342,20 +1342,16 @@ fn apply_program_int128_multiply(
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     fn observe(value: ProgramValue) -> Option<IntegerTerm> {
-        let ty = match value.program_type() {
-            // Boolean operands are normalized 0/1. The other narrow types
-            // retain their actual numeric interpretation before promotion.
-            ProgramType::Bool => MachineIntegerType::UInt8,
-            ProgramType::UInt128 => return None,
-            ty => MachineIntegerType::from_program_type(ty)?,
+        // Boolean values use their stored byte. The other narrow operands
+        // keep their own numeric interpretation before promotion.
+        let (ty, root) = match &value {
+            ProgramValue::Bool(byte) => (MachineIntegerType::UInt8, byte.operand_root()),
+            ProgramValue::UInt128(_) => return None,
+            _ => value.written_integer_root()?,
         };
-        let observed = match crate::kernel::spec::program_value_bitvector_input(&value)? {
-            operand @ MachineOperandView::Old(_) => operand.observe(ty)?,
-            MachineOperandView::Shared(root) => {
-                IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(ty, root.clone())?)
-            }
-        };
-        Some(observed)
+        Some(IntegerTerm::Machine(
+            SharedMachineIntegerTerm::observe_shared(ty, root.clone())?,
+        ))
     }
     let (Some(left), Some(right)) = (observe(left), observe(right)) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
