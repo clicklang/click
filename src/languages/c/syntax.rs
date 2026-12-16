@@ -9127,46 +9127,11 @@ impl Parser {
                 || (field.struct_name.is_some()
                     && !field.interface_type.is_pointer()
                     && !matches!(field.interface_type, InterfaceType::PointerArray(_, _, _)))
-                || !matches!(
-                    field.interface_type,
-                    InterfaceType::Bool
-                        | InterfaceType::Int8 | InterfaceType::Int16
-                        | InterfaceType::Int32
-                        | InterfaceType::Char(_)
-                        | InterfaceType::UInt8
-                        | InterfaceType::UInt16
-                        | InterfaceType::UInt32
-                        | InterfaceType::Int64(_)
-                        | InterfaceType::UInt64(_)
-                        | InterfaceType::Float32
-                        | InterfaceType::Float64
-                        | InterfaceType::Int32Array(_)
-                        | InterfaceType::UInt32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::PointerArray(_, _, _)
-                        | InterfaceType::Int32Pointer
-                        | InterfaceType::CharPointer(_)
-                        | InterfaceType::UInt8Pointer
-                        | InterfaceType::UInt32Pointer
-                        | InterfaceType::Float32Pointer
-                        | InterfaceType::Float64Pointer
-                        | InterfaceType::Int32PointerPointer
-                        | InterfaceType::CharPointerPointer(_)
-                        | InterfaceType::UInt8PointerPointer
-                        | InterfaceType::Float32PointerPointer
-                        | InterfaceType::Float64PointerPointer
-                        // A callback field is an eight-byte pointer value like
-                        // any data pointer; the layout keeps its signature so
-                        // a load through it still dispatches exactly.
-                        | InterfaceType::FunctionPointer(_)
-                )
+                || !(field.interface_type.is_common_by_value_field()
+                    || matches!(
+                        field.interface_type,
+                        InterfaceType::Bool | InterfaceType::PointerArray(..)
+                    ))
             {
                 return Err(self.error_here(format!(
                     "struct-by-value currently supports int16, int32, uint8, uint16, uint32, int64, uint64, named enum fields, fixed scalar arrays, fixed-dimensional embedded-struct arrays, data-pointer fields, function-pointer fields, embedded struct fields, and named union fields; `struct {struct_name}` contains an unsupported field shape"
