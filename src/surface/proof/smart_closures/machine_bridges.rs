@@ -83,20 +83,6 @@ fn add(left: SyntaxTerm, right: SyntaxTerm) -> SyntaxTerm {
 fn neg(value: SyntaxTerm) -> SyntaxTerm {
     SyntaxTerm::Negate(Box::new(value))
 }
-fn application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
-
 // Follow only the value explicitly named by this expression. Retained point
 // wrappers are put on its operand, never replaced by a different point.
 fn written_operands(
@@ -250,7 +236,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
         let left = add(a_left.clone(), b_left.clone());
         let right = add(a_right.clone(), b_right.clone());
-        let composition = application(
+        let composition = integer_application(
             "add_le",
             vec![a_left, a_right, b_left, b_right],
             operands.to_vec(),
@@ -282,7 +268,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 weakening.clone(),
                 vec![ProofStep::CloseByFact],
             ))?;
-        let proof = proof.driver().apply_step_then_close(application(
+        let proof = proof.driver().apply_step_then_close(integer_application(
             "le_trans",
             vec![a, b, c],
             premises.to_vec(),
@@ -457,7 +443,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proof.driver().apply_step(have(
                         equation,
                         vec![
-                            application("le_antisymmetric", vec![value, zero], vec![upper, lower]),
+                            integer_application(
+                                "le_antisymmetric",
+                                vec![value, zero],
+                                vec![upper, lower],
+                            ),
                             ProofStep::CloseByFact,
                         ],
                     ))
@@ -779,7 +769,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .apply_step(super::super::wide_arithmetic::have(
                                 commuted.clone(),
                                 vec![
-                                    application(
+                                    integer_application(
                                         "multiply_commutative",
                                         vec![q.clone(), number(scale.clone())],
                                         vec![],
@@ -796,7 +786,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                     .apply_step(super::super::wide_arithmetic::have(
                                         negated,
                                         vec![
-                                            application(
+                                            integer_application(
                                                 "multiply_negate",
                                                 vec![number(scale.clone()), observed],
                                                 vec![],
@@ -831,7 +821,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .apply_step(super::super::wide_arithmetic::have(
                                 rounded.clone(),
                                 vec![
-                                    application(
+                                    integer_application(
                                         "round_down_le",
                                         vec![
                                             q,

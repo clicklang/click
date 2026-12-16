@@ -61,20 +61,6 @@ impl Link {
     }
 }
 
-fn application(
-    name: &str,
-    arguments: Vec<SyntaxTerm>,
-    premises: Vec<SyntaxProposition>,
-) -> ProofStep {
-    ProofStep::ApplyPlannedTheorem {
-        application: TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments,
-        },
-        premises,
-    }
-}
-
 fn retain<'a>(
     proof: Proof<'a>,
     goal: SyntaxProposition,
@@ -100,7 +86,7 @@ fn weaken<'a>(proof: Proof<'a>, link: &Link) -> Result<Proof<'a>, ClickError> {
     retain(
         proof,
         goal.surface(),
-        application(
+        integer_application(
             "int32_le_of_lt",
             vec![link.left.clone(), link.right.clone()],
             vec![link.surface()],
@@ -185,7 +171,7 @@ fn retain_bounds<'a>(
             proof = retain(
                 proof,
                 result.surface(),
-                application(
+                integer_application(
                     theorem,
                     vec![left.left.clone(), left.right.clone(), right.right.clone()],
                     vec![left.surface(), right.surface()],

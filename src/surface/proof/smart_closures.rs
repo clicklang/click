@@ -34,6 +34,20 @@ use num_bigint::BigInt;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use proof_object::{collect_surface_conjunct_leaves, frontier_premise_anchor};
 
+fn integer_application(
+    name: &str,
+    arguments: Vec<SyntaxTerm>,
+    premises: Vec<SyntaxProposition>,
+) -> ProofStep {
+    ProofStep::ApplyPlannedTheorem {
+        application: TheoremApplication {
+            name: format!("click::integer::{name}"),
+            arguments,
+        },
+        premises,
+    }
+}
+
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
 
 /// Lowered declared bundle-member surfaces cached across one bundle closure
