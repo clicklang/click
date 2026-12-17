@@ -3462,6 +3462,26 @@ fn collect_algebraic_integer_variables(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
+    collect_algebraic_variables(AlgebraicVariables::Integer, term, variables, seen);
+}
+
+#[derive(Clone, Copy)]
+enum AlgebraicVariables {
+    Integer,
+    Capture,
+}
+
+fn collect_algebraic_variables(
+    kind: AlgebraicVariables,
+    term: &AlgebraicTerm,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    use AlgebraicVariables::{Capture, Integer};
+    let collect_value = match kind {
+        Integer => collect_algebraic_value_integer_variables,
+        Capture => collect_capture_variables_in_algebraic_value,
+    };
     if checked_collection_checkpoint() {
         return;
     }
@@ -3472,7 +3492,7 @@ fn collect_algebraic_integer_variables(
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
-                collect_algebraic_value_integer_variables(field, variables, seen);
+                collect_value(field, variables, seen);
             }
         }
         AlgebraicTermNode::MemoryLoad {
@@ -3483,7 +3503,10 @@ fn collect_algebraic_integer_variables(
                 AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
             if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
                 let (_, pointer, _) = read.written_read_parts();
-                collect_pointer_integer_variables(pointer, variables, seen);
+                match kind {
+                    Integer => collect_pointer_integer_variables(pointer, variables, seen),
+                    Capture => collect_pointer_capture_variables(pointer, variables, seen),
+                }
             }
         }
         AlgebraicTermNode::If {
@@ -3491,12 +3514,19 @@ fn collect_algebraic_integer_variables(
             then_term,
             else_term,
         } => {
-            collect_stored_condition_integer_variables(condition, variables);
-            collect_algebraic_integer_variables(then_term, variables, seen);
-            collect_algebraic_integer_variables(else_term, variables, seen);
+            match kind {
+                Integer => collect_stored_condition_integer_variables(condition, variables),
+                Capture => collect_condition_capture_variables(
+                    condition.variable_collection_view(),
+                    variables,
+                    seen,
+                ),
+            }
+            collect_algebraic_variables(kind, then_term, variables, seen);
+            collect_algebraic_variables(kind, else_term, variables, seen);
         }
         AlgebraicTermNode::Match { scrutinee, arms } => {
-            collect_algebraic_integer_variables(scrutinee, variables, seen);
+            collect_algebraic_variables(kind, scrutinee, variables, seen);
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
             }
@@ -3505,12 +3535,12 @@ fn collect_algebraic_integer_variables(
                     if crate::instrumentation::checked_collection_exhausted() {
                         return;
                     }
-                    collect_algebraic_value_integer_variables(binding, variables, seen);
+                    collect_value(binding, variables, seen);
                 }
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
-                collect_algebraic_integer_variables(&arm.body, variables, seen);
+                collect_algebraic_variables(kind, &arm.body, variables, seen);
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
@@ -3521,7 +3551,12 @@ fn collect_algebraic_integer_variables(
                 if crate::instrumentation::checked_collection_exhausted() {
                     return;
                 }
-                collect_pure_argument_integer_variables(argument, variables, seen);
+                match kind {
+                    Integer => collect_pure_argument_integer_variables(argument, variables, seen),
+                    Capture => {
+                        collect_capture_variables_in_pure_argument(argument, variables, seen)
+                    }
+                }
             }
         }
     }
@@ -4792,73 +4827,7 @@ fn collect_capture_variables_in_algebraic_term(
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match &term.node {
-        AlgebraicTermNode::Variable(_) => {}
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_capture_variables_in_algebraic_value(field, variables, integer_seen);
-            }
-        }
-        AlgebraicTermNode::MemoryLoad {
-            point: memory,
-            pointer,
-        } => {
-            let read =
-                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
-            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
-                let (_, pointer, _) = read.written_read_parts();
-                collect_pointer_capture_variables(pointer, variables, integer_seen);
-            }
-        }
-        AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_capture_variables(
-                condition.variable_collection_view(),
-                variables,
-                integer_seen,
-            );
-            collect_capture_variables_in_algebraic_term(then_term, variables, integer_seen);
-            collect_capture_variables_in_algebraic_term(else_term, variables, integer_seen);
-        }
-        AlgebraicTermNode::Match { scrutinee, arms } => {
-            collect_capture_variables_in_algebraic_term(scrutinee, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_capture_variables_in_algebraic_value(binding, variables, integer_seen);
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_capture_variables_in_algebraic_term(&arm.body, variables, integer_seen);
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-            }
-        }
-        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_capture_variables_in_pure_argument(argument, variables, integer_seen);
-            }
-        }
-    }
+    collect_algebraic_variables(AlgebraicVariables::Capture, term, variables, integer_seen);
 }
 
 fn collect_capture_variables_in_algebraic_value(
