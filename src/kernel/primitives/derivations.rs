@@ -1895,55 +1895,18 @@ fn program_expression_steps_for_mode(expression: &ProgramExpression, lvalue: boo
             continue;
         }
         match expression {
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::FunctionAddress(_)
-            | ProgramExpression::StepResult { .. } => {}
-            ProgramExpression::Cast { expression, .. } => pending.push((expression, false)),
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                pending.push((condition, false));
-                pending.push((then_branch, false));
-                pending.push((else_branch, false));
-            }
-            ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression) => pending.push((expression, false)),
-            ProgramExpression::EnumConstruct { fields, .. } => {
-                pending.extend(fields.iter().map(|field| (field, false)))
-            }
             // Scalar variables add an lvalue visit. Arrays skip it, so this is
             // a safe structural allowance without consulting an execution
             // state during budget construction.
             ProgramExpression::Variable(_) => pending.push((expression, true)),
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => pending.push((target, true)),
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. }
-            | ProgramExpression::Not(pointer)
-            | ProgramExpression::BitwiseNot(pointer) => pending.push((pointer, false)),
-            crate::kernel::binary_c_operation!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                pending.push((left, false));
-                pending.push((right, false));
-            }
             ProgramExpression::Load(_)
             | ProgramExpression::TypedLoad { .. }
             | ProgramExpression::Index(_, _) => pending.push((expression, true)),
+            _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+                pending.push((child, false));
+            }),
         }
     }
     steps

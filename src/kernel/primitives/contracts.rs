@@ -1014,6 +1014,23 @@ impl FunctionContractInterface {
         &self.resource_constructors
     }
 
+    pub(in crate::kernel) fn contract_resource_specs(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.proof_parameters()
+            .iter()
+            .chain(self.resource_requires())
+            .chain(self.resource_ensures())
+            .chain(self.resource_constructors())
+    }
+
+    pub(in crate::kernel) fn contract_propositions(
+        &self,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        self.contract_requires()
+            .iter()
+            .chain(self.contract_ensures())
+            .chain(self.exceptional_ensures())
+    }
+
     pub fn contract_requires(&self) -> &[SpecProposition] {
         &self.contract_requires
     }

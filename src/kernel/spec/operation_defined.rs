@@ -398,18 +398,9 @@ impl Reference {
 fn operands(expression: &SpecExpression) -> Vec<Operand<'_>> {
     use SpecExpression as E;
     match expression {
-        E::Add(left, right)
-        | E::Subtract(left, right)
-        | E::Multiply(left, right)
-        | E::Divide(left, right)
-        | E::Remainder(left, right)
-        | E::ShiftLeft(left, right)
-        | E::RustShiftLeft(left, right)
-        | E::RustShiftRight(left, right)
-        | E::ShiftRight(left, right)
-        | E::BitwiseAnd(left, right)
-        | E::BitwiseOr(left, right)
-        | E::BitwiseXor(left, right) => vec![Operand::Value(left), Operand::Value(right)],
+        crate::kernel::binary_spec_expression!(left, right) => {
+            vec![Operand::Value(left), Operand::Value(right)]
+        }
         E::Negate(operand) | E::BitwiseNot(operand) => vec![Operand::Value(operand)],
         // The format annotates the root operator itself.
         E::NarrowArithmetic(operator, _) => operands(operator),

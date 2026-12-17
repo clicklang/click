@@ -2249,26 +2249,9 @@ fn scalar_arithmetic_operand(
         E::Index(..) | E::Load(_) | E::TypedLoad { .. } => {
             conditional_indexed_read_operands(expression).is_some_and(prepare_read)
         }
-        E::Equal(left, right)
-        | E::NotEqual(left, right)
-        | E::LessThan(left, right)
-        | E::LessEqual(left, right)
-        | E::GreaterThan(left, right)
-        | E::GreaterEqual(left, right)
-        | E::Add(left, right)
-        | E::Subtract(left, right)
-        | E::Multiply(left, right)
-        | E::Divide(left, right)
-        | E::Remainder(left, right)
-        | E::ShiftLeft(left, right)
-        | E::ShiftRight(left, right)
-        | E::RustShiftLeft(left, right)
-        | E::RustShiftRight(left, right)
-        | E::BitwiseAnd(left, right)
-        | E::BitwiseOr(left, right)
-        | E::BitwiseXor(left, right)
-        | E::And(left, right)
-        | E::Or(left, right) => pure_operand(left) && pure_operand(right),
+        crate::kernel::binary_c_operation!(left, right) => {
+            pure_operand(left) && pure_operand(right)
+        }
         E::Ternary {
             condition,
             then_branch,

@@ -144,78 +144,12 @@ impl<'a> Names<'a> {
 
     fn c(&mut self, expression: &mut ProgramExpression) {
         self.visit();
-        use ProgramExpression::*;
-        match expression {
-            Variable(name) => self.program_reference(name),
-            StringLiteral(_) | Value(_) | FunctionAddress(_) | StepResult { .. } => {}
-            Cast { expression, .. }
-            | FloatClassification { expression, .. }
-            | PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | Subobject {
-                pointer: expression,
-                ..
-            }
-            | TypedLoad {
-                pointer: expression,
-                ..
-            }
-            | Negate(expression)
-            | FloatNegate(expression)
-            | EnumField {
-                value: expression, ..
-            }
-            | EnumIs {
-                value: expression, ..
-            }
-            | SliceLength(expression)
-            | SliceData(expression)
-            | AddressOf(expression)
-            | CheckedObjectAddress(expression)
-            | Not(expression)
-            | BitwiseNot(expression)
-            | Load(expression) => self.c(expression),
-            EnumConstruct { fields, .. } => {
-                for field in fields {
-                    self.c(field);
-                }
-            }
-            Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.c(condition);
-                self.c(then_branch);
-                self.c(else_branch);
-            }
-            LessThan(a, b)
-            | LessEqual(a, b)
-            | GreaterThan(a, b)
-            | GreaterEqual(a, b)
-            | Equal(a, b)
-            | NotEqual(a, b)
-            | And(a, b)
-            | Or(a, b)
-            | Add(a, b)
-            | Subtract(a, b)
-            | Multiply(a, b)
-            | Divide(a, b)
-            | Remainder(a, b)
-            | ShiftLeft(a, b)
-            | RustShiftLeft(a, b)
-            | RustShiftRight(a, b)
-            | ShiftRight(a, b)
-            | BitwiseAnd(a, b)
-            | BitwiseOr(a, b)
-            | BitwiseXor(a, b)
-            | Index(a, b)
-            | SliceFromRawParts { data: a, count: b } => {
-                self.c(a);
-                self.c(b);
-            }
+        if let ProgramExpression::Variable(name) = expression {
+            self.program_reference(name);
+        } else {
+            crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+                self.c(child)
+            });
         }
     }
     fn integer(&mut self, expression: &mut SpecIntegerExpression) {
@@ -290,18 +224,7 @@ impl<'a> Names<'a> {
                     self.expression(e);
                 }
             }
-            Add(a, b)
-            | Subtract(a, b)
-            | Multiply(a, b)
-            | Divide(a, b)
-            | Remainder(a, b)
-            | ShiftLeft(a, b)
-            | RustShiftLeft(a, b)
-            | RustShiftRight(a, b)
-            | ShiftRight(a, b)
-            | BitwiseAnd(a, b)
-            | BitwiseOr(a, b)
-            | BitwiseXor(a, b) => {
+            crate::kernel::binary_spec_expression!(a, b) => {
                 self.expression(a);
                 self.expression(b);
             }
