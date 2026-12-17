@@ -729,3 +729,41 @@ fn resource_scope_checks_the_outer_suffix_once() {
         assert_eq!(visits, 1, "{split}");
     }
 }
+
+#[test]
+fn each_enclosing_scope_runs_its_continuation_once() {
+    let source = r#"verifying "id.c";
+        resource slot(p: int32*) { field model: int32; owns p[0..1]; }
+        int32 id(int32* p, int32* q, int32* r, int32 x) {
+            owns a: slot(p);
+            owns b: slot(q);
+            owns c: slot(r);
+            ensures result == x;
+        } by {
+            with(a) {
+                with(b) {
+                    with(c) {
+                        if x == 0 { step(); } else {}
+                    }
+                    have x != 0 by close();
+                }
+                have x != 0 by close();
+            }
+            have x != 0 by close();
+            step();
+        }"#;
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(
+            source,
+            &[(
+                "id.c",
+                "int id(int *p, int *q, int *r, int x) { return x; }",
+            )],
+        )
+    });
+    result.unwrap_or_else(|error| panic!("{}", error.report()));
+    let visits = events.iter().filter(|event| {
+        matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+    }).count();
+    assert_eq!(visits, 3);
+}

@@ -472,6 +472,15 @@ instance and runs the outside tactics once.
 When all paths return, the checker retains both proofs without running
 the block again. An enclosing C branch still owns its execution boundary.
 
+Nested named `with` blocks share a stack of enclosing continuations.
+Entering a block links its remaining tactics to the parent in constant
+time. At a mixed split, a departing path restores each instance from
+the innermost scope outwards and skips the remaining tactics. The joined
+live path completes the innermost block, then alternates restoring one
+instance and running the tactics after that block. Each restoration must
+succeed before the next continuation runs. The enclosing scopes retain
+the checked child certificates without restoring the instances again.
+
 A checked node normally advances to its next sibling.
 A split that already ran the suffix ends the sequence. When a remaining
 arm takes over, its nodes replace the pending sequence at the same stack
