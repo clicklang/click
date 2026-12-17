@@ -1745,81 +1745,12 @@ fn statement_calls_visiting(
         calls.insert(dependency);
         return;
     }
-    match statement {
-        ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::CallConstruct { .. } => {}
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_calls_visiting(statement, calls, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_calls_visiting(try_body, calls, visit);
-            statement_calls_visiting(handler, calls, visit);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_calls_visiting(then_branch, calls, visit);
-            statement_calls_visiting(else_branch, calls, visit);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_calls_visiting(body, calls, visit);
-            if let Some(test) = test {
-                statement_calls_visiting(&test.statement, calls, visit);
-            }
-            if let Some(update) = update {
-                statement_calls_visiting(update, calls, visit);
-            }
-        }
-        ProgramStatement::Switch {
-            expression: _,
-            cases,
-        } => {
-            for case in cases {
-                statement_calls_visiting(&case.body, calls, visit);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+    if let ProgramStatement::Seq(items) = statement {
+        charge_seq_spine(items);
     }
+    for_each_statement_child(statement, |child| {
+        statement_calls_visiting(child, calls, visit)
+    });
 }
 
 /// Collects the names this body declares, so a call through one of them is
@@ -1839,12 +1770,7 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
                 names.insert(spelling.to_owned());
             }
         }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_declared_variables(statement, names);
-            }
-        }
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
@@ -1855,63 +1781,13 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
             if let Some(name) = binding.source_spelling() {
                 names.insert(name.to_owned());
             }
-            statement_declared_variables(handler, names);
+            return statement_declared_variables(handler, names);
         }
-        ProgramStatement::UnwindCleanup { body, cleanup } => {
-            statement_declared_variables(body, names);
-            statement_declared_variables(cleanup, names);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_declared_variables(then_branch, names);
-            statement_declared_variables(else_branch, names);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_declared_variables(body, names);
-            if let Some(test) = test {
-                statement_declared_variables(&test.statement, names);
-            }
-            if let Some(update) = update {
-                statement_declared_variables(update, names);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                statement_declared_variables(&case.body, names);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. } => {}
+        _ => {}
     }
+    for_each_statement_child(statement, |child| {
+        statement_declared_variables(child, names)
+    });
 }
 
 /// The names `function` binds as objects: its parameters and everything its

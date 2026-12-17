@@ -3230,6 +3230,72 @@ impl LoopTestRegion {
     }
 }
 
+/// Visit immediate source statements in structural order. Pure loop
+/// decisions belong to their loop and have no source statement number.
+pub(super) fn for_each_statement_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    match statement {
+        ProgramStatement::Loop {
+            test, update, body, ..
+        } => {
+            visit(body);
+            if let Some(region) = test.source_region() {
+                visit(&region.statement);
+            }
+            if let Some(update) = update {
+                visit(update);
+            }
+        }
+        ProgramStatement::Seq(items) => items.iter().for_each(|item| visit(item)),
+        ProgramStatement::If {
+            then_branch: first,
+            else_branch: second,
+            ..
+        }
+        | ProgramStatement::TryCatchInt32 {
+            try_body: first,
+            handler: second,
+            ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: first,
+            cleanup: second,
+        } => {
+            visit(first);
+            visit(second);
+        }
+        ProgramStatement::Switch { cases, .. } => cases.iter().for_each(|case| visit(&case.body)),
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => {}
+    }
+}
+
 /// Child source regions in executable order, without copying their statements.
 pub(crate) fn program_loop_regions<'a>(
     body: &'a ProgramStatement,
