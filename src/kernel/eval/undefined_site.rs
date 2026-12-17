@@ -184,70 +184,14 @@ fn unconditional_operands<'a>(
     operands: &mut Vec<&'a ProgramExpression>,
 ) {
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        } => operands.push(expression),
         ProgramExpression::Ternary { condition, .. } => operands.push(condition),
-        ProgramExpression::EnumConstruct { fields, .. } => operands.extend(fields),
         ProgramExpression::And(left, _) | ProgramExpression::Or(left, _) => operands.push(left),
         ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
             place_address_operands(place, operands);
         }
-        ProgramExpression::LessThan(left, right)
-        | ProgramExpression::LessEqual(left, right)
-        | ProgramExpression::GreaterThan(left, right)
-        | ProgramExpression::GreaterEqual(left, right)
-        | ProgramExpression::Equal(left, right)
-        | ProgramExpression::NotEqual(left, right)
-        | ProgramExpression::Add(left, right)
-        | ProgramExpression::Subtract(left, right)
-        | ProgramExpression::Multiply(left, right)
-        | ProgramExpression::Divide(left, right)
-        | ProgramExpression::Remainder(left, right)
-        | ProgramExpression::ShiftLeft(left, right)
-        | ProgramExpression::RustShiftLeft(left, right)
-        | ProgramExpression::ShiftRight(left, right)
-        | ProgramExpression::RustShiftRight(left, right)
-        | ProgramExpression::BitwiseAnd(left, right)
-        | ProgramExpression::BitwiseOr(left, right)
-        | ProgramExpression::BitwiseXor(left, right)
-        | ProgramExpression::Index(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            operands.push(left);
-            operands.push(right);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            operands.push(child);
+        }),
     }
 }
 
