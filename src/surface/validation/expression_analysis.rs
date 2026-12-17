@@ -59,7 +59,7 @@ impl<'a> AnalysisInput<'a> {
         });
     }
 
-    fn any_child(self, mut visit: impl FnMut(Self) -> bool) -> bool {
+    pub(in crate::surface) fn any_child(self, mut visit: impl FnMut(Self) -> bool) -> bool {
         match self {
             Self::Term(term) => Self::term_inputs(term, visit),
             Self::Resource(_) => false,

@@ -10504,34 +10504,11 @@ fn memory_independent_click_functions(
 
 fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
     match expression {
-        SyntaxTerm::IntegerContext(value) => contract_expression_reads_memory(value, callees),
-
-        SyntaxTerm::Proposition(proposition) => {
-            click_proposition_reads_memory(proposition, callees)
-        }
-        SyntaxTerm::Resource(_) => false,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contract_expression_reads_memory(body, callees),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            contract_expression_reads_memory(function, callees)
-                || arguments
-                    .iter()
-                    .any(|argument| contract_expression_reads_memory(argument, callees))
-        }
-
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::ProgramBinding(_)
+        SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
             ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
             | ProgramExpression::Value(_),
-        ) => false,
+        ) => return false,
         // `address(p)` of a name is that pointer value's integer
         // representation: it reads nothing its operand does not.
         // An operand with no C form is read where it is evaluated.
@@ -10550,7 +10527,7 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
             )
         }) =>
         {
-            contract_expression_reads_memory(operand, callees)
+            return contract_expression_reads_memory(operand, callees);
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
             expression,
@@ -10562,17 +10539,17 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
                 | ProgramExpression::Value(_)
         ) =>
         {
-            false
+            return false;
         }
         // Arithmetic casts and address computations are not themselves
         // loads. Inspect their operands even when the conservative scan
         // would have stopped at the outer operation.
         SyntaxTerm::CUnary { operand, op } if callees.mode == MemoryScan::Reads => {
-            matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
-                || contract_expression_reads_memory(operand, callees)
+            return matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
+                || contract_expression_reads_memory(operand, callees);
         }
         SyntaxTerm::ProgramExpression(value) if callees.mode == MemoryScan::Reads => {
-            !validation::program_expression_reads_no_memory(value)
+            return !validation::program_expression_reads_no_memory(value);
         }
         // A memory read, a program point selector, a resource observation, or any
         // C fragment richer than a name is conservatively memory-dependent.
@@ -10588,72 +10565,8 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::ArrayIndex { .. }
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
-        | SyntaxTerm::At { .. } => true,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments) => arguments
-            .iter()
-            .any(|argument| contract_expression_reads_memory(argument, callees)),
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contract_expression_reads_memory(scrutinee, callees)
-                || arms
-                    .iter()
-                    .any(|arm| contract_expression_reads_memory(&arm.body, callees))
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right) => {
-            contract_expression_reads_memory(left, callees)
-                || contract_expression_reads_memory(right, callees)
-        }
-        SyntaxTerm::Negate(inner) | SyntaxTerm::BitwiseNot(inner) => {
-            contract_expression_reads_memory(inner, callees)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            click_proposition_reads_memory(condition, callees)
-                || contract_expression_reads_memory(then_branch, callees)
-                || contract_expression_reads_memory(else_branch, callees)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contract_expression_reads_memory(start, callees)
-                || contract_expression_reads_memory(end, callees)
-                || contract_expression_reads_memory(initial, callees)
-                || contract_expression_reads_memory(body, callees)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contract_expression_reads_memory(value, callees)
-                || contract_expression_reads_memory(body, callees)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contract_expression_reads_memory(receiver, callees)
-                || arguments
-                    .iter()
-                    .any(|argument| contract_expression_reads_memory(argument, callees))
-        }
-        SyntaxTerm::Call { name, arguments } => {
+        | SyntaxTerm::At { .. } => return true,
+        SyntaxTerm::Call { name, .. } => {
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
@@ -10662,11 +10575,10 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
             {
                 callees.names.push(name.clone());
             }
-            arguments
-                .iter()
-                .any(|argument| contract_expression_reads_memory(argument, callees))
         }
+        _ => {}
     }
+    input_reads_memory(validation::AnalysisInput::Term(expression), callees)
 }
 
 fn click_proposition_reads_memory(
@@ -10674,51 +10586,25 @@ fn click_proposition_reads_memory(
     callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
-        SyntaxProposition::Value(expression) => {
-            contract_expression_reads_memory(expression, callees)
-        }
-        SyntaxProposition::Comparison { left, right, .. } => {
-            contract_expression_reads_memory(left, callees)
-                || contract_expression_reads_memory(right, callees)
-        }
-        SyntaxProposition::FloatClassification { expression, .. }
-        | SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => contract_expression_reads_memory(expression, callees),
-        SyntaxProposition::PredicateCall { name, arguments } if name == "ieee_eq" => arguments
-            .iter()
-            .any(|argument| contract_expression_reads_memory(argument, callees)),
+        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => true,
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
         | SyntaxProposition::ResourceViewable { .. }
         | SyntaxProposition::Contains { .. }
         | SyntaxProposition::Loadable { .. }
-        | SyntaxProposition::At { .. }
-        | SyntaxProposition::PredicateCall { .. } => true,
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            click_proposition_reads_memory(left, callees)
-                || click_proposition_reads_memory(right, callees)
-        }
-        SyntaxProposition::Not(inner) => click_proposition_reads_memory(inner, callees),
-        SyntaxProposition::ForAll { body, .. } | SyntaxProposition::Exists { body, .. } => {
-            click_proposition_reads_memory(body, callees)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            contract_expression_reads_memory(start, callees)
-                || contract_expression_reads_memory(end, callees)
-                || click_proposition_reads_memory(body, callees)
-        }
+        | SyntaxProposition::At { .. } => true,
+        _ => input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees),
     }
+}
+
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
+    use validation::AnalysisInput;
+    input.any_child(|child| match child {
+        AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),
+        AnalysisInput::Proposition(prop) => click_proposition_reads_memory(prop, callees),
+        AnalysisInput::Resource(_) => false,
+    })
 }
 
 #[derive(Clone, Debug)]
