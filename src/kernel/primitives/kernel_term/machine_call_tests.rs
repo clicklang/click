@@ -202,18 +202,7 @@ fn machine_call_roots_preserve_types_arguments_and_selected_payloads() {
         )],
     );
     let mut roots = Vec::new();
-    for format in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS {
         let exports = KernelTermExport::machine_export_count();
         let root = KernelTermImport::default().machine_call(format, &native);
         assert_eq!(
@@ -555,18 +544,7 @@ fn typed_mixed_call_identity_preserves_boolean_arguments_and_selected_reads() {
 #[test]
 fn common_call_numeric_identity_preserves_supplied_arguments_at_every_width() {
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS {
         let expected = PureFunctionArgument::from(ProgramValue::UInt32(retained_uint32(
             uint32_var(Variable(995820)),
         )));

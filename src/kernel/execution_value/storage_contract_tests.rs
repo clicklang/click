@@ -3105,18 +3105,7 @@ fn shared_machine_arguments_keep_the_program_carrier_order_and_hash_fields() {
         crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x7ff8_0000_0000_0001)),
         ProgramValue::Pointer(Pointer::new(address, ProgramType::Int32Pointer)),
     ];
-    for format in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS {
         values.push(machine_literal_value(format, 23));
         values.push(format.symbolic_value(Variable(998_986)));
     }

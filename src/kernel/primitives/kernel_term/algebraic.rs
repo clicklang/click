@@ -710,18 +710,7 @@ mod algebraic_root_walk_tests {
         use crate::kernel::{VerificationSession, test_terms as roots};
 
         let _session = VerificationSession::enter();
-        let formats = [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ];
+        let formats = crate::kernel::machine_integer::FORMATS;
         let mut source = KernelMatch::test_scrutinee(
             formats
                 .into_iter()

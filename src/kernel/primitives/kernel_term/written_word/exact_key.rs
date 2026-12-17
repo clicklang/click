@@ -1076,18 +1076,7 @@ mod tests {
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point();
         let exports = KernelTermExport::machine_export_count();
-        let formats = [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ];
+        let formats = crate::kernel::machine_integer::FORMATS;
         for format in formats {
             let mut keys = Vec::new();
             for variable in [Variable(1_099_397), Variable(1_099_398)] {

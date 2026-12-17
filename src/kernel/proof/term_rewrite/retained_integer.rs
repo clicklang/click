@@ -708,18 +708,7 @@ mod tests {
             LoadKind::Int32,
         );
         let mut cases = Vec::new();
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS {
             let bits = format.format().bits();
             let mask = if bits == 128 {
                 u128::MAX
