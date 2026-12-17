@@ -7138,6 +7138,57 @@ mod proof_case_evidence_tests {
             fork: Box::new(plan(corrupt)),
             continuing,
         };
+        let nested = |indices| OutcomeEvidenceFork::Rejoin {
+            fork: Box::new(OutcomeEvidenceFork::binary(
+                outer.clone(),
+                outer_facts.clone(),
+                [
+                    OutcomeEvidenceFork::Rejoin {
+                        fork: Box::new(OutcomeEvidenceFork::binary(
+                            inner.clone(),
+                            inner_facts.clone(),
+                            [OutcomeEvidenceFork::Keep, OutcomeEvidenceFork::Keep],
+                        )),
+                        continuing: indices,
+                    },
+                    OutcomeEvidenceFork::Keep,
+                ],
+            )),
+            continuing: vec![0, 1],
+        };
+        let mut sequential = core.clone();
+        for rejected in [
+            nested(vec![0, 0]),
+            OutcomeEvidenceFork::Sequence(vec![]),
+            OutcomeEvidenceFork::Sequence(vec![plan(false), OutcomeEvidenceFork::Keep]),
+            OutcomeEvidenceFork::Sequence(vec![nested(vec![0, 1]), plan(true)]),
+        ] {
+            assert!(sequential.fork_outcome_evidence(&[rejected]).is_err());
+            assert_eq!(sequential.execution_evidence.len(), 1);
+            assert_eq!(
+                sequential.execution_evidence[0]
+                    .joined_outcome_cases()
+                    .count(),
+                0
+            );
+        }
+        sequential
+            .fork_outcome_evidence(&[OutcomeEvidenceFork::Sequence(vec![
+                nested(vec![0, 1]),
+                OutcomeEvidenceFork::Keep,
+            ])])
+            .unwrap();
+        assert_eq!(sequential.execution_evidence.len(), 1);
+        assert_eq!(sequential.execution_evidence[0].len(), 0);
+        assert_eq!(
+            sequential.execution_evidence[0]
+                .joined_outcome_cases()
+                .count(),
+            4
+        );
+        assert!(proof_case_partitions_are_exhaustive(
+            sequential.execution_evidence.as_slice()
+        ));
         let mut joined = core.clone();
         assert!(
             joined

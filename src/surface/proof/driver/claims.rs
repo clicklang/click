@@ -603,12 +603,15 @@ struct ReturnCursor<'r> {
 /// takes a private exit inherits precisely the prefix it passed through.
 #[derive(Clone, Default)]
 pub(in crate::surface::proof) struct ReturnPrefix<'a> {
+    pub(in crate::surface::proof) joins:
+        crate::persistent::PersistentMap<usize, SurfacePathSelector>,
     pub(in crate::surface::proof) end: Option<Proof<'a>>,
     pub(in crate::surface::proof) steps:
         crate::persistent::PersistentMap<usize, Arc<super::proof_object::ReturnStepEvidence>>,
 }
 
 pub(in crate::surface::proof) struct ReturnCoverage {
+    pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
     pub(in crate::surface::proof) matches: BTreeMap<usize, super::proof_object::OutcomeMatchCases>,
@@ -864,6 +867,22 @@ fn interpret_return_split<'a>(
                     ) {
                         prefix.end = Some(state.clone());
                         prefixes.insert(child.source_index, prefix.clone());
+                        if let Some(routes) = coverage.nested.get(&child.source_index) {
+                            let (end, selector) = check_return_routes(
+                                &state, child, routes, coverage, &prefix, prefixes,
+                            )?;
+                            prefix.joins.insert(child.source_index, selector.clone());
+                            for path in &mut paths {
+                                path.choices.push(SurfacePathChoice {
+                                    occurrence: child.source_index,
+                                    selector: selector.clone(),
+                                    value: true,
+                                    tactic_offset: path.body.len(),
+                                    scope_end: None,
+                                });
+                            }
+                            return Ok(ArmResult::continuing((end, prefix), ()));
+                        }
                         return interpret_return_split(
                             state, child, &mut paths, &prefix, coverage, prefixes,
                         )?
@@ -1048,6 +1067,24 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
     coverage: &ReturnCoverage,
     prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
 ) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
+    check_return_routes(
+        root,
+        step,
+        routes,
+        coverage,
+        &ReturnPrefix::default(),
+        prefixes,
+    )
+}
+
+fn check_return_routes<'a>(
+    root: &Proof<'a>,
+    step: &DeferredPostExecutionTactic,
+    routes: &[(bool, Vec<(usize, usize)>)],
+    coverage: &ReturnCoverage,
+    inherited: &ReturnPrefix<'a>,
+    prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
+) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
     let mut cursors = routes
         .iter()
         .map(|(continues, route)| ReturnCursor {
@@ -1061,7 +1098,7 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
         root.clone(),
         step,
         &mut cursors.iter_mut().collect::<Vec<_>>(),
-        &ReturnPrefix::default(),
+        inherited,
         coverage,
         prefixes,
     )?;

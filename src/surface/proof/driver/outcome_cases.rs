@@ -155,16 +155,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // stay zipped for completion; each forked copy records its arm.
         let mut departures_to_advance = Vec::new();
         let mut evidence_plan = Vec::with_capacity(checked.paths().len());
-        let mut nodes = Vec::new();
         let pending = execution
             .presentation
             .post_execution_tactics
             .suffix_since(&execution.presentation.partitioned_post_execution_tactics)
             .ok_or_else(|| driver_proof.step_error("deferred case proof lost its source prefix"))?;
-        let split_root = outcome_case_region(std::slice::from_ref(split), None, &mut nodes)
-            .ok_or_else(|| {
-                driver_proof.step_error("post-execution case split is not a case split")
-            })?;
         let mut incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
             let evidence = execution.evidence_for_outcome(i);
             (!evidence.branch_decisions.departed).then_some(evidence)
@@ -180,11 +175,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 ..
             }
         );
-        let logical_block = logical_split
-            && nodes.iter().all(|node| match node {
-                OutcomeNode::Case(case) => case.execution_route.is_none(),
-                OutcomeNode::Match(_) | OutcomeNode::Finish | OutcomeNode::Have { .. } => true,
-            });
         let resumed = sole.as_ref().is_some_and(|ev| {
             if logical_split
                 && execution
@@ -201,12 +191,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .is_some()
             })
         });
-        let root = if resumed {
-            split_root
-        } else {
-            outcome_case_region(&pending, Some(split_root), &mut nodes)
-                .expect("the new case follows the deferred prefix")
-        };
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
@@ -362,8 +346,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut live = Vec::new();
             let mut original = None;
             let mut partitioner = OutcomePartitioner {
-                join_root: sole.as_ref().map(|_| split_root),
-                nodes: &nodes,
+                join_root: sole
+                    .as_ref()
+                    .filter(|_| logical_split)
+                    .map(|_| split.source_index),
+                joining: false,
+                base: base_len,
+                leaves: Vec::new(),
+                nested: BTreeMap::new(),
+                coverage: BTreeMap::new(),
                 lower: &|condition, facts, bindings| {
                     let mut scoped =
                         driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
@@ -525,9 +516,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 },
             };
             path_evidence.branch_decisions.return_sites = Default::default();
+            let mut cursor = outcome_cursor(std::slice::from_ref(split), None);
+            if !resumed && !pending.is_empty() {
+                cursor.enter(&pending, None, None, None);
+            }
             let fork = partition_outcome_cases(
                 &mut partitioner,
-                Some(root),
+                cursor,
                 &authority,
                 &query,
                 &mut path_facts,
@@ -542,17 +537,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     OutcomeSplitFailure::Partition(error)
                 }
             })?;
+            let nested = partitioner.nested;
+            let mut coverage = partitioner.coverage;
             let matches = partitioner.matches;
             let split_path = paths.len() - first_output > 1;
             continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
-            if split_path
-                && logical_block
+            if (split_path || !nested.is_empty())
+                && logical_split
                 && let Some((common, mut joined)) = original
             {
-                let mut coverage = BTreeMap::new();
                 let mut survivors = live.iter().copied().peekable();
                 let routes = outcome_evidence[first_output..]
                     .iter()
@@ -601,6 +597,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &routes,
                     &crate::surface::proof::claim_proofs::ReturnCoverage {
                         disjunctions: coverage,
+                        nested,
                         matches,
                     },
                     &mut prefixes,
@@ -618,6 +615,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         continue;
                     };
                     let Some(before) = &prefix.end else { continue };
+                    for (site, selector) in prefix.joins.iter() {
+                        evidence
+                            .branch_decisions
+                            .checked_joins
+                            .insert(*site, selector.clone());
+                    }
                     if !prefix.steps.is_empty() {
                         departures_to_advance.push((
                             i,
@@ -645,9 +648,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .insert(split.source_index, selector);
                 paths.push(publish_return_delta(&entry, &common, &mut joined, &end)?);
                 outcome_evidence.push(joined);
-                evidence_plan.push(OutcomeEvidenceFork::Rejoin {
-                    fork: Box::new(fork.evidence),
-                    continuing: live,
+                evidence_plan.push(if split_path {
+                    OutcomeEvidenceFork::Rejoin {
+                        fork: Box::new(fork.evidence),
+                        continuing: live,
+                    }
+                } else {
+                    fork.evidence
                 });
             } else {
                 forked |= split_path;

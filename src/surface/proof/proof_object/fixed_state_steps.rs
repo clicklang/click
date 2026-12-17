@@ -4,7 +4,9 @@
 use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
-use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
+use crate::surface::proof::driver::branching::{
+    ArmResult, SequenceEvent, SequenceStack, interpret_arms,
+};
 use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
@@ -30,8 +32,31 @@ impl OutcomeEvidence {
     }
 }
 
-// Nodes select their lexical match by source occurrence. Shared continuation
-// nodes keep their enclosing scope, so arm bindings cannot escape the arm.
+type OutcomeCursor<'a> = SequenceStack<'a, DeferredPostExecutionTactic, Option<usize>, ()>;
+
+fn outcome_cursor(
+    steps: &[DeferredPostExecutionTactic],
+    scope: Option<usize>,
+) -> OutcomeCursor<'_> {
+    let mut cursor = SequenceStack::new(std::iter::empty(), None, |_| false, None);
+    cursor.enter(steps, scope, Some(()), None);
+    cursor
+}
+
+/// The lexical cursor belongs to the interpreter. Only a selected execution
+/// route or a private suffix can inherit an unjoined outer continuation.
+fn arm_cursor<'a>(
+    parent: Option<&OutcomeCursor<'a>>,
+    steps: &'a [DeferredPostExecutionTactic],
+    scope: Option<usize>,
+) -> OutcomeCursor<'a> {
+    if let Some(mut cursor) = parent.cloned() {
+        cursor.enter(steps, scope, Some(()), None);
+        cursor
+    } else {
+        outcome_cursor(steps, scope)
+    }
+}
 
 struct OutcomeCase<'a> {
     scope: Option<usize>,
@@ -43,120 +68,27 @@ struct OutcomeCase<'a> {
     /// rather than an `if` condition and its negation.
     disjunction: bool,
     execution_route: Option<usize>,
-    arms: [Option<usize>; 2],
+    arms: [&'a [DeferredPostExecutionTactic]; 2],
+    parent: Option<OutcomeCursor<'a>>,
 }
 
-/// A constructor `match` in the decision graph: each live constructor case
+/// A constructor `match` at a returned outcome: each live constructor case
 /// takes the arm written for it.
 struct OutcomeMatch<'a> {
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
     source: &'a ProofMatch,
-    arms: Vec<Option<usize>>,
+    arms: &'a [DeferredArm],
+    parent: Option<OutcomeCursor<'a>>,
 }
 
-enum OutcomeNode<'a> {
-    Finish,
-    Have {
-        scope: Option<usize>,
-        occurrence: usize,
-        source: &'a DeferredPostExecutionTactic,
-        next: Option<usize>,
-    },
-    Case(OutcomeCase<'a>),
-    Match(OutcomeMatch<'a>),
-}
-
-fn outcome_case_region<'a>(
-    tactics: &'a [DeferredPostExecutionTactic],
-    next: Option<usize>,
-    nodes: &mut Vec<OutcomeNode<'a>>,
-) -> Option<usize> {
-    outcome_case_region_in_scope(tactics, next, nodes, None)
-}
-
-fn outcome_case_region_in_scope<'a>(
-    tactics: &'a [DeferredPostExecutionTactic],
-    mut next: Option<usize>,
-    nodes: &mut Vec<OutcomeNode<'a>>,
-    scope: Option<usize>,
-) -> Option<usize> {
-    // Compile the private suffix against the contract exit. The branch
-    // interpreter visits this exit only on a path which actually took it.
-    let mut segments = tactics.splitn(2, |entry| {
-        matches!(entry.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish))
-    });
-    let tactics = segments.next().unwrap_or_default();
-    if let Some(private) = segments.next() {
-        let exit = nodes.len();
-        nodes.push(OutcomeNode::Finish);
-        next = outcome_case_region_in_scope(private, Some(exit), nodes, scope);
-    }
-    for tactic in tactics.iter().rev() {
-        if tactic.reads_deferred_binding {
-            continue;
-        }
-        match &tactic.tactic {
-            PostExecutionTactic::If {
-                condition,
-                disjunction,
-                execution_route,
-                then_tactics,
-                else_tactics,
-                ..
-            } => {
-                let arms = [
-                    outcome_case_region_in_scope(then_tactics, next, nodes, scope),
-                    outcome_case_region_in_scope(else_tactics, next, nodes, scope),
-                ];
-                nodes.push(OutcomeNode::Case(OutcomeCase {
-                    scope,
-                    lexical_bindings: tactic.lexical_bindings.as_ref(),
-                    occurrence: tactic.source_index,
-                    fingerprint: ExecutionBranchDecisions::key(condition),
-                    condition,
-                    disjunction: *disjunction,
-                    execution_route: *execution_route,
-                    arms,
-                }));
-                next = Some(nodes.len() - 1);
-            }
-            PostExecutionTactic::Match {
-                exclusions: Some(_),
-                ..
-            } => continue,
-            PostExecutionTactic::Match { source, arms, .. } => {
-                let arms = arms
-                    .iter()
-                    .map(|arm| {
-                        outcome_case_region_in_scope(arm, next, nodes, Some(tactic.source_index))
-                    })
-                    .collect();
-                nodes.push(OutcomeNode::Match(OutcomeMatch {
-                    scope,
-                    lexical_bindings: tactic.lexical_bindings.as_ref(),
-                    occurrence: tactic.source_index,
-                    source,
-                    arms,
-                }));
-                next = Some(nodes.len() - 1);
-            }
-            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. }
-                if next.is_some_and(|i| !matches!(nodes[i], OutcomeNode::Finish)) =>
-            {
-                nodes.push(OutcomeNode::Have {
-                    scope,
-                    occurrence: tactic.source_index,
-                    source: tactic,
-                    next,
-                });
-                next = Some(nodes.len() - 1);
-            }
-            _ => {}
-        }
-    }
-    next
+struct OutcomeLeaf {
+    evidence: OutcomeEvidence,
+    facts: Vec<Proposition>,
+    authority: PureFactStore,
+    query: PureFactStore,
+    visit: OutcomeVisit,
 }
 
 /// Where one path's constructor cases for a deferred `match` come from:
@@ -181,7 +113,11 @@ enum OutcomeVisit {
 struct OutcomePartitioner<'a> {
     /// Capture the root only when reached through a linear prefix.
     join_root: Option<usize>,
-    nodes: &'a [OutcomeNode<'a>],
+    joining: bool,
+    base: usize,
+    leaves: Vec<OutcomeLeaf>,
+    nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
+    coverage: BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
     lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
@@ -197,6 +133,57 @@ struct OutcomePartitioner<'a> {
         OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence, OutcomeVisit),
+}
+
+impl OutcomePartitioner<'_> {
+    /// Retain private traces in kernel order. A single survivor can pass
+    /// on its assumptions. With multiple survivors the ordered checker
+    /// publishes common facts, so partitioning resumes at the parent.
+    fn rejoin_for_continuation(
+        &mut self,
+        site: usize,
+        start: usize,
+        parent: &OutcomeEvidence,
+        fork: OutcomeEvidenceFork,
+    ) -> Result<(Option<OutcomeLeaf>, OutcomeEvidenceFork), ClickError> {
+        let mut leaves = self.leaves.split_off(start);
+        if leaves.len() == 1 {
+            return Ok((leaves.pop(), fork));
+        }
+        let mut routes = Vec::with_capacity(leaves.len());
+        let mut continuing = Vec::new();
+        let mut survivor = None;
+        for (index, leaf) in leaves.into_iter().enumerate() {
+            let continues = leaf.visit == OutcomeVisit::Continuing;
+            let edges = leaf
+                .evidence
+                .branch_decisions
+                .return_sites
+                .suffix_since(&parent.branch_decisions.return_sites)
+                .ok_or_else(|| ClickError::new("return split lost its parent route"))?;
+            routes.push((continues, edges));
+            if continues {
+                continuing.push(index);
+                survivor = Some(leaf);
+            } else {
+                self.leaves.push(leaf);
+            }
+        }
+        if continuing.len() != 1 {
+            survivor = None;
+        } else if let Some(leaf) = &mut survivor {
+            leaf.evidence.branch_decisions.return_sites =
+                parent.branch_decisions.return_sites.clone();
+        }
+        self.nested.insert(site, routes);
+        Ok((
+            survivor,
+            OutcomeEvidenceFork::Rejoin {
+                fork: Box::new(fork),
+                continuing,
+            },
+        ))
+    }
 }
 
 /// Partitions one path at a deferred `match`: the path's scrutinee value
@@ -239,9 +226,13 @@ fn partition_outcome_match(
             });
             let old_len = facts.len();
             facts.extend(added);
-            let then = partition_outcome_cases(
+            let then = partition_outcome_block(
                 partitioner,
-                node.arms[written],
+                arm_cursor(
+                    node.parent.as_ref(),
+                    &node.arms[written],
+                    Some(node.occurrence),
+                ),
                 &arm_facts,
                 &arm_query,
                 facts,
@@ -300,9 +291,13 @@ fn descend_outcome_case(
     if let Some(fact) = fact {
         facts.push(fact);
     }
-    let result = partition_outcome_cases(
+    let result = partition_outcome_block(
         partitioner,
-        node.arms[usize::from(!take_then)],
+        arm_cursor(
+            node.parent.as_ref(),
+            node.arms[usize::from(!take_then)],
+            node.scope,
+        ),
         authority,
         query,
         facts,
@@ -314,100 +309,221 @@ fn descend_outcome_case(
 
 fn partition_outcome_cases(
     partitioner: &mut OutcomePartitioner<'_>,
-    next: Option<usize>,
+    cursor: OutcomeCursor<'_>,
     authority: &PureFactStore,
     query: &PureFactStore,
     facts: &mut Vec<Proposition>,
-    outcome_evidence: OutcomeEvidence,
+    evidence: OutcomeEvidence,
 ) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
-    // Flat source haves are a sequence, not nested proof branches. Consume
-    // them iteratively so a long explicit certificate does not grow the stack.
-    // The enclosing arm owns the facts buffer's push/pop boundary.
-    let mut next = next;
-    let mut outcome_evidence = outcome_evidence;
+    let fork = partition_outcome_block(partitioner, cursor, authority, query, facts, evidence)?;
+    for leaf in partitioner.leaves.drain(..) {
+        facts.truncate(partitioner.base);
+        facts.extend(leaf.facts);
+        (partitioner.emit)(facts, leaf.evidence, leaf.visit);
+    }
+    facts.truncate(partitioner.base);
+    Ok(fork)
+}
+
+fn partition_outcome_block(
+    partitioner: &mut OutcomePartitioner<'_>,
+    mut cursor: OutcomeCursor<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    mut evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let mut authority = authority.clone();
     let mut query = query.clone();
-    let index = loop {
+    let mut pending = Vec::new();
+    let mut sequence = Vec::new();
+    let mut previous: Option<(usize, usize, ArmResult<(), OutcomeEvidenceFork>)> = None;
+    let mut finishing = false;
+    while let Some(event) = cursor.next() {
         check_verification_deadline()?;
-        let finish =
-            next.is_some_and(|index| matches!(partitioner.nodes[index], OutcomeNode::Finish));
-        if next.is_none() || finish {
-            let visit = if finish || query.holds_false() {
+        let SequenceEvent::Step(step, scope, _) = event else {
+            continue;
+        };
+        if matches!(step.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)) {
+            cursor.finish();
+            finishing = true;
+            continue;
+        }
+        if step.reads_deferred_binding {
+            continue;
+        }
+        match &step.tactic {
+            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. } => {
+                pending.push((scope, step));
+                continue;
+            }
+            PostExecutionTactic::If { .. }
+            | PostExecutionTactic::Match {
+                exclusions: None, ..
+            } => {}
+            _ => continue,
+        }
+        // A subsequent fork needs only the preceding fork's survivors.
+        // Keep private leaves in order and check this continuation once.
+        if let Some((site, start, checked)) = previous.take() {
+            let (survivor, fork) =
+                partitioner.rejoin_for_continuation(site, start, &evidence, checked.evidence)?;
+            if let Some(leaf) = survivor {
+                authority = leaf.authority;
+                query = leaf.query;
+                evidence = leaf.evidence;
+                facts.truncate(partitioner.base);
+                facts.extend(leaf.facts);
+            }
+            if !matches!(fork, OutcomeEvidenceFork::Keep) {
+                sequence.push(fork);
+            }
+        }
+        // Complementary arms already cover a logical if. Leave their
+        // preceding proofs to the ordered checker, where the common
+        // facts from earlier joins are available. Keep the prefix for
+        // any later partition that needs an exhaustiveness proof.
+        let complementary = matches!(
+            step.tactic,
+            PostExecutionTactic::If {
+                disjunction: false,
+                execution_route: None,
+                ..
+            }
+        );
+        let needed = if partitioner.joining && !finishing && complementary {
+            0
+        } else {
+            pending.len()
+        };
+        for (scope, source) in pending.drain(..needed) {
+            let occurrence = source.source_index;
+            if evidence.checked_haves.contains_key(&occurrence) {
+                continue;
+            }
+            let (have, _) = source.tactic.have().expect("deferred fact");
+            let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
+            let (kernel, checked, common) =
+                (partitioner.prove)(&have.proposition, Some(source), &query, &evidence, bindings)?;
+            evidence
+                .surface_propositions
+                .record_lowering(&have.proposition, &kernel)?;
+            evidence.checked_haves.insert(occurrence, Arc::new(checked));
+            for fact in std::iter::once(kernel).chain(common) {
+                facts.push(fact.clone());
+                authority = authority.with_kernel_checked_fact(fact.clone());
+                query = query.with_kernel_checked_fact(fact);
+            }
+        }
+        let occurrence = step.source_index;
+        let root = partitioner.join_root == Some(occurrence);
+        if root {
+            partitioner.join_root = None;
+            partitioner.joining = true;
+            (partitioner.emit)(facts, evidence.clone(), OutcomeVisit::JoinRoot);
+        }
+        let shared = partitioner.joining
+            && !root
+            && !finishing
+            && occurrence < SYNTHETIC_CASES_SOURCE_INDEX_BASE;
+        let parent = (!shared).then(|| cursor.clone());
+        let start = partitioner.leaves.len();
+        let lexical_bindings = step.lexical_bindings.as_ref();
+        let checked = match &step.tactic {
+            PostExecutionTactic::If {
+                condition,
+                disjunction,
+                execution_route,
+                then_tactics,
+                else_tactics,
+                ..
+            } => partition_outcome_if(
+                partitioner,
+                &OutcomeCase {
+                    scope,
+                    lexical_bindings,
+                    occurrence,
+                    fingerprint: ExecutionBranchDecisions::key(condition),
+                    condition,
+                    disjunction: *disjunction,
+                    execution_route: *execution_route,
+                    arms: [then_tactics, else_tactics],
+                    parent,
+                },
+                &authority,
+                &query,
+                facts,
+                evidence.clone(),
+            )?,
+            PostExecutionTactic::Match { source, arms, .. } => partition_outcome_match(
+                partitioner,
+                &OutcomeMatch {
+                    scope,
+                    lexical_bindings,
+                    occurrence,
+                    source,
+                    arms,
+                    parent,
+                },
+                &authority,
+                &query,
+                facts,
+                evidence.clone(),
+            )?,
+            _ => unreachable!(),
+        };
+        let terminal = checked.continuation.is_none();
+        previous = Some((occurrence, start, checked));
+        if !shared || terminal {
+            break;
+        }
+    }
+    let mut result = if let Some((_, start, checked)) = previous {
+        if finishing {
+            for leaf in &mut partitioner.leaves[start..] {
+                leaf.visit = OutcomeVisit::Departed;
+            }
+            checked.finish()
+        } else {
+            checked
+        }
+    } else {
+        let dead = query.holds_false();
+        partitioner.leaves.push(OutcomeLeaf {
+            evidence,
+            facts: facts[partitioner.base..].to_vec(),
+            authority,
+            query,
+            visit: if dead || finishing {
                 OutcomeVisit::Departed
             } else {
                 OutcomeVisit::Continuing
-            };
-            (partitioner.emit)(facts, outcome_evidence, visit);
-            let leaf = ArmResult::continuing((), OutcomeEvidenceFork::Keep);
-            return Ok(if query.holds_false() {
-                leaf.refute()
-            } else if finish {
-                leaf.finish()
-            } else {
-                leaf
-            });
-        }
-        let index = next.expect("a nonterminal node");
-        let OutcomeNode::Have {
-            scope,
-            occurrence,
-            source,
-            next: continuation,
-        } = &partitioner.nodes[index]
-        else {
-            break index;
-        };
-        next = *continuation;
-        if outcome_evidence.checked_haves.get(occurrence).is_some() {
-            continue;
-        }
-        let (have, _) = source
-            .tactic
-            .have()
-            .expect("a have node retains its source have");
-        let bindings = outcome_evidence.bindings_at(*scope, source.lexical_bindings.as_ref());
-        let (kernel, checked, common) = (partitioner.prove)(
-            &have.proposition,
-            Some(source),
-            &query,
-            &outcome_evidence,
-            bindings,
-        )?;
-        outcome_evidence
-            .surface_propositions
-            .record_lowering(&have.proposition, &kernel)?;
-        outcome_evidence.checked_haves = outcome_evidence
-            .checked_haves
-            .with_inserted(*occurrence, Arc::new(checked));
-        for fact in std::iter::once(kernel).chain(common) {
-            facts.push(fact.clone());
-            authority = authority.with_kernel_checked_fact(fact.clone());
-            query = query.with_kernel_checked_fact(fact);
+            },
+        });
+        let leaf = ArmResult::continuing((), OutcomeEvidenceFork::Keep);
+        if dead {
+            leaf.refute()
+        } else if finishing {
+            leaf.finish()
+        } else {
+            leaf
         }
     };
-    // A prefix of checked haves belongs to every successor. Save its
-    // facts and certificates before the first case contributes a guard.
-    if partitioner.join_root.take() == Some(index) {
-        (partitioner.emit)(facts, outcome_evidence.clone(), OutcomeVisit::JoinRoot);
+    if !sequence.is_empty() {
+        sequence.push(result.evidence);
+        result.evidence = OutcomeEvidenceFork::Sequence(sequence);
     }
-    let authority = &authority;
-    let query = &query;
-    let node = match &partitioner.nodes[index] {
-        OutcomeNode::Finish | OutcomeNode::Have { .. } => {
-            unreachable!("the linear prefix was consumed")
-        }
-        OutcomeNode::Case(node) => node,
-        OutcomeNode::Match(node) => {
-            return partition_outcome_match(
-                partitioner,
-                node,
-                authority,
-                query,
-                facts,
-                outcome_evidence,
-            );
-        }
-    };
+    Ok(result)
+}
+
+fn partition_outcome_if(
+    partitioner: &mut OutcomePartitioner<'_>,
+    node: &OutcomeCase<'_>,
+    authority: &PureFactStore,
+    query: &PureFactStore,
+    facts: &mut Vec<Proposition>,
+    mut outcome_evidence: OutcomeEvidence,
+) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     // Retained C and proof case decisions already choose this source arm.
     // Consult them at every nested node, not only at the root: re-lowering
     // a short-circuit condition can otherwise lose its checked truth value
@@ -453,9 +569,13 @@ fn partition_outcome_cases(
             .branch_decisions
             .return_sites
             .push((node.occurrence, usize::from(!value)));
-        return partition_outcome_cases(
+        return partition_outcome_block(
             partitioner,
-            node.arms[usize::from(!value)],
+            arm_cursor(
+                node.parent.as_ref(),
+                node.arms[usize::from(!value)],
+                node.scope,
+            ),
             authority,
             query,
             facts,
@@ -544,9 +664,11 @@ fn partition_outcome_cases(
         outcome_evidence
             .surface_propositions
             .record_lowering(node.condition, &kernel)?;
+        let receipt = Arc::new((kernel.clone(), have));
         outcome_evidence.case_obligations = outcome_evidence
             .case_obligations
-            .with_inserted(node.occurrence, Arc::new((kernel.clone(), have)));
+            .with_inserted(node.occurrence, receipt.clone());
+        partitioner.coverage.insert(node.occurrence, receipt);
         facts.push(kernel.clone());
         proved_authority = authority.with_kernel_checked_fact(kernel.clone());
         proved_query = query.with_kernel_checked_fact(kernel);
@@ -3066,6 +3188,37 @@ mod outcome_case_tests {
         assert_eq!(decisions.value(&selected).unwrap(), Some(true));
     }
 
+    fn nested_splits(
+        conditions: &[SyntaxProposition],
+        positive: bool,
+    ) -> Vec<DeferredPostExecutionTactic> {
+        let mut steps = Vec::new();
+        for (index, condition) in conditions.iter().enumerate().rev() {
+            let (tail, empty) = (Arc::new(steps), Arc::new(Vec::new()));
+            let (then_tactics, else_tactics) = if positive {
+                (tail, empty)
+            } else {
+                (empty, tail)
+            };
+            steps = vec![DeferredPostExecutionTactic {
+                lexical_bindings: None,
+                reads_deferred_binding: false,
+                tactic_index: index,
+                source_index: index,
+                tactic: PostExecutionTactic::If {
+                    condition: condition.clone(),
+                    disjunction: false,
+                    execution_route: None,
+                    local_join: false,
+                    ensuring: None,
+                    then_tactics,
+                    else_tactics,
+                },
+            }];
+        }
+        steps
+    }
+
     #[test]
     fn nested_case_partition_work_visits_only_reached_nodes() {
         for size in [4, 8, 16, 32] {
@@ -3075,29 +3228,7 @@ mod outcome_case_tests {
                     arguments: Vec::new(),
                 })
                 .collect::<Vec<_>>();
-            let nodes = conditions
-                .iter()
-                .enumerate()
-                .map(|(index, condition)| {
-                    OutcomeNode::Case(OutcomeCase {
-                        scope: None,
-                        lexical_bindings: None,
-                        occurrence: index,
-                        fingerprint: ExecutionBranchDecisions::key(condition),
-                        condition,
-                        disjunction: false,
-                        execution_route: None,
-                        arms: [
-                            if index + 1 < size {
-                                Some(index + 1)
-                            } else {
-                                None
-                            },
-                            None,
-                        ],
-                    })
-                })
-                .collect::<Vec<_>>();
+            let steps = nested_splits(&conditions, true);
             let visits = std::cell::Cell::new(0);
             let mut leaves = 0;
             let mut facts = Vec::new();
@@ -3105,7 +3236,11 @@ mod outcome_case_tests {
             partition_outcome_cases(
                 &mut OutcomePartitioner {
                     join_root: None,
-                    nodes: &nodes,
+                    joining: false,
+                    base: 0,
+                    leaves: vec![],
+                    nested: BTreeMap::new(),
+                    coverage: BTreeMap::new(),
                     lower: &|condition, _, _| {
                         visits.set(visits.get() + 1);
                         let SyntaxProposition::PredicateCall { name, .. } = condition else {
@@ -3117,13 +3252,13 @@ mod outcome_case_tests {
                         })
                     },
                     matches: BTreeMap::new(),
-                    match_cases: &|_, _, _, _| unreachable!("the graph has no match"),
+                    match_cases: &|_, _, _, _| unreachable!("the block has no match"),
                     prove: &|_, _, _, _, _| {
-                        unreachable!("the graph has no proposition obligations")
+                        unreachable!("the block has no proposition obligations")
                     },
                     emit: &mut |_, _, _| leaves += 1,
                 },
-                Some(0),
+                outcome_cursor(&steps, None),
                 &root,
                 &root,
                 &mut facts,

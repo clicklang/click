@@ -460,6 +460,52 @@ fn returned_matches_run_the_shared_suffix_once() {
     }
 }
 
+/// A private sibling makes the outer split a deferred outcome partition.
+/// Inner splits must join before the next written split is interpreted.
+#[test]
+fn nested_return_splits_expand_once_per_occurrence() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    for size in [2, 4, 6] {
+        let args = (0..=size)
+            .map(|i| format!("int x{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let c = format!("int probe({args}) {{ return x0; }}");
+        let sources = [("p.c", c.as_str())];
+        let body = (1..=size)
+            .map(|i| match (size, i) {
+                (2, 1) => "if x1 == 0 { have true implies result == x0; }
+                           else { have true implies result == x0; }
+                           apply(true implies result == x0);\n"
+                    .to_string(),
+                (4, 1 | 2) => {
+                    format!("if x{i} == 0 {{ finish(); close(); }} else {{}} have x{i} != 0;\n")
+                }
+                _ => format!("if x{i} == 0 {{}} else {{}}\n"),
+            })
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "p.c";
+            int probe({args}) {{
+                ensures result == x0;
+            }} by {{
+                step();
+                if x0 == 0 {{
+                    {body}
+                }} else {{ finish(); close(); }}
+                have result == x0;
+                close();
+            }}"#
+        );
+        let expanded =
+            expand_c_claim_source(&source, &sources, "probe", ContractProofClaim::Grouped).unwrap();
+        assert_eq!(expanded.matches("if x").count(), size + 1, "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    }
+}
+
 /// Each nested split has a private exit. Only the surviving path reaches
 /// the shared fact and final return, regardless of which arm leaves.
 #[test]

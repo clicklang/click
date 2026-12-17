@@ -124,7 +124,13 @@ also allocates the sibling identities and records their split topology around
 the two checked frontier results.
 Structural C branches may publish only their feasible checked arms; the kernel
 reserves the full split identity range and focuses the first feasible sibling.
-Post-execution outcome partitions use the corresponding two-arm operation.
+After return, a sequence of logical splits on one outcome retains the
+kernel evidence for each split. A nested join records coverage of its
+alternatives separately from the assumptions on the continuing trace.
+Each intermediate split supplies exactly one continuation, either a single
+trace or the result of an explicit join. Private exits retain their own
+traces in arm order. The kernel checks the whole sequence before publishing
+the traces or updating the corresponding loop returns.
 At an execution or outcome join, the checked driver supplies the merged
 frontier while the kernel validates the child/parent lineage and restores the
 retired parent identity.
@@ -454,6 +460,11 @@ whole arm before it can retire that goal.
 
 The sequence stack owns each post-return arm, both when the outcome
 selects one arm and when several paths share a continuation.
+Partitioning walks the deferred steps in source order. At a subsequent
+split in the same block it records the preceding split's arm routes and
+continues once with the survivors. A deferred fact proof needed for a split
+runs in the scope where it was written. Trailing steps remain with the
+checker for the current goal.
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
 continues with the contract goal. Later resource operations cannot change

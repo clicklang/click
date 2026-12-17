@@ -244,11 +244,13 @@ pub(in crate::surface::proof) fn interpret_script<T, E>(
 /// separate checker. The current arm owns its private suffix. On departure
 /// each enclosing sequence drops its remaining operations and runs just
 /// the restorations registered on entry.
+#[derive(Clone)]
 pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B> {
     frames: Vec<SequenceFrame<'a, T, C, B>>,
     arm: Option<usize>,
 }
 
+#[derive(Clone)]
 struct SequenceFrame<'a, T, C, B> {
     steps: SequenceSteps<'a, T>,
     context: C,
@@ -261,6 +263,7 @@ struct SequenceFrame<'a, T, C, B> {
     flow: Flow,
 }
 
+#[derive(Clone)]
 enum SequenceSteps<'a, T> {
     Root(std::vec::IntoIter<&'a T>),
     Block(&'a [T]),
