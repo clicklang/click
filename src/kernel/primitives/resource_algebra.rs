@@ -562,6 +562,26 @@ impl ResourceContextIndex {
         }
     }
 
+    fn invalidate_boundary_for_change(&mut self, fact: &ResourceFact) {
+        if fact.is_own()
+            && !fact
+                .memory_own_range()
+                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
+        {
+            self.boundary_frame_revision = std::sync::Arc::new(());
+        }
+
+        let registry = super::never_address_taken_locals_key();
+        if self
+            .boundary_private_registry
+            .as_ref()
+            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
+        {
+            self.boundary_private_registry = Some(registry);
+            self.boundary_private_entries = ResourceEntryIds::default();
+        }
+    }
+
     fn with_inserted(
         &self,
         entry: ResourceEntryId,
@@ -581,23 +601,7 @@ impl ResourceContextIndex {
             result.heap_anchored_composite_counts.insert(key, count + 1);
         }
         result.written_normalization.insert(entry, fact);
-        if fact.is_own()
-            && !fact
-                .memory_own_range()
-                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
-        {
-            result.boundary_frame_revision = std::sync::Arc::new(());
-        }
-
-        let registry = super::never_address_taken_locals_key();
-        if result
-            .boundary_private_registry
-            .as_ref()
-            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
-        {
-            result.boundary_private_registry = Some(registry);
-            result.boundary_private_entries = ResourceEntryIds::default();
-        }
+        result.invalidate_boundary_for_change(fact);
 
         let mut new_memory_range = false;
         if fact.memory_range().is_some() && !self.exact.contains_key(fact) {
@@ -958,23 +962,7 @@ impl ResourceContextIndex {
             }
         }
         result.written_normalization.remove(entry, fact);
-        if fact.is_own()
-            && !fact
-                .memory_own_range()
-                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
-        {
-            result.boundary_frame_revision = std::sync::Arc::new(());
-        }
-
-        let registry = super::never_address_taken_locals_key();
-        if result
-            .boundary_private_registry
-            .as_ref()
-            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
-        {
-            result.boundary_private_registry = Some(registry);
-            result.boundary_private_entries = ResourceEntryIds::default();
-        }
+        result.invalidate_boundary_for_change(fact);
 
         let mut last_memory_range = false;
         if fact.memory_range().is_some()
