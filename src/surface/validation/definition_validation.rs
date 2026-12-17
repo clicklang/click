@@ -532,18 +532,20 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             )?;
             variables.remove(&view.index);
         }
-        for requirement in function.requires() {
-            if let Some(proposition) = requirement.proposition() {
-                let context = format!("requires clause in `{}`", function.signature().name());
+        let validate_proposition =
+            |proposition: &SyntaxProposition,
+             clause: &str,
+             variables: &BinderMap<InterfaceType>| {
+                let context = format!("{clause} clause in `{}`", function.signature().name());
                 validate_contract_proposition_names(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &function.program_object_names,
-                    "requires",
+                    clause,
                     &context,
                 )?;
                 refuse_a_local_outside_the_body(proposition, function, &context)?;
-                if proposition_names_a_point_after_entry(proposition) {
+                if clause == "requires" && proposition_names_a_point_after_entry(proposition) {
                     return Err(ClickError::new(format!(
                         "`at(...)` past `function.entry`, and call results or parameters, name \
                          points of `{}`'s body, which a requirement precedes; they are not \
@@ -561,19 +563,19 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                 validate_contract_applications_in_proposition(
                     proposition,
                     &contracts,
-                    &requires_type_environment,
+                    variables,
                     &click_function_types,
                     &context,
                 )?;
                 refuse_bool_literal_comparisons(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &click_function_types,
                     &context,
                 )?;
                 validate_theorem_proposition_expression_types(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &BinderSet::new(),
                     &click_function_types,
                     &context,
@@ -591,7 +593,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     } else {
                         error
                     }
-                })?;
+                })
+            };
+        for requirement in function.requires() {
+            if let Some(proposition) = requirement.proposition() {
+                validate_proposition(proposition, "requires", &requires_type_environment)?;
             } else if let Requirement::Resource(resource) = requirement {
                 validate_resource_clause(
                     resource,
@@ -608,61 +614,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         for ensure in function.ensures() {
             match ensure.ensure() {
                 Ensure::Proposition(proposition) => {
-                    let context = format!("ensures clause in `{}`", function.signature().name());
-                    validate_contract_proposition_names(
-                        proposition,
-                        &ensures_type_environment,
-                        &function.program_object_names,
-                        "ensures",
-                        &context,
-                    )?;
-                    refuse_a_local_outside_the_body(proposition, function, &context)?;
-                    reject_held_outside_execution(proposition, &context)?;
-                    validate_predicate_calls_in_proposition(
-                        proposition,
-                        &proposition_calls,
-                        click_functions,
-                        &context,
-                    )?;
-                    validate_contract_applications_in_proposition(
-                        proposition,
-                        &contracts,
-                        &ensures_type_environment,
-                        &click_function_types,
-                        &context,
-                    )?;
-                    refuse_bool_literal_comparisons(
-                        proposition,
-                        &ensures_type_environment,
-                        &click_function_types,
-                        &context,
-                    )?;
-                    // The Integer-aware entry point, not the C-only one:
-                    // an `ensures` may name an Integer Click function
-                    // exactly as every other clause may, and the C-only
-                    // validator would type such a comparison against C
-                    // scalars alone and refuse it.
-                    validate_theorem_proposition_expression_types(
-                        proposition,
-                        &ensures_type_environment,
-                        &BinderSet::new(),
-                        &click_function_types,
-                        &context,
-                    )
-                    .map_err(|error| {
-                        if function.is_external() && function.signature().has_abstract_types() {
-                            let name = function.signature().name();
-                            error
-                                .with_context(
-                                    crate::surface::verification::generic_interface_abstract_type_context(
-                                        name,
-                                    ),
-                                )
-                                .at_declaration(name)
-                        } else {
-                            error
-                        }
-                    })?;
+                    validate_proposition(proposition, "ensures", &ensures_type_environment)?;
                 }
                 Ensure::Resource(resource) => {
                     let context = format!("ensures clause in `{}`", function.signature().name());
@@ -1195,54 +1147,50 @@ fn validate_theorem_definition(
     }
 
     let variables = theorem_type_environment(theorem);
+    let integer_bindings: BinderSet = theorem
+        .parameters()
+        .iter()
+        .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
+        .map(|parameter| parameter.name().to_string())
+        .collect();
     validate_declaration_lambda_bindings(
         theorem.ensures(),
         &variables,
-        &theorem
-            .parameters()
-            .iter()
-            .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-            .map(|parameter| parameter.name().to_string())
-            .collect(),
+        &integer_bindings,
         click_function_types,
         &format!("declaration bindings in theorem `{}`", theorem.name()),
     )?;
-    for requirement in theorem.requires() {
-        let Some(proposition) = requirement.theorem_proposition() else {
-            return Err(ClickError::new(theorem_resource_clause_refusal(
-                theorem.name(),
-            )));
-        };
-        let proposition = &proposition;
-        reject_held_outside_execution(
-            proposition,
-            &format!("requires clause in theorem `{}`", theorem.name()),
-        )?;
+    let validate_clause = |proposition: &SyntaxProposition, clause: &str| {
+        let context = format!("{clause} clause in theorem `{}`", theorem.name());
+        reject_held_outside_execution(proposition, &context)?;
         validate_predicate_calls_in_proposition(
             proposition,
             predicates,
             click_functions,
-            &format!("requires clause in theorem `{}`", theorem.name()),
+            &context,
         )?;
         validate_contract_applications_in_proposition(
             proposition,
             contracts,
             &variables,
             click_function_types,
-            &format!("requires clause in theorem `{}`", theorem.name()),
+            &context,
         )?;
         validate_theorem_proposition_expression_types(
             proposition,
             &variables,
-            &theorem
-                .parameters()
-                .iter()
-                .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
+            &integer_bindings,
             click_function_types,
-            &format!("requires clause in theorem `{}`", theorem.name()),
-        )?;
+            &context,
+        )
+    };
+    for requirement in theorem.requires() {
+        let Some(proposition) = requirement.theorem_proposition() else {
+            return Err(ClickError::new(theorem_resource_clause_refusal(
+                theorem.name(),
+            )));
+        };
+        validate_clause(&proposition, "requires")?;
     }
 
     for ensure in theorem.ensures() {
@@ -1251,35 +1199,7 @@ fn validate_theorem_definition(
                 theorem.name(),
             )));
         };
-        reject_held_outside_execution(
-            proposition,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_predicate_calls_in_proposition(
-            proposition,
-            predicates,
-            click_functions,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_contract_applications_in_proposition(
-            proposition,
-            contracts,
-            &variables,
-            click_function_types,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_theorem_proposition_expression_types(
-            proposition,
-            &variables,
-            &theorem
-                .parameters()
-                .iter()
-                .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
-            click_function_types,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
+        validate_clause(proposition, "ensures")?;
         if theorem.executes.is_none() {
             validate_pure_theorem_proof(theorem.name(), ensure.proof())?;
         }
@@ -1380,36 +1300,35 @@ fn validate_resource_definition<'a>(
             )));
         }
     }
-    if let Some(condition) = composite_body.condition() {
-        if proposition_contains_old_expression(condition) {
+    let validate_proposition = |proposition: &SyntaxProposition, context: &str| {
+        if proposition_contains_old_expression(proposition) {
             return Err(ClickError::new(format!(
-                "`old(...)` is not available inside resource `{}` condition",
-                definition.name()
+                "`old(...)` is not available inside {context}"
             )));
         }
-        if proposition_contains_at_expression(condition) {
+        if proposition_contains_at_expression(proposition) {
             return Err(ClickError::new(format!(
-                "`at(...)` is not available inside resource `{}` condition",
-                definition.name()
+                "`at(...)` is not available inside {context}"
             )));
         }
-        validate_predicate_calls_in_proposition(
-            condition,
-            predicates,
-            click_functions,
-            &format!("resource `{}` condition", definition.name()),
-        )?;
+        validate_predicate_calls_in_proposition(proposition, predicates, click_functions, context)?;
         validate_contract_applications_in_proposition(
-            condition,
+            proposition,
             contracts,
             &variables,
             click_function_types,
-            &format!("resource `{}` condition", definition.name()),
+            context,
         )?;
         validate_proposition_expression_types(
-            condition,
+            proposition,
             &variables,
             click_function_types,
+            context,
+        )
+    };
+    if let Some(condition) = composite_body.condition() {
+        validate_proposition(
+            condition,
             &format!("resource `{}` condition", definition.name()),
         )?;
         let mut reads = Vec::new();
@@ -1453,38 +1372,9 @@ fn validate_resource_definition<'a>(
     }
     let facts = composite_body.facts();
     for (index, fact) in facts.iter().enumerate() {
-        reject_held_outside_execution(fact, &format!("resource `{}` fact", definition.name()))?;
-        if proposition_contains_old_expression(fact) {
-            return Err(ClickError::new(format!(
-                "`old(...)` is not available inside resource `{}` fact",
-                definition.name()
-            )));
-        }
-        if proposition_contains_at_expression(fact) {
-            return Err(ClickError::new(format!(
-                "`at(...)` is not available inside resource `{}` fact",
-                definition.name()
-            )));
-        }
-        validate_predicate_calls_in_proposition(
-            fact,
-            predicates,
-            click_functions,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
-        validate_contract_applications_in_proposition(
-            fact,
-            contracts,
-            &variables,
-            click_function_types,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
-        validate_proposition_expression_types(
-            fact,
-            &variables,
-            click_function_types,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
+        let context = format!("resource `{}` fact", definition.name());
+        reject_held_outside_execution(fact, &context)?;
+        validate_proposition(fact, &context)?;
         validate_resource_fact_memory_read_authority(
             definition,
             composite_body,

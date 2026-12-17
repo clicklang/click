@@ -1,5 +1,6 @@
 //! Proof script orchestration; explicit operations remain on Proof.
 use super::*;
+use crate::kernel::search::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
 
 impl<'a> Proof<'a> {
@@ -69,21 +70,22 @@ impl<'a> ProofScope<'a> {
 }
 
 impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
+    fn search_body(
+        &self,
+        search: impl FnOnce(&Proof<'a>) -> Result<Option<Proof<'a>>, ClickError>,
+    ) -> Result<Option<ProofScope<'a>>, ClickError> {
+        Ok(search(&self.proof.body)?.map(|body| self.proof.replacing_body(body)))
+    }
+
     pub(in crate::surface::proof) fn try_ordinary_fact_transport(
         &self,
         source: &SyntaxProposition,
         target: &SyntaxProposition,
         premises: &[SyntaxProposition],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_ordinary_fact_transport(
-                &self.proof.body,
-                source,
-                target,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| {
+            ProofSearch::try_ordinary_fact_transport(body, source, target, premises)
+        })
     }
 
     pub(in crate::surface::proof) fn try_preserve_selected_fact(
@@ -91,27 +93,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         conclusion: &SyntaxProposition,
         source: SyntaxProposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_preserve_selected_fact(
-                &self.proof.body,
-                conclusion,
-                source,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_preserve_selected_fact(body, conclusion, source))
     }
 
     pub(in crate::surface::proof) fn try_struct_field_equality(
         &self,
         equality: &SyntaxProposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_struct_field_equality(
-                &self.proof.body,
-                equality,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_struct_field_equality(body, equality))
     }
 
     /// Replay one operation bound inside the selected have body.
@@ -121,13 +110,9 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         goal: &Proposition,
         source_surface: &SyntaxProposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(crate::kernel::search::ProofSearch::try_float_bound_link(
-            &self.proof.body,
-            source,
-            goal,
-            source_surface,
-        )?
-        .map(|body| self.proof.replacing_body(body)))
+        self.search_body(|body| {
+            ProofSearch::try_float_bound_link(body, source, goal, source_surface)
+        })
     }
 
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
@@ -135,24 +120,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         width: crate::kernel::SignedDefinedWidth,
         premises: Vec<SyntaxProposition>,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_signed_definedness_bounds(
-                &self.proof.body,
-                width,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_signed_definedness_bounds(body, width, premises))
     }
 
     /// Expand a mathematical identity inside its owned have body.
     pub(in crate::surface::proof) fn try_integer_algebra(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_integer_algebra(&self.proof.body)?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_integer_algebra(body))
     }
 
     /// Emit local word laws in an owned have body.
@@ -160,13 +135,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_address_words_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_address_words_using(body, premises))
     }
 
     /// Rewrite selected conditional arms inside an owned have body.
@@ -174,7 +143,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[SyntaxProposition],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let Some((body, _)) = crate::kernel::search::ProofSearch::rewrite_conditional_arms_using(
+        let Some((body, _)) = ProofSearch::rewrite_conditional_arms_using(
             &self.proof.body,
             &self
                 .proof
@@ -192,13 +161,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_interval_fact_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_interval_fact_using(body, premises))
     }
 
     /// Carry a selected native endpoint inside an owned have body.
@@ -206,10 +169,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         source: &Proposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_native_integer_bound(&self.proof.body, source)?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_native_integer_bound(body, source))
     }
 
     /// Construct a signed addition or subtraction certificate from the selected bounds.
@@ -217,13 +177,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_int32_add_sub_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_int32_add_sub_using(body, premises))
     }
 
     /// Construct the selected countdown bound in its owned have body.
@@ -231,13 +185,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_signed_countdown_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_signed_countdown_using(body, premises))
     }
 
     /// Run only the ordinary Integer emitter in a selected have body.
@@ -245,23 +193,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_integer_composition_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_integer_composition_using(body, premises))
     }
 
     /// Compose an exact sum's intrinsic bounds inside an owned have body.
     pub(in crate::surface::proof) fn try_intrinsic_sum_bound(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_intrinsic_sum_bound(&self.proof.body)?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_intrinsic_sum_bound(body))
     }
 
     /// Emit the explicit interval-product proof inside a selected have body.
@@ -269,13 +208,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_product_bound_using(
-                &self.proof.body,
-                premises,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_product_bound_using(body, premises))
     }
 
     /// Runs the loop-bundle member planner inside the owned nested body, so a
@@ -390,13 +323,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         application: &ClickFunctionApplication,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_reveal_function_for_goal(
-                self.proof.body(),
-                application,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_reveal_function_for_goal(body, application))
     }
 
     /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
@@ -434,9 +361,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         let _origin = crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit tail");
         let driver_proof = self.proof;
         let Some((body, added_facts)) =
-            crate::kernel::search::ProofSearch::try_execute_to_exit_descendant(
-                &(driver_proof.body),
-            )?
+            ProofSearch::try_execute_to_exit_descendant(&(driver_proof.body))?
         else {
             return Ok(None);
         };
@@ -463,11 +388,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_direct_logical_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(&(driver_proof.body))?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_direct_logical_closure(body))
     }
 
     /// Keep the direct structural candidate and its loop-specific universal
@@ -476,14 +397,9 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         quantified: &mut dyn FnMut(&Proof<'a>) -> Result<Option<Proof<'a>>, ClickError>,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_direct_structural_closure_with_quantified(
-                &(driver_proof.body),
-                quantified,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| {
+            ProofSearch::try_direct_structural_closure_with_quantified(body, quantified)
+        })
     }
 
     /// Closes the body's `int32` or `int64` definedness goal from the
@@ -491,22 +407,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_signed_definedness_closure(
-                &(driver_proof.body),
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_signed_definedness_closure(body))
     }
 
     pub(in crate::surface::proof) fn try_direct_model_equality_rewrite_closure(
         &self,
     ) -> Option<ProofScope<'a>> {
         let driver_proof = self.proof;
-        let body = crate::kernel::search::ProofSearch::try_direct_model_equality_rewrite_closure(
-            &(driver_proof.body),
-        )?;
+        let body = ProofSearch::try_direct_model_equality_rewrite_closure(&(driver_proof.body))?;
         Some(self.proof.replacing_body(body))
     }
 
@@ -514,9 +422,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let driver_proof = self.proof;
-        let Some(mut body) =
-            crate::kernel::search::ProofSearch::try_solve_closure(&(driver_proof.body))?
-        else {
+        let Some(mut body) = ProofSearch::try_solve_closure(&(driver_proof.body))? else {
             return Ok(None);
         };
         // An exact indexed premise needs no alternative derivation: its
@@ -536,10 +442,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
                 .goal()
                 .is_some_and(|goal| driver_proof.body.facts().contains(goal))
             && let Some(checkable) =
-                crate::kernel::search::ProofSearch::try_solve_closure_after_direct(
-                    &(driver_proof.body),
-                    true,
-                )?
+                ProofSearch::try_solve_closure_after_direct(&(driver_proof.body), true)?
         {
             body = checkable;
         }
@@ -550,12 +453,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_solve_closure_after_logical_miss(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_solve_closure_after_logical_miss(
-                &self.proof.body,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_solve_closure_after_logical_miss(body))
     }
 
     /// A stated arithmetic subgoal closed by arithmetic alone
@@ -563,11 +461,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_arithmetic_fact_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_arithmetic_fact_closure(&(driver_proof.body))?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_arithmetic_fact_closure(body))
     }
 
     /// Selected-premise arithmetic without operation identities, for the bounds and
@@ -575,13 +469,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_selected_arithmetic_without_identities(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(crate::kernel::search::ProofSearch::selected_arithmetic(
-            &(driver_proof.body),
-            false,
-            &[],
-        )?
-        .map(|body| self.proof.replacing_body(body)))
+        self.search_body(|body| ProofSearch::selected_arithmetic(body, false, &[]))
     }
 
     /// The narrow closure of a store's index disequality: a signed interval
@@ -594,25 +482,17 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let driver_proof = self.proof;
-        let signed = crate::kernel::search::ProofSearch::try_execution_signed_arithmetic(
-            &(driver_proof.body),
-        )
-        .or_else(|| {
-            crate::kernel::search::ProofSearch::try_pure_signed_arithmetic(&(driver_proof.body))
-        });
+        let signed = ProofSearch::try_execution_signed_arithmetic(&(driver_proof.body))
+            .or_else(|| ProofSearch::try_pure_signed_arithmetic(&(driver_proof.body)));
         let selected = match signed {
             Some(body) => Some(body),
-            None => crate::kernel::search::ProofSearch::try_disequality_by_selected_refutation(
-                &(driver_proof.body),
-            )?,
+            None => ProofSearch::try_disequality_by_selected_refutation(&(driver_proof.body))?,
         };
         let body = match selected {
             Some(body) => body,
             None => {
                 let Some(body) =
-                    crate::kernel::search::ProofSearch::try_disequality_by_refuted_equality(
-                        &(driver_proof.body),
-                    )?
+                    ProofSearch::try_disequality_by_refuted_equality(&(driver_proof.body))?
                 else {
                     return Ok(None);
                 };
@@ -625,11 +505,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_selected_arithmetic(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_selected_arithmetic(&(driver_proof.body))?
-                .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| ProofSearch::try_selected_arithmetic(body))
     }
 
     pub(in crate::surface::proof) fn try_deduce(
@@ -637,7 +513,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         surfaces: &[SyntaxProposition],
     ) -> Option<ProofScope<'a>> {
         let driver_proof = self.proof;
-        let body = crate::kernel::search::ProofSearch::try_deduce(&(driver_proof.body), surfaces)?;
+        let body = ProofSearch::try_deduce(&(driver_proof.body), surfaces)?;
         Some(self.proof.replacing_body(body))
     }
 
@@ -645,29 +521,18 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         &self,
         introduced_surfaces: &[SyntaxProposition],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(
-            crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
-                &(driver_proof.body),
-                introduced_surfaces,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| {
+            ProofSearch::try_solve_closure_with_surfaces(body, introduced_surfaces)
+        })
     }
 
     pub(in crate::surface::proof) fn try_indexed_separation_restriction(
         &self,
         goal: &SyntaxProposition,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        Ok(
-            crate::kernel::search::ProofSearch::try_resource_separation_restriction_closure(
-                &self.proof.body,
-                goal,
-                &[],
-                true,
-            )?
-            .map(|body| self.proof.replacing_body(body)),
-        )
+        self.search_body(|body| {
+            ProofSearch::try_resource_separation_restriction_closure(body, goal, &[], true)
+        })
     }
 }
 
