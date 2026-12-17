@@ -168,10 +168,12 @@ fn putting_a_lowered_loop_in_place_reads_its_path_not_the_loops_before_it() {
         let mut size_visits = Vec::new();
         for target in [0, loops / 2, loops - 1] {
             let before = kernel_loop_replacement_steps();
-            let replaced = paths
+            let (replaced, original) = paths
                 .replaced(body, target, &replacement)
                 .expect("a top-level loop is put in place");
             size_visits.push(kernel_loop_replacement_steps() - before);
+            let expected = kernel_loop_by_index(body, target, &mut 0).expect("the numbered loop");
+            assert!(std::ptr::eq(original, expected));
             assert_eq!(
                 Some(&replaced),
                 kernel_loop_replaced(body, target, &mut 0, &replacement).as_ref(),

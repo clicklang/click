@@ -1389,81 +1389,58 @@ impl KernelLoopPaths {
         Self { paths }
     }
 
-    /// `body`, the body these paths were read from, with the loop numbered
-    /// `target` replaced by `replacement`: what [`kernel_loop_replaced`]
-    /// returns, without walking the statements before the loop.
-    fn replaced(
+    /// Return the rebuilt body and the original loop found along the path.
+    fn replaced<'a>(
         &self,
-        body: &ProgramStatement,
+        body: &'a ProgramStatement,
         target: usize,
         replacement: &ProgramStatement,
-    ) -> Option<ProgramStatement> {
-        fn at(
-            statement: &ProgramStatement,
+    ) -> Option<(ProgramStatement, &'a ProgramStatement)> {
+        fn at<'a>(
+            statement: &'a ProgramStatement,
             path: &[KernelLoopStep],
             replacement: &ProgramStatement,
-        ) -> Option<ProgramStatement> {
+        ) -> Option<(ProgramStatement, &'a ProgramStatement)> {
             #[cfg(test)]
             KERNEL_LOOP_REPLACEMENT_STEPS.with(|count| count.set(count.get() + 1));
             let Some((step, path)) = path.split_first() else {
                 return matches!(statement, ProgramStatement::Loop { .. })
-                    .then(|| replacement.clone());
+                    .then(|| (replacement.clone(), statement));
             };
             match (step, statement) {
                 (KernelLoopStep::Statement(index), ProgramStatement::Seq(statements)) => {
-                    let replaced = at(statements.get(*index)?, path, replacement)?;
-                    Some(ProgramStatement::Seq(
-                        statements.with_statement(*index, std::sync::Arc::new(replaced)),
-                    ))
+                    let (child, original) = at(statements.get(*index)?, path, replacement)?;
+                    let items = statements.with_statement(*index, std::sync::Arc::new(child));
+                    Some((ProgramStatement::Seq(items), original))
                 }
                 (
-                    KernelLoopStep::Then,
+                    KernelLoopStep::Then | KernelLoopStep::Else,
                     ProgramStatement::If {
                         condition,
                         then_branch,
                         else_branch,
                     },
-                ) => Some(ProgramStatement::If {
-                    condition: condition.clone(),
-                    then_branch: Box::new(at(then_branch, path, replacement)?),
-                    else_branch: else_branch.clone(),
-                }),
-                (
-                    KernelLoopStep::Else,
-                    ProgramStatement::If {
-                        condition,
-                        then_branch,
-                        else_branch,
-                    },
-                ) => Some(ProgramStatement::If {
-                    condition: condition.clone(),
-                    then_branch: then_branch.clone(),
-                    else_branch: Box::new(at(else_branch, path, replacement)?),
-                }),
+                ) => {
+                    let (then_branch, else_branch, original) = if *step == KernelLoopStep::Then {
+                        let (child, original) = at(then_branch, path, replacement)?;
+                        (Box::new(child), else_branch.clone(), original)
+                    } else {
+                        let (child, original) = at(else_branch, path, replacement)?;
+                        (then_branch.clone(), Box::new(child), original)
+                    };
+                    Some((
+                        ProgramStatement::If {
+                            condition: condition.clone(),
+                            then_branch,
+                            else_branch,
+                        },
+                        original,
+                    ))
+                }
                 _ => None,
             }
         }
         at(body, self.paths.get(target)?.as_ref()?, replacement)
-    }
-
-    /// The loop at `target`'s path in `body`, when there is one.
-    fn loop_at<'a>(
-        &self,
-        body: &'a ProgramStatement,
-        target: usize,
-    ) -> Option<&'a ProgramStatement> {
-        let mut statement = body;
-        for step in self.paths.get(target)?.as_ref()? {
-            statement = match (step, statement) {
-                (KernelLoopStep::Statement(index), ProgramStatement::Seq(statements)) => {
-                    statements.get(*index)?
-                }
-                (KernelLoopStep::Then, ProgramStatement::If { then_branch, .. }) => then_branch,
-                (KernelLoopStep::Else, ProgramStatement::If { else_branch, .. }) => else_branch,
-                _ => return None,
-            };
-        }
-        matches!(statement, ProgramStatement::Loop { .. }).then_some(statement)
     }
 }
 
@@ -1720,7 +1697,8 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     let paths = previous
         .kernel_loop_paths
         .get_or_init(|| std::sync::Arc::new(KernelLoopPaths::of(previous.function.body())));
-    let Some(body) = paths.replaced(previous.function.body(), loop_index, &lowered) else {
+    let Some((body, original)) = paths.replaced(previous.function.body(), loop_index, &lowered)
+    else {
         return Ok(None);
     };
     #[cfg(debug_assertions)]
@@ -1737,10 +1715,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     // The paths still hold for `body` when the lowered loop holds as many
     // loops as the one it replaced.
     let kernel_loop_paths = std::sync::OnceLock::new();
-    if paths
-        .loop_at(previous.function.body(), loop_index)
-        .is_some_and(|replaced| count_kernel_loops(replaced) == count_kernel_loops(&lowered))
-    {
+    if count_kernel_loops(original) == count_kernel_loops(&lowered) {
         let _ = kernel_loop_paths.set(paths.clone());
     }
     // `body` numbers every loop before `lowered` as `previous.function`
