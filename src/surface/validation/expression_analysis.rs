@@ -60,8 +60,57 @@ impl<'a> AnalysisInput<'a> {
     }
 
     fn any_child(self, mut visit: impl FnMut(Self) -> bool) -> bool {
+        match self {
+            Self::Term(term) => Self::term_inputs(term, visit),
+            Self::Resource(_) => false,
+            Self::Proposition(prop) => {
+                use SyntaxProposition as P;
+                match prop {
+                    P::Value(term)
+                    | P::FloatClassification {
+                        expression: term, ..
+                    }
+                    | P::Defined { expression: term }
+                    | P::IsA { pointer: term, .. } => visit(Self::Term(term)),
+                    P::Comparison { left, right, .. } => {
+                        visit(Self::Term(left)) || visit(Self::Term(right))
+                    }
+                    P::Separate { left, right }
+                    | P::Contains {
+                        parent: left,
+                        child: right,
+                    } => visit(Self::Resource(left)) || visit(Self::Resource(right)),
+                    P::ResourceViewable { resource } => visit(Self::Resource(resource)),
+                    P::Loadable { .. } => false,
+                    P::At {
+                        proposition: body, ..
+                    }
+                    | P::Not(body)
+                    | P::ForAll { body, .. }
+                    | P::Exists { body, .. } => visit(Self::Proposition(body)),
+                    P::And(left, right) | P::Or(left, right) | P::Implies(left, right) => {
+                        visit(Self::Proposition(left)) || visit(Self::Proposition(right))
+                    }
+                    P::RangeAll {
+                        start, end, body, ..
+                    }
+                    | P::RangeAny {
+                        start, end, body, ..
+                    } => {
+                        visit(Self::Term(start))
+                            || visit(Self::Term(end))
+                            || visit(Self::Proposition(body))
+                    }
+                    P::PredicateCall { arguments, .. } => {
+                        arguments.iter().any(|arg| visit(Self::Term(arg)))
+                    }
+                }
+            }
+        }
+    }
+
+    fn term_inputs(term: &'a SyntaxTerm, mut visit: impl FnMut(Self) -> bool) -> bool {
         use SyntaxTerm as T;
-        let Self::Term(term) = self else { return false };
         let mut has = |child| visit(Self::Term(child));
         match term {
             T::IntegerContext(inner)
@@ -255,69 +304,15 @@ pub(in crate::surface) fn collect_resource_count_families(
     proposition: &SyntaxProposition,
     families: &mut BTreeSet<String>,
 ) {
-    fn collect_expression(expression: &SyntaxTerm, families: &mut BTreeSet<String>) {
-        if let SyntaxTerm::ResourceCount(resource) = expression
+    fn collect(input: AnalysisInput<'_>, families: &mut BTreeSet<String>) {
+        if let AnalysisInput::Term(SyntaxTerm::ResourceCount(resource)) = input
             && let ResourceClause::Declared { name, .. } = resource.as_ref()
         {
             families.insert(name.clone());
         }
-        AnalysisInput::Term(expression).for_each_child(|input| match input {
-            AnalysisInput::Term(term) => collect_expression(term, families),
-            AnalysisInput::Proposition(prop) => collect_resource_count_families(prop, families),
-            AnalysisInput::Resource(_) => {}
-        });
+        input.for_each_child(|child| collect(child, families));
     }
-
-    match proposition {
-        SyntaxProposition::Value(expression) => collect_expression(expression, families),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            collect_expression(left, families);
-            collect_expression(right, families);
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            collect_expression(expression, families);
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => collect_expression(expression, families),
-        SyntaxProposition::At { proposition, .. }
-        | SyntaxProposition::Not(proposition)
-        | SyntaxProposition::ForAll {
-            body: proposition, ..
-        }
-        | SyntaxProposition::Exists {
-            body: proposition, ..
-        } => {
-            collect_resource_count_families(proposition, families);
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            collect_resource_count_families(left, families);
-            collect_resource_count_families(right, families);
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            collect_expression(start, families);
-            collect_expression(end, families);
-            collect_resource_count_families(body, families);
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_expression(argument, families);
-            }
-        }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => {}
-    }
+    collect(AnalysisInput::Proposition(proposition), families);
 }
 
 pub(in crate::surface) fn collect_called_predicates(
@@ -454,43 +449,12 @@ fn proposition_contains_at_expression_where(
 }
 
 fn search_proposition(proposition: &SyntaxProposition, search: ExpressionSearch<'_>) -> bool {
-    let recur = |prop: &SyntaxProposition| search_proposition(prop, search);
-    let resource_has = |subject: &ResourceSubject| search_resource_subject(subject, search);
-    let has = |term: &SyntaxTerm| search_expression(term, search);
-    match proposition {
-        SyntaxProposition::Value(expression) => has(expression),
-
-        SyntaxProposition::Comparison { left, right, .. } => has(left) || has(right),
-        SyntaxProposition::FloatClassification { expression, .. } => has(expression),
-        SyntaxProposition::Separate { left, right } => resource_has(left) || resource_has(right),
-        SyntaxProposition::ResourceViewable { resource } => resource_has(resource),
-        SyntaxProposition::Contains { parent, child } => {
-            resource_has(parent) || resource_has(child)
-        }
-        SyntaxProposition::Loadable { .. } => false,
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => has(expression),
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => search.matches_selector(selector) || recur(proposition),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => recur(left) || recur(right),
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => recur(body),
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => has(start) || has(end) || recur(body),
-        SyntaxProposition::PredicateCall { arguments, .. } => arguments.iter().any(has),
+    if let SyntaxProposition::At { selector, .. } = proposition
+        && search.matches_selector(selector)
+    {
+        return true;
     }
+    AnalysisInput::Proposition(proposition).any_child(|child| search_input(child, search))
 }
 
 pub(in crate::surface) fn collect_click_function_calls(
@@ -600,72 +564,8 @@ pub(in crate::surface) fn collect_click_function_calls_in_proposition(
     calls: &mut BTreeSet<String>,
 ) {
     for proposition in super::proposition_leaves(proposition) {
-        collect_click_function_calls_in_proposition_one(proposition, calls);
-    }
-}
-
-fn collect_click_function_calls_in_proposition_one(
-    proposition: &SyntaxProposition,
-    calls: &mut BTreeSet<String>,
-) {
-    match proposition {
-        SyntaxProposition::Value(expression) => collect_click_function_calls(expression, calls),
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            collect_click_function_calls(left, calls);
-            collect_click_function_calls(right, calls);
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            collect_click_function_calls(expression, calls);
-        }
-        SyntaxProposition::Separate { left, right } => {
-            collect_click_function_calls_in_resource_subject(left, calls);
-            collect_click_function_calls_in_resource_subject(right, calls);
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            collect_click_function_calls_in_resource_subject(resource, calls)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            collect_click_function_calls_in_resource_subject(parent, calls);
-            collect_click_function_calls_in_resource_subject(child, calls);
-        }
-        SyntaxProposition::Loadable { .. } => {}
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => {
-            collect_click_function_calls(expression, calls);
-        }
-        SyntaxProposition::At { proposition, .. } => {
-            collect_click_function_calls_in_proposition(proposition, calls);
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            collect_click_function_calls_in_proposition(left, calls);
-            collect_click_function_calls_in_proposition(right, calls);
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            collect_click_function_calls_in_proposition(body, calls);
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            collect_click_function_calls(start, calls);
-            collect_click_function_calls(end, calls);
-            collect_click_function_calls_in_proposition(body, calls);
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_click_function_calls(argument, calls);
-            }
-        }
+        AnalysisInput::Proposition(proposition)
+            .for_each_child(|input| collect_input_calls(input, calls));
     }
 }
 
