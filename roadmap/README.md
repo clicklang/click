@@ -7,7 +7,6 @@ demonstration. Reproduced false acceptances block launch. Launch also
 requires a tagged release with C++ and Rust bundles and
 [clean installs on both launch hosts](../design/supporting-more-languages.md#frontend-release-checks).
 
-- [Migrate off `OldMachineTerm`](kernel-term-split.md) (highest priority)
 - [Verify the core sequential operations on pinned Linux rbtree source](rbtree-example.md)
 - [Deliver a Rust language baseline that ordinary small crates meet](rust-language-baseline.md)
 
