@@ -8640,7 +8640,7 @@ fn loop_written_automatic_objects(
     escaped: &BTreeSet<BindingName>,
 ) -> Vec<MemoryRange> {
     let mut names = escaped.clone();
-    for_each_statement_expression(body, &mut |expression| {
+    for_each_statement_expression(body, IndirectCallees::Include, &mut |expression| {
         collect_variable_names(expression, &mut names);
     });
     names
@@ -8671,10 +8671,17 @@ fn loop_written_automatic_objects(
         .collect()
 }
 
+#[derive(Clone, Copy)]
+enum IndirectCallees {
+    Include,
+    Skip,
+}
+
 /// Calls `visit` on each expression `statement` and its nested statements
 /// evaluate.
 fn for_each_statement_expression<'a>(
     statement: &'a ProgramStatement,
+    callees: IndirectCallees,
     visit: &mut impl FnMut(&'a ProgramExpression),
 ) {
     match statement {
@@ -8727,7 +8734,7 @@ fn for_each_statement_expression<'a>(
         | ProgramStatement::CallResult {
             arguments, callee, ..
         } => {
-            if let Some(callee) = callee {
+            if let (IndirectCallees::Include, Some(callee)) = (callees, callee) {
                 visit(&callee.pointer);
             }
             arguments.iter().for_each(&mut *visit);
@@ -8750,7 +8757,7 @@ fn for_each_statement_expression<'a>(
         }
         ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
-                for_each_statement_expression(statement, visit);
+                for_each_statement_expression(statement, callees, visit);
             }
         }
         ProgramStatement::TryCatchInt32 {
@@ -8760,8 +8767,8 @@ fn for_each_statement_expression<'a>(
             body: try_body,
             cleanup: handler,
         } => {
-            for_each_statement_expression(try_body, visit);
-            for_each_statement_expression(handler, visit);
+            for_each_statement_expression(try_body, callees, visit);
+            for_each_statement_expression(handler, callees, visit);
         }
         ProgramStatement::If {
             condition,
@@ -8769,8 +8776,8 @@ fn for_each_statement_expression<'a>(
             else_branch,
         } => {
             visit(condition);
-            for_each_statement_expression(then_branch, visit);
-            for_each_statement_expression(else_branch, visit);
+            for_each_statement_expression(then_branch, callees, visit);
+            for_each_statement_expression(else_branch, callees, visit);
         }
 
         ProgramStatement::Loop {
@@ -8784,18 +8791,18 @@ fn for_each_statement_expression<'a>(
             if let Some(condition) = condition {
                 visit(condition);
             }
-            for_each_statement_expression(body, visit);
+            for_each_statement_expression(body, callees, visit);
             if let Some(test) = test {
-                for_each_statement_expression(&test.statement, visit);
+                for_each_statement_expression(&test.statement, callees, visit);
             }
             if let Some(update) = update {
-                for_each_statement_expression(update, visit);
+                for_each_statement_expression(update, callees, visit);
             }
         }
         ProgramStatement::Switch { expression, cases } => {
             visit(expression);
             for case in cases {
-                for_each_statement_expression(&case.body, visit);
+                for_each_statement_expression(&case.body, callees, visit);
             }
         }
     }
@@ -8805,128 +8812,9 @@ pub(crate) fn collect_address_taken_locals(
     statement: &ProgramStatement,
     names: &mut BTreeSet<BindingName>,
 ) {
-    match statement {
-        ProgramStatement::EndAutomaticLifetimes { .. } => {}
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                collect_address_taken_in_expression(expression, names);
-            }
-        }
-        ProgramStatement::Assign { expression, .. } => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. } => {
-            for argument in arguments {
-                collect_address_taken_in_expression(argument, names);
-            }
-        }
-        ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => {
-            for argument in arguments {
-                collect_address_taken_in_expression(argument, names);
-            }
-        }
-        ProgramStatement::HeapAllocate { .. } => {}
-        ProgramStatement::HeapFree { pointer } => {
-            collect_address_taken_in_expression(pointer, names);
-        }
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => collect_address_taken_in_expression(condition, names),
-        ProgramStatement::Return(expression) | ProgramStatement::Throw(expression) => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramStatement::Store { pointer, value } => {
-            collect_address_taken_in_expression(pointer, names);
-            collect_address_taken_in_expression(value, names);
-        }
-        ProgramStatement::TypedStore { pointer, value, .. } => {
-            collect_address_taken_in_expression(pointer, names);
-            collect_address_taken_in_expression(value, names);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            collect_address_taken_in_expression(target, names);
-            collect_address_taken_in_expression(source, names);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            collect_address_taken_in_expression(target, names);
-            collect_address_taken_in_expression(operand, names);
-        }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                collect_address_taken_locals(statement, names);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_address_taken_locals(try_body, names);
-            collect_address_taken_locals(handler, names);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_address_taken_in_expression(condition, names);
-            collect_address_taken_locals(then_branch, names);
-            collect_address_taken_locals(else_branch, names);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                collect_address_taken_in_expression(condition, names);
-            }
-            collect_address_taken_locals(body, names);
-            if let Some(test) = test {
-                collect_address_taken_locals(&test.statement, names);
-            }
-            if let Some(update) = update {
-                collect_address_taken_locals(update, names);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            collect_address_taken_in_expression(expression, names);
-            for case in cases {
-                collect_address_taken_locals(&case.body, names);
-            }
-        }
-    }
+    for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
+        collect_address_taken_in_expression(expression, names);
+    });
 }
 
 pub(super) fn collect_address_taken_in_expression(
