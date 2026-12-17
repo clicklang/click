@@ -523,6 +523,14 @@ fn mutex_authority_key(resource: &Resource) -> Option<(ResourceFamily, Address)>
     })
 }
 
+fn indexed_instance_identity(resource: &Resource) -> Option<InstanceId> {
+    match resource {
+        Resource::ConditionalMutexGuard(carrier) => Some(carrier.identity),
+        Resource::Instance(instance) => Some(instance.identity),
+        _ => None,
+    }
+}
+
 impl ResourceContextIndex {
     /// Files or withdraws one identity as able to fail instance validity:
     /// held twice, or held once with other than one owned unit.
@@ -654,35 +662,21 @@ impl ResourceContextIndex {
                     insert_resource_index_entry(&result.observed_publications, (), entry);
             }
         }
-        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
-            result.instances =
-                insert_resource_index_entry(&result.instances, carrier.identity, entry);
+        if let Some(identity) = indexed_instance_identity(fact.resource()) {
+            result.instances = insert_resource_index_entry(&result.instances, identity, entry);
             if !fact.has_valid_exclusive_access() {
                 let count = result
                     .invalid_instance_access
-                    .get(&carrier.identity)
+                    .get(&identity)
                     .copied()
                     .unwrap_or(0);
                 result.invalid_instance_access = result
                     .invalid_instance_access
-                    .with_inserted(carrier.identity, count + 1);
+                    .with_inserted(identity, count + 1);
             }
-            result.refresh_suspect_instance(carrier.identity);
+            result.refresh_suspect_instance(identity);
         }
         if let Resource::Instance(instance) = fact.resource() {
-            result.instances =
-                insert_resource_index_entry(&result.instances, instance.identity, entry);
-            if !fact.has_valid_exclusive_access() {
-                let count = result
-                    .invalid_instance_access
-                    .get(&instance.identity)
-                    .copied()
-                    .unwrap_or(0);
-                result.invalid_instance_access = result
-                    .invalid_instance_access
-                    .with_inserted(instance.identity, count + 1);
-            }
-            result.refresh_suspect_instance(instance.identity);
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
@@ -1068,46 +1062,28 @@ impl ResourceContextIndex {
                     remove_resource_index_entry(&result.observed_publications, &(), entry);
             }
         }
-        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
-            result.instances =
-                remove_resource_index_entry(&result.instances, &carrier.identity, entry);
-            if !fact.has_valid_exclusive_access() {
-                let count = *result
-                    .invalid_instance_access
-                    .get(&carrier.identity)
-                    .expect("indexed invalid access");
-                result.invalid_instance_access = if count == 1 {
-                    result
-                        .invalid_instance_access
-                        .without_key(&carrier.identity)
-                } else {
-                    result
-                        .invalid_instance_access
-                        .with_inserted(carrier.identity, count - 1)
-                };
-            }
-            result.refresh_suspect_instance(carrier.identity);
-        }
-        if let Resource::Instance(instance) = fact.resource() {
-            result.instances =
-                remove_resource_index_entry(&result.instances, &instance.identity, entry);
+        if let Some(identity) = indexed_instance_identity(fact.resource()) {
+            result.instances = remove_resource_index_entry(&result.instances, &identity, entry);
             if !fact.has_valid_exclusive_access() {
                 let count = result
                     .invalid_instance_access
-                    .get(&instance.identity)
+                    .get(&identity)
                     .copied()
-                    .expect("invalid instance access count exists");
+                    .expect(match fact.resource() {
+                        Resource::ConditionalMutexGuard(_) => "indexed invalid access",
+                        _ => "invalid instance access count exists",
+                    });
                 result.invalid_instance_access = if count == 1 {
-                    result
-                        .invalid_instance_access
-                        .without_key(&instance.identity)
+                    result.invalid_instance_access.without_key(&identity)
                 } else {
                     result
                         .invalid_instance_access
-                        .with_inserted(instance.identity, count - 1)
+                        .with_inserted(identity, count - 1)
                 };
             }
-            result.refresh_suspect_instance(instance.identity);
+            result.refresh_suspect_instance(identity);
+        }
+        if let Resource::Instance(instance) = fact.resource() {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
