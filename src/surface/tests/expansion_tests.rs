@@ -1,6 +1,19 @@
 use super::*;
 use crate::surface::claim_labels::replay_expanded_claim;
 
+#[track_caller]
+fn replay_expanded_theorem(
+    source: &str,
+    expanded: &str,
+    selected_claim: &str,
+) -> Result<Vec<VerifiedPureTheorem>, String> {
+    let claim =
+        crate::surface::claim_labels::claim_after_expansion(source, expanded, &[], selected_claim);
+    without_implicit_solve_for_claim(&claim, || {
+        verify_click_theorems(expanded).map_err(|error| error.report())
+    })
+}
+
 #[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
@@ -773,16 +786,8 @@ fn algebraic_constructor_matches_expand_without_normalize() {
                 .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
             assert!(expanded.contains("close();"), "{label}\n{expanded}");
             assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
-            without_implicit_solve_for_claim(
-                &crate::surface::claim_labels::claim_after_expansion(
-                    &source,
-                    &expanded,
-                    &[],
-                    &selected_claim,
-                ),
-                || verify_click_theorems(&expanded).map_err(|error| error.report()),
-            )
-            .unwrap_or_else(|error| panic!("{label}: {error}\n{expanded}"));
+            replay_expanded_theorem(&source, &expanded, &selected_claim)
+                .unwrap_or_else(|error| panic!("{label}: {error}\n{expanded}"));
         }
     }
 }
@@ -875,16 +880,8 @@ fn closed_decimal_calculations_expand_without_normalize() {
             "{label}\n{expanded}"
         );
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap_or_else(|error| panic!("{label}\n{error}\n{expanded}"));
+        replay_expanded_theorem(source, &expanded, &selected_claim)
+            .unwrap_or_else(|error| panic!("{label}\n{error}\n{expanded}"));
     }
 }
 
@@ -2828,16 +2825,7 @@ fn unchanged_machine_fold_expands_to_known() {
     let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
     assert!(!expanded.contains("normalize()"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 
     let source = "theorem keep(lo: int32, hi: int32, seed: int32) {
         ensures to_integer((lo..hi).fold(seed, |acc: int32, item: int32| -> int32 { acc }))
@@ -2885,16 +2873,7 @@ fn selected_interval_exclusion_expands_and_rechecks() {
         let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
         assert!(!expanded.contains("normalize()"), "{expanded}");
         assert!(!expanded.contains("contradiction("), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
     let omitted = source.replace("deduce(x <= -1)", "deduce()");
     assert!(verify_click_theorems(&omitted).is_err());
@@ -3044,16 +3023,7 @@ fn structural_induction_resolves_local_and_global_calls_after_expansion() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &[], label);
         let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
         assert!(expanded.contains("apply(ih(tail));"), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
 }
 
@@ -3075,16 +3045,8 @@ fn assert_induction_application_expands_missing_premises(source: &str, label: &s
         .split_once(call)
         .unwrap_or_else(|| panic!("{expanded}"));
     assert!(before.contains("have "), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    replay_expanded_theorem(source, &expanded, &selected_claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]
@@ -12919,16 +12881,7 @@ fn computed_sequence_negations_expand_to_known() {
         });
         assert!(claim.contains("close();"), "{claim}");
         assert!(!claim.contains("normalize()"), "{claim}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
 
     let mixed = "theorem mixed(x: int32) {
@@ -13134,16 +13087,7 @@ fn signed_machine_division_fixture_expands_without_normalize() {
             .unwrap_or_else(|error| panic!("{}", error.report()));
         assert!(expanded.contains("close();"), "{expanded}");
         assert!(!expanded.contains("normalize()"), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                signed,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(signed, &expanded, &selected_claim).unwrap();
     }
 }
 
@@ -21579,16 +21523,7 @@ fn constructor_match_after_checked_rewrite_expands_to_known() {
     assert!(expanded.contains("rewrite(xs,"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 
     let wrong_field = source.replace("Cons(second, tail)", "Cons(first, tail)");
     assert_ne!(source, wrong_field);
@@ -28444,16 +28379,7 @@ fn solve_discovered_theorem_expands_to_a_bare_application() {
         expanded.contains("apply(shifted_bound(value));"),
         "{expanded}"
     );
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     let unlisted = source.replace("deduce(0 <= value);", "deduce();");
     assert_ne!(unlisted, source);
     assert!(verify_click_theorems(&unlisted).is_err());
@@ -28471,16 +28397,7 @@ fn known_argument_evaluation_expands_without_an_extra_proof() {
     );
     assert!(!expanded.contains("have "), "{expanded}");
     assert!(!expanded.contains(" using {"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 }
 
 #[test]
