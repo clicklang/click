@@ -445,38 +445,43 @@ impl Parser {
         Ok((length, initializers))
     }
 
-    pub(super) fn parse_aggregate_array_designator(
-        &mut self,
-        object_name: &str,
-        length: u32,
-    ) -> Result<u32, CSyntaxError> {
+    fn parse_literal_designator_index(&mut self, kind: &str) -> Result<u32, CSyntaxError> {
         let index = match self.next() {
             Some(Token::Number(number)) => {
                 let magnitude = parse_integer_literal_magnitude(&number).map_err(|reason| {
                     self.error_at_previous(format!(
-                        "invalid aggregate array designator index `{number}`: {reason}"
+                        "invalid {kind} designator index `{number}`: {reason}"
                     ))
                 })?;
                 u32::try_from(magnitude).map_err(|_| {
                     self.error_at_previous(format!(
-                        "aggregate array designator index `{number}` is out of range"
+                        "{kind} designator index `{number}` is out of range"
                     ))
                 })?
             }
             Some(Token::CharLiteral(value)) => self.character_designator_index(value)?,
             Some(token) => {
                 return Err(self.error_at_previous(format!(
-                    "aggregate array designators currently require integer literals, got {}",
+                    "{kind} designators currently require integer literals, got {}",
                     token.describe()
                 )));
             }
             None => {
-                return Err(self.error_here(
-                    "aggregate array designators currently require an integer literal",
-                ));
+                return Err(self.error_here(format!(
+                    "{kind} designators currently require an integer literal"
+                )));
             }
         };
         self.expect(Token::RBracket)?;
+        Ok(index)
+    }
+
+    pub(super) fn parse_aggregate_array_designator(
+        &mut self,
+        object_name: &str,
+        length: u32,
+    ) -> Result<u32, CSyntaxError> {
+        let index = self.parse_literal_designator_index("aggregate array")?;
         if index >= length {
             return Err(self.error_here(format!(
                 "aggregate array designator index `{index}` is out of bounds for `{object_name}[{length}]`"
@@ -1090,33 +1095,7 @@ impl Parser {
         depth: usize,
         length: u32,
     ) -> Result<u32, CSyntaxError> {
-        let index = match self.next() {
-            Some(Token::Number(number)) => {
-                let magnitude = parse_integer_literal_magnitude(&number).map_err(|reason| {
-                    self.error_at_previous(format!(
-                        "invalid local struct array designator index `{number}`: {reason}"
-                    ))
-                })?;
-                u32::try_from(magnitude).map_err(|_| {
-                    self.error_at_previous(format!(
-                        "local struct array designator index `{number}` is out of range"
-                    ))
-                })?
-            }
-            Some(Token::CharLiteral(value)) => self.character_designator_index(value)?,
-            Some(token) => {
-                return Err(self.error_at_previous(format!(
-                    "local struct array designators currently require integer literals, got {}",
-                    token.describe()
-                )));
-            }
-            None => {
-                return Err(self.error_here(
-                    "local struct array designators currently require an integer literal",
-                ));
-            }
-        };
-        self.expect(Token::RBracket)?;
+        let index = self.parse_literal_designator_index("local struct array")?;
         if index >= length {
             return Err(self.error_here(format!(
                 "local struct array designator index `{index}` is out of bounds for `struct {struct_name}` dimension {depth} of length {length}"

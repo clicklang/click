@@ -5727,135 +5727,44 @@ fn apply_program_int32_with_valid_shift_count(
     right_is_64_bit: bool,
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
-    if right_is_64_bit {
-        return apply_program_int32_with_valid_wide_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            unsigned_count,
-            apply_valid_count,
-        );
-    }
-    if unsigned_count {
-        return apply_program_int32_with_nonnegative_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            MachineIntegerType::UInt32,
-            apply_valid_count,
-        );
-    }
-    let negative_count = StoredConditionTerm::machine_compare(
-        MachineIntegerType::Int32,
-        CompareRelation::LessThan,
-        [
-            MachineOperandView::Shared(&right),
-            MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int32, 0)),
-        ],
-    );
-    match decide_stored_with_facts(assumptions, &facts, &negative_count) {
-        Some(true) => {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
-                facts,
-                obligations,
-            }];
-        }
-        Some(false) => {
-            return apply_program_int32_with_nonnegative_shift_count(
-                left,
-                right,
-                facts,
-                obligations,
-                assumptions,
-                MachineIntegerType::Int32,
-                apply_valid_count,
-            );
-        }
-        None => {}
-    }
-
-    let mut normal_facts = facts.clone();
-    add_condition_path_fact(
-        &mut normal_facts,
-        assumptions,
-        negative_count.clone(),
-        false,
-    )
-    .expect("unknown negative shift-count fact should be consistent");
-
-    let mut invalid_facts = facts;
-    add_condition_path_fact(&mut invalid_facts, assumptions, negative_count, true)
-        .expect("unknown negative shift-count fact should be consistent");
-
-    let mut paths = apply_program_int32_with_nonnegative_shift_count(
-        left,
-        right,
-        normal_facts,
-        obligations.clone(),
-        assumptions,
-        MachineIntegerType::Int32,
-        apply_valid_count,
-    );
-    paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
-        facts: invalid_facts,
-        obligations,
+    let count_format = match (right_is_64_bit, unsigned_count) {
+        (false, false) => MachineIntegerType::Int32,
+        (false, true) => MachineIntegerType::UInt32,
+        (true, false) => MachineIntegerType::Int64,
+        (true, true) => MachineIntegerType::UInt64,
+    };
+    let negative_count = (!unsigned_count).then(|| {
+        StoredConditionTerm::machine_compare(
+            count_format,
+            CompareRelation::LessThan,
+            [
+                MachineOperandView::Shared(&right),
+                MachineOperandView::Shared(&KernelTerm::machine_word(count_format, 0)),
+            ],
+        )
     });
-    paths
-}
-
-fn apply_program_int32_with_valid_wide_shift_count(
-    left: KernelTerm,
-    right: KernelTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    unsigned_count: bool,
-    apply_valid_count: ValidShiftCountEvaluator,
-) -> Vec<ExpressionPath> {
-    if unsigned_count {
-        return apply_program_int32_with_nonnegative_shift_count(
+    let check_limit = |facts, obligations| {
+        apply_program_int32_with_nonnegative_shift_count(
             left,
             right,
             facts,
             obligations,
             assumptions,
-            MachineIntegerType::UInt64,
+            count_format,
             apply_valid_count,
-        );
+        )
+    };
+    match negative_count {
+        Some(negative) => split_on_undefined_behavior(
+            negative,
+            UndefinedBehavior::InvalidShift,
+            facts,
+            obligations,
+            assumptions,
+            check_limit,
+        ),
+        None => check_limit(facts, obligations),
     }
-
-    let negative_count = StoredConditionTerm::machine_compare(
-        MachineIntegerType::Int64,
-        CompareRelation::LessThan,
-        [
-            MachineOperandView::Shared(&right),
-            MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int64, 0)),
-        ],
-    );
-    split_on_undefined_behavior(
-        negative_count,
-        UndefinedBehavior::InvalidShift,
-        facts,
-        obligations,
-        assumptions,
-        |facts, obligations| {
-            apply_program_int32_with_nonnegative_shift_count(
-                left,
-                right,
-                facts,
-                obligations,
-                assumptions,
-                MachineIntegerType::Int64,
-                apply_valid_count,
-            )
-        },
-    )
 }
 
 fn apply_program_int32_with_nonnegative_shift_count(
@@ -5928,49 +5837,23 @@ fn apply_program_int32_shift_left_valid_count(
             MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int32, 0)),
         ],
     );
-    match decide_stored_with_facts(assumptions, &facts, &negative_left) {
-        Some(true) => {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
-                facts,
-                obligations,
-            }];
-        }
-        Some(false) => {
-            return apply_program_int32_shift_left_nonnegative(
+    split_on_undefined_behavior(
+        negative_left,
+        UndefinedBehavior::InvalidShift,
+        facts,
+        obligations,
+        assumptions,
+        |facts, obligations| {
+            apply_program_int32_shift_left_nonnegative(
                 left,
                 right,
                 facts,
                 obligations,
                 assumptions,
                 unsigned_count,
-            );
-        }
-        None => {}
-    }
-
-    let mut normal_facts = facts.clone();
-    add_condition_path_fact(&mut normal_facts, assumptions, negative_left.clone(), false)
-        .expect("unknown negative left-shift operand fact should be consistent");
-
-    let mut invalid_facts = facts;
-    add_condition_path_fact(&mut invalid_facts, assumptions, negative_left, true)
-        .expect("unknown negative left-shift operand fact should be consistent");
-
-    let mut paths = apply_program_int32_shift_left_nonnegative(
-        left,
-        right,
-        normal_facts,
-        obligations.clone(),
-        assumptions,
-        unsigned_count,
-    );
-    paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
-        facts: invalid_facts,
-        obligations,
-    });
-    paths
+            )
+        },
+    )
 }
 
 fn apply_program_int32_shift_left_nonnegative(

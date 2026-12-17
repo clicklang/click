@@ -25,6 +25,50 @@ impl<'a> ValidationPlaces<'a> {
         }
     }
 
+    fn validate_catch_binding(
+        &self,
+        binding: &CppPlace,
+        logical_source: &str,
+        alias_sources: Option<&BTreeSet<String>>,
+    ) -> Result<(), String> {
+        binding.span.validate(logical_source)?;
+        if binding.declaration_id.is_empty() || binding.name.is_empty() {
+            return Err("C++ catch binding is missing declaration identity".into());
+        }
+        require_int32(&binding.value_type, false, "catch binding")?;
+        if let Some(sources) = alias_sources {
+            binding.value_type.validate_aliases_in(sources)?;
+        }
+        if self.contains_key(&binding.declaration_id) || self.contains_name(&binding.name) {
+            return Err(format!(
+                "C++ catch binding `{}` shadows another supported place",
+                binding.name
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_handler(
+        &self,
+        binding: &CppPlace,
+        handler: &[CppStatement],
+        records: &RecordIndex<'_>,
+        logical_source: &str,
+    ) -> Result<(), String> {
+        let mut scope = self.child();
+        scope.insert_name(binding.name.clone());
+        scope
+            .insert(
+                binding.declaration_id.clone(),
+                (binding.name.clone(), binding.value_type.clone()),
+            )
+            .map_err(|()| "duplicate C++ catch binding identity")?;
+        for statement in handler {
+            statement.validate(&scope, records, logical_source)?;
+        }
+        Ok(())
+    }
+
     fn get(&self, id: &str) -> Option<&(String, CppType)> {
         self.declarations
             .get(id)
@@ -3506,20 +3550,7 @@ impl CppFunction {
                     );
                 }
                 span.validate(logical_source)?;
-                binding.span.validate(logical_source)?;
-                if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                    return Err("C++ catch binding is missing declaration identity".into());
-                }
-                require_int32(&binding.value_type, false, "catch binding")?;
-                binding.value_type.validate_aliases_in(alias_sources)?;
-                if places.contains_key(&binding.declaration_id)
-                    || places.contains_name(&binding.name)
-                {
-                    return Err(format!(
-                        "C++ catch binding `{}` shadows another supported place",
-                        binding.name
-                    ));
-                }
+                places.validate_catch_binding(binding, logical_source, Some(alias_sources))?;
                 if let [
                     CppStatement::Scope {
                         body,
@@ -3559,17 +3590,7 @@ impl CppFunction {
                         member.validate(&places, records, logical_source)?;
                     }
                 }
-                let mut handler_places = places.child();
-                debug_assert!(!handler_places.contains_name(&binding.name));
-                handler_places.insert_name(binding.name.clone());
-                let inserted = handler_places.insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                );
-                debug_assert!(inserted.is_ok());
-                for member in handler {
-                    member.validate(&handler_places, records, logical_source)?;
-                }
+                places.validate_handler(binding, handler, records, logical_source)?;
             } else if let CppStatement::Scope {
                 body,
                 cleanups,
@@ -3659,20 +3680,7 @@ impl CppFunction {
                 try_span.validate(logical_source)?;
                 condition.validate(&places, records, logical_source)?;
                 require_bool(condition.value_type(), false, "if condition")?;
-                binding.span.validate(logical_source)?;
-                if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                    return Err("C++ catch binding is missing declaration identity".into());
-                }
-                require_int32(&binding.value_type, false, "catch binding")?;
-                binding.value_type.validate_aliases_in(alias_sources)?;
-                if places.contains_key(&binding.declaration_id)
-                    || places.contains_name(&binding.name)
-                {
-                    return Err(format!(
-                        "C++ catch binding `{}` shadows another supported place",
-                        binding.name
-                    ));
-                }
+                places.validate_catch_binding(binding, logical_source, Some(alias_sources))?;
                 validate_nested_scope(
                     body,
                     cleanups,
@@ -3682,17 +3690,7 @@ impl CppFunction {
                     logical_source,
                     &self.name,
                 )?;
-                let mut handler_places = places.child();
-                debug_assert!(!handler_places.contains_name(&binding.name));
-                handler_places.insert_name(binding.name.clone());
-                let inserted = handler_places.insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                );
-                debug_assert!(inserted.is_ok());
-                for member in handler {
-                    member.validate(&handler_places, records, logical_source)?;
-                }
+                places.validate_handler(binding, handler, records, logical_source)?;
                 nested_scopes += 1;
                 nested_scope_outer_cleanup_counts.push(0);
                 has_conditional_cleanup_scope = true;
@@ -5781,31 +5779,11 @@ fn validate_loop_body(
             } = statement
         {
             span.validate(logical_source)?;
-            binding.span.validate(logical_source)?;
-            if binding.declaration_id.is_empty() || binding.name.is_empty() {
-                return Err("C++ catch binding is missing declaration identity".into());
-            }
-            require_int32(&binding.value_type, false, "catch binding")?;
-            if scope.contains_key(&binding.declaration_id) || scope.contains_name(&binding.name) {
-                return Err(format!(
-                    "C++ catch binding `{}` shadows another supported place",
-                    binding.name
-                ));
-            }
+            scope.validate_catch_binding(binding, logical_source, None)?;
             for statement in try_body {
                 statement.validate(&scope, records, logical_source)?;
             }
-            let mut handler_scope = scope.child();
-            handler_scope.insert_name(binding.name.clone());
-            handler_scope
-                .insert(
-                    binding.declaration_id.clone(),
-                    (binding.name.clone(), binding.value_type.clone()),
-                )
-                .map_err(|()| "duplicate C++ catch binding identity")?;
-            for statement in handler {
-                statement.validate(&handler_scope, records, logical_source)?;
-            }
+            scope.validate_handler(binding, handler, records, logical_source)?;
             continue;
         }
         let CppStatement::Declare {

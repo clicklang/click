@@ -1739,56 +1739,18 @@ fn checked_driver_refusal(
     )).with_kind(ClickErrorKind::Internal)
 }
 
-pub(in crate::surface) fn prove_claim_by_tactics(
-    expansion_capture: Option<&mut ExpansionCapture>,
-    source_path: &str,
-    function_block: &FunctionBlock,
-    parsed_function: &crate::languages::interface::ImportedFunction,
-    claim: &FunctionClaimRef<'_>,
-    claim_label: &crate::surface::ClaimId,
-    function_environment: &ExecutionEnvironment,
-    spec_definitions: SpecDefinitions<'_>,
-    resource_environment: &ResourceEnvironment,
-    theorem_environment: &TheoremEnvironment,
-    function_source_registry: Arc<FunctionSourceRegistry>,
-    tactics: &[ProofTactic],
-    tactic_source: ProofTacticSource,
-) -> Result<ClaimProofResult, ClickError> {
-    if tactics.is_empty() {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` has an empty explicit proof script"
-        )));
-    }
-    if crate::surface::sorry_outside_have_bodies(tactics) {
-        return Err(ClickError::new(format!(
-            "`{claim_label}` uses `sorry` outside a `have` body; `sorry` is only allowed as a complete contract proof body or a complete `have` body"
-        )));
-    }
-    prove_claims_by_checked_tactics(
-        expansion_capture,
-        source_path,
-        function_block,
-        parsed_function,
-        std::slice::from_ref(claim),
-        claim_label,
-        false,
-        function_environment,
-        spec_definitions,
-        resource_environment,
-        theorem_environment,
-        function_source_registry,
-        tactics,
-        tactic_source,
-    )
+pub(in crate::surface) enum TacticTarget<'a, 'c> {
+    Single(&'a FunctionClaimRef<'c>, &'a crate::surface::ClaimId),
+    Group(&'a [FunctionClaimRef<'c>]),
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn prove_claims_by_grouped_tactics(
-    expansion_capture: Option<&mut ExpansionCapture>,
+pub(in crate::surface) fn prove_claims_by_tactics(
+    mut expansion_capture: Option<&mut ExpansionCapture>,
     source_path: &str,
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
-    claims: &[FunctionClaimRef<'_>],
+    target: TacticTarget<'_, '_>,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
@@ -1797,15 +1759,23 @@ pub(in crate::surface) fn prove_claims_by_grouped_tactics(
     tactics: &[ProofTactic],
     tactic_source: ProofTacticSource,
 ) -> Result<ClaimProofResult, ClickError> {
-    let proof_label = function_block.contract_claim_label();
-    if claims.is_empty() {
-        return Err(ClickError::new(format!(
-            "`{proof_label}` grouped proof has no contract claims"
-        )));
-    }
+    let group_label;
+    let (claims, proof_label, grouped) = match target {
+        TacticTarget::Single(claim, label) => (std::slice::from_ref(claim), label, false),
+        TacticTarget::Group(claims) => {
+            group_label = function_block.contract_claim_label();
+            if claims.is_empty() {
+                return Err(ClickError::new(format!(
+                    "`{group_label}` grouped proof has no contract claims"
+                )));
+            }
+            (claims, &group_label, true)
+        }
+    };
     if tactics.is_empty() {
+        let qualifier = if grouped { "grouped " } else { "" };
         return Err(ClickError::new(format!(
-            "`{proof_label}` has an empty grouped explicit proof script"
+            "`{proof_label}` has an empty {qualifier}explicit proof script"
         )));
     }
     if crate::surface::sorry_outside_have_bodies(tactics) {
@@ -1813,44 +1783,6 @@ pub(in crate::surface) fn prove_claims_by_grouped_tactics(
             "`{proof_label}` uses `sorry` outside a `have` body; `sorry` is only allowed as a complete contract proof body or a complete `have` body"
         )));
     }
-    prove_claims_by_checked_tactics(
-        expansion_capture,
-        source_path,
-        function_block,
-        parsed_function,
-        claims,
-        &proof_label,
-        true,
-        function_environment,
-        spec_definitions,
-        resource_environment,
-        theorem_environment,
-        function_source_registry,
-        tactics,
-        tactic_source,
-    )
-}
-
-/// The proof route shared by single-claim and grouped contract proofs: the
-/// claims the script must establish, the label its diagnostics use, and
-/// whether the script proves the contract as one group.
-#[allow(clippy::too_many_arguments)]
-fn prove_claims_by_checked_tactics(
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    source_path: &str,
-    function_block: &FunctionBlock,
-    parsed_function: &crate::languages::interface::ImportedFunction,
-    claims: &[FunctionClaimRef<'_>],
-    proof_label: &crate::surface::ClaimId,
-    grouped: bool,
-    function_environment: &ExecutionEnvironment,
-    spec_definitions: SpecDefinitions<'_>,
-    resource_environment: &ResourceEnvironment,
-    theorem_environment: &TheoremEnvironment,
-    function_source_registry: Arc<FunctionSourceRegistry>,
-    tactics: &[ProofTactic],
-    tactic_source: ProofTacticSource,
-) -> Result<ClaimProofResult, ClickError> {
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(proof_label);
     let _local_layouts =
         super::surface_synthesis::LocalStructLayoutScope::enter(parsed_function, function_block);
@@ -2207,12 +2139,12 @@ pub(in crate::surface) fn prove_claims_by_implicit_tail(
         tactics.push(ProofTactic::ImplicitSolve);
     }
 
-    let verified = prove_claims_by_grouped_tactics(
+    let verified = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claims,
+        TacticTarget::Group(claims),
         function_environment,
         spec_definitions,
         resource_environment,
@@ -2348,12 +2280,12 @@ pub(in crate::surface) fn prove_claims_by_grouped_script(
     function_source_registry: Arc<FunctionSourceRegistry>,
     tactics: &[ProofTactic],
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
-    let verified = prove_claims_by_grouped_tactics(
+    let verified = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claims,
+        TacticTarget::Group(claims),
         function_environment,
         spec_definitions,
         resource_environment,

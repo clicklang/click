@@ -83,8 +83,8 @@ pub(in crate::surface) use crate::kernel::proof::{
 };
 use claim_proofs::finish_ordered_proof;
 pub(super) use claim_proofs::{
-    finish_contract_body_root, prove_claim_by_tactics, prove_claims_by_grouped_script,
-    prove_claims_by_implicit_tail,
+    TacticTarget, finish_contract_body_root, prove_claims_by_grouped_script,
+    prove_claims_by_implicit_tail, prove_claims_by_tactics,
 };
 pub(in crate::surface) use cursor_execution::surface_program_point_selector;
 #[cfg(test)]
@@ -3128,13 +3128,12 @@ pub(super) fn prove_claim_by_implicit_tail(
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     // The implicit tail executes the remaining C, then solves each goal.
     let tactics = [ProofTactic::SmartExecute, ProofTactic::ImplicitSolve];
-    let mut theorems = prove_claim_by_tactics(
+    let mut theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,
@@ -3171,13 +3170,12 @@ pub(super) fn prove_claim_by_solve(
     }
 
     let tactics = [ProofTactic::Solve];
-    let mut theorems = prove_claim_by_tactics(
+    let mut theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,
@@ -3209,13 +3207,12 @@ pub(super) fn prove_claim_by_script(
     function_source_registry: Arc<FunctionSourceRegistry>,
     tactics: &[ProofTactic],
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
-    let theorems = prove_claim_by_tactics(
+    let theorems = prove_claims_by_tactics(
         expansion_capture,
         source_path,
         function_block,
         parsed_function,
-        claim,
-        claim_label,
+        TacticTarget::Single(claim, claim_label),
         function_environment,
         spec_definitions,
         resource_environment,
