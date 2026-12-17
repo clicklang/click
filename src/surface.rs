@@ -3236,18 +3236,8 @@ pub(crate) fn collect_current_contract_expression_variables(
     expression: &SyntaxTerm,
     names: &mut BTreeSet<String>,
 ) {
+    use validation::AnalysisInput;
     match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            collect_current_contract_expression_variables(value, names)
-        }
-
-        SyntaxTerm::Proposition(proposition) => {
-            collect_current_proposition_variables(proposition, names)
-        }
-        SyntaxTerm::Resource(subject) => collect_current_resource_subject_variables(subject, names),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => {}
         SyntaxTerm::Lambda {
             parameters, body, ..
         } => {
@@ -3260,25 +3250,9 @@ pub(crate) fn collect_current_contract_expression_variables(
             }
             names.extend(captures);
         }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            collect_current_contract_expression_variables(function, names);
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
-            }
-        }
-
-        SyntaxTerm::ResourceField(_) | SyntaxTerm::IntegerLiteral(_) => {}
         SyntaxTerm::AlgebraicVariable { name, .. } => {
             if let Some(name) = name.written() {
                 names.insert(name.to_owned());
-            }
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
             }
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -3293,15 +3267,6 @@ pub(crate) fn collect_current_contract_expression_variables(
                 }
                 names.extend(arm_names);
             }
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                collect_current_contract_expression_variables(element, names);
-            }
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            collect_current_contract_expression_variables(left, names);
-            collect_current_contract_expression_variables(right, names);
         }
         SyntaxTerm::QualifiedC {
             lowered: expression,
@@ -3342,59 +3307,13 @@ pub(crate) fn collect_current_contract_expression_variables(
         }
         // Explicitly anchored expressions are stable across a local write.
         SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => {}
-        SyntaxTerm::BitwiseNot(inner) => {
-            collect_current_contract_expression_variables(inner, names);
-        }
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner)
-        | SyntaxTerm::Exact(inner) => {
-            collect_current_contract_expression_variables(inner, names);
-        }
-        crate::surface::binary_contract_expression!(left, right) => {
-            collect_current_contract_expression_variables(left, names);
-            collect_current_contract_expression_variables(right, names);
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_current_proposition_variables(condition, names);
-            collect_current_contract_expression_variables(then_branch, names);
-            collect_current_contract_expression_variables(else_branch, names);
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_current_contract_expression_variables(start, names);
-            collect_current_contract_expression_variables(end, names);
-            collect_current_contract_expression_variables(initial, names);
-            collect_current_contract_expression_variables(body, names);
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            collect_current_contract_expression_variables(value, names);
-            collect_current_contract_expression_variables(body, names);
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            collect_current_contract_expression_variables(receiver, names);
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
+        _ => AnalysisInput::Term(expression).for_each_child(|child| match child {
+            AnalysisInput::Term(term) => collect_current_contract_expression_variables(term, names),
+            AnalysisInput::Proposition(prop) => collect_current_proposition_variables(prop, names),
+            AnalysisInput::Resource(subject) => {
+                collect_current_resource_subject_variables(subject, names)
             }
-        }
-        SyntaxTerm::Call { arguments, .. } => {
-            for argument in arguments {
-                collect_current_contract_expression_variables(argument, names);
-            }
-        }
+        }),
     }
 }
 
@@ -3402,69 +3321,27 @@ fn collect_current_proposition_variables(
     proposition: &SyntaxProposition,
     names: &mut BTreeSet<String>,
 ) {
+    use validation::AnalysisInput;
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
-            SyntaxProposition::Value(expression) => {
-                collect_current_contract_expression_variables(expression, names)
-            }
-
-            SyntaxProposition::Comparison { left, right, .. } => {
-                collect_current_contract_expression_variables(left, names);
-                collect_current_contract_expression_variables(right, names);
-            }
-            SyntaxProposition::FloatClassification { expression, .. } => {
-                collect_current_contract_expression_variables(expression, names);
-            }
-            SyntaxProposition::ResourceViewable { resource } => {
-                collect_current_resource_subject_variables(resource, names)
-            }
-            SyntaxProposition::Separate { left, right }
-            | SyntaxProposition::Contains {
-                parent: left,
-                child: right,
-            } => {
-                collect_current_resource_subject_variables(left, names);
-                collect_current_resource_subject_variables(right, names);
-            }
-            SyntaxProposition::Loadable { segment } => {
-                collect_current_segment_variables(segment, names);
-            }
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            } => {
-                collect_current_contract_expression_variables(expression, names);
-            }
-            // The proposition itself is anchored, so current-local writes cannot
-            // change its meaning even if its body contains a C fragment.
+            // Anchored reads are stable across current-local writes.
             SyntaxProposition::At { .. } => {}
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
+            SyntaxProposition::Loadable { segment } => {
+                collect_current_segment_variables(segment, names)
             }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. } => {
-                pending.push(body);
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                collect_current_contract_expression_variables(start, names);
-                collect_current_contract_expression_variables(end, names);
-                pending.push(body);
-            }
-            SyntaxProposition::PredicateCall { arguments, .. } => {
-                for argument in arguments {
-                    collect_current_contract_expression_variables(argument, names);
-                }
+            _ => {
+                let first = pending.len();
+                AnalysisInput::Proposition(proposition).for_each_child(|child| match child {
+                    AnalysisInput::Term(term) => {
+                        collect_current_contract_expression_variables(term, names)
+                    }
+                    AnalysisInput::Proposition(prop) => pending.push(prop),
+                    AnalysisInput::Resource(subject) => {
+                        collect_current_resource_subject_variables(subject, names)
+                    }
+                });
+                pending[first..].reverse();
             }
         }
     }

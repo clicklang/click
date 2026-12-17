@@ -1296,112 +1296,11 @@ fn visit_statement_expressions(
 ) {
     charge_termination_work(1);
     match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                visit(expression);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => visit(expression),
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(visit),
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        ProgramStatement::HeapFree { pointer } => visit(pointer),
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => visit(condition),
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            visit(pointer);
-            visit(value);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            visit(target);
-            visit(source);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            visit(target);
-            visit(operand);
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                visit_statement_expressions(statement, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            visit_statement_expressions(try_body, visit);
-            visit_statement_expressions(handler, visit);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            visit_statement_expressions(then_branch, visit);
-            visit_statement_expressions(else_branch, visit);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                visit(condition);
-            }
-            visit_statement_expressions(body, visit);
-            if let Some(test) = test {
-                visit_statement_expressions(&test.statement, visit);
-            }
-            if let Some(update) = update {
-                visit_statement_expressions(update, visit);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                visit_statement_expressions(&case.body, visit);
-            }
-        }
+        _ => visit_direct_expressions(statement, IndirectCallees::Skip, visit),
     }
+    for_each_statement_child(statement, |child| visit_statement_expressions(child, visit));
 }
 
 /// The ranking checkers below are syntactic over assignments by name, so a
@@ -1745,81 +1644,12 @@ fn statement_calls_visiting(
         calls.insert(dependency);
         return;
     }
-    match statement {
-        ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::CallConstruct { .. } => {}
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_calls_visiting(statement, calls, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_calls_visiting(try_body, calls, visit);
-            statement_calls_visiting(handler, calls, visit);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_calls_visiting(then_branch, calls, visit);
-            statement_calls_visiting(else_branch, calls, visit);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_calls_visiting(body, calls, visit);
-            if let Some(test) = test {
-                statement_calls_visiting(&test.statement, calls, visit);
-            }
-            if let Some(update) = update {
-                statement_calls_visiting(update, calls, visit);
-            }
-        }
-        ProgramStatement::Switch {
-            expression: _,
-            cases,
-        } => {
-            for case in cases {
-                statement_calls_visiting(&case.body, calls, visit);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+    if let ProgramStatement::Seq(items) = statement {
+        charge_seq_spine(items);
     }
+    for_each_statement_child(statement, |child| {
+        statement_calls_visiting(child, calls, visit)
+    });
 }
 
 /// Collects the names this body declares, so a call through one of them is
@@ -1839,12 +1669,7 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
                 names.insert(spelling.to_owned());
             }
         }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_declared_variables(statement, names);
-            }
-        }
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::TryCatchInt32 {
             try_body,
             binding,
@@ -1855,63 +1680,13 @@ fn statement_declared_variables(statement: &ProgramStatement, names: &mut BTreeS
             if let Some(name) = binding.source_spelling() {
                 names.insert(name.to_owned());
             }
-            statement_declared_variables(handler, names);
+            return statement_declared_variables(handler, names);
         }
-        ProgramStatement::UnwindCleanup { body, cleanup } => {
-            statement_declared_variables(body, names);
-            statement_declared_variables(cleanup, names);
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_declared_variables(then_branch, names);
-            statement_declared_variables(else_branch, names);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_declared_variables(body, names);
-            if let Some(test) = test {
-                statement_declared_variables(&test.statement, names);
-            }
-            if let Some(update) = update {
-                statement_declared_variables(update, names);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                statement_declared_variables(&case.body, names);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. } => {}
+        _ => {}
     }
+    for_each_statement_child(statement, |child| {
+        statement_declared_variables(child, names)
+    });
 }
 
 /// The names `function` binds as objects: its parameters and everything its
@@ -3819,75 +3594,23 @@ fn collect_loops<'a>(
     body_count: usize,
 ) {
     charge_termination_work(body_count);
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            loops.push(statement);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                collect_loops(region, loops, body_count);
-            }
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_termination_work(body_count * (statements.len() - 2));
-            for statement in statements.iter() {
-                collect_loops(statement, loops, body_count);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_loops(then_branch, loops, body_count);
-            collect_loops(else_branch, loops, body_count);
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_loops(try_body, loops, body_count);
-            collect_loops(handler, loops, body_count);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                collect_loops(&case.body, loops, body_count);
-            }
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        loops.push(statement);
     }
+    if let ProgramStatement::Seq(items) = statement {
+        charge_termination_work(body_count * (items.len() - 2));
+    }
+    for_each_numbered_child(statement, |child| collect_loops(child, loops, body_count));
+}
+
+fn for_each_numbered_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
 }
 
 /// The loops of a certified function that certification executed to their
@@ -4080,83 +3803,26 @@ fn visit_loop_obligations(
     visit: &mut impl FnMut(usize) -> Result<(), TerminationError>,
 ) -> Result<(), TerminationError> {
     charge_termination_work(1);
-    match statement {
-        ProgramStatement::Seq(statements) => {
-            for (index, child) in statements.iter().enumerate() {
-                // The first pair was charged on entry. Charge each remaining
-                // pair only when reached, since an obligation can fail early.
-                if index > 0 && index + 1 < statements.len() {
-                    charge_termination_work(1);
-                }
-                visit_loop_obligations(child, next_index, visit)?;
+    let index = matches!(statement, ProgramStatement::Loop { .. }).then(|| {
+        let index = *next_index;
+        *next_index += 1;
+        index
+    });
+    let mut child_index = 0;
+    try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        if let ProgramStatement::Seq(items) = statement {
+            // Only charge pairs reached before an obligation fails.
+            if child_index > 0 && child_index + 1 < items.len() {
+                charge_termination_work(1);
             }
-            Ok(())
+            child_index += 1;
         }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            visit_loop_obligations(then_branch, next_index, visit)?;
-            visit_loop_obligations(else_branch, next_index, visit)
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            visit_loop_obligations(try_body, next_index, visit)?;
-            visit_loop_obligations(handler, next_index, visit)
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let index = *next_index;
-            *next_index += 1;
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                visit_loop_obligations(region, next_index, visit)?;
-            }
-            visit(index)
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                visit_loop_obligations(&case.body, next_index, visit)?;
-            }
-            Ok(())
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => Ok(()),
+        visit_loop_obligations(child, next_index, visit)
+    })?;
+    if let Some(index) = index {
+        visit(index)?;
     }
+    Ok(())
 }
 
 /// Discharge one previously generated loop-ranking requirement.
@@ -4592,18 +4258,7 @@ fn self_call_loop_indices(
     found: &mut BTreeSet<usize>,
 ) {
     charge_termination_work(1);
-    let mut descend = |statement: &ProgramStatement, next_index: &mut usize| {
-        self_call_loop_indices(statement, callee, next_index, enclosing, found);
-    };
     match statement {
-        ProgramStatement::Call {
-            dispatch: CallDispatch::CppVirtual,
-            ..
-        }
-        | ProgramStatement::CallResult {
-            dispatch: CallDispatch::CppVirtual,
-            ..
-        } => {}
         ProgramStatement::Call {
             function_name,
             dispatch: CallDispatch::Direct,
@@ -4619,77 +4274,18 @@ fn self_call_loop_indices(
                 found.extend(enclosing.iter().copied());
             }
         }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let index = *next_index;
+        ProgramStatement::Loop { .. } => {
+            enclosing.push(*next_index);
             *next_index += 1;
-            enclosing.push(index);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                self_call_loop_indices(region, callee, next_index, enclosing, found);
-            }
-            enclosing.pop();
         }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                descend(statement, next_index);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            descend(then_branch, next_index);
-            descend(else_branch, next_index);
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            descend(try_body, next_index);
-            descend(handler, next_index);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                descend(&case.body, next_index);
-            }
-        }
-
-        // Spelled out, as in `loop_at_index` and `check_loops`: these walks
-        // number the same loops only while they descend into the same
-        // statements, so a new statement kind must be placed in all of them.
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => {}
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
+        _ => {}
+    }
+    for_each_numbered_child(statement, |child| {
+        self_call_loop_indices(child, callee, next_index, enclosing, found);
+    });
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        enclosing.pop();
     }
 }
 

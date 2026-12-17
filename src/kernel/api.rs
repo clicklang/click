@@ -3230,6 +3230,106 @@ impl LoopTestRegion {
     }
 }
 
+/// Visit immediate source statements in structural order. Pure loop
+/// decisions belong to their loop and have no source statement number.
+pub(super) fn for_each_statement_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Structural, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
+/// Loop tests distinguish the three traversals. All other statements
+/// have a single child order.
+pub(super) enum StatementOrder {
+    /// Body, source test region, update.
+    Structural,
+    /// Execution order, omitting pure decisions for source loop numbering.
+    Source,
+    /// Execution order, including pure decisions for matching executable shapes.
+    Executable,
+}
+
+pub(super) fn try_for_each_statement_child<'a, E>(
+    statement: &'a ProgramStatement,
+    order: StatementOrder,
+    mut visit: impl FnMut(&'a ProgramStatement) -> Result<(), E>,
+) -> Result<(), E> {
+    match statement {
+        ProgramStatement::Loop {
+            test, update, body, ..
+        } => match order {
+            StatementOrder::Structural => {
+                visit(body)?;
+                if let Some(region) = test.source_region() {
+                    visit(&region.statement)?;
+                }
+                if let Some(update) = update {
+                    visit(update)?;
+                }
+                Ok(())
+            }
+            StatementOrder::Source => {
+                program_loop_regions(body, update.as_deref(), test.source_region())
+                    .try_for_each(visit)
+            }
+            StatementOrder::Executable => {
+                program_loop_regions(body, update.as_deref(), Some(test)).try_for_each(visit)
+            }
+        },
+        ProgramStatement::Seq(items) => items.iter().try_for_each(|item| visit(item)),
+        ProgramStatement::If {
+            then_branch: first,
+            else_branch: second,
+            ..
+        }
+        | ProgramStatement::TryCatchInt32 {
+            try_body: first,
+            handler: second,
+            ..
+        }
+        | ProgramStatement::UnwindCleanup {
+            body: first,
+            cleanup: second,
+        } => {
+            visit(first)?;
+            visit(second)
+        }
+        ProgramStatement::Switch { cases, .. } => {
+            cases.iter().try_for_each(|case| visit(&case.body))
+        }
+        ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::Skip
+        | ProgramStatement::EndAutomaticLifetimes { .. }
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::CopyAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Update { .. } => Ok(()),
+    }
+}
+
 /// Child source regions in executable order, without copying their statements.
 pub(crate) fn program_loop_regions<'a>(
     body: &'a ProgramStatement,

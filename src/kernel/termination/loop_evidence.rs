@@ -61,54 +61,10 @@ fn children_all(
     statement: &ProgramStatement,
     mut visit: impl FnMut(&ProgramStatement) -> bool,
 ) -> bool {
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => program_loop_regions(body, update.as_deref(), Some(loop_test)).all(visit),
-        ProgramStatement::Seq(statements) => statements.iter().all(|child| visit(child)),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => visit(then_branch) && visit(else_branch),
-        ProgramStatement::Switch { cases, .. } => cases.iter().all(|case| visit(&case.body)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => visit(try_body) && visit(handler),
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. } => true,
-    }
+    try_for_each_statement_child(statement, StatementOrder::Executable, |child| {
+        visit(child).then_some(()).ok_or(())
+    })
+    .is_ok()
 }
 
 impl LoopSourceIndex {
