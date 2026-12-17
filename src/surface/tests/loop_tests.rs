@@ -1151,16 +1151,7 @@ fn explicit_invariant_body_copy3_checks_and_expands() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn frontier_local_loop_verifies_and_advances_to_exit() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -1380,16 +1371,7 @@ fn loop_initialization_solve_retains_checked_fixed_state_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by loop_batch_03")]
 fn frontier_local_loop_rejects_a_non_loop_frontier() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -1925,16 +1907,7 @@ fn loop_exit_solve_expands_invariant_conjuncts_explicitly() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn frontier_local_loop_does_not_leak_phase_tactics_into_a_later_expansion() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -1977,16 +1950,7 @@ fn frontier_local_loop_does_not_leak_phase_tactics_into_a_later_expansion() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -2104,16 +2068,7 @@ fn frontier_local_loop_at_function_entry_keeps_initialization_capture_separate()
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn frontier_local_loop_expands_a_tactic_inside_preservation_at_its_own_location() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
@@ -2304,16 +2259,7 @@ fn frontier_local_loop_exit_bound_weakens_to_a_looser_ensures() {
     // `result >= 1` and `result <= 5` (constant-bound weakening, expanded as
     // explicit `arithmetic() using` certificates), not only the exact
     // `result == 3`.
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 

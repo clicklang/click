@@ -66,10 +66,7 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
         assert_eq!(result, Some((word(0), ProgramValue::UInt32(result_word))));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -122,10 +119,7 @@ fn declared_word_read_representation_ignores_unrelated_memory() {
         assert!(equation.is_some());
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

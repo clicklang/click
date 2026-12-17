@@ -1961,10 +1961,7 @@ fn finite_forall_requested_prefix_has_constant_work_across_domain_sizes() {
         );
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

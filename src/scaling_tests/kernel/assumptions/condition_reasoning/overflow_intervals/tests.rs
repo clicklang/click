@@ -550,10 +550,7 @@ fn widened_source_selection_is_bounded_in_related_bounds() {
         );
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -783,8 +780,5 @@ fn retained_overflow_source_lookup_ignores_unrelated_guards() {
         assert!(!operand.has_boxed_operand());
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

@@ -167,10 +167,7 @@ fn pthread_handle_leaf_lookup_is_independent_of_other_handles() {
         samples.push(work);
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

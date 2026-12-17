@@ -98,8 +98,5 @@ fn shared_read_order_bucket_ignores_unrelated_addresses() {
         samples.push(work);
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

@@ -4,6 +4,20 @@ mod byte_view_tests;
 mod callback_signature_tests;
 mod one_byte_one_name_tests;
 
+fn verified_helper_environment(helper: ProgramFunction) -> ExecutionEnvironment {
+    ExecutionEnvironment::new()
+        .with_function(helper.clone())
+        .with_verified_function_rule(VerifiedFunctionRule {
+            pointer_result: None,
+            function: helper,
+            descent_completion: None,
+            concrete_loop_exits: None,
+            loop_semantics: LoopSemantics::Verify,
+            checked_callees: None,
+            applied_tactics: Default::default(),
+        })
+}
+
 fn checked_memory_load_equality(
     left: &SymbolicMemory,
     right: &SymbolicMemory,

@@ -120,18 +120,7 @@ mod scaling_tests {
 #[test]
 fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
-    for destination in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for destination in crate::kernel::machine_integer::FORMATS {
         let expression = SpecExpression::IntegerToMachine {
             value: Box::new(SpecIntegerExpression::Term(
                 IntegerTerm::Variable(Variable(999996)).into(),

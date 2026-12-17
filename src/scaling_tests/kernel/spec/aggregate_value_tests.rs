@@ -84,8 +84,5 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         assert!(evaluate(&forged).is_empty());
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

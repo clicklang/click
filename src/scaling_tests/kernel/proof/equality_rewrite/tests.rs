@@ -1319,10 +1319,7 @@ fn shared_vacuous_sign_cast_equalities_only_inspect_roots() {
         assert_eq!(KernelTermExport::machine_export_count(), before);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

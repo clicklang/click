@@ -1,18 +1,7 @@
 use super::*;
 use crate::kernel::VerificationSession;
 
-const FORMATS: [MachineIntegerType; 10] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-    MachineIntegerType::Int128,
-    MachineIntegerType::UInt128,
-];
+use crate::kernel::machine_integer::FORMATS;
 
 fn word(format: MachineIntegerType, n: num_bigint::BigInt) -> KernelTerm {
     constant_word(format, &n).unwrap()

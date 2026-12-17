@@ -811,11 +811,7 @@ fn contradiction_closes_an_impossible_concrete_outcome() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_04")]
 fn flat_function_proof_stays_on_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -837,11 +833,7 @@ fn flat_function_proof_stays_on_proof_through_claim_acceptance() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_04")]
 fn individual_linear_open_proof_stays_on_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             resource marker(x: int32) {
                 fact x == x;
@@ -1357,11 +1349,7 @@ fn token_quantity_entry_completes_without_a_body_rerun() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_06")]
 fn grouped_flat_function_proof_stays_on_one_proof_through_claim_acceptance() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -1975,11 +1963,7 @@ fn grouped_sequential_top_level_scopes_stay_on_one_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_07")]
 fn grouped_predicate_contracts_stay_on_one_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2342,11 +2326,7 @@ fn grouped_owned_outcome_resources_stay_on_one_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_08")]
 fn flat_function_expansion_rewrites_and_rejects_tampering() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2410,11 +2390,7 @@ fn post_execution_frame_using_relowers_a_preceding_have_fact() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_09")]
 fn ordinary_verification_stops_at_the_tactic_work_budget() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -2482,16 +2458,7 @@ fn verifies_omitted_proof_with_default_prover() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_09")]
 fn solve_rejects_loop_backed_claims() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 

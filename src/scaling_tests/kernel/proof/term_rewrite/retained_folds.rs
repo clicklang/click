@@ -114,10 +114,7 @@ fn integer_fold_capture_summary_scales_without_integer_exports() {
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             work
         });
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
         assert!(
             samples[0] <= 160 * size as usize + 400,
             "size={size}, work={samples:?}"
@@ -208,10 +205,7 @@ fn nested_integer_fold_rewrites_keep_shared_bodies_and_scopes() {
                 }
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 200 * depth + 400,
                 "capture={capture} depth={depth} work={samples:?}"
@@ -285,10 +279,7 @@ fn literal_integer_conditionals_in_folds_keep_retained_arms() {
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             work
         });
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
         assert!(
             samples[0] <= 100 * depth + 400,
             "depth={depth}, work={samples:?}"
@@ -347,10 +338,7 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
                 assert_eq!(KernelTermExport::integer_export_count(), exports);
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 100 * depth + 400,
                 "depth={depth}, work={samples:?}"
@@ -422,10 +410,7 @@ fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
                 assert_eq!(KernelTermExport::integer_export_count(), exports);
                 work
             });
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 samples[0] <= 100 * depth + 400,
                 "depth={depth}, work={samples:?}"

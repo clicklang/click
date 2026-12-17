@@ -1400,17 +1400,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let statement = program_seq(
         program_call_then_assign(
             0,
@@ -1525,17 +1515,7 @@ fn verified_function_rule_coerces_null_constants_in_contract_views() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let execution = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new().with_population_creation_tracking(),
         program_call_then_assign(
@@ -1600,17 +1580,7 @@ fn verified_function_rule_does_not_publish_one_spec_alias_path() {
         ],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let execution = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new()
             .with_population_creation_tracking()
@@ -1665,17 +1635,7 @@ fn opaque_pointer_result_can_alias_its_argument() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let execution = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new()
             .with_population_creation_tracking()
@@ -1751,17 +1711,7 @@ fn verified_immutable_calls_allocate_distinct_results() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let statement = program_seq(
         program_call_then_assign(
             4,
@@ -1833,17 +1783,7 @@ fn separate_statement_verification_calls_preserve_fresh_identity_progress() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let mut budget = ExecutionBudget::default();
 
     let (first_execution, _) =
@@ -3573,17 +3513,7 @@ fn call_requirement_obligations_carry_their_lowering_record() {
         vec![FunctionContractClaim::ensure_proposition(0, 0)],
         true,
     );
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_local("n", crate::kernel::test_terms::int32_variable_value(31_000));

@@ -41,10 +41,7 @@ fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
         samples.push(work);
     }
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

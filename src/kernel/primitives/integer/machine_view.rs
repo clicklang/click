@@ -2614,18 +2614,7 @@ mod tests {
             ],
         );
         let exports = KernelTermExport::machine_export_count();
-        for observed_ty in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ] {
+        for observed_ty in crate::kernel::machine_integer::FORMATS {
             let actual = MachineOperandView::Shared(&shared).observe(observed_ty);
             if observed_ty.format().bits() == 128 {
                 assert!(actual.is_none());

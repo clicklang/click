@@ -50,10 +50,7 @@ fn loadability_explanation_ignores_unrelated_objects() {
         misses.iter().all(|work| *work == misses[0]),
         "miss work: {misses:?}"
     );
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 /// Probing a step's open obligations and returning what a presentation owes

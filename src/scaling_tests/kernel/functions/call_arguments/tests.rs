@@ -133,10 +133,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
             assert!(work < 8192, "size={size} unrelated={unrelated} work={work}");
             samples.push(work);
         }
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
     }
 }
 

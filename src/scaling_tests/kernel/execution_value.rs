@@ -201,10 +201,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
             assert!(work < 4096, "size={size} unrelated={unrelated} work={work}");
             samples.push(work);
         }
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
     }
 }
 

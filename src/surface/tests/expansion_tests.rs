@@ -1,6 +1,19 @@
 use super::*;
 use crate::surface::claim_labels::replay_expanded_claim;
 
+#[track_caller]
+fn replay_expanded_theorem(
+    source: &str,
+    expanded: &str,
+    selected_claim: &str,
+) -> Result<Vec<VerifiedPureTheorem>, String> {
+    let claim =
+        crate::surface::claim_labels::claim_after_expansion(source, expanded, &[], selected_claim);
+    without_implicit_solve_for_claim(&claim, || {
+        verify_click_theorems(expanded).map_err(|error| error.report())
+    })
+}
+
 #[test]
 fn expanded_branch_exits_reach_the_loop_rule_independently() {
     let sources = [(
@@ -773,16 +786,8 @@ fn algebraic_constructor_matches_expand_without_normalize() {
                 .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
             assert!(expanded.contains("close();"), "{label}\n{expanded}");
             assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
-            without_implicit_solve_for_claim(
-                &crate::surface::claim_labels::claim_after_expansion(
-                    &source,
-                    &expanded,
-                    &[],
-                    &selected_claim,
-                ),
-                || verify_click_theorems(&expanded).map_err(|error| error.report()),
-            )
-            .unwrap_or_else(|error| panic!("{label}: {error}\n{expanded}"));
+            replay_expanded_theorem(&source, &expanded, &selected_claim)
+                .unwrap_or_else(|error| panic!("{label}: {error}\n{expanded}"));
         }
     }
 }
@@ -875,16 +880,8 @@ fn closed_decimal_calculations_expand_without_normalize() {
             "{label}\n{expanded}"
         );
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap_or_else(|error| panic!("{label}\n{error}\n{expanded}"));
+        replay_expanded_theorem(source, &expanded, &selected_claim)
+            .unwrap_or_else(|error| panic!("{label}\n{error}\n{expanded}"));
     }
 }
 
@@ -2828,16 +2825,7 @@ fn unchanged_machine_fold_expands_to_known() {
     let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
     assert!(!expanded.contains("normalize()"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 
     let source = "theorem keep(lo: int32, hi: int32, seed: int32) {
         ensures to_integer((lo..hi).fold(seed, |acc: int32, item: int32| -> int32 { acc }))
@@ -2885,16 +2873,7 @@ fn selected_interval_exclusion_expands_and_rechecks() {
         let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
         assert!(!expanded.contains("normalize()"), "{expanded}");
         assert!(!expanded.contains("contradiction("), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
     let omitted = source.replace("deduce(x <= -1)", "deduce()");
     assert!(verify_click_theorems(&omitted).is_err());
@@ -3044,16 +3023,7 @@ fn structural_induction_resolves_local_and_global_calls_after_expansion() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &[], label);
         let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim).unwrap();
         assert!(expanded.contains("apply(ih(tail));"), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
 }
 
@@ -3075,16 +3045,8 @@ fn assert_induction_application_expands_missing_premises(source: &str, label: &s
         .split_once(call)
         .unwrap_or_else(|| panic!("{expanded}"));
     assert!(before.contains("have "), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    replay_expanded_theorem(source, &expanded, &selected_claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]
@@ -8978,11 +8940,7 @@ fn unsigned_narrowing_state_expansion_reverifies() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_23")]
 fn selected_post_execution_solve_waits_for_its_surface_closer() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -9229,11 +9187,7 @@ fn opaque_reallocation_execute_does_not_invent_an_identity_if() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_24")]
 fn selected_post_execution_smart_have_uses_its_path_certificate() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -9268,11 +9222,7 @@ fn selected_post_execution_smart_have_uses_its_path_certificate() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_24")]
 fn post_execution_smart_have_applies_a_theorem_to_result_through_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             theorem int32_reflexive(value: int32) {
                 ensures value == value by {
@@ -9367,11 +9317,7 @@ fn selected_post_execution_capture_ignores_nested_certificate_indices() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_25")]
 fn selected_post_execution_have_expands_after_finalization() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -9407,11 +9353,7 @@ fn selected_post_execution_have_expands_after_finalization() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_25")]
 fn grouped_post_execution_unfold_retains_its_checked_proof_step() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         predicate selected(x: int32) {
             x == x
@@ -9436,11 +9378,7 @@ fn grouped_post_execution_unfold_retains_its_checked_proof_step() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_25")]
 fn grouped_post_execution_closers_use_independent_checked_proofs() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -9462,11 +9400,7 @@ fn grouped_post_execution_closers_use_independent_checked_proofs() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_25")]
 fn post_execution_rewrite_retains_its_checked_proof_step() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -9487,11 +9421,7 @@ fn post_execution_rewrite_retains_its_checked_proof_step() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_26")]
 fn grouped_post_execution_solve_publishes_checked_obligations_through_proof() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -9557,11 +9487,7 @@ fn grouped_post_execution_arithmetic_rejects_unavailable_irrelevant_extra() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_26")]
 fn grouped_post_execution_solve_applies_planned_steps_once_through_proof() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -9876,11 +9802,7 @@ fn post_execution_smart_have_builds_recursive_conjunction_on_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_28")]
 fn post_execution_existential_solve_retains_its_checked_scope() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -10013,11 +9935,7 @@ fn bounded_range_witness_closes_on_the_checked_outcome_scope() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_29")]
 fn selected_post_execution_smart_apply_uses_exact_path_premises() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             theorem int32_equality_symmetric(first: int32, second: int32) {
                 requires first == second;
@@ -10622,11 +10540,7 @@ fn smart_tactic_in_an_infeasible_branch_arm_expands_by_removal() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_31")]
 fn source_expander_lowers_smart_solve_inside_have() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -11525,11 +11439,7 @@ fn deduce_expands_strict_order_to_nonstrict_arithmetic() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn post_execution_solve_applies_strict_order_rule() {
-    let c_source = r#"
-        int32 identity(int32 x) {
-            return x;
-        }
-    "#;
+    let c_source = IDENTITY_C_COMPACT;
     let click_source = r#"
         verifying "identity.c";
 
@@ -12919,16 +12829,7 @@ fn computed_sequence_negations_expand_to_known() {
         });
         assert!(claim.contains("close();"), "{claim}");
         assert!(!claim.contains("normalize()"), "{claim}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                &source,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     }
 
     let mixed = "theorem mixed(x: int32) {
@@ -13134,16 +13035,7 @@ fn signed_machine_division_fixture_expands_without_normalize() {
             .unwrap_or_else(|error| panic!("{}", error.report()));
         assert!(expanded.contains("close();"), "{expanded}");
         assert!(!expanded.contains("normalize()"), "{expanded}");
-        without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim_after_expansion(
-                signed,
-                &expanded,
-                &[],
-                &selected_claim,
-            ),
-            || verify_click_theorems(&expanded).map_err(|error| error.report()),
-        )
-        .unwrap();
+        replay_expanded_theorem(signed, &expanded, &selected_claim).unwrap();
     }
 }
 
@@ -13945,11 +13837,7 @@ fn post_execution_deduce_expands_without_derive() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_49")]
 fn source_expander_lowers_smart_apply_inside_have() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             theorem int32_reflexive(value: int32) {
                 ensures value == value by {
@@ -19145,11 +19033,7 @@ fn quantified_old_equality_expands_with_an_explicit_frame() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_62")]
 fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             predicate reflexive(x: int32) {
                 x == x
@@ -19613,11 +19497,7 @@ fn branched_smart_solve_expansion_checks_as_surface_click() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_64")]
 fn source_expander_replaces_only_the_selected_claim_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -19654,11 +19534,7 @@ fn source_expander_replaces_only_the_selected_claim_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_64")]
 fn source_expander_replaces_and_checks_grouped_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -20165,11 +20041,7 @@ fn grouped_residual_normalization_expansion_checks_original_claims() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_67")]
 fn source_expander_replaces_and_checks_default_ensure_proof() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -20202,11 +20074,7 @@ fn source_expander_replaces_and_checks_default_ensure_proof() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_67")]
 fn source_expander_reports_missing_grouped_proof_precisely() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 
@@ -21579,16 +21447,7 @@ fn constructor_match_after_checked_rewrite_expands_to_known() {
     assert!(expanded.contains("rewrite(xs,"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 
     let wrong_field = source.replace("Cons(second, tail)", "Cons(first, tail)");
     assert_ne!(source, wrong_field);
@@ -28444,16 +28303,7 @@ fn solve_discovered_theorem_expands_to_a_bare_application() {
         expanded.contains("apply(shifted_bound(value));"),
         "{expanded}"
     );
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
     let unlisted = source.replace("deduce(0 <= value);", "deduce();");
     assert_ne!(unlisted, source);
     assert!(verify_click_theorems(&unlisted).is_err());
@@ -28471,16 +28321,7 @@ fn known_argument_evaluation_expands_without_an_extra_proof() {
     );
     assert!(!expanded.contains("have "), "{expanded}");
     assert!(!expanded.contains(" using {"), "{expanded}");
-    without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim_after_expansion(
-            &source,
-            &expanded,
-            &[],
-            &selected_claim,
-        ),
-        || verify_click_theorems(&expanded).map_err(|error| error.report()),
-    )
-    .unwrap();
+    replay_expanded_theorem(&source, &expanded, &selected_claim).unwrap();
 }
 
 #[test]

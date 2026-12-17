@@ -13638,18 +13638,7 @@ mod tests {
             KernelMatch::test_arm(scrutinee.clone(), vec![], Default::default(), body).into_term()
         };
         let mut applications = 0;
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-            MachineIntegerType::UInt128,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS {
             let root = matched(from.with_machine_observation_type(format));
             let expected = matched(to.with_machine_observation_type(format));
             let exports = KernelTermExport::machine_export_count();

@@ -730,10 +730,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
         work
     });
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -980,10 +977,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
         work
     });
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

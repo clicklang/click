@@ -201,6 +201,32 @@ fn worker() -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
     certify_worker(function)
 }
 
+fn thread_reader_function() -> ProgramFunction {
+    program_function(
+        ProgramType::Int32,
+        "thread_reader",
+        vec![program_parameter("p", ProgramType::Int32Pointer)],
+        program_return(crate::kernel::program_expression::load(
+            crate::kernel::program_expression::variable("p"),
+        )),
+    )
+    .with_resource_summary(
+        vec![ResourceSpec::viewed_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        ))],
+        vec![],
+    )
+    .with_contract(
+        vec![],
+        vec![],
+        vec![],
+        vec![FunctionContractClaim::body_safety()],
+        true,
+    )
+}
+
 fn certify_worker(
     function: ProgramFunction,
 ) -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
@@ -1255,29 +1281,7 @@ fn thread_guarantees_are_withheld_until_join() {
 
 #[test]
 fn thread_reborrowed_view_stays_pinned_until_child_joins() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function.clone());
     let view = ResourceFact::view_memory(range(0, 0, 1));
     let state =
@@ -1354,29 +1358,7 @@ fn thread_reborrowed_view_stays_pinned_until_child_joins() {
 
 #[test]
 fn two_workers_share_one_implicit_local_root_until_both_join() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function);
     let local = Address::new("local:shared-reader".into(), AddressOffset::constant(0));
     let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
@@ -1486,29 +1468,7 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
 
 #[test]
 fn two_workers_recover_one_escrowed_owner_only_after_both_join() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function);
     let owned = ResourceFact::own_memory(range(0, 0, 1));
     let viewed = ResourceFact::view_memory(range(0, 0, 1));
@@ -1610,29 +1570,7 @@ fn two_workers_recover_one_escrowed_owner_only_after_both_join() {
 
 #[test]
 fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function.clone());
     let view = ResourceFact::view_memory(range(0, 0, 1));
     let state = execution_state_with_borrowed_contract_inputs(

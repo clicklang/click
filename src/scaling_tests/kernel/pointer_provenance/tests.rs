@@ -136,10 +136,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
         });
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

@@ -398,18 +398,7 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
 #[test]
 fn machine_observation_round_trip_covers_each_declared_integer_format() {
     use crate::kernel::IntegerTerm;
-    for format in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-        MachineIntegerType::Int128,
-        MachineIntegerType::UInt128,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS {
         let _session = VerificationSession::enter();
         let source = shared_machine(format, int32_var(Variable(989841)));
         let original = IntegerTerm::Machine(source);
