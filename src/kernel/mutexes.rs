@@ -3045,35 +3045,31 @@ mod tests {
         held.release_current(&mutex(0), &assumptions).unwrap();
     }
 
-    #[test]
-    fn guard_algebra_is_exclusive_unit_ownership_without_views_or_memory() {
-        let assumptions = PureFactContext::new();
-        let (holding, guard) = MutexContext::new(ExecutionState::new())
-            .initialize_empty(mutex(0), 40)
-            .unwrap()
-            .acquire(&mutex(0), &assumptions)
-            .unwrap();
-        let fact = guard.resource_fact();
-        let resources = &holding.state.resources;
+    fn assert_exclusive_unit_ownership(
+        resources: &super::super::ResourceContext,
+        fact: ResourceFact,
+        assumptions: &PureFactContext,
+        name: &str,
+    ) {
         assert!(fact.core().is_none());
-        assert!(fact.core_with_assumptions(&assumptions).is_none());
+        assert!(fact.core_with_assumptions(assumptions).is_none());
         assert!(fact.memory_range().is_none());
         assert_eq!(
             super::super::thread_confinement::confined_resource_name(&fact, &[]),
-            Some("mutex guard")
+            Some(name)
         );
         assert!(
             resources
                 .clone()
-                .try_compose_with_fact(fact.clone(), &assumptions)
+                .try_compose_with_fact(fact.clone(), assumptions)
                 .is_err()
         );
         assert!(
             resources
                 .clone()
                 .unchecked_with_fact(fact.clone())
-                .normalized(&assumptions)
-                .validity_error(&assumptions)
+                .normalized(assumptions)
+                .validity_error(assumptions)
                 .is_some()
         );
         for invalid in [
@@ -3087,28 +3083,41 @@ mod tests {
                 crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
             ),
         ] {
-            assert!(!resources.satisfies_fact(&invalid, &assumptions));
+            assert!(!resources.satisfies_fact(&invalid, assumptions));
             assert!(
                 super::super::ResourceContext::new()
-                    .try_compose_with_fact(invalid.clone(), &assumptions)
+                    .try_compose_with_fact(invalid.clone(), assumptions)
                     .is_err()
             );
             assert!(
                 resources
                     .clone()
-                    .without_fact(&invalid, &assumptions)
+                    .without_fact(&invalid, assumptions)
                     .is_none()
             );
         }
-        let empty = resources.clone().without_fact(&fact, &assumptions).unwrap();
-        assert!(!empty.satisfies_fact(&fact, &assumptions));
-        assert!(empty.clone().without_fact(&fact, &assumptions).is_none());
+        let empty = resources.clone().without_fact(&fact, assumptions).unwrap();
+        assert!(!empty.satisfies_fact(&fact, assumptions));
+        assert!(empty.clone().without_fact(&fact, assumptions).is_none());
         assert!(
             empty
-                .try_compose_with_fact(fact, &assumptions)
+                .try_compose_with_fact(fact, assumptions)
                 .unwrap()
-                .is_valid(&assumptions)
+                .is_valid(assumptions)
         );
+    }
+
+    #[test]
+    fn guard_algebra_is_exclusive_unit_ownership_without_views_or_memory() {
+        let assumptions = PureFactContext::new();
+        let (holding, guard) = MutexContext::new(ExecutionState::new())
+            .initialize_empty(mutex(0), 40)
+            .unwrap()
+            .acquire(&mutex(0), &assumptions)
+            .unwrap();
+        let fact = guard.resource_fact();
+        let resources = &holding.state.resources;
+        assert_exclusive_unit_ownership(resources, fact, &assumptions, "mutex guard");
     }
 
     #[test]
@@ -3121,60 +3130,7 @@ mod tests {
             .unwrap();
         let fact = lent.owned_use_resource(borrow.usage).unwrap();
         let resources = &lent.state.resources;
-        assert!(fact.core().is_none());
-        assert!(fact.core_with_assumptions(&assumptions).is_none());
-        assert!(fact.memory_range().is_none());
-        assert_eq!(
-            super::super::thread_confinement::confined_resource_name(&fact, &[]),
-            Some("mutex use")
-        );
-        assert!(
-            resources
-                .clone()
-                .try_compose_with_fact(fact.clone(), &assumptions)
-                .is_err()
-        );
-        assert!(
-            resources
-                .clone()
-                .unchecked_with_fact(fact.clone())
-                .normalized(&assumptions)
-                .validity_error(&assumptions)
-                .is_some()
-        );
-        for invalid in [
-            ResourceFact::View(fact.resource().clone()),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(0)),
-            ),
-            ResourceFact::own_quantity(
-                fact.resource().clone(),
-                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
-            ),
-        ] {
-            assert!(!resources.satisfies_fact(&invalid, &assumptions));
-            assert!(
-                super::super::ResourceContext::new()
-                    .try_compose_with_fact(invalid.clone(), &assumptions)
-                    .is_err()
-            );
-            assert!(
-                resources
-                    .clone()
-                    .without_fact(&invalid, &assumptions)
-                    .is_none()
-            );
-        }
-        let empty = resources.clone().without_fact(&fact, &assumptions).unwrap();
-        assert!(!empty.satisfies_fact(&fact, &assumptions));
-        assert!(empty.clone().without_fact(&fact, &assumptions).is_none());
-        assert!(
-            empty
-                .try_compose_with_fact(fact, &assumptions)
-                .unwrap()
-                .is_valid(&assumptions)
-        );
+        assert_exclusive_unit_ownership(resources, fact, &assumptions, "mutex use");
     }
 
     #[test]

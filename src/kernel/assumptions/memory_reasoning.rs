@@ -3302,47 +3302,15 @@ impl PureFactContext {
                 StoredConditionTerm::address_offset_equal(left, right).producer_view(),
             ) == Some(true)
         };
-        if let OffsetView::Add(left, right) = pointer.offset.view() {
-            if offsets_equal(left, &base.offset) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self);
-            }
-            if offsets_equal(right, &base.offset) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self);
-            }
-        }
-
-        if let OffsetView::Add(left, right) = base.offset.view() {
-            if offsets_equal(&pointer.offset, left) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Shared(&int32_literal_root(0)),
-                            index.operand_view(),
-                        )
-                    },
+        self.additive_element_index(pointer, base, byte_width, offsets_equal, || {
+            if offsets_equal(&pointer.offset, &base.offset) {
+                return Some(
+                    MachineOperandView::Shared(&int32_literal_root(0))
+                        .retain(MachineIntegerType::Int32),
                 );
             }
-            if offsets_equal(&pointer.offset, right) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Shared(&int32_literal_root(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
-        }
-
-        if offsets_equal(&pointer.offset, &base.offset) {
-            return Some(
-                MachineOperandView::Shared(&int32_literal_root(0))
-                    .retain(MachineIntegerType::Int32),
-            );
-        }
-        None
+            None
+        })
     }
 
     fn pointer_element_index_from_base_for_memory_resolution(
@@ -3374,39 +3342,49 @@ impl PureFactContext {
                     left, right, self,
                 )
         };
+        self.additive_element_index(
+            pointer,
+            base,
+            byte_width,
+            offsets_match_for_resolution,
+            || None,
+        )
+    }
+
+    /// A matched addend commits to its other operand, even if that operand
+    /// cannot be scaled. Only an unmatched pair can use the fallback.
+    fn additive_element_index(
+        &self,
+        pointer: &Address,
+        base: &Address,
+        byte_width: u32,
+        equal: impl Fn(&AddressOffset, &AddressOffset) -> bool,
+        unmatched: impl FnOnce() -> Option<SharedMachineIntegerTerm>,
+    ) -> Option<SharedMachineIntegerTerm> {
         if let OffsetView::Add(left, right) = pointer.offset.view() {
-            if offsets_match_for_resolution(left, &base.offset) {
+            if equal(left, &base.offset) {
                 return shared_element_index_from_offset_with_facts(right, byte_width, self);
             }
-            if offsets_match_for_resolution(right, &base.offset) {
+            if equal(right, &base.offset) {
                 return shared_element_index_from_offset_with_facts(left, byte_width, self);
             }
         }
         if let OffsetView::Add(left, right) = base.offset.view() {
-            if offsets_match_for_resolution(&pointer.offset, left) {
-                return shared_element_index_from_offset_with_facts(right, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Shared(&int32_literal_root(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
-            if offsets_match_for_resolution(&pointer.offset, right) {
-                return shared_element_index_from_offset_with_facts(left, byte_width, self).map(
-                    |index| {
-                        index_binary(
-                            MachineBinaryOp::Subtract,
-                            MachineOperandView::Shared(&int32_literal_root(0)),
-                            index.operand_view(),
-                        )
-                    },
-                );
-            }
+            let offset = if equal(&pointer.offset, left) {
+                right
+            } else if equal(&pointer.offset, right) {
+                left
+            } else {
+                return unmatched();
+            };
+            let index = shared_element_index_from_offset_with_facts(offset, byte_width, self)?;
+            return Some(index_binary(
+                MachineBinaryOp::Subtract,
+                MachineOperandView::Shared(&int32_literal_root(0)),
+                index.operand_view(),
+            ));
         }
-        None
+        unmatched()
     }
 
     /// One endpoint bound of a range-membership question, by the exact

@@ -13,7 +13,46 @@ struct ValidationPlaces<'a> {
     names: BTreeSet<String>,
 }
 
+impl CppPlace {
+    fn validate_local_identity(&self, logical_source: &str) -> Result<(), String> {
+        self.span.validate(logical_source)?;
+        if self.declaration_id.is_empty() || self.name.is_empty() {
+            return Err("C++ local is missing declaration identity".into());
+        }
+        Ok(())
+    }
+}
+
 impl<'a> ValidationPlaces<'a> {
+    fn register_local(
+        &mut self,
+        local: &CppPlace,
+        initializer: &CppInitializer,
+        records: &RecordIndex<'_>,
+        logical_source: &str,
+    ) -> Result<(), String> {
+        initializer.validate_for_local(&local.value_type, self, records, logical_source)?;
+        if self
+            .insert(
+                local.declaration_id.clone(),
+                (local.name.clone(), local.value_type.clone()),
+            )
+            .is_err()
+        {
+            return Err(format!(
+                "duplicate C++ local declaration identity `{}`",
+                local.declaration_id
+            ));
+        }
+        if !self.insert_name(local.name.clone()) {
+            return Err(format!(
+                "C++ local `{}` shadows another supported place",
+                local.name
+            ));
+        }
+        Ok(())
+    }
+
     fn new() -> Self {
         Self::default()
     }
@@ -3425,10 +3464,7 @@ impl CppFunction {
             } = statement
             {
                 span.validate(logical_source)?;
-                local.span.validate(logical_source)?;
-                if local.declaration_id.is_empty() || local.name.is_empty() {
-                    return Err("C++ local is missing declaration identity".into());
-                }
+                local.validate_local_identity(logical_source)?;
                 match &local.value_type {
                     CppType::Integer { .. } | CppType::Enumeration { .. } => {
                         require_scalar_integer(
@@ -3507,30 +3543,7 @@ impl CppFunction {
                         );
                     }
                 }
-                initializer.validate_for_local(
-                    &local.value_type,
-                    &places,
-                    records,
-                    logical_source,
-                )?;
-                if places
-                    .insert(
-                        local.declaration_id.clone(),
-                        (local.name.clone(), local.value_type.clone()),
-                    )
-                    .is_err()
-                {
-                    return Err(format!(
-                        "duplicate C++ local declaration identity `{}`",
-                        local.declaration_id
-                    ));
-                }
-                if !places.insert_name(local.name.clone()) {
-                    return Err(format!(
-                        "C++ local `{}` shadows another supported place",
-                        local.name
-                    ));
-                }
+                places.register_local(local, initializer, records, logical_source)?;
             } else if let CppStatement::TryCatchInt32 {
                 try_body,
                 binding,
@@ -5669,10 +5682,7 @@ fn validate_nested_scope(
         } = statement
         {
             span.validate(logical_source)?;
-            candidate.span.validate(logical_source)?;
-            if candidate.declaration_id.is_empty() || candidate.name.is_empty() {
-                return Err("C++ local is missing declaration identity".into());
-            }
+            candidate.validate_local_identity(logical_source)?;
             let CppType::Record {
                 declaration_id,
                 name,
@@ -5691,30 +5701,7 @@ fn validate_nested_scope(
                     candidate.name
                 ));
             }
-            initializer.validate_for_local(
-                &candidate.value_type,
-                &places,
-                records,
-                logical_source,
-            )?;
-            if places
-                .insert(
-                    candidate.declaration_id.clone(),
-                    (candidate.name.clone(), candidate.value_type.clone()),
-                )
-                .is_err()
-            {
-                return Err(format!(
-                    "duplicate C++ local declaration identity `{}`",
-                    candidate.declaration_id
-                ));
-            }
-            if !places.insert_name(candidate.name.clone()) {
-                return Err(format!(
-                    "C++ local `{}` shadows another supported place",
-                    candidate.name
-                ));
-            }
+            places.register_local(candidate, initializer, records, logical_source)?;
             local_count += 1;
         } else {
             statement.validate(&places, records, logical_source)?;
@@ -5796,10 +5783,7 @@ fn validate_loop_body(
             continue;
         };
         span.validate(logical_source)?;
-        local.span.validate(logical_source)?;
-        if local.declaration_id.is_empty() || local.name.is_empty() {
-            return Err("C++ local is missing declaration identity".into());
-        }
+        local.validate_local_identity(logical_source)?;
         match &local.value_type {
             CppType::Integer { .. } | CppType::Enumeration { .. } => require_scalar_integer(
                 &super::scalar::scalar_value_type(&local.value_type),
@@ -5811,25 +5795,7 @@ fn validate_loop_body(
             CppType::Parameter { .. } => {}
             _ => return Err("a C++ loop body declares only scalar and pointer locals".into()),
         }
-        initializer.validate_for_local(&local.value_type, &scope, records, logical_source)?;
-        if scope
-            .insert(
-                local.declaration_id.clone(),
-                (local.name.clone(), local.value_type.clone()),
-            )
-            .is_err()
-        {
-            return Err(format!(
-                "duplicate C++ local declaration identity `{}`",
-                local.declaration_id
-            ));
-        }
-        if !scope.insert_name(local.name.clone()) {
-            return Err(format!(
-                "C++ local `{}` shadows another supported place",
-                local.name
-            ));
-        }
+        scope.register_local(local, initializer, records, logical_source)?;
     }
     Ok(())
 }

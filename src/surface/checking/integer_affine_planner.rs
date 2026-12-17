@@ -812,7 +812,14 @@ fn plan_from_one_premise(
         && source.terms == expected.terms
         && source.constant >= expected.constant
     {
-        return weakened_order_certificate(index, source, expected);
+        return Some(finish_order_certificate(
+            vec![IntegerArithmeticNode::Premise {
+                index,
+                result: source.clone(),
+            }],
+            &expected.constant - &source.constant,
+            expected,
+        ));
     }
 
     if expected.relation != IntegerAffineRelation::LessEqual
@@ -823,9 +830,18 @@ fn plan_from_one_premise(
 
     for reverse in [false, true] {
         let direction = equality_direction(source, reverse);
-        if direction == *expected {
-            return Some(IntegerArithmeticPlan {
-                nodes: vec![
+        if direction != *expected
+            && let Some(coefficient) = scale_factor(&direction, expected)
+            && coefficient >= BigInt::zero()
+            && let Some(certificate) =
+                scaled_direction_certificate(index, source, reverse, coefficient, expected)
+        {
+            return Some(certificate);
+        }
+        if direction.terms == expected.terms && direction.constant >= expected.constant {
+            let weakening = &expected.constant - &direction.constant;
+            return Some(finish_order_certificate(
+                vec![
                     IntegerArithmeticNode::Premise {
                         index,
                         result: source.clone(),
@@ -836,19 +852,9 @@ fn plan_from_one_premise(
                         result: direction,
                     },
                 ],
-                conclusion: 1,
-            });
-        }
-        if let Some(coefficient) = scale_factor(&direction, expected)
-            && coefficient >= BigInt::zero()
-            && let Some(certificate) =
-                scaled_direction_certificate(index, source, reverse, coefficient, expected)
-        {
-            return Some(certificate);
-        }
-        if let Some(certificate) = weakened_direction_certificate(index, source, reverse, expected)
-        {
-            return Some(certificate);
+                weakening,
+                expected,
+            ));
         }
     }
     None
@@ -916,100 +922,32 @@ fn scaled_direction_certificate(
     })
 }
 
-fn weakened_direction_certificate(
-    index: usize,
-    source: &IntegerAffineClaim,
-    reverse: bool,
+/// The last node already proves the target or a stronger order with
+/// identical terms. Only a strict gap needs a trivial constant and an add.
+fn finish_order_certificate(
+    mut nodes: Vec<IntegerArithmeticNode>,
+    weakening: BigInt,
     expected: &IntegerAffineClaim,
-) -> Option<IntegerArithmeticPlan> {
-    let direction = equality_direction(source, reverse);
-    if direction.terms != expected.terms || expected.constant > direction.constant {
-        return None;
-    }
-    let weakening = &expected.constant - &direction.constant;
-    if weakening.is_zero() {
-        return Some(IntegerArithmeticPlan {
-            nodes: vec![
-                IntegerArithmeticNode::Premise {
-                    index,
-                    result: source.clone(),
-                },
-                IntegerArithmeticNode::EqualityToLessEqual {
-                    source: 0,
-                    reverse,
-                    result: expected.clone(),
-                },
-            ],
-            conclusion: 1,
+) -> IntegerArithmeticPlan {
+    if !weakening.is_zero() {
+        let right = nodes.len();
+        nodes.push(IntegerArithmeticNode::Trivial {
+            result: IntegerAffineClaim {
+                relation: IntegerAffineRelation::LessEqual,
+                terms: BTreeMap::new(),
+                constant: weakening,
+            },
+        });
+        nodes.push(IntegerArithmeticNode::Add {
+            left: right - 1,
+            right,
+            result: expected.clone(),
         });
     }
-    Some(IntegerArithmeticPlan {
-        nodes: vec![
-            IntegerArithmeticNode::Premise {
-                index,
-                result: source.clone(),
-            },
-            IntegerArithmeticNode::EqualityToLessEqual {
-                source: 0,
-                reverse,
-                result: direction.clone(),
-            },
-            IntegerArithmeticNode::Trivial {
-                result: IntegerAffineClaim {
-                    relation: IntegerAffineRelation::LessEqual,
-                    terms: BTreeMap::new(),
-                    constant: weakening,
-                },
-            },
-            IntegerArithmeticNode::Add {
-                left: 1,
-                right: 2,
-                result: expected.clone(),
-            },
-        ],
-        conclusion: 3,
-    })
-}
-
-fn weakened_order_certificate(
-    index: usize,
-    source: &IntegerAffineClaim,
-    expected: &IntegerAffineClaim,
-) -> Option<IntegerArithmeticPlan> {
-    let weakening = &expected.constant - &source.constant;
-    if weakening.is_positive() {
-        return None;
+    IntegerArithmeticPlan {
+        conclusion: nodes.len() - 1,
+        nodes,
     }
-    if weakening.is_zero() {
-        return Some(IntegerArithmeticPlan {
-            nodes: vec![IntegerArithmeticNode::Premise {
-                index,
-                result: source.clone(),
-            }],
-            conclusion: 0,
-        });
-    }
-    Some(IntegerArithmeticPlan {
-        nodes: vec![
-            IntegerArithmeticNode::Premise {
-                index,
-                result: source.clone(),
-            },
-            IntegerArithmeticNode::Trivial {
-                result: IntegerAffineClaim {
-                    relation: IntegerAffineRelation::LessEqual,
-                    terms: BTreeMap::new(),
-                    constant: weakening,
-                },
-            },
-            IntegerArithmeticNode::Add {
-                left: 0,
-                right: 1,
-                result: expected.clone(),
-            },
-        ],
-        conclusion: 2,
-    })
 }
 
 fn plan_from_two_premises(
@@ -1140,37 +1078,12 @@ fn combination_certificate(
             return None;
         }
         let weakening = &expected.constant - &combined.constant;
-        let combined_index = nodes.len();
         nodes.push(IntegerArithmeticNode::Add {
             left: left_scaled,
             right: right_scaled,
-            result: combined.clone(),
+            result: combined,
         });
-        if !weakening.is_zero() {
-            let trivial_index = nodes.len();
-            nodes.push(IntegerArithmeticNode::Trivial {
-                result: IntegerAffineClaim {
-                    relation: IntegerAffineRelation::LessEqual,
-                    terms: BTreeMap::new(),
-                    constant: weakening,
-                },
-            });
-            nodes.push(IntegerArithmeticNode::Add {
-                left: combined_index,
-                right: trivial_index,
-                result: expected.clone(),
-            });
-        } else {
-            // The exact combination already is the requested conclusion.
-            return Some(IntegerArithmeticPlan {
-                conclusion: combined_index,
-                nodes,
-            });
-        }
-        return Some(IntegerArithmeticPlan {
-            conclusion: nodes.len() - 1,
-            nodes,
-        });
+        return Some(finish_order_certificate(nodes, weakening, expected));
     }
     if combined != *expected {
         return None;

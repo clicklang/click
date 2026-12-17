@@ -302,6 +302,7 @@ try_index_disequality_from_order
 find_connected_arithmetic_bound
 select_float_bound_chain
 try_float_bound_chain
+try_intermediate_float_bound
 try_same_float_bound_weakening
 try_exact_float_bound_transfer
 try_float_bound_weakening
