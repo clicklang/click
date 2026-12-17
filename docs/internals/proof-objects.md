@@ -449,9 +449,15 @@ Closing an `ensuring` fact completes that local obligation. A following
 goal. In a pure arm the interpreter switches goals at the written
 `finish()` and continues on the same script cursor. It restores the last
 context covering every case of that arm, since a nested split may have
-established facts only for its survivors. For a deferred outcome the
-interpreter hands the remaining steps to the outcome checker at that point.
-A refutation must cover the whole arm before it can retire that goal.
+established facts only for its survivors. A refutation must cover the
+whole arm before it can retire that goal.
+
+For a selected post-return arm, the sequence stack owns the entire block.
+While the arm owes an `ensuring` clause, proposition steps target its facts.
+At `finish()` the checker retains the evidence for the prefix and the stack
+continues with the contract goal. Later resource operations cannot change
+which goal an earlier step saw. An arm that rejoins checks the interface
+before its continuation runs.
 
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,

@@ -308,10 +308,87 @@ impl<'a> ProofScope<'a> {
     }
 }
 
-enum ScriptTarget<'r, 'a> {
-    Proposition(Option<&'r ProofScope<'a>>),
-    // The outcome interpreter owns the suffix and needs its source boundary.
-    Outcome(&'r mut Option<usize>),
+/// Evidence for an active fact goal. The sequence stack owns the source
+/// cursor and decides when control passes back to the enclosing outcome.
+pub(in crate::surface::proof) struct ReturnInterface<'a> {
+    scope: ProofScope<'a>,
+    progress: ArmProgress<'a>,
+    current: Proof<'a>,
+    closer: Option<&'static str>,
+}
+
+impl<'a> ReturnInterface<'a> {
+    pub(in crate::surface::proof) fn new(scope: ProofScope<'a>) -> Self {
+        Self {
+            progress: ArmProgress::new(scope.body()),
+            current: scope.body().clone(),
+            scope,
+            closer: None,
+        }
+    }
+
+    pub(in crate::surface::proof) fn step(
+        &mut self,
+        tactic: &ProofTactic,
+        source: usize,
+    ) -> Result<(), ClickError> {
+        let site = self.current.site().at_source_tactic(source);
+        if let Some(closer) = self.closer {
+            return Err(self.current.at_site(&site).step_error(format!(
+                "`{}` follows a goal-closing tactic: `{closer}` already closed this goal",
+                tactic_name(tactic)
+            )));
+        }
+        let mut pending = None;
+        let done = self.current.driver().run_linear_script(
+            std::slice::from_ref(tactic),
+            std::slice::from_ref(&site),
+            &mut None,
+            Some(&mut pending),
+            !implicit_solve_disabled(),
+            false,
+            None,
+            Some(&mut self.progress),
+            None,
+        )?;
+        if done.is_some() {
+            self.closer = Some(tactic_name(tactic));
+        }
+        self.current = done.or(pending).ok_or_else(|| {
+            self.current
+                .at_site(&site)
+                .step_error("could not check the return interface step")
+        })?;
+        Ok(())
+    }
+
+    pub(in crate::surface::proof) fn resume(
+        self,
+        joining: bool,
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+        let Self {
+            scope,
+            mut progress,
+            current,
+            closer,
+        } = self;
+        let completed = closer.is_some();
+        if joining {
+            let (done, pending) = if completed {
+                (Some(current), None)
+            } else {
+                (None, Some(current))
+            };
+            return ProofDriver::join_interface(scope, done, pending, progress);
+        }
+        if current.arm_context_covers_all_cases() {
+            progress.all_cases = current.clone();
+        }
+        let checked = current.certificate_since(&scope.body().checkpoint())?;
+        let resumed =
+            scope.finish_proposition_interface_arm(&progress.all_cases, &current, completed)?;
+        Ok((resumed, checked))
+    }
 }
 
 struct PropositionArmInterface<'a> {
@@ -465,24 +542,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )
     }
 
-    /// Check a returned arm on the written fact interface. The ordinary
-    /// proposition runner stops at the actual finish, leaving the outcome's
-    /// contract goal and the remaining source tactics to the outcome driver.
-    pub(in crate::surface::proof) fn run_return_interface_arm(
-        &self,
-        proposition: SyntaxProposition,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-    ) -> Result<(Proof<'a>, Vec<ProofTactic>, usize), ClickError> {
-        let (proof, certificate, finish) =
-            self.check_interface_arm(proposition, tactics, sites, !implicit_solve_disabled())?;
-        Ok((
-            proof,
-            certificate.to_proof_tactics(),
-            finish.unwrap_or(tactics.len()),
-        ))
-    }
-
     fn run_proposition_arm(
         &self,
         body: &[ProofTactic],
@@ -549,7 +608,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let entry = scope.as_ref().map_or(self.proof, |scope| scope.body());
         let mut progress = ArmProgress::new(entry);
         let mut pending = None;
-        let mut arm = LiveArm::proposition(ScriptTarget::Proposition(scope.as_ref()));
+        let mut arm = LiveArm::proposition(scope.as_ref());
         let done = entry.driver().run_linear_script(
             body,
             sites,
@@ -601,14 +660,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         tactics: &[ProofTactic],
         sites: &[ProofStepSite],
         implicit_tail: bool,
-    ) -> Result<(Proof<'a>, ProofCertificate, Option<usize>), ClickError> {
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
         let scope = self.open_have(proposition)?;
         let entry = scope.body();
-        let marker = entry.checkpoint();
         let mut end = ArmProgress::new(entry);
         let mut pending = None;
-        let mut boundary = None;
-        let mut arm = LiveArm::proposition(ScriptTarget::Outcome(&mut boundary));
         let completed = entry.driver().run_linear_script(
             tactics,
             sites,
@@ -618,23 +674,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             false,
             None,
             Some(&mut end),
-            Some(&mut arm),
+            None,
         )?;
-        if let Some(index) = boundary {
-            let prefix = completed.as_ref().or(pending.as_ref()).ok_or_else(|| {
-                self.proof
-                    .step_error("could not check this arm up to `finish()`")
-            })?;
-            let checked = prefix.certificate_since(&marker)?;
-            let resumed = scope.finish_proposition_interface_arm(
-                &end.all_cases,
-                prefix,
-                completed.is_some(),
-            )?;
-            return Ok((resumed, checked, Some(index)));
-        }
-        let (proof, checked) = Self::join_interface(scope, completed, pending, end)?;
-        Ok((proof, checked, None))
+        Self::join_interface(scope, completed, pending, end)
     }
 
     fn join_interface(
@@ -1001,7 +1043,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         close_on_end: bool,
         mut common: Option<&mut ReturnJoinFacts>,
         mut arm_end: Option<&mut ArmProgress<'a>>,
-        arm: Option<&mut LiveArm<(), ScriptTarget<'_, 'a>>>,
+        arm: Option<&mut LiveArm<(), Option<&ProofScope<'a>>>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         debug_assert_eq!(tactics.len(), sites.len());
@@ -1089,14 +1131,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             proof.step_error("a resource refutation cannot leave through finish()")
                         );
                     }
-                    let scope = match target {
-                        ScriptTarget::Proposition(scope) => scope,
-                        ScriptTarget::Outcome(boundary) => {
-                            *boundary = Some(index);
-                            return Ok(ArmResult::continuing((), ()).finish());
-                        }
-                    };
-                    if let Some(scope) = scope {
+                    if let Some(scope) = target {
                         let progress = arm_end.as_ref().expect("interface arm progress");
                         proof = scope.finish_proposition_interface_arm(
                             &progress.all_cases,
