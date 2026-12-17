@@ -5806,6 +5806,12 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
 }
 
 #[derive(Clone, Copy)]
+enum LocalStorage {
+    Automatic,
+    Static,
+}
+
+#[derive(Clone, Copy)]
 enum InitializerStorage {
     Global,
     StaticLocal,
@@ -8925,71 +8931,21 @@ impl Parser {
     /// continue to resolve by their ordinary C spelling. Call right after
     /// consuming the name token so a duplicate diagnostic points at it.
     fn declare_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
-        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
-            self.shadowed_pthread_names.insert(name.to_string());
-        }
-        if self.enum_constants.contains_key(name) {
-            return Err(
-                self.error_at_previous(format!("`{name}` is already declared as an enum constant"))
-            );
-        }
-        if self
-            .visible_bindings
-            .get(name)
-            .is_some_and(|(depth, _)| *depth == self.scopes.len().saturating_sub(1))
-        {
-            return Err(
-                self.error_at_previous(format!("`{name}` is already declared in this scope"))
-            );
-        }
-        self.out_of_scope_names.remove(name);
-        let kernel_name = self.new_automatic_binding(Some(name.to_owned()));
-        let previous_visible = self.visible_bindings.insert(
-            name.to_owned(),
-            (self.scopes.len().saturating_sub(1), kernel_name.clone()),
-        );
-        if let Some(function) = &self.binding_function {
-            let shadows = previous_visible.is_some() || self.is_file_scope_object(name);
-            function.record_declaration_spelling(name, shadows);
-        }
-        // A parameter may keep the source spelling of a file-scope object.
-        // Save only that object's metadata, not the translation-unit tables.
-        let shadowed = self
-            .variable_types
-            .remove(&kernel_name)
-            .map(|interface_type| VariableMetadata {
-                interface_type,
-                struct_name: self.variable_structs.remove(&kernel_name),
-                struct_value: self.variable_struct_values.remove(&kernel_name),
-                array_shape: self.variable_array_shapes.remove(&kernel_name),
-                function_pointer: self.variable_function_pointers.remove(&kernel_name),
-                constant: self.variable_constants.remove(&kernel_name),
-                pointee_constant: self.variable_pointee_constants.remove(&kernel_name),
-                pointee_volatile: self.variable_pointee_volatiles.remove(&kernel_name),
-                object_volatile: self.variable_object_volatiles.remove(&kernel_name),
-                incomplete_array: self.incomplete_array_names.remove(&kernel_name),
-            });
-        match self.scopes.last_mut() {
-            Some(scope) => scope.push(ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed,
-                previous_visible: previous_visible.clone(),
-            }),
-            None => self.scopes.push(vec![ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed,
-                previous_visible: previous_visible.clone(),
-            }]),
-        }
-        Ok(kernel_name)
+        self.declare_local_name(name, LocalStorage::Automatic)
     }
 
     /// Records a static local with an identity that remains unique even when
     /// two sibling blocks reuse the same C spelling. The source spelling is
     /// retained in the scope table so later expressions resolve normally.
     fn declare_static_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
+        self.declare_local_name(name, LocalStorage::Static)
+    }
+
+    fn declare_local_name(
+        &mut self,
+        name: &str,
+        storage: LocalStorage,
+    ) -> Result<BindingName, CSyntaxError> {
         if super::thread_runtime::PthreadOperation::is_thread_function(name) {
             self.shadowed_pthread_names.insert(name.to_string());
         }
@@ -9008,39 +8964,63 @@ impl Parser {
             );
         }
         self.out_of_scope_names.remove(name);
-        let kernel_name: BindingName = StaticBindingId::new(
-            StaticBindingOwner::Function(
-                self.binding_function
-                    .clone()
-                    .expect("C static belongs to a function"),
-            ),
-            self.next_static_binding,
-            name.to_owned(),
-        )
-        .into();
-        self.next_static_binding = self.next_static_binding.saturating_add(1);
+        let kernel_name = match storage {
+            LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
+            LocalStorage::Static => {
+                let kernel_name: BindingName = StaticBindingId::new(
+                    StaticBindingOwner::Function(
+                        self.binding_function
+                            .clone()
+                            .expect("C static belongs to a function"),
+                    ),
+                    self.next_static_binding,
+                    name.to_owned(),
+                )
+                .into();
+                self.next_static_binding = self.next_static_binding.saturating_add(1);
+                kernel_name
+            }
+        };
         let previous_visible = self.visible_bindings.insert(
             name.to_owned(),
             (self.scopes.len().saturating_sub(1), kernel_name.clone()),
         );
-        // An automatic declaration of the same spelling could resolve to
-        // this static, so the spelling no longer names one declaration.
         if let Some(function) = &self.binding_function {
-            function.record_declaration_spelling(name, true);
+            let shadows = matches!(storage, LocalStorage::Static)
+                || previous_visible.is_some()
+                || self.is_file_scope_object(name);
+            function.record_declaration_spelling(name, shadows);
         }
+        // A parameter may keep the source spelling of a file-scope object.
+        // Save only that object's metadata, not the translation-unit tables.
+        let shadowed = match storage {
+            LocalStorage::Static => None,
+            LocalStorage::Automatic => {
+                self.variable_types
+                    .remove(&kernel_name)
+                    .map(|interface_type| VariableMetadata {
+                        interface_type,
+                        struct_name: self.variable_structs.remove(&kernel_name),
+                        struct_value: self.variable_struct_values.remove(&kernel_name),
+                        array_shape: self.variable_array_shapes.remove(&kernel_name),
+                        function_pointer: self.variable_function_pointers.remove(&kernel_name),
+                        constant: self.variable_constants.remove(&kernel_name),
+                        pointee_constant: self.variable_pointee_constants.remove(&kernel_name),
+                        pointee_volatile: self.variable_pointee_volatiles.remove(&kernel_name),
+                        object_volatile: self.variable_object_volatiles.remove(&kernel_name),
+                        incomplete_array: self.incomplete_array_names.remove(&kernel_name),
+                    })
+            }
+        };
+        let binding = ScopeBinding {
+            source_name: Some(name.to_owned()),
+            kernel_name: kernel_name.clone(),
+            shadowed,
+            previous_visible,
+        };
         match self.scopes.last_mut() {
-            Some(scope) => scope.push(ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed: None,
-                previous_visible: previous_visible.clone(),
-            }),
-            None => self.scopes.push(vec![ScopeBinding {
-                source_name: Some(name.to_string()),
-                kernel_name: kernel_name.clone(),
-                shadowed: None,
-                previous_visible: previous_visible.clone(),
-            }]),
+            Some(scope) => scope.push(binding),
+            None => self.scopes.push(vec![binding]),
         }
         Ok(kernel_name)
     }
