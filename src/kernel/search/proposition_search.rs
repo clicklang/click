@@ -327,36 +327,11 @@ impl super::ProofSearch<PureFactContext> {
                     )
                     .is_some_and(|rule| proposition_derivation(proposition, rule).check(context))
             }
-            Proposition::MemoryReadDefined {
-                memory,
-                point,
-                pointer,
-                value_type,
-                ..
-            } => context.proves_memory_read_defined(memory, point, pointer, *value_type),
-            Proposition::MemoryLoadable {
-                memory,
-                point,
-                base,
-                bytes,
-                wide: true,
-                ..
-            } => context.proves_native_memory_loadable(memory, point, base, bytes),
-            Proposition::MemoryLoadable {
-                memory,
-                point,
-                base,
-                bytes,
-                wide: false,
-                ..
-            } => context.proves_memory_loadable(memory, point, base, bytes),
-            Proposition::MemoryCanStore {
-                memory,
-                point,
-                pointer,
-                byte_width,
-                ..
-            } => context.proves_memory_access(memory, point, pointer, *byte_width),
+            Proposition::MemoryReadDefined { .. }
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryCanStore { .. } => {
+                context.proves_atomic_memory_or_resource(proposition)
+            }
             Proposition::ResourceSeparate { left, right } => {
                 context.contains_proposition_fact(proposition)
                     || context.proves_resource_separate(left, right)
