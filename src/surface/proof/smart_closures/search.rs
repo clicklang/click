@@ -4620,6 +4620,34 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         Ok(None)
     }
 
+    fn try_intermediate_float_bound(
+        input: &Proof<'a>,
+        plan: &crate::kernel::proof::arithmetic_special::FloatBoundWeakening,
+        intermediate: SyntaxProposition,
+        step: ProofStep,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_intermediate_float_bound");
+        let Some(scope) =
+            attempt::candidate_outcome(input.driver().open_have(intermediate.clone()))?
+        else {
+            return Ok(None);
+        };
+        let Some(mut proof) = attempt::candidate_outcome(scope.driver().apply_step(step))? else {
+            return Ok(None);
+        };
+        if !proof.is_complete() {
+            // A theorem can give both operand orders. Close the focused one.
+            let Some(closed) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+            else {
+                return Ok(None);
+            };
+            proof = closed;
+        }
+        Self::try_float_bound_weakening(&proof.join()?, plan, intermediate)
+    }
+
     fn try_same_float_bound_weakening(
         input: &Proof<'a>,
         source: &Proposition,
@@ -4658,23 +4686,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         } else {
             ProofStep::CloseByFact
         };
-        let Some(scope) =
-            attempt::candidate_outcome(input.driver().open_have(intermediate.clone()))?
-        else {
-            return Ok(None);
-        };
-        let Some(mut proof) = attempt::candidate_outcome(scope.driver().apply_step(step))? else {
-            return Ok(None);
-        };
-        if !proof.is_complete() {
-            let Some(closed) =
-                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
-            else {
-                return Ok(None);
-            };
-            proof = closed;
-        }
-        Self::try_float_bound_weakening(&proof.join()?, &plan, intermediate)
+        Self::try_intermediate_float_bound(input, &plan, intermediate, step)
     }
 
     fn try_exact_float_bound_transfer(
@@ -4973,25 +4985,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
             premises: vec![less_equal, finite],
         };
-        let Some(scope) =
-            attempt::candidate_outcome(proof.driver().open_have(intermediate.clone()))?
-        else {
-            return Ok(None);
-        };
-        let Some(mut scope) = attempt::candidate_outcome(scope.driver().apply_step(application))?
-        else {
-            return Ok(None);
-        };
-        if !scope.is_complete() {
-            // The theorem gives both operand orders. Close the focused one.
-            let Some(closed) =
-                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
-            else {
-                return Ok(None);
-            };
-            scope = closed;
-        }
-        Self::try_float_bound_weakening(&scope.join()?, plan, intermediate)
+        Self::try_intermediate_float_bound(&proof, plan, intermediate, application)
     }
 
     pub(super) fn retain_float_adjacent_bound(
@@ -5249,24 +5243,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
             premises: vec![source_surface.clone()],
         };
-        let Some(scope) =
-            attempt::candidate_outcome(input.driver().open_have(intermediate.clone()))?
-        else {
-            return Ok(None);
-        };
-        let Some(mut scope) = attempt::candidate_outcome(scope.driver().apply_step(application))?
-        else {
-            return Ok(None);
-        };
-        if !scope.is_complete() {
-            let Some(closed) =
-                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
-            else {
-                return Ok(None);
-            };
-            scope = closed;
-        }
-        Self::try_float_bound_weakening(&scope.join()?, &plan, intermediate)
+        Self::try_intermediate_float_bound(input, &plan, intermediate, application)
     }
 
     pub(in crate::surface::proof) fn try_float_bound_link(
