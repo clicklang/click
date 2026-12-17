@@ -25,13 +25,13 @@ impl<'a> FloatOperandView<'a> {
     }
 
     /// A retained conversion's C name and source operand.
-    pub(crate) fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
+    pub fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
         let Self::Shared(root) = self;
         root.numeric_conversion_parts()
     }
 
     /// The declared source type and its original operand travel together.
-    pub(crate) fn conversion(self) -> Option<(ProgramType, &'a KernelTerm)> {
+    pub fn conversion(self) -> Option<(ProgramType, &'a KernelTerm)> {
         let Self::Shared(root) = self;
         match root.node() {
             KernelTermNode::FloatConvert {
@@ -45,7 +45,7 @@ impl<'a> FloatOperandView<'a> {
 impl KernelTerm {
     /// Both directions use the same C conversion name in exact word keys
     /// and at the explicit output boundary.
-    pub(crate) fn numeric_conversion_parts(&self) -> Option<(String, &Self)> {
+    pub fn numeric_conversion_parts(&self) -> Option<(String, &Self)> {
         let (name, operand) = self.numeric_conversion_call()?;
         Some((name.to_owned(), operand))
     }
@@ -65,7 +65,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn float_convert(
+    pub fn float_convert(
         target: KernelFloatType,
         source: ProgramType,
         operand: Self,
@@ -73,7 +73,7 @@ impl KernelTerm {
         Self::numeric_float_convert(target.program_type(), source, operand)
     }
 
-    pub(crate) fn numeric_float_convert(
+    pub fn numeric_float_convert(
         target: ProgramType,
         source: ProgramType,
         operand: Self,

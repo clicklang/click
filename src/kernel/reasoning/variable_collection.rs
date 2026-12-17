@@ -1616,7 +1616,7 @@ pub(in crate::kernel) fn collect_spec_proposition_bitvector_variables(
     collect_spec_bitvector_variables(SpecNode::Proposition(proposition), variables);
 }
 
-pub(crate) fn collect_spec_integer_variables(
+pub fn collect_spec_integer_variables(
     expression: &SpecIntegerExpression,
     variables: &mut BTreeSet<Variable>,
 ) {
@@ -1635,7 +1635,7 @@ pub(crate) fn collect_spec_integer_variables(
 /// mathematical Integers nested in machine payloads.  Keep that distinction
 /// here, next to the term-level collectors, rather than duplicating a partial
 /// specification walk in the surface elaborator.
-pub(crate) fn collect_spec_integer_bound_variables(
+pub fn collect_spec_integer_bound_variables(
     expression: &SpecIntegerExpression,
     variables: &mut BTreeSet<Variable>,
 ) {
@@ -2156,7 +2156,7 @@ pub(in crate::kernel) fn collect_resource_context_bitvector_variables(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Resource facts collected, for the composition ceiling regression.
     pub(in crate::kernel) static COLLECTED_RESOURCE_FACTS: std::cell::Cell<usize> =
@@ -2167,7 +2167,7 @@ pub(in crate::kernel) fn collect_resource_fact_bitvector_variables(
     resource: &ResourceFact,
     variables: &mut BTreeSet<Variable>,
 ) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     COLLECTED_RESOURCE_FACTS.with(|count| count.set(count.get() + 1));
     collect_resource_bitvector_variables(resource.resource(), variables);
 }
@@ -2365,7 +2365,7 @@ pub(in crate::kernel) fn collect_assumption_variables(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::kernel) fn collect_execution_environment_variables(
     environment: &ExecutionEnvironment,
     variables: &mut BTreeSet<Variable>,
@@ -2584,7 +2584,7 @@ pub(crate) fn resource_context_has_read(
 /// another payload.
 #[inline]
 pub(super) fn checked_collection_checkpoint() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::instrumentation::record_checked_collection_attempt();
     crate::instrumentation::record_deterministic_work(1);
     crate::instrumentation::checked_collection_exhausted()
@@ -3920,7 +3920,7 @@ fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variab
     }
 }
 
-pub(crate) fn collect_bitvector_variables<'a>(
+pub fn collect_bitvector_variables<'a>(
     operand: impl Into<MachineOperandView<'a>>,
     variables: &mut BTreeSet<Variable>,
 ) {
@@ -6374,7 +6374,7 @@ fn collect_address_base_bitvector_variables(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many concrete and union cells, and how many run slots, variable
     /// collection has visited on this thread: the scaling regressions'
@@ -6384,8 +6384,8 @@ thread_local! {
 
 /// `operation`'s result and how many cells and run slots variable
 /// collection visited while it ran.
-#[cfg(test)]
-pub(crate) fn count_cells_collected<R>(operation: impl FnOnce() -> R) -> (R, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn count_cells_collected<R>(operation: impl FnOnce() -> R) -> (R, usize) {
     let before = CELLS_COLLECTED.with(std::cell::Cell::get);
     let result = operation();
     let after = CELLS_COLLECTED.with(std::cell::Cell::get);
@@ -6431,7 +6431,7 @@ fn collect_run_slot_bitvector_variables(
     index: u32,
     variables: &mut BTreeSet<Variable>,
 ) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CELLS_COLLECTED.with(|visited| visited.set(visited.get() + 1));
     collect_pointer_bitvector_variables(&run.slot_pointer(index), variables);
     collect_program_value_bitvector_variables(&run.value(index), variables);
@@ -7168,7 +7168,7 @@ fn add_partial_byte_changes(
 }
 
 fn cell_pointer_variables(pointer: &Address) -> BTreeSet<Variable> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CELLS_COLLECTED.with(|visited| visited.set(visited.get() + 1));
     let mut variables = BTreeSet::new();
     collect_pointer_bitvector_variables(pointer, &mut variables);
@@ -7464,7 +7464,7 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
         }
     }
     for (pointer, value) in memory.cells.concrete().iter() {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         CELLS_COLLECTED.with(|visited| visited.set(visited.get() + 1));
         collect_pointer_bitvector_variables(pointer, variables);
         collect_expression_value_bitvector_variables(value.value(), variables);
@@ -7516,7 +7516,7 @@ fn collect_expression_value_bitvector_variables(
     }
 }
 
-pub(crate) fn collect_program_value_bitvector_variables(
+pub fn collect_program_value_bitvector_variables(
     value: &ProgramValue,
     variables: &mut BTreeSet<Variable>,
 ) {

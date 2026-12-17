@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 /// compares a deep fold tree.  It also prevents a compact-id collision from
 /// becoming a proof collision: two records with the same fingerprint receive
 /// different ids unless their exact keys compare equal.
-pub(crate) struct IntegerFoldAtomRecord {
+pub struct IntegerFoldAtomRecord {
     id: u64,
     /// The key's fingerprint, computed once when the record is interned.
     fingerprint: u64,
@@ -59,7 +59,7 @@ impl fmt::Debug for IntegerFoldAtomRecord {
 /// interned. Equality uses the id; order uses the fingerprint first, so it
 /// does not depend on which session interned the identity first.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct AtomIdentity {
+pub struct AtomIdentity {
     pub(crate) id: u64,
     pub(crate) fingerprint: u64,
 }
@@ -74,7 +74,7 @@ impl AtomIdentity {
 /// key in an `Arc`. Equality uses the unique id; order uses the content
 /// fingerprint stored at interning, with the id breaking a collision.
 #[derive(Clone)]
-pub(crate) enum IntegerAffineAtom {
+pub enum IntegerAffineAtom {
     Variable(crate::kernel::Variable),
     /// An exact machine observation. The atom owns its interned term: the
     /// interner reuses an id only while some holder keeps the term alive, so

@@ -1084,14 +1084,14 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         for id in 0..size {
             state = state.with_local(
                 format!("other_{id}"),
-                t::uint64_value(KernelTerm::thread_handle(ThreadHandleId(id))),
+                t::uint64_value(KernelTerm::thread_handle(ThreadHandleId::for_test(id))),
             );
             points.insert(
                 ProgramPointSelector::test_entry(format!("other_{id}")),
                 state.clone(),
             );
         }
-        let root = KernelTerm::thread_handle(ThreadHandleId(999002));
+        let root = KernelTerm::thread_handle(ThreadHandleId::for_test(999002));
         state = state.with_retained_local("h", root.clone().into());
         points.insert(
             ProgramPointSelector::test_entry("created".into()),

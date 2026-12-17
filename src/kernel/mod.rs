@@ -5,14 +5,17 @@
 //! Click axioms: trusted built-in operations that produce theorem objects
 //! directly.
 //!
-pub(crate) mod api;
+pub mod api;
 pub mod program_expression;
 mod region_footprint;
-#[cfg(test)]
-pub(crate) mod test_terms;
+#[cfg(any(test, feature = "test-support"))]
+// Surface tests use only part of the shared fixture library. Kernel tests
+// still check every helper for dead code.
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod test_terms;
 pub use region_footprint::RegionFootprint;
 mod source_access;
-pub(crate) use source_access::{
+pub use source_access::{
     ExecutedReferenceAccess, ExecutedReferenceBoundary, ReferenceAccessKind,
     ReferenceAccessSourceId, ReferenceBorrowSourceId,
 };
@@ -24,24 +27,24 @@ pub use source_access::{StatementAssignSource, StatementStoreSource};
 /// certificate even when its inputs are byte-identical.
 pub const RESOURCE_SEMANTICS_VERSION: u32 = 75;
 
-pub(crate) mod assumptions;
+pub mod assumptions;
 mod difference_graph;
-pub(crate) mod effective_type;
+pub mod effective_type;
 mod equality_graph;
 mod eval;
 mod execution_value;
-pub(crate) use eval::typed_reads::{
+pub use eval::typed_reads::{
     FieldScope as TransportFieldScope, ReadScope as TransportReadScope,
     record_field as record_transport_field,
 };
 pub use execution_value::{ExecutionValue, StoredExecutionValue, StoredMemoryValue};
-pub(crate) use execution_value::{RetainedProgramValue, storage_keys::ScalarStorageKey};
+pub use execution_value::{RetainedProgramValue, storage_keys::ScalarStorageKey};
 pub(crate) mod fact_collections;
-pub(crate) mod fact_stability;
+pub mod fact_stability;
 mod fold_read_summary;
 mod functions;
 mod integer_exclusions;
-pub(crate) use functions::call_supplier_selection;
+pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
 mod pointer_provenance;
 mod population_access;
@@ -50,40 +53,40 @@ mod population_access;
 mod population_authority;
 pub(crate) use population_authority::storage_creation::CheckedPopulationAuthorityExchange;
 pub(crate) use population_authority::storage_creation::CheckedPopulationMemberExchange;
-pub(crate) mod quantifiers;
+pub mod quantifiers;
 mod resource_description;
 mod thread_confinement;
-pub(crate) use functions::ResourceBodyClauseRecord;
-pub(crate) use functions::check_produced_view_source;
-pub(crate) use functions::interface_join_instance_fields;
-pub(crate) use functions::memory_range_is_initialized;
+pub use functions::ResourceBodyClauseRecord;
+pub use functions::check_produced_view_source;
+pub use functions::interface_join_instance_fields;
+pub use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
-pub(crate) use functions::{
+pub(crate) use functions::rewrite_resource_instance_selecting_children;
+pub use functions::unfold_resource_instance_naming_cells;
+pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
     composite_resource_contained_value_domains, instance_body_memory_children,
     instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
     instantiate_private_member_body_facts, lower_composite_resource_condition,
     lower_composite_resource_contained, lower_composite_resource_required_facts,
 };
-pub(crate) use functions::{
-    rewrite_resource_instance_selecting_children, unfold_resource_instance_naming_cells,
-};
 pub use resource_description::{ResourceDescription, ResourceReference};
-pub(crate) use thread_confinement::propagate_population_reach;
+pub use thread_confinement::propagate_population_reach;
 mod iterated;
+pub(crate) use iterated::apply_iterated_step;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;
-pub(crate) use iterated::{IteratedStep, apply_iterated_step, iterated_scope_is_restored};
+pub use iterated::{IteratedStep, iterated_scope_is_restored};
 // V0-V6 of the stable-view migration build the checked semantic spine before
 // V7 routes ordinary calls through it.
 mod borrows;
-#[cfg(test)]
-pub(crate) use borrows::BorrowLedger;
+#[cfg(any(test, feature = "test-support"))]
+pub use borrows::BorrowLedger;
 
-#[cfg(test)]
-pub(crate) use borrows::BorrowRefusal;
-pub(crate) use borrows::owned_reservation_miss_for;
-pub(crate) use borrows::{
+#[cfg(any(test, feature = "test-support"))]
+pub use borrows::BorrowRefusal;
+pub use borrows::owned_reservation_miss_for;
+pub use borrows::{
     BorrowBinding, CheckedBorrowCallEvidenceSequence, CheckedBorrowTransition,
     concat_checked_borrow_evidence, empty_checked_borrow_evidence_sequence,
 };
@@ -95,148 +98,153 @@ mod byte_representation_laws;
 mod creation_sequence;
 mod integer_truncation_laws;
 mod resource_conjunction;
-pub(crate) use byte_representation_laws::prove_uint32_from_le_bytes;
+pub use byte_representation_laws::prove_uint32_from_le_bytes;
 mod separation_laws;
 pub use resource_conjunction::ResourceConjunction;
-pub(crate) use separation_laws::{
+pub(crate) use separation_laws::resource_viewable;
+pub use separation_laws::{
     observe_memory_view, prove_resource_law, prove_viewable_restrict, prove_viewable_star,
-    resource_viewable,
 };
-pub(crate) use separation_laws::{
+pub use separation_laws::{
     prove_separation_adjacent_ranges, prove_separation_contains_element,
     prove_separation_distinct_elements, prove_separation_elements, prove_separation_rebase,
     prove_separation_restrict, prove_separation_subrange,
 };
 mod loops;
-pub(crate) mod machine_integer;
+pub mod machine_integer;
 mod memory_history;
-pub(crate) mod model_fields;
+pub mod model_fields;
 mod mutexes;
 mod named_authority;
-pub(crate) use integer_truncation_laws::{
+pub use integer_truncation_laws::{
     integer_truncation_law_requirements, prove_integer_truncation_law,
 };
 mod nat_integer;
-pub(crate) use nat_integer::{check_nat_integer_law, is_conversion_nat_type, is_nat_integer_image};
+pub(crate) use nat_integer::is_nat_integer_image;
+pub use nat_integer::{check_nat_integer_law, is_conversion_nat_type};
 mod object_types;
-pub(crate) use object_types::{
+pub use object_types::{
     is_checked_call_type_fact, is_object_type_predicate_name, object_class_spelling,
     object_type_predicate_class, object_type_predicate_name, object_type_predicate_spelling,
 };
 mod primitives;
-#[cfg(test)]
-pub(crate) use primitives::take_whole_normalization_facts;
-pub(crate) mod proof;
+#[cfg(any(test, feature = "test-support"))]
+pub use primitives::take_whole_normalization_facts;
+pub mod proof;
 mod pthread;
 mod publication;
-pub(crate) mod sorry;
+pub mod sorry;
 pub use fold_read_summary::{CheckedFoldReadSummary, FoldReadDecline, FoldReadDefinition};
-#[cfg(test)]
-pub(crate) use fold_read_summary::{
+#[cfg(any(test, feature = "test-support"))]
+pub use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
-pub(crate) mod reasoning;
-pub(crate) use reasoning::order_reasoning::automatic_enumeration_fits;
-#[cfg(test)]
-pub(crate) use reasoning::variable_collection::count_cells_collected;
-pub(crate) mod resource_tracker;
+pub mod reasoning;
+pub use reasoning::order_reasoning::automatic_enumeration_fits;
+#[cfg(any(test, feature = "test-support"))]
+pub use reasoning::variable_collection::count_cells_collected;
+pub mod resource_tracker;
 mod spec;
-pub(crate) use spec::predicate_array_read_point;
-#[cfg(test)]
-pub(crate) use spec::pure_slice_application_value;
+pub use spec::LOOP_ITERATIONS_VARIABLE;
+pub(crate) use spec::LoweredTermPath;
+pub use spec::SpecCaptureRefusal;
+pub use spec::predicate_array_read_point;
+#[cfg(any(test, feature = "test-support"))]
+pub use spec::pure_slice_application_value;
 pub use spec::required_constructions::is_required_construction;
-pub(crate) use spec::{LOOP_ITERATIONS_VARIABLE, LoweredTermPath};
-pub(crate) use spec::{
-    SpecCaptureRefusal, algebraic_argument_evaluation_guards, capture_spec_algebraic_value,
-    capture_spec_integer_value, capture_spec_integer_value_with_guards,
-    refine_object_pointer_argument_using_facts,
+pub use spec::{
+    algebraic_argument_evaluation_guards, capture_spec_algebraic_value, capture_spec_integer_value,
+    capture_spec_integer_value_with_guards, refine_object_pointer_argument_using_facts,
 };
-pub(crate) use spec::{retained_sequence_equality_view, sequence_membership_view};
+pub use spec::{retained_sequence_equality_view, sequence_membership_view};
 mod termination;
-pub(crate) use termination::StatementProofInput;
+pub use termination::StatementProofInput;
 pub(crate) use termination::descent_completion::DescentStep;
-pub(crate) use termination::{CallDependency, program_function_call_dependencies};
-pub(crate) mod thread_runtime;
+pub use termination::{CallDependency, program_function_call_dependencies};
+pub mod thread_runtime;
 
 // Checked internal fork/join; binding to imported pthread declarations is a
 // separate checkpoint, so no C execution path invokes these rules yet.
 mod threads;
 
 pub use api::*;
-pub(crate) use assumptions::exact_propagation::with_guarded_read_selection;
+pub use assumptions::arm_frame_composite_definitions;
+pub use assumptions::exact_propagation::with_guarded_read_selection;
 pub(crate) use assumptions::proposition_has_free_bitvector_variable;
-pub(crate) use assumptions::{
-    PureFactContextIdScope, SelectedFacts, arm_frame_composite_definitions,
-    capture_implicit_consulted_premises, collect_consulted_premises, finite_forall_goal_instances,
-    record_implicit_consulted_premises, with_search_attempt_rollback,
+pub(crate) use assumptions::record_implicit_consulted_premises;
+pub use assumptions::{
+    PureFactContextIdScope, SelectedFacts, capture_implicit_consulted_premises,
+    collect_consulted_premises, finite_forall_goal_instances, with_search_attempt_rollback,
 };
-pub(crate) use assumptions::{current_memory_loads_in_count, current_memory_loads_in_term};
-pub(crate) use equality_graph::{
-    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_cell,
-};
-pub(crate) use eval::canonical_condition_fact;
-pub(crate) use eval::canonical_int32_offset;
-pub(crate) use eval::canonical_read_at;
+pub use assumptions::{current_memory_loads_in_count, current_memory_loads_in_term};
+pub(crate) use equality_graph::ReadEqualityDelta;
+pub use equality_graph::{ReadEqualityCheckpoint, logical_pointer_read_cell};
+pub(crate) use eval::arithmetic_comparison_form;
+pub use eval::canonical_condition_fact;
+pub use eval::canonical_int32_offset;
+pub use eval::canonical_read_at;
+pub use eval::comparison_form;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::count_canonical_at_creation_violations;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::duplicate_read_names;
+pub use eval::expression::recorded_local_address;
+pub use eval::holds_by_read_over_write;
+pub use eval::is_load_variable;
+pub use eval::is_load_variable_defining_fact;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::is_store_fact;
+pub use eval::load_term_access_width_at;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::load_variable_fact_census;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::load_variable_for_cell_with_origin;
 #[cfg(test)]
-pub(crate) use eval::count_canonical_at_creation_violations;
-#[cfg(test)]
-pub(crate) use eval::duplicate_read_names;
-pub(crate) use eval::expression::recorded_local_address;
-pub(crate) use eval::holds_by_read_over_write;
-pub(crate) use eval::is_load_variable;
-pub(crate) use eval::is_load_variable_defining_fact;
-#[cfg(test)]
-pub(crate) use eval::is_store_fact;
-pub(crate) use eval::load_term_access_width_at;
-#[cfg(test)]
-pub(crate) use eval::load_variable_fact_census;
-#[cfg(test)]
-pub(crate) use eval::load_variable_for_cell_with_origin;
-#[cfg(test)]
-pub(crate) use eval::mixed_read_names;
-pub(crate) use eval::offsets_have_same_canonical_form;
-pub(crate) use eval::pointer_read_over_immediate_store;
-pub(crate) use eval::proposition_mentions_load_variable;
-#[cfg(test)]
-pub(crate) use eval::proposition_mentions_scalar_read;
-pub(crate) use eval::read_over_write_execution_value;
-#[cfg(test)]
-pub(crate) use eval::record_load_variable_defining_fact;
+pub(crate) use eval::load_variable_registry_len;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::mixed_read_names;
+pub use eval::offsets_have_same_canonical_form;
+pub use eval::pointer_read_over_immediate_store;
+pub use eval::proposition_mentions_load_variable;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::proposition_mentions_scalar_read;
+pub use eval::read_over_write_execution_value;
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::record_load_variable_defining_fact;
 pub(crate) use eval::registered_load_bytes_for_variable;
-pub(crate) use eval::registered_load_origin_point_for_variable;
+pub use eval::registered_load_origin_point_for_variable;
 #[cfg(test)]
 pub(crate) use eval::resolve_pending_heap_allocations;
 pub(crate) use eval::resolve_pending_heap_allocations_with;
-pub(crate) use eval::written_read_operand;
-pub(crate) use eval::{ScalarReadObservation, scalar_read_observation};
-pub(crate) use eval::{
+#[cfg(any(test, feature = "test-support"))]
+pub use eval::with_load_variable_registry_capacity;
+pub use eval::written_read_operand;
+pub use eval::{ScalarReadObservation, scalar_read_observation};
+pub use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
-pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
-#[cfg(test)]
-pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
-pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
-pub(crate) use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
-pub(crate) use functions::ResourceModelArmDecision;
-pub(crate) use functions::ResourceRewriteRefusal;
-pub(crate) use functions::StorageWriteOutsideFootprint;
-pub(crate) use functions::arm_algebraic_payload_spelling;
-pub(crate) use functions::checked_composite_projection_evidence;
-pub(crate) use functions::decide_resource_model_arm;
-pub(crate) use functions::establish_resource_derived_loop_frames;
-pub(crate) use functions::evaluate_guarded_contract_condition_with_loop_entry;
-pub(crate) use functions::guard_contract_refusal;
-pub(crate) use functions::initialize_program_function_globals;
-pub(crate) use functions::initialize_program_program_storage;
+pub use eval::{registered_load_for_variable, registered_load_point_for_variable};
+pub use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
+pub use functions::ResourceModelArmDecision;
+pub use functions::ResourceRewriteRefusal;
+pub use functions::StorageWriteOutsideFootprint;
+pub use functions::arm_algebraic_payload_spelling;
+pub use functions::checked_composite_projection_evidence;
+pub use functions::decide_resource_model_arm;
+pub use functions::establish_resource_derived_loop_frames;
+pub use functions::evaluate_guarded_contract_condition_with_loop_entry;
+pub use functions::guard_contract_refusal;
+pub use functions::initialize_program_function_globals;
+pub use functions::initialize_program_program_storage;
 #[cfg(test)]
 pub(crate) use functions::measure_resource_clause_attempts;
-pub(crate) use functions::modified_by_value_aggregate_parameter_with_current_ensure_in_source;
-pub(crate) use functions::program_type_spelling;
-pub(crate) use functions::publish_instance_arms;
+pub use functions::modified_by_value_aggregate_parameter_with_current_ensure_in_source;
+pub use functions::program_type_spelling;
+pub use functions::publish_instance_arms;
 pub(crate) use functions::select_resource_model_arm;
-pub(crate) use functions::symbolic_call_result;
-pub(crate) use functions::with_static_pointer_read_cached;
-pub(crate) use functions::{
+pub use functions::symbolic_call_result;
+pub use functions::with_static_pointer_read_cached;
+pub use functions::{
     contract_entry_partition_facts, evaluate_function_resource_context_with_metadata,
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
@@ -244,36 +252,34 @@ pub(crate) use functions::{
 pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
-pub(crate) use loops::memory_range_bounds_refusal;
-pub(crate) use loops::{
+pub use loops::memory_range_bounds_refusal;
+pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
-    loop_binder_state_components_match_at_back_edge, loop_binders,
-    loop_state_with_loop_binders_rebound, loop_structural_descent_failure,
+    loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,
 };
+pub(crate) use loops::{loop_binders, loop_state_with_loop_binders_rebound};
 // Used through other modules' glob imports of `crate::kernel`, which the unused
 // import lint does not see once nothing here is `pub`.
-pub(crate) use eval::is_verified_load_variable_defining_fact;
+pub use eval::is_verified_load_variable_defining_fact;
 #[allow(unused_imports)]
-pub(crate) use memory_history::*;
-pub(crate) use model_fields::algebraic_value_variable;
-pub(crate) use primitives::ABSTRACT_VALUE_WIDTH;
-pub(crate) use primitives::coalesce_written_resource_descriptions;
+pub use memory_history::*;
+pub use model_fields::algebraic_value_variable;
+pub use primitives::ABSTRACT_VALUE_WIDTH;
+pub use primitives::coalesce_written_resource_descriptions;
 pub(crate) use primitives::resource_context_has_symbolic_range_read;
 pub use primitives::*;
-pub(crate) use reasoning::memory_resolution::{
-    ClosureFactCheck, closure_memoized_fact_check, with_closure_failure_memo,
-};
-pub(crate) use reasoning::resolve_load_variables_from_registry;
-pub(crate) use reasoning::substitute_shared_integer_variable_in_pure_proposition;
+pub use reasoning::memory_resolution::with_closure_failure_memo;
+pub(crate) use reasoning::memory_resolution::{ClosureFactCheck, closure_memoized_fact_check};
+pub use reasoning::resolve_load_variables_from_registry;
+pub use reasoning::substitute_pointer_value_in_proposition;
+pub(crate) use reasoning::substitute_pointer_variable_in_proposition;
+pub use reasoning::substitute_shared_integer_variable_in_pure_proposition;
 pub use reasoning::{LoweringIntroduction, LoweringIntroductions};
-pub(crate) use reasoning::{
+pub use reasoning::{
     collect_bitvector_variables, collect_program_value_bitvector_variables,
     collect_spec_integer_bound_variables, collect_spec_integer_variables,
 };
-pub(crate) use reasoning::{
-    substitute_pointer_value_in_proposition, substitute_pointer_variable_in_proposition,
-};
-pub(crate) use termination::{
+pub use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,
     ProgramTerminationProof, ProvedProgramContracts, TerminationAtomKind, TerminationCause,
@@ -308,7 +314,7 @@ mod prelude {
 /// atomic checkers it calls at its leaves. Nothing here issues authority --
 /// a `PropositionDerivation` is inert until `check` validates it -- and
 /// explicit proof operations do not use it to enter proposition search.
-pub(crate) mod planning_api {
+pub mod planning_api {
     /// Atomic answers depend on these scoped memory-reasoning modes as well
     /// as on the selected fact context.
     pub(crate) fn atomic_derivation_modes() -> (bool, bool) {
@@ -327,7 +333,7 @@ pub(crate) mod planning_api {
         FiniteForAllRange, collect_forall_chain, collect_or_cases, finite_forall_ranges,
         signed_i64_bitvector_constant,
     };
-    pub(crate) use super::reasoning::path_facts::solve_builtin_prop;
+    pub use super::reasoning::path_facts::solve_builtin_prop;
     pub(crate) use super::reasoning::substitute_machine_constant_in_pure_proposition;
     pub(crate) use super::reasoning::try_substitute_bitvector_variable_in_proposition;
 
@@ -382,10 +388,10 @@ pub struct VerificationSessionState {
 /// them. Taken once per error that leaves a verification entry point, at one
 /// handle per table entry; never per step.
 #[derive(Clone)]
-pub(crate) struct ReportSessionTables(VerificationSessionState);
+pub struct ReportSessionTables(VerificationSessionState);
 
 impl ReportSessionTables {
-    pub(crate) fn capture() -> Self {
+    pub fn capture() -> Self {
         Self(VerificationSession::capture_state())
     }
 
@@ -394,7 +400,7 @@ impl ReportSessionTables {
     /// [`VerificationSession::restore_state`], which a session uses on its
     /// own tables, this crosses generations: the caller reinstalls what it
     /// returns once the report is rendered.
-    pub(crate) fn install(self) -> Self {
+    pub fn install(self) -> Self {
         let previous = VerificationSession::capture_state();
         VERIFICATION_SESSION_GENERATION.with(|generation| generation.set(self.0.generation));
         install_session_tables(&self.0);
@@ -503,7 +509,7 @@ impl VerificationSession {
     /// How many entries this thread's memory arena, path-graph nodes and load
     /// registries hold, for regressions that a reusable session's checks leave
     /// nothing behind.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn state_entry_count() -> usize {
         primitives::memory_arena_entry_count()
             + primitives::program_point::session_nodes::len()
@@ -592,15 +598,15 @@ impl Drop for VerificationSession {
 }
 
 mod execution_facts;
-#[cfg(test)]
-pub(crate) use execution_facts::indexed_execution_facts;
-#[cfg(test)]
-pub(crate) use execution_facts::merged_index_facts;
+#[cfg(any(test, feature = "test-support"))]
+pub use execution_facts::indexed_execution_facts;
+#[cfg(any(test, feature = "test-support"))]
+pub use execution_facts::merged_index_facts;
 pub use execution_facts::{ExecutionFactSource, ExecutionFacts, ExecutionFactsIter};
 
 // Search has no authority to construct proof successors.
-pub(crate) mod search;
+pub mod search;
 
-pub(crate) use spec::prepare_spec_integer_argument;
+pub use spec::prepare_spec_integer_argument;
 
 pub(crate) use memory_history::resource_field_values_proven_equal;

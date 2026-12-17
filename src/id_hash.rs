@@ -9,7 +9,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// bucket from a hash's low bits and its control byte from the top seven, so
 /// an odd multiplier keeps sequential ids apart in both.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct U64Hasher(u64);
+pub struct U64Hasher(u64);
 
 impl Hasher for U64Hasher {
     fn finish(&self) -> u64 {
@@ -37,7 +37,7 @@ impl Hasher for U64Hasher {
 pub(crate) type U64BuildHasher = BuildHasherDefault<U64Hasher>;
 
 /// A `HashMap` keyed by a precomputed hash or a dense identity.
-pub(crate) type U64Map<V> = std::collections::HashMap<u64, V, U64BuildHasher>;
+pub type U64Map<V> = std::collections::HashMap<u64, V, U64BuildHasher>;
 
 /// Computes an interner's fingerprint of a key: a hash used only to pick a
 /// bucket inside one process, where the bucket then compares keys exactly.

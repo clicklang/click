@@ -9,7 +9,7 @@ impl crate::kernel::search::ProofSearch<ResourceContext> {
         skip_block: Option<&AddressBase>,
         assumptions: &PureFactContext,
     ) -> BTreeSet<ResourceEntryId> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("ownership_validity_candidates");
         let index = &proof_input.storage.index;
         let base = range.base();

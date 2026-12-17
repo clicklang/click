@@ -211,7 +211,7 @@ fn rewrite_goal_machine_predicate(
 }
 
 pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
-pub(crate) use shared::normalize_selected_node as rebuild_selected_machine_node;
+pub use shared::normalize_selected_node as rebuild_selected_machine_node;
 pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_node;
 
 use super::fact_reasoning::exactly_available_fact;
@@ -226,7 +226,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A checked goal refinement and its path-local load-transport evidence.
 /// Only this module can construct or change its semantic result.
-pub(crate) struct CheckedEqualityRewrite {
+pub struct CheckedEqualityRewrite {
     proposition: Proposition,
     facts: PureFactStore,
 }
@@ -244,14 +244,14 @@ impl CheckedEqualityRewrite {
         }
     }
 
-    pub(crate) fn proposition(&self) -> &Proposition {
+    pub fn proposition(&self) -> &Proposition {
         &self.proposition
     }
 
     /// A presentation must round-trip to the checked result, including
     /// each read's version and type. Exact Integer simplification only
     /// compares the two written terms.
-    pub(crate) fn try_present_as(&mut self, proposed: &Proposition) -> bool {
+    pub fn try_present_as(&mut self, proposed: &Proposition) -> bool {
         // The result holds the one form of an observation comparison; a
         // presentation written the other way states the same goal.
         let proposed = &crate::kernel::assumptions::canonical_observation_form(proposed);
@@ -280,7 +280,7 @@ impl CheckedEqualityRewrite {
 
     /// Lowering a reflexive constructor comparison in an induction case
     /// yields true. Keep that spelling instead of an unraisable raw equality.
-    pub(crate) fn try_present_induction_case_as(&mut self, proposed: &Proposition) -> bool {
+    pub fn try_present_induction_case_as(&mut self, proposed: &Proposition) -> bool {
         if matches!(
             &self.proposition,
             Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
@@ -293,7 +293,7 @@ impl CheckedEqualityRewrite {
         self.try_present_as(proposed)
     }
 
-    pub(crate) fn into_obligation<P, O>(
+    pub fn into_obligation<P, O>(
         self,
         presentation: P,
         outcome: Option<O>,
@@ -346,7 +346,7 @@ impl PureFactStore {
     /// index, then compute the exact substitution. This path never scans or
     /// rebuilds the ambient premise context. Goal lowering/unfolding precedes
     /// this rule; the returned obligation contains only the checked result.
-    pub(crate) fn check_equality_rewrite(
+    pub fn check_equality_rewrite(
         &self,
         goal: &Proposition,
         equality: &Proposition,
@@ -377,7 +377,7 @@ impl PureFactStore {
 /// the written `0` of the step's spelling does not lower to the null pointer
 /// the goal holds, so the emitted `rewrite` would not replay. Machine and
 /// Integer literal sources replay and stay allowed.
-pub(crate) fn rewrite_source_is_null_pointer(equality: &Proposition) -> bool {
+pub fn rewrite_source_is_null_pointer(equality: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, true) = equality else {
         return false;
     };
@@ -406,7 +406,7 @@ fn is_word64_pointer_alignment([left, right]: [MachineOperandView<'_>; 2]) -> bo
         })
 }
 
-pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
+pub fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, truth) = equality {
         if !truth {
             return None;
@@ -496,7 +496,7 @@ fn rewrite_equality_variables(equality: &Proposition) -> Result<BTreeSet<Variabl
 /// Candidate construction for smart planning over an explicit premise slice.
 /// The result has no proof authority; certificate checking uses the indexed
 /// `PureFactStore::check_equality_rewrite` rule instead.
-pub(crate) fn rewrite_proposition_by_exact_equality(
+pub fn rewrite_proposition_by_exact_equality(
     goal: &Proposition,
     equality: &Proposition,
     available: &[Proposition],
@@ -521,16 +521,13 @@ pub(crate) fn rewrite_proposition_by_exact_equality(
 /// Whether `equality` replaces some occurrence in `goal`. Smart planning
 /// uses it to skip a rewrite that cannot apply; it has no proof authority,
 /// and the checked `rewrite` step decides.
-pub(crate) fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
+pub fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
     equality_rewrite_result(goal, equality).is_some()
 }
 
 /// The goal that `equality` rewrites `goal` to, when it replaces some
 /// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
-pub(crate) fn equality_rewrite_result(
-    goal: &Proposition,
-    equality: &Proposition,
-) -> Option<Proposition> {
+pub fn equality_rewrite_result(goal: &Proposition, equality: &Proposition) -> Option<Proposition> {
     if equality_is_vacuous(equality) {
         return None;
     }

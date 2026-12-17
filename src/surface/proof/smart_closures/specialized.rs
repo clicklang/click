@@ -71,7 +71,7 @@ pub(super) fn needs_distribution(goal: &SyntaxProposition) -> bool {
         if distribution(left).is_some() || distribution(right).is_some())
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn apply_specialized_composition(
         proof: &Proof<'a>,
         plan: &SpecializedCompositionPlan,

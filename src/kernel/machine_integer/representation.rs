@@ -48,7 +48,7 @@ fn word(ty: MachineIntegerType) -> Word {
 /// modulo: its own width for 8-, 16-, 32- and 64-bit formats, whose
 /// operations are native nodes of that width, and `None` at 128 bits, which
 /// has no operations.
-pub(crate) fn word_bits(ty: MachineIntegerType) -> Option<u32> {
+pub fn word_bits(ty: MachineIntegerType) -> Option<u32> {
     match word(ty) {
         Word::Narrow => Some(ty.format().bits()),
         Word::Bits32 => Some(32),
@@ -143,7 +143,7 @@ fn operation_of_machine_binary_op(op: MachineBinaryOp) -> Option<Operation> {
 }
 
 /// Whether `value` is a machine `+`, `-` or `*` at any format.
-pub(crate) fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) -> bool {
+pub fn is_ring_operation(value: crate::kernel::MachineOperandView<'_>) -> bool {
     [
         MachineIntegerType::Int32,
         MachineIntegerType::Int64,
@@ -194,7 +194,7 @@ pub(crate) fn comparison_readings(
 /// promoted to `int` first, 128-bit values have no arithmetic, and unsigned
 /// arithmetic wraps, which is defined (`design/machine-integers.md`,
 /// "Decisions", 2026-10-24).
-pub(crate) fn files_definedness(ty: MachineIntegerType) -> bool {
+pub fn files_definedness(ty: MachineIntegerType) -> bool {
     matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::Int64)
 }
 

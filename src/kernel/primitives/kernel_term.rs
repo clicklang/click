@@ -6,14 +6,14 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarStorageKey};
 mod boolean;
-pub(crate) use boolean::BooleanOperandView;
+pub use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
 pub use boolean::RetainedBool;
 pub use pointer_observations::KernelObservedPointer;
 // Scoped payloads shared by evaluation, checking, and Surface synthesis.
 mod folds;
 pub use folds::KernelFold;
-pub(crate) use folds::KernelFoldIndex;
+pub use folds::KernelFoldIndex;
 mod algebraic;
 mod algebraic_call;
 mod algebraic_if;
@@ -27,15 +27,16 @@ pub use written_binary::StoredBinaryOperand;
 mod written_key;
 mod written_unary;
 mod written_word;
-pub(crate) use float::FloatOperandView;
+pub use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, RetainedFloat, StoredFloatArithmetic};
 pub(in crate::kernel::primitives) use written_word::ExactWrittenKey;
 pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
 pub(crate) use written_word::{WrittenMixedCall, WrittenWordSlot};
 mod matches;
-pub(crate) use matches::KernelMatchArm;
-pub(crate) use matches::{KernelConstructor, KernelMatch};
+pub(crate) use matches::KernelConstructor;
+pub use matches::KernelMatch;
+pub use matches::KernelMatchArm;
 mod pointer_observations;
 mod reads;
 pub(crate) use reads::IntegerReadForm;
@@ -44,18 +45,22 @@ pub use reads::KernelMemoryRead;
 mod addresses;
 mod offsets;
 mod pointers;
+pub use addresses::SharedAddress;
 pub use addresses::{Address, AddressParts};
-pub(crate) use addresses::{AddressBlock, SharedAddress, SharedAddressBase};
+pub(crate) use addresses::{AddressBlock, SharedAddressBase};
 pub use machine::KernelMachineLiteral;
 pub(super) use machine::wrap_read;
 pub(in crate::kernel) use machine::wrap_root as wrap_machine_root;
 use num_bigint::BigInt;
 pub use offsets::AddressOffset;
-pub(crate) use offsets::{KernelAddressOffset, OffsetTree, OffsetView, SharedAddressOffset};
+pub use offsets::SharedAddressOffset;
+pub use offsets::{KernelAddressOffset, OffsetTree, OffsetView};
+pub use pointers::KernelArrayObject;
+pub use pointers::SharedPointer;
 pub(in crate::kernel) use pointers::{ArrayObject, PointerMetadata};
 pub(crate) use pointers::{
-    KernelArrayObject, KernelMemberArray, KernelPointerMetadata, KernelSubobjectBounds,
-    PointerMetadataKey, PointerRewrite, PointerRewriteError, SharedPointer,
+    KernelMemberArray, KernelPointerMetadata, KernelSubobjectBounds, PointerMetadataKey,
+    PointerRewrite, PointerRewriteError,
 };
 pub use pointers::{Pointer, SubobjectBounds};
 use std::collections::{HashMap, VecDeque};
@@ -288,7 +293,7 @@ pub enum KernelTermNode {
 /// can share a logical application ID while retaining different descriptors.
 #[derive(Clone, Debug)]
 pub struct KernelApplicationCount {
-    pub(crate) application: SharedPureApplication,
+    pub application: SharedPureApplication,
     observed: bool,
 }
 
@@ -487,7 +492,7 @@ impl KernelWrittenMachine {
         }
     }
 
-    pub(crate) fn format(&self) -> MachineIntegerType {
+    pub fn format(&self) -> MachineIntegerType {
         self.format
     }
 }
@@ -620,7 +625,7 @@ struct TermData {
     integer_identity: OnceLock<Arc<IntegerIdentity>>,
     integer_reading: OnceLock<Option<SharedIntegerTerm>>,
     machine_leaf: MachineLeafCache,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     boxed_machine_output: OnceLock<()>,
     integer_output: OnceLock<Box<IntegerTerm>>,
     argument_leaf: std::sync::OnceLock<Box<PureFunctionArgument>>,
@@ -1550,7 +1555,7 @@ impl Interner {
             integer_identity: Default::default(),
             integer_reading: Default::default(),
             machine_leaf: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             boxed_machine_output: Default::default(),
             argument_leaf: Default::default(),
             integer_output: Default::default(),
@@ -1614,7 +1619,7 @@ impl KernelTerm {
     /// the stored value never requests this reading.
     /// Borrow an existing descriptor or return a fresh program value to its owner.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn program_value_output(&self) -> Option<std::borrow::Cow<'_, ProgramValue>> {
+    pub fn program_value_output(&self) -> Option<std::borrow::Cow<'_, ProgramValue>> {
         use std::borrow::Cow;
         if self.is_machine_variable()
             || matches!(
@@ -1757,7 +1762,7 @@ impl KernelTerm {
         &self.0.integer_reading
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn record_boxed_machine_output(&self) {
         KernelTermExport::record_machine_output();
         self.record_cached_machine_output();
@@ -1766,22 +1771,22 @@ impl KernelTerm {
     // The owner can box a descriptor directly around its retained root.
     // Record the cache fill even when it needs no machine export. The root
     // keeps only this marker, since the descriptor itself owns the root.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn record_cached_machine_output(&self) {
         let _ = self.0.boxed_machine_output.set(());
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn has_boxed_machine_output(&self) -> bool {
         self.0.boxed_machine_output.get().is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_cached_native_argument(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_native_argument(&self) -> bool {
         self.0.argument_leaf.get().is_some() || self.0.integer_output.get().is_some()
     }
 
-    pub(crate) fn id(&self) -> u64 {
+    pub fn id(&self) -> u64 {
         self.0.id
     }
 
@@ -1876,7 +1881,7 @@ impl KernelTerm {
         self.has_machine_conditionals() || self.has_machine_folds() || self.has_machine_matches()
     }
 
-    pub(crate) fn is_shared_machine_operand(&self) -> bool {
+    pub fn is_shared_machine_operand(&self) -> bool {
         self.0.key.0.shared_machine_operand
     }
 
@@ -2037,7 +2042,7 @@ impl KernelTerm {
     }
 
     /// Exact observation used by Integer identity and rule W.
-    pub(crate) fn exact_shared_integer_observation(&self) -> Option<SharedMachineIntegerTerm> {
+    pub fn exact_shared_integer_observation(&self) -> Option<SharedMachineIntegerTerm> {
         let KernelTermNode::MachineObservation { format, operand } = self.node() else {
             return None;
         };
@@ -2141,8 +2146,8 @@ impl KernelTerm {
 
     /// A test fixture's call, whose callee declares a machine result at the
     /// call's own type.
-    #[cfg(test)]
-    pub(crate) fn fixture_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         let declared = match &ty {
             KernelType::Program(program)
                 if MachineIntegerType::from_program_type(*program).is_some() =>
@@ -2157,7 +2162,7 @@ impl KernelTerm {
     /// The signed-arithmetic atom key of a call read at `int32`: a key in
     /// that context's format, not a call of the callee's declaration, so it
     /// is interned with none (the one exempt machine call constructor).
-    pub(crate) fn signed_atom_key_call(name: String, arguments: Vec<Self>) -> Self {
+    pub fn signed_atom_key_call(name: String, arguments: Vec<Self>) -> Self {
         crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
         Self::from_node_key(NodeKey::new_declared(
             KernelType::Program(MachineIntegerType::Int32.program_type()),
@@ -2167,7 +2172,7 @@ impl KernelTerm {
     }
 
     /// The result type this call's callee declares; none for other nodes.
-    pub(crate) fn declared_result(&self) -> &crate::kernel::DeclaredResultType {
+    pub fn declared_result(&self) -> &crate::kernel::DeclaredResultType {
         &self.0.key.0.declared
     }
 
@@ -2249,7 +2254,7 @@ impl KernelTerm {
         self.0.key.0.mentions_binder
     }
 
-    pub(crate) fn bool_cast(
+    pub fn bool_cast(
         destination: MachineIntegerType,
         operand: KernelTerm,
     ) -> Result<Self, &'static str> {
@@ -2265,7 +2270,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn integer_to_machine(
+    pub fn integer_to_machine(
         destination: MachineIntegerType,
         operand: KernelTerm,
     ) -> Result<Self, &'static str> {
@@ -2324,7 +2329,7 @@ impl KernelTerm {
     }
 
     /// Raw imports and exact rewrites preserve all three children.
-    pub(crate) fn conditional_raw(ty: KernelType, arguments: [Self; 3]) -> Self {
+    pub fn conditional_raw(ty: KernelType, arguments: [Self; 3]) -> Self {
         debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
         Self::intern(ty, KernelTermNode::If { arguments })
     }
@@ -2383,7 +2388,7 @@ impl KernelTerm {
     /// A call whose callee declares no machine result: a Boolean or other
     /// non-machine call, or a named synthetic key. Called after the existing
     /// declaration checker resolves the signature.
-    pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
+    pub fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::charged_call_node(
             ty,
             name,
@@ -2394,7 +2399,7 @@ impl KernelTerm {
 
     /// A call made where its callee's declaration is in hand: `declared` is
     /// that declaration's result type, part of the node's key.
-    pub(crate) fn declared_call(
+    pub fn declared_call(
         ty: KernelType,
         name: String,
         arguments: Vec<Self>,
@@ -2421,7 +2426,7 @@ impl KernelTerm {
             application.declared().clone(),
         )
     }
-    pub(crate) fn machine_word_call(
+    pub fn machine_word_call(
         format: MachineIntegerType,
         name: String,
         arguments: Vec<Self>,
@@ -2439,7 +2444,7 @@ impl KernelTerm {
     /// Retain an already-native opaque machine operand at a shared parent.
     /// The identity belongs to its explicit typed input, never to an export of
     /// a shared tree.
-    pub(crate) fn retained_machine_operand(
+    pub fn retained_machine_operand(
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
@@ -2449,7 +2454,7 @@ impl KernelTerm {
     }
 
     /// Retain a written operand at a new parent without resolving a named read.
-    pub(crate) fn written_machine_operand_view(
+    pub fn written_machine_operand_view(
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
@@ -2570,7 +2575,7 @@ impl KernelTerm {
     /// Numeric observation identity is distinct from a producer's exact payload
     /// identity. Only observation construction uses this leaf; address indices
     /// and stored results retain their original producer metadata.
-    pub(crate) fn machine_observation_leaf(
+    pub fn machine_observation_leaf(
         format: MachineIntegerType,
         observation: SharedMachineIntegerTerm,
     ) -> Self {
@@ -2604,8 +2609,8 @@ impl KernelTerm {
 
     /// An observation of a written `argument`, as observation normalizes a
     /// native descriptor.
-    #[cfg(test)]
-    pub(crate) fn observed_written_argument_for_test(argument: PureFunctionArgument) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn observed_written_argument_for_test(argument: PureFunctionArgument) -> Self {
         Self::observe_written_argument(&Self::native_descriptor(argument))
     }
 
@@ -2678,7 +2683,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn requires_native_argument_input(&self) -> bool {
+    pub fn requires_native_argument_input(&self) -> bool {
         matches!(
             self.node(),
             KernelTermNode::NativeDescriptor(_)
@@ -2720,7 +2725,7 @@ impl KernelTerm {
         self.written_argument()?.program_input()
     }
 
-    pub(crate) fn written_argument(&self) -> Option<&PureFunctionArgument> {
+    pub fn written_argument(&self) -> Option<&PureFunctionArgument> {
         match self.node() {
             KernelTermNode::CallArgument(argument) => Some(argument.value()),
             KernelTermNode::ObservedArgument(argument) => Some(argument.value()),
@@ -2773,7 +2778,7 @@ impl KernelTerm {
 /// One conversion per shared source node, including shared call arguments.
 /// This bridge is removed as producers construct KernelTerm directly.
 #[derive(Default)]
-pub(crate) struct KernelTermImport {
+pub struct KernelTermImport {
     // Stored native field inputs preserve argument carrier forms. Numeric
     // checking/producer imports keep their existing common-operand policy.
     exact_field_inputs: bool,
@@ -2782,7 +2787,7 @@ pub(crate) struct KernelTermImport {
     pub(super) machine_input_requires_export: bool,
 }
 impl KernelTermImport {
-    pub(crate) fn for_exact_field_inputs() -> Self {
+    pub fn for_exact_field_inputs() -> Self {
         Self {
             exact_field_inputs: true,
             ..Self::default()
@@ -2836,7 +2841,7 @@ impl KernelTermImport {
         })
     }
 
-    pub(crate) fn argument(&mut self, argument: &PureFunctionArgument) -> KernelTerm {
+    pub fn argument(&mut self, argument: &PureFunctionArgument) -> KernelTerm {
         if let Some(root) = self.structural_argument(argument) {
             return root;
         }
@@ -2888,7 +2893,7 @@ impl KernelTermImport {
         };
         Some(root)
     }
-    pub(crate) fn integer(&mut self, term: &SharedIntegerTerm) -> KernelTerm {
+    pub fn integer(&mut self, term: &SharedIntegerTerm) -> KernelTerm {
         term.root().clone()
     }
 
@@ -4040,10 +4045,10 @@ mod scaling_tests {
 
 /// Lossless bridge back to the existing checker. No normalizing constructors.
 #[derive(Default)]
-pub(crate) struct KernelTermExport {
+pub struct KernelTermExport {
     values: HashMap<KernelTerm, PureFunctionArgument>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INTEGER_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -4133,10 +4138,7 @@ impl KernelTermExport {
     }
 
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn argument(
-        &mut self,
-        term: &KernelTerm,
-    ) -> Result<PureFunctionArgument, &'static str> {
+    pub fn argument(&mut self, term: &KernelTerm) -> Result<PureFunctionArgument, &'static str> {
         if let KernelType::Program(ty) = term.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
         {
@@ -4234,13 +4236,13 @@ impl KernelTermExport {
         self.values.insert(term.clone(), value.clone());
         Ok(value)
     }
-    #[cfg(test)]
-    pub(crate) fn integer_export_count() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn integer_export_count() -> usize {
         INTEGER_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn integer(&mut self, term: &KernelTerm) -> Result<SharedIntegerTerm, &'static str> {
+    pub fn integer(&mut self, term: &KernelTerm) -> Result<SharedIntegerTerm, &'static str> {
         // An Integer root is its own shared term. Only these node kinds can
         // reach an earlier branch of `argument` and return a carried value.
         if term.ty() == &KernelType::Integer
@@ -4259,7 +4261,7 @@ impl KernelTermExport {
             return Ok(SharedIntegerTerm::from_root(term.clone()));
         }
         let _conversion = crate::omt_census::enter("integer");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         INTEGER_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         match self.argument(term)? {
             PureFunctionArgument::Integer(value) => Ok(value),

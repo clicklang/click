@@ -321,7 +321,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof_step_source_name(&step)
                 )));
             }
-            crate::kernel::search::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
+            crate::surface::proof::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
         })
     }
 
@@ -447,7 +447,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
         if let ProofStep::ArithmeticUsing(premises) = &step {
-            return crate::kernel::search::ProofSearch::apply_arithmetic_using(
+            return crate::surface::proof::ProofSearch::apply_arithmetic_using(
                 driver_proof,
                 premises,
             );

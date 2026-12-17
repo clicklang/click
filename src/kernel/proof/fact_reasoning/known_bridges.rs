@@ -291,7 +291,7 @@ fn identity(
 }
 
 /// A word AND with a nonnegative literal mask has this exact Integer range.
-pub(crate) fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option<[Proposition; 2]> {
+pub fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option<[Proposition; 2]> {
     let (format, MachineBinaryOp::BitwiseAnd, [left, right]) = observed.operand_view().binary()?
     else {
         return None;
@@ -570,7 +570,7 @@ fn algebraic_arm(
             })
 }
 
-pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
+pub fn is_quotient_remainder_order(goal: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, true) = goal else {
         return false;
     };
@@ -721,7 +721,7 @@ fn exact_float_bound(goal: &Proposition, available: &impl Fn(&Proposition) -> bo
 /// The count comparisons name their exact inputs. In particular an unsigned
 /// bound miss must not query the equality graph for every spelling of the
 /// optional signed lower bound.
-pub(crate) fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition) -> bool) -> bool {
+pub fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition) -> bool) -> bool {
     use super::super::arithmetic_special::{shifted_one_bounds, shifted_one_widened_count_bound};
 
     let holds = |bound: &Proposition| {
@@ -739,10 +739,7 @@ pub(crate) fn known_shifted_one(goal: &Proposition, exact: &impl Fn(&Proposition
         })
 }
 
-pub(crate) fn known_bridge_leaf(
-    goal: &Proposition,
-    available: &impl Fn(&Proposition) -> bool,
-) -> bool {
+pub fn known_bridge_leaf(goal: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     if let Proposition::ConditionIs(condition, truth) = goal {
         let view = condition.producer_view();
@@ -968,7 +965,7 @@ pub(crate) fn known_bridge_leaf(
 /// Read the full-width source of a signed low-word projection at the same
 /// base and stride. A bound on that source gives equality of the offsets.
 /// Raw complete pointer comparisons retain their own domain requirements.
-pub(crate) fn pointer_projection_source(condition: &StoredConditionTerm) -> Option<IntegerTerm> {
+pub fn pointer_projection_source(condition: &StoredConditionTerm) -> Option<IntegerTerm> {
     if !matches!(
         condition.pointer_equality(),
         Some(

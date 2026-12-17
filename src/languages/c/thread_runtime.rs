@@ -10,8 +10,13 @@ pub(crate) use crate::kernel::thread_runtime::{
 };
 use sha2::{Digest, Sha256};
 
-impl MutexOperation {
-    pub(crate) const fn name(self) -> &'static str {
+/// The C binding owns the spelling of each kernel operation.
+pub(crate) trait PthreadName {
+    fn name(self) -> &'static str;
+}
+
+impl PthreadName for MutexOperation {
+    fn name(self) -> &'static str {
         match self {
             Self::Init => "pthread_mutex_init",
             Self::Lock => "pthread_mutex_lock",
@@ -30,30 +35,24 @@ pub const ATOMIC_LOAD_NAME: &str = "atomic_load_explicit";
 pub const PUBLICATION_OPERATIONS: [&str; 3] =
     [ATOMIC_INIT_NAME, ATOMIC_STORE_NAME, ATOMIC_LOAD_NAME];
 
-impl PthreadOperation {
-    pub(crate) const fn name(self) -> &'static str {
+impl PthreadName for PthreadOperation {
+    fn name(self) -> &'static str {
         match self {
             Self::Create => "pthread_create",
             Self::Join => "pthread_join",
             Self::Mutex(op) => op.name(),
         }
     }
+}
 
-    /// These are the two thread functions whose local shadowing the C
-    /// frontend tracks before it knows whether this runtime is selected.
-    pub(crate) fn is_thread_function(name: &str) -> bool {
-        name == Self::Create.name() || name == Self::Join.name()
-    }
+/// These are the two thread functions whose local shadowing the C
+/// frontend tracks before it knows whether this runtime is selected.
+pub(crate) fn is_thread_function(name: &str) -> bool {
+    name == PthreadOperation::Create.name() || name == PthreadOperation::Join.name()
+}
 
-    fn all() -> impl Iterator<Item = Self> {
-        [Self::Create, Self::Join]
-            .into_iter()
-            .chain(MutexOperation::ALL.map(Self::Mutex))
-    }
-
-    pub(crate) fn for_name(name: &str) -> Option<Self> {
-        Self::all().find(|op| op.name() == name)
-    }
+pub(crate) fn pthread_operation(name: &str) -> Option<PthreadOperation> {
+    PthreadOperation::all().find(|op| op.name() == name)
 }
 
 pub(crate) fn modeled_pthread_functions() -> impl Iterator<Item = &'static str> {
@@ -61,7 +60,7 @@ pub(crate) fn modeled_pthread_functions() -> impl Iterator<Item = &'static str> 
 }
 
 pub fn is_modeled_pthread_function(name: &str) -> bool {
-    PthreadOperation::for_name(name).is_some()
+    pthread_operation(name).is_some()
 }
 
 pub fn is_publication_operation(name: &str) -> bool {

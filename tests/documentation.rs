@@ -51,20 +51,22 @@ fn proof_and_program_languages_have_distinct_source_roots() {
 fn language_proof_code_cannot_rebuild_the_kernel_proof_object() {
     let kernel = fs::read_to_string(root().join("src/kernel/proof/object.rs"))
         .expect("read kernel proof object");
-    assert!(
-        !kernel.contains("pub(crate) fn new(state: ProofState"),
-        "the raw proof-object constructor must remain private to its kernel module"
-    );
-    for field in [
-        "pub(crate) locals:",
-        "pub(crate) open_branches:",
-        "pub(crate) added_facts:",
-        "pub(crate) checked_facts:",
-    ] {
-        assert!(
-            !kernel.contains(field),
-            "the raw proof-state field `{field}` must remain private"
-        );
+    // Neither the rest of click-kernel nor a dependent crate may build the
+    // raw state. Public accessors do not grant access to these fields.
+    for visibility in ["pub(crate)", "pub"] {
+        for declaration in [
+            "fn new(state: ProofState",
+            "locals:",
+            "open_branches:",
+            "added_facts:",
+            "checked_facts:",
+        ] {
+            let exposed = format!("{visibility} {declaration}");
+            assert!(
+                !kernel.contains(&exposed),
+                "the raw proof object must stay private: {exposed}"
+            );
+        }
     }
 
     let directory = root().join("src/surface/proof/proof_object");

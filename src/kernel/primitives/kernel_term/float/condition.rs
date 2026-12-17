@@ -10,7 +10,7 @@ impl KernelFloatType {
         }
     }
 
-    pub(crate) fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
+    pub fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
         let (exponent_bits, fraction_bits) = self.exponent_and_fraction_widths();
         let exponent_mask = (1u64 << exponent_bits) - 1;
         let exponent = (bits >> fraction_bits) & exponent_mask;
@@ -172,7 +172,7 @@ impl KernelTerm {
         Self::float_identity(*format, [right.clone(), left.clone()]).ok()
     }
 
-    pub(crate) fn float_compare(
+    pub fn float_compare(
         format: KernelFloatType,
         operator: ComparisonOperator,
         arguments: [Self; 2],
@@ -193,7 +193,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn float_classify(
+    pub fn float_classify(
         format: KernelFloatType,
         classification: FloatClassification,
         operand: Self,
@@ -344,7 +344,7 @@ impl<'a> BooleanOperandView<'a> {
         Some(predicate.operands())
     }
 
-    pub(crate) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
+    pub fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
         match self {
             Self::Shared(root) => root
                 .read_float_condition(|operand| Ok(FloatOperandView::Shared(operand)))
@@ -353,14 +353,14 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn float_identity_operands(self) -> Option<[FloatOperandView<'a>; 2]> {
+    pub fn float_identity_operands(self) -> Option<[FloatOperandView<'a>; 2]> {
         let FloatCondition::Identity { left, right } = self.float_predicate()? else {
             return None;
         };
         Some([left, right])
     }
 
-    pub(crate) fn float_comparison(
+    pub fn float_comparison(
         self,
     ) -> Option<(
         KernelFloatType,
@@ -378,7 +378,7 @@ impl<'a> BooleanOperandView<'a> {
         Some((left.format(), operator, [left, right]))
     }
 
-    pub(crate) fn float_classification(
+    pub fn float_classification(
         self,
     ) -> Option<(KernelFloatType, FloatClassification, FloatOperandView<'a>)> {
         let FloatCondition::Classification {
@@ -393,7 +393,7 @@ impl<'a> BooleanOperandView<'a> {
 }
 
 impl<T> FloatCondition<T> {
-    pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = T> {
+    pub fn operands(self) -> impl DoubleEndedIterator<Item = T> {
         let (first, second) = match self {
             Self::Identity { left, right } | Self::Comparison { left, right, .. } => {
                 (left, Some(right))

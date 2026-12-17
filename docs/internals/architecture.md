@@ -73,6 +73,20 @@ updates and tests and ends when the loop exits.
 
 ## Repository map
 
+The workspace has two library crates. The root package `clicklang` builds
+the `click` library and command-line tools. It depends on the internal
+`click-kernel` package in `kernel/`, which owns the kernel, instrumentation,
+persistent collections and allocator. The dependency is one-way. Parsing,
+rendering and search that needs source-level proof state live in `click`.
+The library re-exports `click::kernel` and `click::instrumentation` so existing
+callers keep their paths.
+
+`kernel/lib.rs` uses the existing `src/kernel/` and shared source files.
+This preserves the paths used by the build-time proof-operation inventory
+and the matching `src/scaling_tests/` hierarchy. Keep the kernel's raw proof
+state and authority constructors private. Cross-layer regression tests live
+in `src/kernel_integration_tests.rs`.
+
 | Path | Responsibility |
 | --- | --- |
 | `src/languages.rs` | Select target languages and package prepared program execution. |

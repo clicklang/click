@@ -14,6 +14,7 @@ const REPLAY_INSTRUMENTATION_PROBE: &str = r"
 fn checking_rejects_planner_dependencies_and_enumeration_escape_hatches() {
     for source in [
         "use crate::surface::planning::proposition_search::PropositionSearch;",
+        r#"#[cfg(any(test, feature = "other"))] mod m { use crate::surface as s; }"#,
         "fn check(c: C) { c.memory_loadable_candidates(&block); }",
         "fn check(c: C, permission: P) { c.search_memory_loadable_candidates_for_base(permission, &base); }",
         "use crate::kernel::C::search_memory_loadable_candidates_for_base as views;",
@@ -44,6 +45,7 @@ fn checking_accepts_indexed_and_explicit_input_work_and_test_dependencies() {
             c.scan_explicit_input();
         }
         #[cfg(test)] mod tests { use crate::surface::planning::proposition_search::PropositionSearch; }
+        #[cfg(any(test, feature = "test-support"))] mod helpers { use crate::surface as s; }
     "#;
     assert!(boundary::check_source("src/kernel/checker.rs", source).is_ok());
 }
@@ -155,7 +157,7 @@ fn selected_reasoning_requires_explicit_premises_or_planner_permission() {
             use planning::SearchPermission;
             mod kernel {{
                 pub(crate) type Proposition = u8;
-                #[derive(Clone)] pub(crate) struct PureFactContext;
+                #[derive(Clone)] pub struct PureFactContext;
                 impl PureFactContext {{
                     pub(crate) fn new() -> Self {{ Self }}
                     fn assume_proposition(self, _: Proposition) -> Self {{ self }}

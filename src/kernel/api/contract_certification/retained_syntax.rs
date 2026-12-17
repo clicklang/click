@@ -127,7 +127,7 @@ impl<'a> CallArgument<'a> {
     fn is_boxed_word(self) -> bool {
         matches!(
             self,
-            Self::Native(crate::kernel::program_argument!(_)) | Self::Scalar(_, Operand::Shared(_))
+            Self::Native(A::Descriptor(_) | A::Expression(_)) | Self::Scalar(_, Operand::Shared(_))
         )
     }
 

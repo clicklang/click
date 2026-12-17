@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Prove the exact result bounds through ordinary Integer laws.
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
         search_input: &Proof<'a>,
@@ -99,7 +99,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // own lowers to a conjunction; its outermost operation is the
             // overflow conjunct no other conjunct takes as an operand.
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_signed_definedness_with_operand_definedness(
+                crate::surface::proof::ProofSearch::try_signed_definedness_with_operand_definedness(
                     search_input,
                     width,
                     operands,
@@ -107,14 +107,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 return Ok(Some(closed));
             }
-            return crate::kernel::search::ProofSearch::try_signed_definedness_after_operand_substitution(
+            return crate::surface::proof::ProofSearch::try_signed_definedness_after_operand_substitution(
                 search_input,
                 width,
                 subtract,
                 operands,
             );
         }
-        let premises = crate::kernel::search::ProofSearch::signed_operand_bound_premises(
+        let premises = crate::surface::proof::ProofSearch::signed_operand_bound_premises(
             search_input,
             width,
             operands,
@@ -122,7 +122,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(closed) = Self::try_signed_definedness_bounds(search_input, width, premises)? {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_signed_definedness_after_operand_substitution(
+        crate::surface::proof::ProofSearch::try_signed_definedness_after_operand_substitution(
             search_input,
             width,
             subtract,
@@ -167,7 +167,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_with_operand_definedness");
-        let mut premises = crate::kernel::search::ProofSearch::signed_operand_bound_premises(
+        let mut premises = crate::surface::proof::ProofSearch::signed_operand_bound_premises(
             search_input,
             width,
             operands,
@@ -280,7 +280,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if proof.is_complete() {
             return Ok(Some(proof));
         }
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))
     }
 
     /// `deduce(..)` on an `int32` or `int64` definedness goal: cite

@@ -56,10 +56,10 @@ use result::{SpecCallArgument, SpecValue, call_arguments};
 /// One lowering path: a typed result plus its separately scoped facts and debts.
 /// Mapping the representation of a result does not evaluate or discharge either.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoweredTermPath<T = KernelTerm> {
-    pub(crate) value: T,
+pub struct LoweredTermPath<T = KernelTerm> {
+    pub value: T,
     pub(crate) facts: ExecutionFacts,
-    pub(crate) obligations: Vec<ProofObligation>,
+    pub obligations: Vec<ProofObligation>,
 }
 
 impl<T> LoweredTermPath<T> {
@@ -199,7 +199,7 @@ struct SpecEvaluation<'a> {
 /// ([`ExecutionLimit::LoopIterationsUnbound`]): an unbound placeholder in
 /// both a head assumption and a back-edge goal would prove an invariant
 /// preserved without the pass it counts.
-pub(crate) const LOOP_ITERATIONS_VARIABLE: Variable = Variable(1 << 44);
+pub const LOOP_ITERATIONS_VARIABLE: Variable = Variable(1 << 44);
 
 std::thread_local! {
     static LOOP_ITERATIONS: std::cell::RefCell<Option<IntegerResult>> =
@@ -620,7 +620,7 @@ pub(super) fn evaluate_spec_expression_checked_paths_with_loop_entry(
 
 /// Capture a symbolic ADT value without admitting case assumptions or
 /// unresolved arithmetic obligations into a resource initializer.
-pub(crate) fn capture_spec_algebraic_value(
+pub fn capture_spec_algebraic_value(
     state: &ExecutionState,
     expression: &SpecAlgebraicExpression,
     entry_state: Option<&ExecutionState>,
@@ -671,7 +671,7 @@ pub(crate) fn capture_spec_algebraic_value(
 /// selected model argument. This query grants no value or proof authority:
 /// the explicit application still checks the selected premises. Evaluate with
 /// those premises, not ambient facts, so discharged ambient guards are retained.
-pub(crate) fn algebraic_argument_evaluation_guards(
+pub fn algebraic_argument_evaluation_guards(
     state: &ExecutionState,
     expression: &SpecAlgebraicExpression,
     entry_state: Option<&ExecutionState>,
@@ -836,7 +836,7 @@ impl From<String> for SpecCaptureRefusal {
 
 /// Capture a symbolic Integer value without admitting case assumptions or
 /// unresolved arithmetic obligations into a resource initializer.
-pub(crate) fn capture_spec_integer_value(
+pub fn capture_spec_integer_value(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
@@ -849,7 +849,7 @@ pub(crate) fn capture_spec_integer_value(
 /// Retain non-certified guards and obligations carried by the captured path.
 /// Conditions already discharged during evaluation may no longer occur here;
 /// consumers must recheck argument capture with the selected explicit evidence.
-pub(crate) fn capture_spec_integer_value_with_guards(
+pub fn capture_spec_integer_value_with_guards(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
@@ -860,7 +860,7 @@ pub(crate) fn capture_spec_integer_value_with_guards(
 
 /// Captures a conditional argument once. Its guards must be proved before the
 /// caller publishes any theorem conclusion using the returned value.
-pub(crate) fn prepare_spec_integer_argument(
+pub fn prepare_spec_integer_argument(
     state: &ExecutionState,
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
@@ -4404,7 +4404,7 @@ fn sequence_membership_disjunction(
         })
 }
 
-pub(crate) fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
+pub fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
     let Proposition::SequenceMembership { element, sequence } = proposition else {
         return None;
     };
@@ -4553,7 +4553,7 @@ pub(crate) fn retained_sequence_equalities(proposition: &Proposition) -> Option<
     finite_sequence_equalities(left, right)
 }
 
-pub(crate) fn retained_sequence_equality_view(proposition: &Proposition) -> Option<Proposition> {
+pub fn retained_sequence_equality_view(proposition: &Proposition) -> Option<Proposition> {
     retained_sequence_equalities(proposition).map(balance_sequence_equalities)
 }
 
@@ -8448,7 +8448,7 @@ fn evaluate_spec_pure_function_application_paths_in(
 /// thin part is based on the application at the element's thin pointer type
 /// and whose count is the application's count. Both components are named by
 /// the application alone, so building it reads no fact or state.
-pub(crate) fn pure_slice_application_value(
+pub fn pure_slice_application_value(
     application: &SharedPureApplication,
     element: SliceElement,
     result_type: ProgramType,
@@ -8543,7 +8543,7 @@ pub(crate) fn refine_object_pointer_argument(
 
 /// The explicit theorem operation may use recorded null equality, not search
 /// ownership anchors to decide an argument's nominal object class.
-pub(crate) fn refine_object_pointer_argument_using_facts(
+pub fn refine_object_pointer_argument_using_facts(
     value: &mut ProgramValue,
     object_class: &crate::kernel::effective_type::CAccessClass,
     memory: &SymbolicMemory,
@@ -8862,10 +8862,7 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
 }
 
 /// The array version a predicate argument selects when evaluated at `source`.
-pub(crate) fn predicate_array_read_point(
-    source: ProgramPoint,
-    pointer: Option<&Pointer>,
-) -> ProgramPoint {
+pub fn predicate_array_read_point(source: ProgramPoint, pointer: Option<&Pointer>) -> ProgramPoint {
     // With no earlier indexed version, the array is read at the source itself.
     pointer
         .and_then(|pointer| indexed_array_version(&source, &pointer.address().base))
@@ -10858,7 +10855,7 @@ pub(super) fn single_condition(proposition: &Proposition) -> Option<(SingleCondi
     }
 }
 
-pub(crate) fn is_single_normalization_condition(proposition: &Proposition) -> bool {
+pub fn is_single_normalization_condition(proposition: &Proposition) -> bool {
     single_condition(proposition).is_some()
 }
 

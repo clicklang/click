@@ -13,8 +13,8 @@ pub use written::{Pointer, SubobjectBounds};
 /// A pointer's bounds as the kernel reads them: the start address and the
 /// width term. The written view is [`SubobjectBounds`].
 #[derive(Clone, Debug)]
-pub(crate) struct KernelSubobjectBounds {
-    pub(crate) start: SharedAddress,
+pub struct KernelSubobjectBounds {
+    pub start: SharedAddress,
     width: KernelTerm,
 }
 impl KernelSubobjectBounds {
@@ -22,7 +22,7 @@ impl KernelSubobjectBounds {
         Self { start, width }
     }
     /// Keep the exact supplied width available to certificate syntax matching.
-    pub(crate) fn written_width(&self) -> MachineOperandView<'_> {
+    pub fn written_width(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(&self.width)
     }
     /// The retained width in bytes.
@@ -31,21 +31,21 @@ impl KernelSubobjectBounds {
     }
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct KernelPointerQualifiers {
+pub struct KernelPointerQualifiers {
     pub(crate) object_class: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) object_type_evidence: Option<ObjectTypeEvidence>,
-    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
+    pub member_cast: Option<Arc<MemberCastSpelling>>,
 }
 /// A pointer's array object; [`ArrayObject`] is its written view.
 #[derive(Clone, Debug)]
-pub(crate) enum KernelArrayObject {
+pub enum KernelArrayObject {
     Allocation,
     Opaque(Option<SharedAddress>),
     Member(Arc<KernelMemberArray>),
 }
 /// A member subobject (`design/pointer-subobject-bounds.md`).
 #[derive(Clone, Debug)]
-pub(crate) struct KernelMemberArray {
+pub struct KernelMemberArray {
     pub(crate) bounds: Option<KernelSubobjectBounds>,
     pub(crate) within: Option<SharedAddress>,
 }
@@ -65,16 +65,16 @@ impl KernelArrayObject {
             (bounds, within) => Self::Member(Arc::new(KernelMemberArray { bounds, within })),
         }
     }
-    pub(crate) fn is_known(&self) -> bool {
+    pub fn is_known(&self) -> bool {
         !matches!(self, Self::Opaque(_))
     }
-    pub(crate) fn bounds(&self) -> Option<&KernelSubobjectBounds> {
+    pub fn bounds(&self) -> Option<&KernelSubobjectBounds> {
         match self {
             Self::Member(member) => member.bounds.as_ref(),
             Self::Allocation | Self::Opaque(_) => None,
         }
     }
-    pub(crate) fn owner(&self) -> Option<&SharedAddress> {
+    pub fn owner(&self) -> Option<&SharedAddress> {
         match self {
             Self::Allocation => None,
             Self::Opaque(owner) => owner.as_ref(),
@@ -152,12 +152,12 @@ impl<K: Hash> Hash for PointerMetadataKey<K> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct KernelPointer {
-    pub(crate) address: SharedAddress,
-    pub(crate) provenance: SharedAddress,
-    pub(crate) array: KernelArrayObject,
-    pub(crate) program_type: ProgramType,
-    pub(crate) qualifiers: Option<Arc<KernelPointerQualifiers>>,
+pub struct KernelPointer {
+    pub address: SharedAddress,
+    pub provenance: SharedAddress,
+    pub array: KernelArrayObject,
+    pub program_type: ProgramType,
+    pub qualifiers: Option<Arc<KernelPointerQualifiers>>,
     /// `None` for a thin pointer. Shared so a thin pointer pays one word.
     pub(crate) metadata: Option<Arc<KernelPointerMetadata>>,
     /// This allocation's evidence-qualified forms
@@ -246,7 +246,7 @@ impl Pointer {
     /// allocations of one value, and a term interned while one theorem was
     /// checked would not be the term the other lowers. The table holds one
     /// entry per distinct parameter shape of the verified program.
-    pub(crate) fn session_theorem_parameter(
+    pub fn session_theorem_parameter(
         program_type: ProgramType,
         element_width: i64,
         variable: Variable,
@@ -314,7 +314,7 @@ impl SharedPointer {
     pub(super) fn numbered(value: Arc<KernelPointer>) -> Self {
         Self(value, crate::kernel::creation_sequence::next())
     }
-    pub(crate) fn node(&self) -> &KernelPointer {
+    pub fn node(&self) -> &KernelPointer {
         &self.0
     }
     /// [`Pointer::supports_object_class`], read in place: a null pointer,
@@ -364,7 +364,7 @@ impl SharedPointer {
     /// This is deliberately separate from pointer equality: no address aliases,
     /// ignored qualifiers, or equivalent-but-different evidence select a name.
     /// Children use their retained identities and premises are never re-walked.
-    pub(crate) fn same_source_payload(&self, other: &Self) -> bool {
+    pub fn same_source_payload(&self, other: &Self) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if self == other {
             return true;
@@ -404,7 +404,7 @@ impl SharedPointer {
     }
     /// A wide pointer's element count (`s.len()`), read from the value
     /// itself: no fact, state or class is consulted. `None` when thin.
-    pub(crate) fn len(&self) -> Option<&KernelTerm> {
+    pub fn len(&self) -> Option<&KernelTerm> {
         self.node()
             .metadata
             .as_deref()
@@ -414,7 +414,7 @@ impl SharedPointer {
     /// The wide pointer with this thin part and element count
     /// (`slice::from_raw_parts(p, n)` as a value).
     /// The thin part keeps its address, provenance, array object, type and qualifiers.
-    pub(crate) fn with_element_count(&self, count: KernelTerm) -> Self {
+    pub fn with_element_count(&self, count: KernelTerm) -> Self {
         assert!(
             self.node().metadata.is_none(),
             "internal error: a wide pointer is built from a thin pointer"
@@ -449,7 +449,7 @@ impl SharedPointer {
 }
 
 impl KernelTerm {
-    pub(crate) fn shared_pointer_value(value: SharedPointer) -> Self {
+    pub fn shared_pointer_value(value: SharedPointer) -> Self {
         Self::intern(
             KernelType::Program(value.node().program_type),
             KernelTermNode::Pointer(value),
@@ -463,7 +463,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn shared_pointer_arithmetic(
+    pub fn shared_pointer_arithmetic(
         operation: MachineBinaryOp,
         byte_width: u32,
         operands: [KernelTerm; 2],
@@ -480,7 +480,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn pointer_payload(&self) -> Option<&SharedPointer> {
+    pub fn pointer_payload(&self) -> Option<&SharedPointer> {
         match self.node() {
             KernelTermNode::Pointer(value)
             | KernelTermNode::PointerRead { value, .. }
@@ -492,7 +492,7 @@ impl KernelTerm {
     }
 
     /// Explicit native compatibility view; common handoffs retain only the root.
-    pub(crate) fn old_pointer_value(&self) -> Option<&ProgramValue> {
+    pub fn old_pointer_value(&self) -> Option<&ProgramValue> {
         let crate::kernel::program_argument!(value) = self.old_pointer_argument()? else {
             return None;
         };
@@ -527,7 +527,7 @@ impl KernelTerm {
         }))
     }
 
-    pub(crate) fn shared_array_reference(
+    pub fn shared_array_reference(
         point: Option<ProgramPoint>,
         pointer: KernelTerm,
         element_type: ProgramType,
@@ -1190,7 +1190,7 @@ mod scaling_tests {
 }
 
 impl KernelTermImport {
-    pub(crate) fn pointer_call(
+    pub fn pointer_call(
         &mut self,
         application: &SharedPureApplication,
         retained: Vec<Option<KernelTerm>>,

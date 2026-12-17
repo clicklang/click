@@ -5,7 +5,7 @@
 use super::prelude::*;
 use crate::kernel::IntegerComparisonOperator as Comparison;
 
-pub(crate) fn is_conversion_nat_type(ty: &AlgebraicType) -> bool {
+pub fn is_conversion_nat_type(ty: &AlgebraicType) -> bool {
     !ty.rigid
         && ty.name == "Nat"
         && ty.arguments.is_empty()
@@ -74,7 +74,7 @@ fn nonnegative(term: IntegerTerm) -> Proposition {
 /// Check an exact instance of a Nat conversion law. Matching a public lemma
 /// name alone never grants a theorem: the kernel checks its complete formula,
 /// including the Nat schema, operation names, arities, and nonnegative guard.
-pub(crate) fn check_nat_integer_law(name: &str, proposition: &Proposition) -> Option<Theorem> {
+pub fn check_nat_integer_law(name: &str, proposition: &Proposition) -> Option<Theorem> {
     let (guard, goal) = match proposition {
         Proposition::Implies(guard, goal) => (Some(guard.as_ref()), goal.as_ref()),
         goal => (None, goal),

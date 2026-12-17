@@ -34,7 +34,7 @@ impl KernelTerm {
     /// order. A `rewrite` equality's direction is the order its tactic wrote:
     /// `rewrite(parent, n->next)` replaces `parent`, even when `parent` is
     /// null and the comparison would otherwise state null on the right.
-    pub(crate) fn with_written_address_order<R>(lower: impl FnOnce() -> R) -> R {
+    pub fn with_written_address_order<R>(lower: impl FnOnce() -> R) -> R {
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -45,7 +45,7 @@ impl KernelTerm {
         lower()
     }
 
-    pub(crate) fn address_equal_raw(arguments: [SharedAddress; 2]) -> Self {
+    pub fn address_equal_raw(arguments: [SharedAddress; 2]) -> Self {
         let block_payloads = arguments.each_ref().map(|a| a.atom().block_payload());
         Self::intern(
             KernelType::Bool,

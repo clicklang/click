@@ -973,7 +973,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let mut search = attempt::search_scope("close fallback");
                 let (result, checks) =
                     crate::surface::proof_diagnostics::capture_check_observations(|| {
-                        crate::kernel::search::ProofSearch::try_solve_closure(self.proof)
+                        crate::surface::proof::ProofSearch::try_solve_closure(self.proof)
                     });
                 match result {
                     Ok(Some(closed)) => {
@@ -1056,7 +1056,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         debug_assert_eq!(tactics.len(), sites.len());
         let solve = |proof: &Proof<'a>| {
             crate::surface::proof_diagnostics::capture_check_observations(|| {
-                crate::kernel::search::ProofSearch::try_solve_closure(proof)
+                crate::surface::proof::ProofSearch::try_solve_closure(proof)
             })
         };
         let finish = |proof: Proof<'a>, unfinished: Option<&mut Option<Proof<'a>>>| {
@@ -1202,7 +1202,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            crate::kernel::search::ProofSearch::try_deduce(
+                            crate::surface::proof::ProofSearch::try_deduce(
                                 &(proof),
                                 &deduce.premises,
                             )
@@ -1584,7 +1584,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if applied.is_complete() || applied.goal() != driver_proof.goal() {
             return Some(applied);
         }
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
             .ok()
             .flatten()
     }

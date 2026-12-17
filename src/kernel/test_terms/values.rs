@@ -8,7 +8,7 @@ use crate::kernel::{
 };
 
 /// Keep the float width and the written carrier of its bits distinct.
-pub(crate) fn float_literal(
+pub fn float_literal(
     format: KernelFloatType,
     carrier: MachineIntegerType,
     bits: u128,
@@ -18,7 +18,7 @@ pub(crate) fn float_literal(
 
 /// Supply an exact memory input, including a load kind that disagrees with
 /// the floating result type. Only a matching kind is a typed float read.
-pub(crate) fn float_read_with_kind(
+pub fn float_read_with_kind(
     format: KernelFloatType,
     point: &crate::kernel::ProgramPoint,
     cell: &crate::kernel::Address,
@@ -30,12 +30,12 @@ pub(crate) fn float_read_with_kind(
 }
 
 /// Keep the supplied integer expression as an opaque floating input.
-pub(crate) fn opaque_float_input(format: KernelFloatType, source: &KernelTerm) -> KernelTerm {
+pub fn opaque_float_input(format: KernelFloatType, source: &KernelTerm) -> KernelTerm {
     KernelTerm::opaque_float_replacement(format, source).expect("retained float input")
 }
 
 /// An integer literal whose bit pattern fits the declared format.
-pub(crate) fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
+pub fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
     let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)
         .expect("literal fits its declared format");
     format
@@ -45,13 +45,13 @@ pub(crate) fn machine_literal_value(format: MachineIntegerType, bits: u128) -> P
 
 /// A literal in a C Boolean byte, keeping the spelling even for a
 /// noncanonical value or a different integer format.
-pub(crate) fn bool_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
+pub fn bool_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
     let root = KernelTerm::written_machine_literal(format, bits)
         .with_machine_observation_type(MachineIntegerType::UInt8);
     ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(root))
 }
 
-pub(crate) fn bool_byte_read(
+pub fn bool_byte_read(
     point: &crate::kernel::ProgramPoint,
     cell: &crate::kernel::Address,
 ) -> ProgramValue {
@@ -68,7 +68,7 @@ pub(crate) fn bool_byte_read(
 macro_rules! retained {
     ($($name:ident => $ty:ident $format:ident;)*) => {$(
         /// The retained value of `root`, observed at its format.
-        pub(crate) fn $name(root: KernelTerm) -> $ty {
+        pub fn $name(root: KernelTerm) -> $ty {
             $ty::from_exact_root(&root.with_machine_observation_type(MachineIntegerType::$format))
                 .expect("a retained machine producer")
         }
@@ -98,18 +98,18 @@ pub(crate) fn float_value(format: KernelFloatType, root: KernelTerm) -> ProgramV
 }
 
 /// A `float` value of a literal or variable word root.
-pub(crate) fn float32_value(root: KernelTerm) -> ProgramValue {
+pub fn float32_value(root: KernelTerm) -> ProgramValue {
     float_value(KernelFloatType::Float32, root)
 }
 
 /// A `double` value of a literal or variable word root.
-pub(crate) fn float64_value(root: KernelTerm) -> ProgramValue {
+pub fn float64_value(root: KernelTerm) -> ProgramValue {
     float_value(KernelFloatType::Float64, root)
 }
 
 /// The shared machine Integer operand of `root` at `format`, the operand
 /// `SharedMachineIntegerTerm::intern(format, word)` interns.
-pub(crate) fn shared_machine(
+pub fn shared_machine(
     format: MachineIntegerType,
     root: KernelTerm,
 ) -> crate::kernel::SharedMachineIntegerTerm {
@@ -121,17 +121,17 @@ pub(crate) fn shared_machine(
 }
 
 /// The unsigned 32-bit program value of a machine producer.
-pub(crate) fn uint32_value(root: KernelTerm) -> ProgramValue {
+pub fn uint32_value(root: KernelTerm) -> ProgramValue {
     machine_value(MachineIntegerType::UInt32, root)
 }
 
 /// The signed 64-bit program value of a machine producer.
-pub(crate) fn int64_value(root: KernelTerm) -> ProgramValue {
+pub fn int64_value(root: KernelTerm) -> ProgramValue {
     machine_value(MachineIntegerType::Int64, root)
 }
 
 /// The program value of a producer observed at `format`.
-pub(crate) fn machine_value(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+pub fn machine_value(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
     use crate::kernel::{RetainedInt8, RetainedInt16, RetainedInt128, RetainedUInt8};
     use crate::kernel::{RetainedUInt16, RetainedUInt128};
     let root = root.with_machine_observation_type(format);

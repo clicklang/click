@@ -2735,7 +2735,7 @@ fn plan_interval_goal(
     let mut planner = Planner::new(premises, claims, int32_range_fallback);
     let left_node = planner.build_interval(left)?;
     let right_node = planner.build_interval(right)?;
-    let result = SignedArithmeticComparison::from_comparison(comparison);
+    let result = SignedArithmeticComparison::from(comparison);
     let left_interval = planner.interval_at(left_node)?;
     let right_interval = planner.interval_at(right_node)?;
     if !interval_proves(&left_interval, &right_interval, comparison)
@@ -2914,8 +2914,8 @@ enum Comparison {
     Disequal,
 }
 
-impl SignedArithmeticComparison {
-    fn from_comparison(comparison: Comparison) -> Self {
+impl From<Comparison> for SignedArithmeticComparison {
+    fn from(comparison: Comparison) -> Self {
         match comparison {
             Comparison::LessThan => Self::LessThan,
             Comparison::LessEqual => Self::LessEqual,

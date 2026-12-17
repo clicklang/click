@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The budgeted gate: one cfg(test) verifier build, with production/CLI
+# The budgeted gate: both library test targets, with production/CLI
 # coverage and slow audits in --nightly. Local checks and CI use this script.
 #
 # Judge pass/fail from this script's exit status, never from piped `cargo test`
@@ -18,7 +18,7 @@ if [[ "${1:-}" == "--docs-only" ]]; then
 fi
 
 run_quality_checks() {
-    cargo fmt --check
+    cargo fmt --all --check
     # `cargo fmt` follows `mod` declarations but not `include!`, and each
     # module's scaling tests are included from `src/scaling_tests/`
     # (`docs/internals/testing.md`, "Scaling tests").
@@ -52,7 +52,7 @@ fi
 fixture_targets=(--test mdtests --test examples)
 fixture_filter='binary(mdtests) | (binary(examples) & test(=example_projects))'
 unit_targets=(
-    --lib --bin click --test documentation --test search_boundary --test condition_transport_api --test version_manager
+    --workspace --lib --bin click --test documentation --test search_boundary --test condition_transport_api --test version_manager
     --test compiler_import --test cpp_import --test rust_import
     --test bitcoin_core_money_range --test libcxx_span --test libcxx_functional
     --test examples
@@ -361,8 +361,8 @@ if [[ -n "$nightly" ]]; then
     keep_junit fixtures
     [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
 else
-    # Keep this file for both runs. nextest uses the executable directly;
-    # it does not ask Cargo to compile it again for each selected suite.
+    # Keep this file for both runs. nextest uses both executables directly;
+    # it does not ask Cargo to compile them again for each selected suite.
     metadata="$(mktemp)"
     trap 'rm -f "$metadata"' EXIT
     scripts/fast-gate-build.sh > "$metadata"

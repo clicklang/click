@@ -334,8 +334,8 @@ mod tests {
             };
             let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
             let declaration = import.argument(&value);
-            let body = match &value {
-                crate::kernel::program_argument!(ProgramValue::Parameter(value)) => {
+            let body = match value.program_input() {
+                Some(ProgramValue::Parameter(value)) => {
                     import.argument(&PureFunctionArgument::algebraic((**value).clone()))
                 }
                 _ => declaration.clone(),

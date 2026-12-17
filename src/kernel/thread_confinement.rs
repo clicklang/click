@@ -58,7 +58,7 @@ pub(super) fn propagate_thread_confinement(definitions: &mut [CompositeResourceD
 /// Marks each definition that is authorized, holds a population authority,
 /// or contains or names such a definition. The surface's own definition list
 /// and the kernel-installed one must agree, so both run this pass.
-pub(crate) fn propagate_population_reach(definitions: &mut [CompositeResourceDefinition]) {
+pub fn propagate_population_reach(definitions: &mut [CompositeResourceDefinition]) {
     let dependents = definition_dependents(definitions);
     propagate_population_reach_with(definitions, &dependents);
 }

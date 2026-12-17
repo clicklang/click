@@ -19,17 +19,17 @@ use crate::kernel::{
 
 /// A written comparison for structural matching. Unlike checking views, this
 /// preserves direction and performs no arithmetic cancellation or evaluation.
-pub(crate) struct StructuralComparisonView {
-    pub(crate) format: MachineIntegerType,
-    pub(crate) relation: crate::kernel::CompareRelation,
-    pub(crate) negated: bool,
-    pub(crate) operands: [ComparisonOperand; 2],
+pub struct StructuralComparisonView {
+    pub format: MachineIntegerType,
+    pub relation: crate::kernel::CompareRelation,
+    pub negated: bool,
+    pub operands: [ComparisonOperand; 2],
 }
 
 /// Read a retained primitive comparison without exporting its machine operands.
 /// Other selected atoms keep the existing structural classifier; connectives
 /// are deliberately not opened by that classifier.
-pub(crate) fn structural_boolean_comparison_view(
+pub fn structural_boolean_comparison_view(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView> {
     if let Some(view) = structural_machine_comparison_view(condition) {
@@ -39,7 +39,7 @@ pub(crate) fn structural_boolean_comparison_view(
     structural_integer_comparison_view(operator, [&left, &right])
 }
 
-pub(crate) fn structural_machine_comparison_view(
+pub fn structural_machine_comparison_view(
     condition: BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView> {
     let (format, relation, roots) = condition.comparison_roots()?;
@@ -60,7 +60,7 @@ pub(crate) fn structural_machine_comparison_view(
 }
 
 /// The written Integer operands, with their original scopes and direction.
-pub(crate) fn written_integer_comparison(
+pub fn written_integer_comparison(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2])> {
     let (operator, roots) = written_integer_comparison_roots(condition)?;
@@ -111,7 +111,7 @@ pub(in crate::kernel) fn written_integer_operand_root(root: &KernelTerm) -> &Ker
     }
 }
 
-pub(crate) fn structural_integer_comparison_view(
+pub fn structural_integer_comparison_view(
     operator: IntegerComparisonOperator,
     operands: [&SharedIntegerTerm; 2],
 ) -> Option<StructuralComparisonView> {
@@ -138,7 +138,7 @@ pub(crate) fn structural_integer_comparison_view(
     })
 }
 
-pub(crate) fn order_integer_operands<T>(
+pub fn order_integer_operands<T>(
     operator: IntegerComparisonOperator,
     [left, right]: [T; 2],
     value: bool,
@@ -186,7 +186,7 @@ pub(crate) fn literal_native_comparison_value(condition: BooleanOperandView<'_>)
     literal_machine_comparison_value(format, relation, operands)
 }
 
-pub(crate) fn literal_machine_comparison_value(
+pub fn literal_machine_comparison_value(
     format: MachineIntegerType,
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
@@ -221,7 +221,7 @@ pub(crate) fn literal_machine_comparison_value(
 
 /// The value of a closed machine comparison, floating-point literal comparison,
 /// Boolean literal or equality of Boolean literals.
-pub(crate) fn closed_condition_value(condition: BooleanOperandView<'_>) -> Option<bool> {
+pub fn closed_condition_value(condition: BooleanOperandView<'_>) -> Option<bool> {
     if let Some(value) = condition.constant() {
         return Some(value);
     }
@@ -253,7 +253,7 @@ pub(crate) fn retains_int32_match(
 /// Select a machine equality over a retained int32 fold or its immediate sum.
 /// Surface raises these operands as explicit Integer observations because
 /// direct machine comparison syntax retains a different comparison node.
-pub(crate) fn int32_fold_equality_operands(
+pub fn int32_fold_equality_operands(
     format: MachineIntegerType,
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
@@ -277,7 +277,7 @@ pub(crate) fn int32_fold_equality_operands(
 
 /// Preserve comparisons over literals, identical variables, and bounded
 /// operations during logical lowering. Inspect only operand roots.
-pub(crate) fn logical_condition_for_operand_views(
+pub fn logical_condition_for_operand_views(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
     operands: [crate::kernel::MachineOperandView<'_>; 2],
@@ -685,7 +685,7 @@ fn read_conditional_atom(
 /// Construct a checking comparison from two borrowed operands. Native inputs
 /// and fixed-size atoms keep their written comparison; shared arithmetic stays
 /// in exact observations. This never exports a shared arithmetic tree.
-pub(crate) fn condition_for_operand_views(
+pub fn condition_for_operand_views(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
     operands: [crate::kernel::MachineOperandView<'_>; 2],
@@ -1073,14 +1073,14 @@ pub(crate) fn retained_operand_comparison(
 /// A comparison query retaining its original shared operand identities.
 /// Boxed conditions are an explicit compatibility output for unmigrated callers.
 #[derive(Clone)]
-pub(crate) struct NativeComparisonView {
-    pub(crate) format: MachineIntegerType,
-    pub(crate) relation: Relation,
-    pub(crate) operands: [ComparisonOperand; 2],
+pub struct NativeComparisonView {
+    pub format: MachineIntegerType,
+    pub relation: Relation,
+    pub operands: [ComparisonOperand; 2],
 }
 
 #[derive(Clone)]
-pub(crate) enum ComparisonOperand {
+pub enum ComparisonOperand {
     Observation(SharedMachineIntegerTerm),
     /// A literal or a producer whose written spelling is part of the comparison.
     Stored(StoredMachineTerm),
@@ -1109,7 +1109,7 @@ impl ComparisonOperand {
 
     /// A predicate needs the producer's written operand, even when its
     /// observation identity is shared with a differently written read.
-    pub(crate) fn written_operand_view(&self) -> MachineOperandView<'_> {
+    pub fn written_operand_view(&self) -> MachineOperandView<'_> {
         if let Self::Observation(machine) = self {
             return MachineOperandView::Shared(machine.written_producer());
         }
@@ -1123,7 +1123,7 @@ impl ComparisonOperand {
         }
     }
 
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub fn operand_view(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(self.operand_root())
     }
 }
@@ -1329,7 +1329,7 @@ impl NativeComparisonView {
         }
     }
 
-    pub(crate) fn canonical_condition(&self) -> Option<(StoredConditionTerm, bool)> {
+    pub fn canonical_condition(&self) -> Option<(StoredConditionTerm, bool)> {
         self.canonical_atom_condition().or_else(|| {
             Some((
                 StoredConditionTerm::machine_compare_views(
@@ -1347,7 +1347,7 @@ impl NativeComparisonView {
 }
 
 /// Normalize a comparison's polarity while retaining its producer's operands.
-pub(crate) fn comparison_field_view(
+pub fn comparison_field_view(
     condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<NativeComparisonView> {
@@ -1389,7 +1389,7 @@ pub(in crate::kernel) fn machine_comparison_view(
     }
 }
 
-pub(crate) fn directed_machine_comparison<T>(
+pub fn directed_machine_comparison<T>(
     relation: crate::kernel::CompareRelation,
     [left, right]: [T; 2],
     value: bool,
@@ -1462,7 +1462,7 @@ pub(crate) fn retained_integer_observation_comparison(
     ))
 }
 
-pub(crate) fn native_comparison_from_integer_operands(
+pub fn native_comparison_from_integer_operands(
     operator: IntegerComparisonOperator,
     written: [&SharedIntegerTerm; 2],
     value: bool,
@@ -1495,7 +1495,7 @@ pub(crate) fn native_comparison_from_integer_operands(
     })
 }
 
-pub(crate) fn structural_native_comparison_of_integer_observation(
+pub fn structural_native_comparison_of_integer_observation(
     condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
@@ -1507,7 +1507,7 @@ pub(crate) fn structural_native_comparison_of_integer_observation(
 /// comparison of `operands` reads as when both observe one machine format:
 /// the comparison a source writes without `to_integer`, which lowering
 /// observes.
-pub(crate) fn structural_native_comparison_of_integer_operands(
+pub fn structural_native_comparison_of_integer_operands(
     operator: IntegerComparisonOperator,
     operands: &[SharedIntegerTerm; 2],
     value: bool,
@@ -1620,7 +1620,7 @@ pub(crate) fn structural_native_comparison_view(
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)
 }
 
-pub(crate) fn structural_comparison_from_integer_operands(
+pub fn structural_comparison_from_integer_operands(
     operator: IntegerComparisonOperator,
     operands: [&SharedIntegerTerm; 2],
     value: bool,
@@ -1689,7 +1689,7 @@ fn structural_native_comparison_from_roots(
 /// of that format's native comparison, which keeps its Integer spelling
 /// ([`representation::spells_comparison_natively`]). One match on the root
 /// and the two sides.
-pub(crate) fn reads_wide_integer_observations(proposition: &Proposition) -> bool {
+pub fn reads_wide_integer_observations(proposition: &Proposition) -> bool {
     let Some((operator, operands, value)) = proposition.written_integer_comparison() else {
         return false;
     };
@@ -1868,7 +1868,7 @@ pub(crate) fn comparison_view_through_integer_operations(
 /// 8- or 16-bit comparison is the same fact as the `int32` comparison of
 /// its operands' widenings (rule K8, [`narrow_comparison_as_int32`]), so it
 /// has that comparison's readings.
-pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec<Proposition> {
+pub fn integer_readings_with_promotions(proposition: &Proposition) -> Vec<Proposition> {
     if let Proposition::ConditionIs(condition, value) = proposition {
         let view = condition.producer_view();
         let Some((format, relation, operands)) = view.comparison() else {
@@ -2141,9 +2141,7 @@ fn integer_comparisons_of_widenings(
 /// converses, up to the fact's equivalent order spellings, are returned. A
 /// 32-bit word equality may read as `int32` or as `uint32`
 /// (`representation::comparison_readings`).
-pub(crate) fn integer_observations_of_native_comparison(
-    proposition: &Proposition,
-) -> Vec<Proposition> {
+pub fn integer_observations_of_native_comparison(proposition: &Proposition) -> Vec<Proposition> {
     let Proposition::ConditionIs(condition, value) = proposition else {
         return Vec::new();
     };

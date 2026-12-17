@@ -2580,7 +2580,7 @@ impl<'a> Proof<'a> {
             if let Some(known) = spellings.borrow().get(fact) {
                 return known.clone();
             }
-            let resolved = crate::kernel::search::ProofSearch::resolve_solve_premises(
+            let resolved = crate::surface::proof::ProofSearch::resolve_solve_premises(
                 self,
                 std::slice::from_ref(fact),
                 &[],
@@ -2993,9 +2993,9 @@ impl<'a> Proof<'a> {
     /// a smart tactic: the search writes a `have` of it.
     fn spelled_goal_for_search(&self, goal: &Proposition) -> Option<SyntaxProposition> {
         let recorded = self.context_surface_propositions()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+        crate::surface::proof::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
                     goal,
@@ -3054,14 +3054,14 @@ impl<'a> Proof<'a> {
         }
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     &context.theorem_context.surface_requirements,
                     kernel,
                 )
             }
             ProofContext::FixedState(context) => {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     context.surface_propositions,
                     kernel,
@@ -3069,14 +3069,14 @@ impl<'a> Proof<'a> {
             }
             ProofContext::Execution(_) => {
                 if let Some(data) = self.focused_outcome_data() {
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         self,
                         &data.surface_propositions,
                         kernel,
                     )
                 } else {
                     let execution = self.execution()?;
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         self,
                         &execution.presentation.surface_propositions,
                         kernel,

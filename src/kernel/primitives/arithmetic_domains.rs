@@ -29,7 +29,7 @@ fn signed_division_exception_constants(format: MachineIntegerType) -> [KernelTer
 
 impl Proposition {
     /// Exclude the one signed pair whose quotient cannot be represented.
-    pub(crate) fn signed_division_exclusion_views(
+    pub fn signed_division_exclusion_views(
         format: MachineIntegerType,
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
@@ -69,7 +69,7 @@ impl Proposition {
         Self::And(Box::new(upper), Box::new(lower))
     }
 
-    pub(crate) fn signed_arithmetic_domain_views(
+    pub fn signed_arithmetic_domain_views(
         format: MachineIntegerType,
         op: MachineBinaryOp,
         left: MachineOperandView<'_>,

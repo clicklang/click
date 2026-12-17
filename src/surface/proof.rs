@@ -9,6 +9,11 @@ use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
 use crate::surface::proof::driver::DriveProof as _;
 use std::sync::Arc;
 
+/// Discovery over a borrowed Surface proof. Keep these adapters separate
+/// from explicit operations and from discovery over kernel facts. Both
+/// ProofSearch types are tracked by the same build-time search inventory.
+pub(super) struct ProofSearch<'a>(std::marker::PhantomData<&'a Proof<'a>>);
+
 mod attempt;
 #[path = "proof/driver/claims.rs"]
 mod claim_proofs;
@@ -2930,10 +2935,8 @@ fn evaluate_entry_resource_context(
     // same facts from the same clause list, so the two entry contexts agree.
     separation_sources.facts = crate::kernel::contract_entry_partition_facts(&entry_clauses);
     for clause in &entry_clauses {
-        if let Resource::Memory(range) = clause.fact.resource()
-            && let Some(source) = clause
-                .section_index
-                .and_then(|index| range_sources.remove(&index))
+        if let Some((index, range)) = clause.memory_section()
+            && let Some(source) = range_sources.remove(&index)
         {
             separation_sources.ranges.insert(range.clone(), source);
         }

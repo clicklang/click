@@ -1,6 +1,7 @@
 //! Exact migration inventory for proof-operation dependencies on discovery.
 //! This is a source boundary, not a Rust complexity proof. Candidate-state
 //! access and inline loops still require the operation audit.
+use super::test_only;
 use std::collections::BTreeMap;
 use syn::visit::Visit;
 
@@ -22,14 +23,6 @@ fn is_normalize_expansion_target(target: &str) -> bool {
             | "apply_normalize_using"
             | "try_normalize_after_arithmetic_bounds"
     )
-}
-
-fn test_only(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("test")
-            || (a.path().is_ident("cfg")
-                && matches!(&a.meta, syn::Meta::List(m) if m.tokens.to_string() == "test"))
-    })
 }
 
 #[derive(Default)]

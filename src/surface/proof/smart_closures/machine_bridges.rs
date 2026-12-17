@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::StoredConditionTerm;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Decide only whether this local rule can consume the selected context.
     /// Discovery does not borrow omitted bounds or guards from ambient facts.
     pub(in crate::surface::proof) fn known_bridge_using(
@@ -142,7 +142,7 @@ fn written_operands_inner(
     }
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Compose two intrinsic operand bounds without selecting ambient facts.
     /// The generated proof checks each operand at the observation in the goal.
     pub(in crate::surface::proof) fn try_intrinsic_sum_bound(
@@ -914,7 +914,7 @@ pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
 
 // Branch selection emits local equations and rewrites. Arithmetic after
 // those rewrites remains in the existing ordinary proof emitters.
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn rewrite_conditional_arms_using(
         input: &Proof<'a>,
         premises: &[CitedPremise],

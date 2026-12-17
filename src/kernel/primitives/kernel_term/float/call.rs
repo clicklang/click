@@ -4,8 +4,8 @@ use super::*;
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelFloatCall {
     pub(crate) format: KernelFloatType,
-    pub(crate) name: String,
-    pub(crate) arguments: Vec<KernelTerm>,
+    pub name: String,
+    pub arguments: Vec<KernelTerm>,
     pub(crate) shared_machine_arguments: Vec<Option<SharedMachineIntegerTerm>>,
 }
 impl KernelFloatCall {
@@ -17,7 +17,7 @@ impl KernelFloatCall {
     }
 }
 impl KernelTerm {
-    pub(crate) fn float_call(
+    pub fn float_call(
         format: KernelFloatType,
         name: String,
         arguments: Vec<(Self, Option<SharedMachineIntegerTerm>)>,
@@ -35,7 +35,7 @@ impl KernelTerm {
 
 impl<'a> FloatOperandView<'a> {
     /// A float-valued Click call's name and its retained argument terms.
-    pub(crate) fn call(self) -> Option<(&'a str, &'a [KernelTerm])> {
+    pub fn call(self) -> Option<(&'a str, &'a [KernelTerm])> {
         let Self::Shared(root) = self;
         let KernelTermNode::FloatCall(call) = root.node() else {
             return None;

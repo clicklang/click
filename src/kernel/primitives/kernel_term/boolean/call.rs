@@ -17,7 +17,7 @@ impl KernelTermImport {
         root
     }
 
-    pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
+    pub fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
                 // A stored field preserves the exact descriptor of the selected
@@ -70,9 +70,7 @@ impl KernelTerm {
         Some(MachineOperandView::Shared(self).retain(format))
     }
 
-    pub(crate) fn boolean_call_argument_descriptor(
-        &self,
-    ) -> Result<PureFunctionArgument, &'static str> {
+    pub fn boolean_call_argument_descriptor(&self) -> Result<PureFunctionArgument, &'static str> {
         if let Some(machine) = self.boolean_call_machine_argument() {
             Ok(PureFunctionArgument::from(machine))
         } else {

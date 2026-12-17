@@ -114,7 +114,7 @@ pub(super) fn integer_comparison_key(
     };
     let condition =
         AlphaConditionKey::IntegerComparison(operator, operand_key(left)?, operand_key(right)?);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ALPHA_PROPOSITION_KEY_VISITS.with(|visits| visits.set(visits.get() + 1));
     Some(IntegerConditionAlphaKey {
         key: AlphaPropositionKey::Condition(condition, true),

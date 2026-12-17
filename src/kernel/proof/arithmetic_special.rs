@@ -387,7 +387,7 @@ fn literal_alignment_parts([left, right]: [View<'_>; 2]) -> Option<(&Address, u6
 /// uses the convenience `uint64_as_const` recognizer, whose implementation is
 /// recursive for constant expressions; keeping it behind this bounded walk
 /// makes attacker-controlled depth fail before that helper is reached.
-pub(crate) fn checked_pointer_alignment(
+pub fn checked_pointer_alignment(
     field: &crate::kernel::StoredConditionTerm,
 ) -> Option<(&Address, u64)> {
     use crate::kernel::MachineOperandView;
@@ -442,7 +442,7 @@ pub(crate) fn checked_pointer_alignment(
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SpecialArithmeticNode {
+pub enum SpecialArithmeticNode {
     IntegerCastIdentity {
         bounds: Vec<usize>,
         result: Proposition,
@@ -506,9 +506,9 @@ pub(crate) enum SpecialArithmeticNode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SpecialArithmeticPlan {
-    pub(crate) nodes: Vec<SpecialArithmeticNode>,
-    pub(crate) conclusion: usize,
+pub struct SpecialArithmeticPlan {
+    pub nodes: Vec<SpecialArithmeticNode>,
+    pub conclusion: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -529,7 +529,7 @@ pub(crate) enum ArithmeticRuleError {
 }
 
 /// The signed operation and ordered operands named by an explicit nonoverflow guard.
-pub(crate) fn signed_definedness_operands(
+pub fn signed_definedness_operands(
     proposition: &Proposition,
 ) -> Option<SignedDefinedOperation<'_>> {
     use crate::kernel::machine_integer::comparison::ComparisonOperand;
@@ -553,7 +553,7 @@ pub(crate) fn signed_definedness_operands(
 }
 
 /// The signed value of a borrowed constant at this width.
-pub(crate) fn signed_width_constant_view(
+pub fn signed_width_constant_view(
     width: SignedDefinedWidth,
     term: crate::kernel::MachineOperandView<'_>,
 ) -> Option<i64> {
@@ -564,7 +564,7 @@ pub(crate) fn signed_width_constant_view(
 }
 
 /// A constant fixed by a true machine equality of the requested width.
-pub(crate) fn exact_signed_equality_constant<'a>(
+pub fn exact_signed_equality_constant<'a>(
     width: SignedDefinedWidth,
     fact: &Proposition,
     term: impl Into<crate::kernel::MachineOperandView<'a>>,
@@ -598,7 +598,7 @@ pub(crate) fn exact_signed_equality_constant<'a>(
 
 /// What one explicitly supplied constant fact says about an operand.
 /// The source fact remains the witness; matching reads only its two endpoints.
-pub(crate) fn signed_constant_bound_on_view(
+pub fn signed_constant_bound_on_view(
     width: SignedDefinedWidth,
     premise: &Proposition,
     term: crate::kernel::MachineOperandView<'_>,
@@ -679,7 +679,7 @@ fn signed_constant_bound_on_key(
 /// operation is the one overflow conjunct no other conjunct takes as an
 /// operand, and every other conjunct must be a conjunct of a cited premise,
 /// which marks that premise used.
-pub(crate) type SignedDefinedOperation<'a> = (
+pub type SignedDefinedOperation<'a> = (
     SignedDefinedWidth,
     [crate::kernel::machine_integer::comparison::ComparisonOperand; 2],
     bool,
@@ -715,9 +715,7 @@ impl<'a> IntervalLeaf<'a> {
 /// Read one complete signed addition/subtraction domain without constructing
 /// an overflow proposition or exporting its shared operands. Compound domains
 /// remain the responsibility of the certificate's outer-operation selection.
-pub(crate) fn signed_definedness_query(
-    proposition: &Proposition,
-) -> Option<SignedDefinedOperation<'_>> {
+pub fn signed_definedness_query(proposition: &Proposition) -> Option<SignedDefinedOperation<'_>> {
     if let Some(query) =
         crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition)
     {
@@ -1010,7 +1008,7 @@ pub(crate) fn known_signed_addition_bound(goal: &Proposition, facts: &PureFactCo
     .is_some()
 }
 
-pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
     let [first, second] = premises else {
         return false;
     };
@@ -1039,7 +1037,7 @@ pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Prop
     .is_some()
 }
 
-pub(crate) fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
     matches!(premises.len(), 2 | 3)
         && signed_product_guard_candidates(goal)
             .any(|required| matches_selected_guards(premises, &required))
@@ -1404,7 +1402,7 @@ fn offset_difference(goal: &AddressOffset, premise: &AddressOffset) -> Option<i1
 
 /// Literal discovery over one explicit unsigned expression. The charged walk
 /// precedes the legacy constant recognizers; no fact or memory state is read.
-pub(crate) fn unsigned_word_constant_for_discovery(
+pub fn unsigned_word_constant_for_discovery(
     value: crate::kernel::MachineOperandView<'_>,
 ) -> Option<u64> {
     let word = Word(value);
@@ -1419,7 +1417,7 @@ pub(crate) fn unsigned_word_constant_for_discovery(
 
 /// A bounded discovery hint over two explicit pointers, with no fact context.
 /// The caller still constructs its ordinary address identity and offset law.
-pub(crate) fn constant_pointer_byte_difference(left: &Address, right: &Address) -> Option<i128> {
+pub fn constant_pointer_byte_difference(left: &Address, right: &Address) -> Option<i128> {
     if !charge_pointer(left)
         || !charge_pointer(right)
         || !address_base_equal(&left.base, &right.base)
@@ -1438,7 +1436,7 @@ pub(crate) fn intrinsic_pointer_alignment(result: &Proposition) -> bool {
 
 /// Select a formation premise by the written base, offset and alignment.
 /// Replay validates the selected premise with the ordinary alignment rule.
-pub(crate) fn known_pointer_alignment(result: &Proposition, facts: &PureFactContext) -> bool {
+pub fn known_pointer_alignment(result: &Proposition, facts: &PureFactContext) -> bool {
     let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
@@ -2446,7 +2444,7 @@ fn shift_count_mask(
 
 /// In-range counts already fit the low-bit mask. The checker takes the
 /// upper bound. A signed count also needs an explicit nonnegative bound.
-pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Proposition>> {
+pub fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Proposition>> {
     use crate::kernel::MachineOperandView as View;
     use crate::kernel::machine_integer::comparison::{
         condition_for_operand_views, structural_boolean_comparison_view,
@@ -2497,7 +2495,7 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
 
 /// The equality that lets a proof rewrite a signed left-shift bound to
 /// the original count. This is a view of the goal, with no fact queries.
-pub(crate) fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
+pub fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     if let Some((left, right)) = integer_less_equal_sides(goal)
         && let IntegerTerm::Machine(rhs) = right.as_ref()
@@ -2656,7 +2654,7 @@ fn integer_less_equal_sides(
     }
 }
 
-pub(crate) fn signed_max_shift_bound_identity(
+pub fn signed_max_shift_bound_identity(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<Proposition> {
@@ -2676,7 +2674,7 @@ pub(crate) fn signed_max_shift_bound_identity(
 /// Recover the signed spelling when the premise index supplies only the
 /// unsigned reading of the comparison. The rewrite still checks the identity
 /// and the resulting signed bound independently.
-pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Proposition> {
+pub fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::{KernelTerm, MachineOperandView, SharedMachineIntegerTerm};
 
     let from = shifted_max_operand(goal)?;
@@ -2703,7 +2701,7 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     })
 }
 
-pub(crate) fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
+pub fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
     let right = observed_machine_shared(&shifted_max_operand(goal)?)?;
     let (format, count) = signed_max_shift(&right)?;
     shift_count_upper_bound(format, count)
@@ -2728,7 +2726,7 @@ fn shift_count_upper_bound(
 
 /// One root shift of a zero-extended narrow word has an intrinsic range.
 /// A subsequent signed widening preserves the result and its endpoints.
-pub(crate) fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
+pub fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
 
     let Proposition::ConditionIs(condition, expected) = goal else {
@@ -2844,7 +2842,7 @@ fn with_shifted_one_count<R>(
 /// An unsigned shift of one retains its only set bit if the count is
 /// below the width. A nonnegative signed reading is the same count as
 /// the unsigned reading of those bits.
-pub(crate) fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec<Proposition>> {
+pub fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec<Proposition>> {
     with_shifted_one_count(goal, |format, count| {
         shifted_one_count_bounds(format, count, signed)
     })
@@ -2852,7 +2850,7 @@ pub(crate) fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec
 
 /// A low-word count is in range when its original unsigned word is below the
 /// shift width. This is an alternative to citing a bound on the cast result.
-pub(crate) fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition> {
+pub fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::MachineCastSpelling;
     use crate::kernel::MachineOperandView as View;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
@@ -2915,7 +2913,7 @@ fn shifted_one_count_bounds(
     })
 }
 
-pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposition> {
+pub fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposition> {
     with_shifted_one_count(goal, |format, count| {
         let (operation_format, MachineBinaryOp::ShiftRight, [_, amount]) = count.binary()? else {
             return None;
@@ -2932,7 +2930,7 @@ pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposi
 
 /// A cited numeric word order excludes a literal on the same word.
 /// Equality at a fixed width is independent of the chosen signed reading.
-pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
+pub fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
     use crate::kernel::equality_graph::MachineAtom;
     use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     fn numeric_view(
@@ -3267,7 +3265,7 @@ enum SignedProductSigns {
     BothNegativeStrictDivisor,
 }
 
-pub(crate) fn signed_product_guard_candidates(
+pub fn signed_product_guard_candidates(
     goal: &Proposition,
 ) -> impl Iterator<Item = Vec<Proposition>> + '_ {
     use SignedProductSigns::*;
@@ -3284,10 +3282,7 @@ pub(crate) fn signed_product_guard_candidates(
     .filter_map(|(signs, swap)| signed_product_guard_requirements(goal, swap, signs))
 }
 
-pub(crate) fn positive_divisor_product_guards(
-    goal: &Proposition,
-    swap: bool,
-) -> Option<Vec<Proposition>> {
+pub fn positive_divisor_product_guards(goal: &Proposition, swap: bool) -> Option<Vec<Proposition>> {
     signed_product_guard_requirements(goal, swap, SignedProductSigns::PositiveRight)
 }
 
@@ -3476,7 +3471,7 @@ impl FloatBound<'_> {
     }
 }
 
-pub(crate) fn is_float_bound(proposition: &Proposition) -> bool {
+pub fn is_float_bound(proposition: &Proposition) -> bool {
     float_bound(proposition).is_some()
 }
 
@@ -3537,7 +3532,7 @@ pub(super) fn adjacent_float_bound_sources(goal: &Proposition) -> [Option<Propos
 }
 
 /// Plan the inclusive comparison used to cite a strict interval endpoint.
-pub(crate) fn tighter_float_interval_bound(premise: &Proposition) -> Option<Proposition> {
+pub fn tighter_float_interval_bound(premise: &Proposition) -> Option<Proposition> {
     let bound = float_bound(premise)?;
     let endpoint = bound.finite_inclusive_endpoint();
     if endpoint == bound.endpoint {
@@ -3674,7 +3669,7 @@ pub(crate) fn is_compound_float_bound(goal: &Proposition) -> bool {
 /// operand. Use the goal endpoint as a candidate, and let the existing
 /// selected-endpoint checker test whether the resulting bound is strong
 /// enough. Every recursive planning goal removes one arithmetic node.
-pub(crate) fn float_compound_bound_operand(goal: &Proposition) -> Option<Proposition> {
+pub fn float_compound_bound_operand(goal: &Proposition) -> Option<Proposition> {
     let goal = float_bound(goal)?;
     let (operand, operation) = float_literal_operation(goal.operand)?;
     if !operation.increasing() || float_literal_operation(operand).is_none() {
@@ -3713,7 +3708,7 @@ fn float_bound_proposition(
 
 /// A true ordered comparison excludes NaN in its operand. Exact widening
 /// preserves the order of a cited bound, and sign negation reverses it.
-pub(crate) fn float_bound_weakens(premise: &Proposition, goal: &Proposition) -> bool {
+pub fn float_bound_weakens(premise: &Proposition, goal: &Proposition) -> bool {
     let (Some(premise), Some(goal)) = (float_bound(premise), float_bound(goal)) else {
         return false;
     };
@@ -3775,18 +3770,18 @@ fn float_reciprocal_endpoint(
     Some((numerator, endpoint))
 }
 
-pub(crate) struct FloatReciprocalBoundPlan {
-    pub(crate) weakening: FloatBoundWeakening,
-    pub(crate) numerator: u64,
-    pub(crate) divisor_lower_bound: bool,
-    pub(crate) strict_source: bool,
-    pub(crate) minimum_positive_endpoint: Option<u64>,
-    pub(crate) uses_positive_law: bool,
+pub struct FloatReciprocalBoundPlan {
+    pub weakening: FloatBoundWeakening,
+    pub numerator: u64,
+    pub divisor_lower_bound: bool,
+    pub strict_source: bool,
+    pub minimum_positive_endpoint: Option<u64>,
+    pub uses_positive_law: bool,
 }
 
 /// Use the cited divisor endpoint, with a strict positive bound at zero
 /// strengthened to the smallest positive value of the same format.
-pub(crate) fn float_reciprocal_bound_weakening(
+pub fn float_reciprocal_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<FloatReciprocalBoundPlan> {
@@ -3814,7 +3809,7 @@ pub(crate) fn float_reciprocal_bound_weakening(
 }
 
 /// Check float bounds and finiteness using only cited facts.
-pub(crate) fn checks_selected_float_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+pub fn checks_selected_float_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
     match premises {
         [premise] => {
             float_bound_weakens(premise, goal)
@@ -3854,7 +3849,7 @@ pub(crate) fn rounded_integer_float_bound(
     })
 }
 
-pub(crate) fn rounded_integer_cast_plan(
+pub fn rounded_integer_cast_plan(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, MachineIntegerConstant, bool)> {
@@ -3937,18 +3932,18 @@ pub(crate) fn is_rounded_integer_float_bound(goal: &Proposition) -> bool {
 }
 
 /// One checked unary transfer followed by ordered endpoint weakening.
-pub(crate) struct FloatBoundWeakening {
-    pub(crate) intermediate: Proposition,
-    pub(crate) format: KernelFloatType,
-    pub(crate) actual_endpoint: u64,
-    pub(crate) requested_endpoint: u64,
-    pub(crate) lower: bool,
-    pub(crate) intermediate_strict: bool,
-    pub(crate) endpoint_strict: bool,
+pub struct FloatBoundWeakening {
+    pub intermediate: Proposition,
+    pub format: KernelFloatType,
+    pub actual_endpoint: u64,
+    pub requested_endpoint: u64,
+    pub lower: bool,
+    pub intermediate_strict: bool,
+    pub endpoint_strict: bool,
 }
 
 /// Weaken an ordered endpoint on the same retained floating-point operand.
-pub(crate) fn same_float_bound_weakening(
+pub fn same_float_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, bool)> {
@@ -3963,7 +3958,7 @@ pub(crate) fn same_float_bound_weakening(
     ))
 }
 
-pub(crate) fn exact_float_bound_transfer(
+pub fn exact_float_bound_transfer(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<FloatBoundWeakening> {
@@ -3983,7 +3978,7 @@ pub(crate) fn exact_float_bound_transfer(
 
 /// Narrowing rounds the bound at float32 precision and can merge distinct
 /// input values, so the transported comparison is always non-strict.
-pub(crate) fn float_narrow_bound_weakening(
+pub fn float_narrow_bound_weakening(
     premise: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, bool)> {
@@ -4105,7 +4100,7 @@ fn zero_product_operand<'a>(
 
 /// Zero times a finite value is a signed zero, which compares equal to
 /// either zero. A finite premise excludes the NaN and infinity cases.
-pub(crate) fn float_zero_product_premise(goal: &Proposition) -> Option<Proposition> {
+pub fn float_zero_product_premise(goal: &Proposition) -> Option<Proposition> {
     let bound = float_bound(goal)?;
     let (operator, operands) = bound.operand.binary()?;
     let operand = zero_product_operand(operator, operands)?;
@@ -4150,7 +4145,7 @@ pub(crate) fn finite_integer_conversion(goal: &Proposition) -> bool {
 }
 
 /// One sign flip or exact widening preserves finiteness.
-pub(crate) fn float_finiteness_source(goal: &Proposition) -> Option<Proposition> {
+pub fn float_finiteness_source(goal: &Proposition) -> Option<Proposition> {
     let operand = float_finiteness_operand(goal)?;
     let source = operand.negate().or_else(|| operand.widened_float32())?;
     finite_float_requirement(source.format(), source.retained_operand())
@@ -4174,9 +4169,7 @@ pub(crate) fn float_finiteness_bounds(goal: &Proposition) -> Option<[Proposition
 }
 
 /// The largest finite endpoints give an inclusive interval for finiteness.
-pub(crate) fn float_finite_interval(
-    goal: &Proposition,
-) -> Option<(KernelFloatType, [Proposition; 2])> {
+pub fn float_finite_interval(goal: &Proposition) -> Option<(KernelFloatType, [Proposition; 2])> {
     let operand = float_finiteness_operand(goal)?;
     let format = operand.format();
     let maximum = float_infinity(format) - 1;
@@ -4389,7 +4382,7 @@ impl<'a> FloatPairBound<'a> {
 
 /// Plan the exact rounded endpoint from two selected finite ordered bounds.
 /// The ordinary addition and subtraction laws take non-strict comparisons.
-pub(crate) fn float_pair_bound_weakening(
+pub fn float_pair_bound_weakening(
     goal: &Proposition,
     bounds: &[Proposition; 2],
 ) -> Option<(FloatBoundWeakening, bool, [Option<Proposition>; 2])> {
@@ -4436,7 +4429,7 @@ pub(crate) fn float_pair_bound_weakening(
     ))
 }
 
-pub(crate) enum FloatLiteralSumOperation {
+pub enum FloatLiteralSumOperation {
     Add,
     AddAtInfinity,
     Subtract,
@@ -4444,7 +4437,7 @@ pub(crate) enum FloatLiteralSumOperation {
 }
 
 /// An addition or subtraction law can use reflexive order for a literal operand.
-pub(crate) fn float_literal_sum_or_difference_bound(
+pub fn float_literal_sum_or_difference_bound(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, u64, bool, FloatLiteralSumOperation)> {
@@ -4482,7 +4475,7 @@ pub(crate) fn float_literal_sum_or_difference_bound(
 
 /// A selected finite interval establishes the operand classification needed
 /// by the exact zero-product bridge.
-pub(crate) fn float_zero_product_from_bounds(
+pub fn float_zero_product_from_bounds(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<(KernelFloatType, Proposition)> {
@@ -4497,7 +4490,7 @@ pub(crate) fn float_zero_product_from_bounds(
 
 /// A finite square is bounded below by zero and above by the larger rounded
 /// endpoint square.
-pub(crate) fn float_square_bound(
+pub fn float_square_bound(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<(FloatBoundWeakening, u64)> {
@@ -4524,7 +4517,7 @@ pub(crate) fn float_square_bound(
 }
 
 /// The positive product's two lower bounds suffice even without upper bounds.
-pub(crate) fn float_positive_product_bound(
+pub fn float_positive_product_bound(
     goal: &Proposition,
     [first, second]: &[Proposition; 2],
 ) -> Option<FloatBoundWeakening> {
@@ -4548,7 +4541,7 @@ pub(crate) fn float_positive_product_bound(
 
 /// Select the tight rounded endpoint from a product or quotient rectangle.
 /// The proof cites all four operand bounds and each rounded corner order.
-pub(crate) fn float_corner_bound_weakening(
+pub fn float_corner_bound_weakening(
     goal: &Proposition,
     bounds: &[Proposition; 4],
 ) -> Option<(FloatBoundWeakening, crate::kernel::FloatBinaryOperator)> {
@@ -4595,7 +4588,7 @@ pub(crate) fn float_corner_bound_weakening(
     ))
 }
 
-pub(crate) enum FloatScaleOperation {
+pub enum FloatScaleOperation {
     MultiplyLeft,
     MultiplyRight,
     MultiplyNegativeLeft,
@@ -4605,7 +4598,7 @@ pub(crate) enum FloatScaleOperation {
 }
 
 /// Rounded division or multiplication by a nonzero finite literal.
-pub(crate) fn float_scale_bound_weakening(
+pub fn float_scale_bound_weakening(
     source: &Proposition,
     goal: &Proposition,
 ) -> Option<(FloatBoundWeakening, u64, FloatScaleOperation)> {

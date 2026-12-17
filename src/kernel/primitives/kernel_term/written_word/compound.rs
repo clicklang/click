@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[cfg(test)]
 impl WrittenWordSlot {
     pub(in crate::kernel) fn fixture_match_arm(
         scrutinee: AlgebraicTerm,
@@ -32,7 +33,7 @@ impl WrittenWordSlot {
 }
 
 impl KernelTerm {
-    pub(crate) fn fixture_written_cast(
+    pub fn fixture_written_cast(
         from: MachineIntegerType,
         to: MachineIntegerType,
         value: KernelTerm,
@@ -45,7 +46,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn fixture_written_choice(
+    pub fn fixture_written_choice(
         format: MachineIntegerType,
         guard: StoredConditionTerm,
         [yes, no]: [KernelTerm; 2],
@@ -61,6 +62,7 @@ impl KernelTerm {
     }
 }
 
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::test_terms::{int32_fold_node, int32_literal, int32_variable};

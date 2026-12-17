@@ -225,7 +225,7 @@ impl ConditionFacts {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl FromIterator<(StoredConditionTerm, bool)> for ConditionFacts {
     fn from_iter<I: IntoIterator<Item = (StoredConditionTerm, bool)>>(facts: I) -> Self {
         facts

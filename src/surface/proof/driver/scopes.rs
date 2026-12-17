@@ -1,6 +1,6 @@
 //! Proof script orchestration; explicit operations remain on Proof.
 use super::*;
-use crate::kernel::search::ProofSearch;
+use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
 
 impl<'a> Proof<'a> {

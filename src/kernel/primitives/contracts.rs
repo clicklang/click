@@ -26,7 +26,7 @@ impl ProgramParameter {
         self.name.binding()
     }
 
-    pub(crate) fn with_fixed_reference_bounds(mut self, bytes: impl Into<LayoutSize>) -> Self {
+    pub fn with_fixed_reference_bounds(mut self, bytes: impl Into<LayoutSize>) -> Self {
         self.fixed_reference_bounds = Some(bytes.into());
         self
     }
@@ -96,7 +96,7 @@ impl ProgramParameter {
 }
 
 impl Global {
-    pub(crate) fn supports_type(program_type: ProgramType) -> bool {
+    pub fn supports_type(program_type: ProgramType) -> bool {
         StaticLocal::supports_type(program_type)
             || matches!(program_type, ProgramType::Int64 | ProgramType::UInt64)
     }
@@ -119,7 +119,7 @@ impl Global {
         Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
     }
 
-    pub(crate) fn with_stored_initializer(
+    pub fn with_stored_initializer(
         source_name: impl Into<String>,
         kernel_name: impl Into<BindingName>,
         program_type: ProgramType,
@@ -148,7 +148,7 @@ impl Global {
         }
     }
 
-    pub(crate) fn with_linked_library_value(mut self) -> Self {
+    pub fn with_linked_library_value(mut self) -> Self {
         assert!(self.is_constant() && !self.is_volatile());
         self.linked_library_value = true;
         self
@@ -188,7 +188,7 @@ impl Global {
         self.program_type
     }
 
-    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
+    pub fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
     }
 
@@ -510,7 +510,7 @@ impl StaticLocal {
         Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
     }
 
-    pub(crate) fn with_stored_initializer(
+    pub fn with_stored_initializer(
         source_name: impl Into<String>,
         kernel_name: impl Into<BindingName>,
         program_type: ProgramType,
@@ -549,7 +549,7 @@ impl StaticLocal {
         self.program_type
     }
 
-    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
+    pub fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
     }
 
@@ -854,7 +854,7 @@ impl FunctionContractInterface {
             crate::kernel::object_types::declared_return_class(self);
     }
 
-    pub(crate) fn object_type_requirements(&self) -> &ObjectTypeRequirements {
+    pub fn object_type_requirements(&self) -> &ObjectTypeRequirements {
         &self.object_type_requirements
     }
 
@@ -978,7 +978,7 @@ impl FunctionContractInterface {
         self
     }
 
-    pub(crate) fn value_parameters(&self) -> &[ProgramParameter] {
+    pub fn value_parameters(&self) -> &[ProgramParameter] {
         &self.value_parameters
     }
 
@@ -1081,7 +1081,7 @@ impl FunctionContractInterface {
         self.contract_requirement_sources.as_slice()
     }
 
-    pub(crate) fn contract_requirement_source(&self, index: usize) -> Option<Option<usize>> {
+    pub fn contract_requirement_source(&self, index: usize) -> Option<Option<usize>> {
         self.contract_requirement_sources
             .as_slice()
             .get(index)
@@ -1258,7 +1258,7 @@ impl FunctionContractInterface {
     }
 
     /// Whether `name` is an abstract family declared without `authorized`.
-    pub(crate) fn is_ordinary_abstract_family(&self, name: &str) -> bool {
+    pub fn is_ordinary_abstract_family(&self, name: &str) -> bool {
         self.ordinary_abstract_families
             .binary_search_by(|family| family.as_str().cmp(name))
             .is_ok()
@@ -1460,7 +1460,7 @@ impl FunctionContractInterface {
 }
 
 impl ProgramFunction {
-    pub(crate) fn with_program_entry(mut self) -> Self {
+    pub fn with_program_entry(mut self) -> Self {
         self.program_entry = true;
         self
     }
@@ -1655,7 +1655,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_natural_loop_source(
+    pub fn with_natural_loop_source(
         mut self,
         source: Option<(ControlTargetId, Option<ControlTargetId>)>,
     ) -> Self {
@@ -1664,7 +1664,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_control_targets(
+    pub fn with_control_targets(
         mut self,
         control_targets: BTreeMap<ControlTargetId, ControlTarget>,
     ) -> Self {
@@ -1672,12 +1672,12 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_control_targets_from(mut self, source: &Self) -> Self {
+    pub fn with_control_targets_from(mut self, source: &Self) -> Self {
         self.control_targets = source.control_targets.clone();
         self
     }
 
-    pub(crate) fn control_target(&self, target: ControlTargetId) -> Option<&ControlTarget> {
+    pub fn control_target(&self, target: ControlTargetId) -> Option<&ControlTarget> {
         self.control_targets.get(&target)
     }
 
@@ -1685,7 +1685,7 @@ impl ProgramFunction {
         self.control_targets.len()
     }
 
-    pub(crate) fn with_body(mut self, body: ProgramStatement) -> Self {
+    pub fn with_body(mut self, body: ProgramStatement) -> Self {
         self.body = body;
         self.address_taken_locals = AddressTakenLocals::default();
         self.loop_source_index = LoopSourceIndexCache::default();
@@ -1749,14 +1749,14 @@ impl ProgramFunction {
 
     /// Internal staging hook for importers and tests. No source frontend opts
     /// into the exceptional channel yet.
-    #[cfg(test)]
-    pub(crate) fn with_int32_exceptional_outcome(mut self) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_int32_exceptional_outcome(mut self) -> Self {
         Arc::make_mut(&mut self.contract_interface).exceptional_signature =
             ExceptionalSignature::Int32;
         self
     }
 
-    pub(crate) fn with_exceptional_outcome(mut self, payload_type: ProgramType) -> Self {
+    pub fn with_exceptional_outcome(mut self, payload_type: ProgramType) -> Self {
         Arc::make_mut(&mut self.contract_interface).exceptional_signature = match payload_type {
             ProgramType::Int32 => ExceptionalSignature::Int32,
             ProgramType::Parameter(name) => ExceptionalSignature::Opaque(name),
@@ -1768,7 +1768,7 @@ impl ProgramFunction {
     /// Internal staging hook for the exceptional postcondition family. The
     /// payload is available to these propositions through the kernel's
     /// exceptional-result binding.
-    pub(crate) fn with_exceptional_ensures(mut self, ensures: Vec<SpecProposition>) -> Self {
+    pub fn with_exceptional_ensures(mut self, ensures: Vec<SpecProposition>) -> Self {
         Arc::make_mut(&mut self.contract_interface).set_exceptional_ensures(ensures);
         Arc::make_mut(&mut self.contract_interface).refresh_object_types();
         self
@@ -1834,7 +1834,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn with_contract_requirement_sources(mut self, sources: Vec<Option<usize>>) -> Self {
+    pub fn with_contract_requirement_sources(mut self, sources: Vec<Option<usize>>) -> Self {
         assert_eq!(
             sources.len(),
             self.contract_interface.contract_requires.len(),
@@ -1863,7 +1863,7 @@ impl ProgramFunction {
     /// segment list can disagree with it. An explicit effect segment beside
     /// a resource-derived frame is a mixed interface, refused when the
     /// projection is asked for.
-    pub(crate) fn with_resource_derived_mutable_frame(mut self) -> Self {
+    pub fn with_resource_derived_mutable_frame(mut self) -> Self {
         Arc::make_mut(&mut self.contract_interface).contract_effect_claim_required = false;
         Arc::make_mut(&mut self.contract_interface).resource_derived_frame_mixed =
             !self.contract_interface.contract_mutable.is_empty();
@@ -1895,7 +1895,7 @@ impl ProgramFunction {
         self
     }
 
-    pub(crate) fn composite_resource_definition(
+    pub fn composite_resource_definition(
         &self,
         name: &str,
     ) -> Option<&CompositeResourceDefinition> {
@@ -1988,12 +1988,12 @@ impl ProgramFunction {
         &self.name
     }
 
-    pub(crate) fn with_inline_body(mut self) -> Self {
+    pub fn with_inline_body(mut self) -> Self {
         self.inline_body = true;
         self
     }
 
-    pub(crate) fn has_inline_body(&self) -> bool {
+    pub fn has_inline_body(&self) -> bool {
         self.inline_body
     }
 
@@ -2001,10 +2001,7 @@ impl ProgramFunction {
         self.contract_interface.parameters()
     }
 
-    pub(crate) fn extend_parameters(
-        &mut self,
-        parameters: impl IntoIterator<Item = ProgramParameter>,
-    ) {
+    pub fn extend_parameters(&mut self, parameters: impl IntoIterator<Item = ProgramParameter>) {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.parameters.extend(parameters);
         interface.refresh_object_types();
@@ -2017,7 +2014,7 @@ impl ProgramFunction {
     /// This function with its last `count` parameters as contract value
     /// parameters: values its contract names that are not C arguments. A
     /// call binds them per call; the body is proved for every value.
-    pub(crate) fn with_trailing_value_parameters(mut self, count: usize) -> Option<Self> {
+    pub fn with_trailing_value_parameters(mut self, count: usize) -> Option<Self> {
         if count == 0 {
             return Some(self);
         }
@@ -2063,11 +2060,11 @@ impl ProgramFunction {
         &self.string_literals
     }
 
-    pub(crate) fn function_pointer_type(&self) -> ProgramType {
+    pub fn function_pointer_type(&self) -> ProgramType {
         self.contract_interface.function_pointer_type()
     }
 
-    pub(crate) fn exceptional_signature(&self) -> ExceptionalSignature {
+    pub fn exceptional_signature(&self) -> ExceptionalSignature {
         self.contract_interface.exceptional_signature()
     }
 
@@ -2113,11 +2110,11 @@ impl ProgramFunction {
         self.contract_interface.contract_mutable()
     }
 
-    pub(crate) fn contract_effect_claim_required(&self) -> bool {
+    pub fn contract_effect_claim_required(&self) -> bool {
         self.contract_interface.contract_effect_claim_required()
     }
 
-    pub(crate) fn resource_derived_mutable_frame(&self) -> bool {
+    pub fn resource_derived_mutable_frame(&self) -> bool {
         self.contract_interface.resource_derived_mutable_frame()
     }
 
@@ -2184,7 +2181,7 @@ impl PredicateUnfolding {
     /// and its callees before substituting the actual arguments. Scanning the
     /// instantiated body here would turn an explicit value such as the count
     /// in `one(count(ticket(p)))` into a second, implicit state argument.
-    pub(crate) fn from_lowered_contract(
+    pub fn from_lowered_contract(
         predicate: SpecProposition,
         body: SpecProposition,
         clause: PredicateClause,
@@ -2202,7 +2199,7 @@ impl PredicateUnfolding {
         self.clause.0
     }
 
-    pub(crate) fn with_requirement_source(mut self, source: usize) -> Self {
+    pub fn with_requirement_source(mut self, source: usize) -> Self {
         self.requirement_source = PredicateRequirementSource(Some(source));
         self
     }
@@ -2230,12 +2227,12 @@ impl CompositeResourceDefinition {
         &self.resource_parameters
     }
 
-    pub(crate) fn with_instance_schema(mut self, schema: Option<ResourceFieldSchema>) -> Self {
+    pub fn with_instance_schema(mut self, schema: Option<ResourceFieldSchema>) -> Self {
         self.instance_schema = schema;
         self
     }
 
-    pub(crate) fn instance_field_schema(&self) -> Option<&ResourceFieldSchema> {
+    pub fn instance_field_schema(&self) -> Option<&ResourceFieldSchema> {
         self.instance_schema.as_ref()
     }
 
@@ -2246,14 +2243,14 @@ impl CompositeResourceDefinition {
             .is_some_and(|schema| !schema.is_fieldless())
     }
 
-    pub(crate) fn with_resource_match_body(mut self, body: Option<ResourceMatchBody>) -> Self {
+    pub fn with_resource_match_body(mut self, body: Option<ResourceMatchBody>) -> Self {
         self.matched = body;
         self.thread_confined |= self.owns_population_authority();
         self
     }
 
     /// Named child instances of the unmatched body.
-    pub(crate) fn with_children(mut self, children: Vec<ResourceChildSpec>) -> Self {
+    pub fn with_children(mut self, children: Vec<ResourceChildSpec>) -> Self {
         self.children = children;
         self
     }
@@ -2302,12 +2299,12 @@ impl CompositeResourceDefinition {
         self
     }
 
-    pub(crate) fn with_fact_source_indices(mut self, indices: Vec<usize>) -> Self {
+    pub fn with_fact_source_indices(mut self, indices: Vec<usize>) -> Self {
         self.fact_source_indices = indices;
         self
     }
 
-    pub(crate) fn with_fact_source_spellings(mut self, spellings: Vec<String>) -> Self {
+    pub fn with_fact_source_spellings(mut self, spellings: Vec<String>) -> Self {
         self.fact_source_spellings = spellings;
         self
     }
@@ -2318,7 +2315,7 @@ impl CompositeResourceDefinition {
             .map(String::as_str)
     }
 
-    pub(crate) fn fact_source_index(&self, compiled_index: usize) -> Option<usize> {
+    pub fn fact_source_index(&self, compiled_index: usize) -> Option<usize> {
         self.fact_source_indices.get(compiled_index).copied()
     }
 
@@ -2539,7 +2536,7 @@ impl CompositeResourceDefinition {
         self.recursive || self.matched_recursive
     }
 
-    pub(crate) fn with_matched_recursion(mut self, matched_recursive: bool) -> Self {
+    pub fn with_matched_recursion(mut self, matched_recursive: bool) -> Self {
         self.matched_recursive = matched_recursive;
         self
     }
@@ -2699,10 +2696,7 @@ impl FunctionContractClaim {
             target: FunctionContractClaimTarget::EnsureResource(resource_index),
         }
     }
-    pub(crate) fn exceptional_ensure_proposition(
-        source_index: usize,
-        contract_index: usize,
-    ) -> Self {
+    pub fn exceptional_ensure_proposition(source_index: usize, contract_index: usize) -> Self {
         Self {
             key: FunctionContractClaimKey::ExceptionalEnsure(source_index),
             target: FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index),
@@ -2770,7 +2764,7 @@ impl LoopEffectCheck {
         }
     }
 
-    pub(crate) fn with_validated_ranges(mut self, ranges: Vec<MemoryRange>) -> Self {
+    pub fn with_validated_ranges(mut self, ranges: Vec<MemoryRange>) -> Self {
         self.validated_ranges = Some(ranges);
         self
     }
@@ -2797,7 +2791,7 @@ impl LoopEffectCheck {
 }
 
 impl MemorySegment {
-    pub(crate) fn source_expressions(
+    pub fn source_expressions(
         &self,
     ) -> (&ProgramExpression, &ProgramExpression, &ProgramExpression) {
         (&self.base, &self.start, &self.end)
@@ -2853,7 +2847,7 @@ impl MemorySegment {
 }
 
 impl RangeIndexKind {
-    pub(crate) fn machine_format(self) -> MachineIntegerType {
+    pub fn machine_format(self) -> MachineIntegerType {
         match self {
             Self::Int32 => MachineIntegerType::Int32,
             Self::UInt64 => MachineIntegerType::UInt64,
@@ -2875,7 +2869,7 @@ impl MemoryRange {
         }
     }
 
-    pub(crate) fn from_retained_bounds(
+    pub fn from_retained_bounds(
         base: &Pointer,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -2890,7 +2884,7 @@ impl MemoryRange {
     /// Wide bounds read signed inputs by sign extension and `uint32` inputs by
     /// zero extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
-    pub(crate) fn from_retained_address_bounds(
+    pub fn from_retained_address_bounds(
         base: Address,
         start: crate::kernel::ExecutionValue,
         end: crate::kernel::ExecutionValue,
@@ -2933,7 +2927,7 @@ impl MemoryRange {
         ))
     }
 
-    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+    pub fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
         (&self.start_bound, &self.end_bound)
     }
 
@@ -2969,7 +2963,7 @@ impl MemoryRange {
     }
 
     /// Observe both bound producers as signed 32-bit indices.
-    pub(crate) fn new_with_element_width(
+    pub fn new_with_element_width(
         base: Address,
         start: &KernelTerm,
         end: &KernelTerm,
@@ -3084,7 +3078,7 @@ impl MemoryRange {
 
     /// A typed clause carries the complete pointer's origin, independently of
     /// whichever address spelling the resource algebra subsequently selects.
-    pub(crate) fn from_pointer_value(
+    pub fn from_pointer_value(
         value: &Pointer,
         start: &KernelTerm,
         end: &KernelTerm,
@@ -3094,7 +3088,7 @@ impl MemoryRange {
             .with_pointer_carrier(value)
     }
 
-    pub(crate) fn from_pointer_value_wide(
+    pub fn from_pointer_value_wide(
         value: &Pointer,
         start: &KernelTerm,
         end: &KernelTerm,
@@ -3106,7 +3100,7 @@ impl MemoryRange {
 
     /// Would spelling the same signed bounds on this pointer reproduce the
     /// entire range, including the origin and carrier of the pointer?
-    pub(crate) fn matches_int32_range_at(&self, pointer: &Pointer) -> bool {
+    pub fn matches_int32_range_at(&self, pointer: &Pointer) -> bool {
         let Some([start, end]) = self.int32_stored_bounds() else {
             return false;
         };
@@ -3145,14 +3139,14 @@ impl MemoryRange {
         self.carrier.is_known()
     }
 
-    pub(crate) fn carrier_has_known_bounds(&self) -> bool {
+    pub fn carrier_has_known_bounds(&self) -> bool {
         self.carrier.is_allocation()
     }
 
     /// The object a member-array carrier was selected within: the range was
     /// formed through a member of that object, `p->data`, not from the
     /// object's own pointer.
-    pub(crate) fn member_carrier_within(&self) -> Option<&Address> {
+    pub fn member_carrier_within(&self) -> Option<&Address> {
         (self.carrier.is_known() && !self.carrier.is_allocation())
             .then(|| self.carrier.owner())
             .flatten()
@@ -3162,7 +3156,7 @@ impl MemoryRange {
     /// allocation by itself, as a local, static or heap object's address does.
     /// A parameter's pointee has an extent the pointer alone does not know, so
     /// only a byte view of it (C11 6.3.2.3p7) carries the allocation.
-    pub(crate) fn base_pointer_carries_allocation(&self) -> bool {
+    pub fn base_pointer_carries_allocation(&self) -> bool {
         Pointer::new(self.base.clone(), ProgramType::VoidPointer)
             .array_object()
             .is_allocation()
@@ -3201,7 +3195,7 @@ impl MemoryRange {
 
     /// Retained identity metadata for diagnostic rendering only. Reading this
     /// view performs no inference, normalization, or proof-state traversal.
-    pub(crate) fn diagnostic_pointer_metadata(&self) -> (&Address, Option<&Address>, bool) {
+    pub fn diagnostic_pointer_metadata(&self) -> (&Address, Option<&Address>, bool) {
         (
             &self.provenance,
             self.carrier.owner(),
@@ -3215,13 +3209,13 @@ impl MemoryRange {
 
     /// A bound's bit pattern when it is a signed 32-bit constant. A wide
     /// range answers as a symbolic one does: not constant.
-    pub(crate) fn constant_start(&self) -> Option<u32> {
+    pub fn constant_start(&self) -> Option<u32> {
         (self.kind == RangeIndexKind::Int32)
             .then(|| self.start_bound.as_const())
             .flatten()
     }
 
-    pub(crate) fn constant_end(&self) -> Option<u32> {
+    pub fn constant_end(&self) -> Option<u32> {
         (self.kind == RangeIndexKind::Int32)
             .then(|| self.end_bound.as_const())
             .flatten()
@@ -3250,7 +3244,7 @@ impl MemoryRange {
     }
 
     /// The address of the range's first element, in its own index kind.
-    pub(crate) fn start_pointer(&self) -> Address {
+    pub fn start_pointer(&self) -> Address {
         let start = self.start_bound.operand_view().written_input_view();
         let zero = match self.kind {
             RangeIndexKind::Int32 => start.written_word32() == Some(0),
@@ -3281,7 +3275,7 @@ impl MemoryRange {
     /// count is the unsigned 64-bit `(end - start) * width`, written by
     /// [`Self::loadable_byte_count`] and read back by
     /// [`wide_loadable_element_count`].
-    pub(crate) fn loadable_fact(
+    pub fn loadable_fact(
         &self,
         memory: &SymbolicMemory,
         point: super::program_point::PathLink,
@@ -3298,7 +3292,7 @@ impl MemoryRange {
     /// Scale the canonical endpoint difference in the range's index type.
     /// A wide count keeps the width on the right so a loadable fact can
     /// recover both operands. Callers establish the span guards separately.
-    pub(crate) fn loadable_byte_count(&self) -> StoredMachineTerm {
+    pub fn loadable_byte_count(&self) -> StoredMachineTerm {
         let wide = self.kind == RangeIndexKind::UInt64;
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
@@ -3377,7 +3371,7 @@ impl MemoryRange {
         (self.kind == RangeIndexKind::Int32).then(|| self.stored_bounds())
     }
 
-    pub(crate) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
+    pub fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
         [&self.start_bound, &self.end_bound]
     }
 
@@ -3391,14 +3385,12 @@ impl MemoryRange {
     }
 
     /// Read the index width without requesting either endpoint.
-    pub(crate) fn has_wide_bounds(&self) -> bool {
+    pub fn has_wide_bounds(&self) -> bool {
         self.kind() == RangeIndexKind::UInt64
     }
 
     /// Borrow both wide endpoints in their written spelling.
-    pub(crate) fn wide_bound_operands(
-        &self,
-    ) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
+    pub fn wide_bound_operands(&self) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
         self.has_wide_bounds().then(|| {
             (
                 self.start_bound.operand_view(),
@@ -3442,7 +3434,7 @@ impl MemoryRange {
     }
 
     /// Rebase a range without changing the domain of either endpoint.
-    pub(crate) fn with_base(&self, base: Address) -> Self {
+    pub fn with_base(&self, base: Address) -> Self {
         Self {
             base,
             ..self.clone()
@@ -3504,7 +3496,7 @@ impl MemoryRange {
     /// fixed set, rather than a description that varies with the binder.
     /// Any other shape answers nothing, and the caller keeps its per-cell
     /// check. The work is proportional to the guard and the pointer.
-    pub(crate) fn guarded_quantified_cells(
+    pub fn guarded_quantified_cells(
         pointer: &Address,
         variable: Variable,
         guard: &Proposition,
@@ -3654,7 +3646,7 @@ impl MemoryRange {
     /// The bytes of a whole object of `size` at `pointer`: `[0, size)` bytes,
     /// or for a symbolic layout `[0, sizeof(S))`, the range a value of the
     /// struct held whole reaches.
-    pub(crate) fn object(pointer: Address, size: super::LayoutSize) -> Self {
+    pub fn object(pointer: Address, size: super::LayoutSize) -> Self {
         match size {
             super::LayoutSize::Bytes(bytes) => Self::new_with_element_width(
                 pointer,
@@ -3670,13 +3662,13 @@ impl MemoryRange {
 
     /// [`Self::access`] through the pointer value `value`, keeping its
     /// origin as a typed clause's range does.
-    pub(crate) fn access_through(value: &Pointer, program_type: ProgramType) -> Self {
+    pub fn access_through(value: &Pointer, program_type: ProgramType) -> Self {
         Self::access(value.address().clone(), program_type).with_pointer_carrier(value)
     }
 
     /// The width of the one element this range is, when it is one element
     /// of a known width at its base: not an object of abstract size.
-    pub(crate) fn single_element_width(&self) -> Option<u32> {
+    pub fn single_element_width(&self) -> Option<u32> {
         (self.constant_start() == Some(0) && self.constant_end() == Some(1))
             .then_some(self.element_width)
     }
@@ -3704,14 +3696,14 @@ impl MemoryRange {
 
     /// Borrow the signed 32-bit start bound from the stored producer.
     #[track_caller]
-    pub(crate) fn start_operand(&self) -> MachineOperandView<'_> {
+    pub fn start_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.start_bound.operand_view()
     }
 
     /// Borrow the signed 32-bit end bound from the stored producer.
     #[track_caller]
-    pub(crate) fn end_operand(&self) -> MachineOperandView<'_> {
+    pub fn end_operand(&self) -> MachineOperandView<'_> {
         self.assert_int32();
         self.end_bound.operand_view()
     }
@@ -3985,7 +3977,7 @@ fn stated_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
 /// a fact about anything the surrounding scope can state. A byte range carries
 /// its guards like a wider one, over its unscaled count; a constant byte count
 /// carries nothing (see [`stated_span_element_width`]).
-pub(crate) fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Proposition> {
+pub fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Proposition> {
     let mut guards = Vec::new();
     collect_stated_loadable_span_guards(proposition, &mut guards, false);
     guards
@@ -4001,7 +3993,7 @@ pub(crate) fn stated_loadable_span_guards(proposition: &Proposition) -> Vec<Prop
 /// on the lowering that installed the range, not on what the range means. A
 /// consumer asking a proof to *establish* the condition asks for the count
 /// form only, since that is the one the surface can spell.
-pub(crate) fn stated_loadable_span_guard_spellings(proposition: &Proposition) -> Vec<Proposition> {
+pub fn stated_loadable_span_guard_spellings(proposition: &Proposition) -> Vec<Proposition> {
     let mut guards = Vec::new();
     collect_stated_loadable_span_guards(proposition, &mut guards, true);
     guards
@@ -4171,7 +4163,7 @@ impl ExecutionValue {
         }
     }
 
-    pub(crate) fn narrow_range_index(self) -> Option<Self> {
+    pub fn narrow_range_index(self) -> Option<Self> {
         if matches!(self.written_machine(), Some((MachineIntegerType::Int32, _))) {
             return Some(self);
         }
@@ -4207,7 +4199,7 @@ impl ExecutionValue {
 /// The address of element `word` of `base`, built as a range of `kind`
 /// builds its bound pointers: the base's offset plus the index scaled by
 /// the element width, a constant when the index is one.
-pub(crate) fn range_element_address(
+pub fn range_element_address(
     base: &Address,
     word: MachineOperandView<'_>,
     element_width: u32,
@@ -4308,7 +4300,7 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
 
 /// Equivalent forms retained with an actual held range. The original endpoint
 /// form serves memory reasoning; the signed form is available to proof text.
-pub(crate) fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition> {
+pub fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition> {
     if let Some(guards) = wide_memory_range_span_guards(range) {
         return guards;
     }
@@ -4327,7 +4319,7 @@ pub(crate) fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Prop
 
 /// Intrinsic bounds of a resource footprint whose admission was established.
 /// A merely stated viewability/separation condition grants no domain evidence.
-pub(crate) fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
+pub fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
     let mut guards = memory_range_span_guard_spellings(range);
     guards.extend(range.formation_coverage.iter().cloned());
     if range.typed_carrier
@@ -4390,7 +4382,7 @@ impl FunctionSpecification {
 impl FunctionContract {
     const PREDICATE_PREFIX: &'static str = "__click_function_contract::";
 
-    pub(crate) fn with_proof_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
+    pub fn with_proof_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
         self.interface = self.interface.with_proof_parameters(parameters);
         self
     }
@@ -4446,7 +4438,7 @@ impl FunctionContract {
         Some(self)
     }
 
-    pub(crate) fn for_closure(function: ProgramFunction, captures: usize) -> Option<Self> {
+    pub fn for_closure(function: ProgramFunction, captures: usize) -> Option<Self> {
         let mut contract = Self::new(function.name().to_owned(), function)?
             .with_leading_value_parameters(captures)?;
         contract.closure = true;
@@ -4501,7 +4493,7 @@ impl FunctionContract {
         format!("{}{name}", Self::PREDICATE_PREFIX)
     }
 
-    pub(crate) fn surface_name_from_predicate(name: &str) -> Option<&str> {
+    pub fn surface_name_from_predicate(name: &str) -> Option<&str> {
         name.strip_prefix(Self::PREDICATE_PREFIX)
     }
 
@@ -4561,7 +4553,7 @@ impl FunctionContract {
 }
 
 impl ExecutionEnvironment {
-    pub(crate) fn with_thread_runtime(
+    pub fn with_thread_runtime(
         mut self,
         binding: Option<crate::kernel::thread_runtime::ThreadRuntimeBinding>,
     ) -> Self {
@@ -4569,7 +4561,7 @@ impl ExecutionEnvironment {
         self
     }
 
-    pub(crate) fn with_modeled_mutex_definitions(
+    pub fn with_modeled_mutex_definitions(
         mut self,
         definitions: BTreeMap<String, CompositeResourceDefinition>,
     ) -> Self {
@@ -4602,23 +4594,20 @@ impl ExecutionEnvironment {
 
     /// Selects a call rule for one proof-local statement transition. All
     /// project tables and their variable index remain shared.
-    pub(crate) fn with_selected_call_contract(mut self, name: &str) -> Self {
+    pub fn with_selected_call_contract(mut self, name: &str) -> Self {
         self.selected_call_contract = Some(std::sync::Arc::from(name));
         self.selected_call_resource_arguments = None;
         self
     }
 
-    pub(crate) fn with_selected_call_resource_arguments(
-        mut self,
-        arguments: Vec<InstanceId>,
-    ) -> Self {
+    pub fn with_selected_call_resource_arguments(mut self, arguments: Vec<InstanceId>) -> Self {
         self.selected_call_resource_arguments = Some(arguments.into());
         self
     }
 
     /// Selects the values the proof's call map gives one ordinary C call to
     /// `function`, each for the contract value parameter it names.
-    pub(crate) fn with_selected_call_values(
+    pub fn with_selected_call_values(
         mut self,
         function: &str,
         values: Vec<(String, StoredProgramValue)>,
@@ -4630,7 +4619,7 @@ impl ExecutionEnvironment {
 
     /// Selects the binder transport for one ordinary C call to `function`.
     /// The map is the only source of bindings for that call.
-    pub(crate) fn with_selected_call_binders(
+    pub fn with_selected_call_binders(
         self,
         function: &str,
         arity: usize,
@@ -4655,7 +4644,7 @@ impl ExecutionEnvironment {
         )
     }
 
-    pub(crate) fn with_call_binder_target(
+    pub fn with_call_binder_target(
         mut self,
         target: CallBinderTarget,
         arity: usize,
@@ -4687,11 +4676,11 @@ impl ExecutionEnvironment {
         self
     }
 
-    pub(crate) fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
+    pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
         self.function_contracts.get(name)
     }
 
-    pub(crate) fn with_reference_binding_rule(
+    pub fn with_reference_binding_rule(
         mut self,
         contract: ReferenceBindingContract,
         rule: ExternalFunctionRule,
@@ -4709,7 +4698,7 @@ impl ExecutionEnvironment {
         self.reference_binding_rules.get(contract)
     }
 
-    pub(crate) fn get_reference_binding_function(
+    pub fn get_reference_binding_function(
         &self,
         binding: &ReferenceBindingContract,
     ) -> Option<&ProgramFunction> {
@@ -4717,7 +4706,7 @@ impl ExecutionEnvironment {
             .map(|rule| &rule.function)
     }
 
-    pub(crate) fn with_cpp_virtual_rule(mut self, rule: ExternalFunctionRule) -> Self {
+    pub fn with_cpp_virtual_rule(mut self, rule: ExternalFunctionRule) -> Self {
         Arc::make_mut(&mut self.cpp_virtual_rules).insert(rule.function.name().to_owned(), rule);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -4731,7 +4720,7 @@ impl ExecutionEnvironment {
         self.cpp_virtual_rules.get(method)
     }
 
-    pub(crate) fn get_call_function(
+    pub fn get_call_function(
         &self,
         name: &str,
         dispatch: CallDispatch,
@@ -4749,7 +4738,7 @@ impl ExecutionEnvironment {
         self
     }
 
-    pub(crate) fn without_external_function_rule(mut self, name: &str) -> Self {
+    pub fn without_external_function_rule(mut self, name: &str) -> Self {
         std::sync::Arc::make_mut(&mut self.external_function_rules).remove(name);
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -4812,7 +4801,7 @@ impl ExecutionEnvironment {
 
     /// The static storage a direct call of `name` reads: its function's, as
     /// a storage-only function. A synthesized caller's entry installs it.
-    pub(crate) fn direct_callee_static_storage(&self, name: &str) -> Option<ProgramFunction> {
+    pub fn direct_callee_static_storage(&self, name: &str) -> Option<ProgramFunction> {
         self.verified_function_rules
             .get(name)
             .map(|rule| &rule.function)
@@ -4832,7 +4821,7 @@ impl ExecutionEnvironment {
         self.verified_function_termination_rules.get(name)
     }
 
-    pub(crate) fn verified_function_rules(&self) -> Vec<VerifiedFunctionRule> {
+    pub fn verified_function_rules(&self) -> Vec<VerifiedFunctionRule> {
         self.verified_function_rules.values().cloned().collect()
     }
 
@@ -4883,7 +4872,7 @@ impl ExecutionEnvironment {
     /// call boundaries. The flag is part of the environment identity so a
     /// checked artifact produced with one call policy cannot be reused under
     /// another.
-    pub(crate) fn with_conditional_resource_cases(mut self) -> Self {
+    pub fn with_conditional_resource_cases(mut self) -> Self {
         self.allow_conditional_resource_cases = true;
         self.variable_index = ExecutionEnvironmentVariableIndex::default();
         self
@@ -4893,7 +4882,7 @@ impl ExecutionEnvironment {
         self.allow_conditional_resource_cases
     }
 
-    pub(crate) fn has_conditional_resource_effects(&self) -> bool {
+    pub fn has_conditional_resource_effects(&self) -> bool {
         // A guarded consumed resource is a conditional effect too: the call
         // takes it exactly when its guard holds.
         let guarded = |function: &ProgramFunction| {
@@ -5118,10 +5107,7 @@ impl ExecutionEnvironment {
 }
 
 impl VerifiedLoopRule {
-    pub(crate) fn loop_invariant_correspondence(
-        &self,
-        path_index: usize,
-    ) -> &[(usize, Proposition)] {
+    pub fn loop_invariant_correspondence(&self, path_index: usize) -> &[(usize, Proposition)] {
         self.paths[path_index]
             .loop_invariant_correspondence
             .invariants
@@ -5130,7 +5116,7 @@ impl VerifiedLoopRule {
     }
 
     /// The loop head's pass count the path's facts state over.
-    pub(crate) fn loop_iterations(&self, path_index: usize) -> Option<&IntegerTerm> {
+    pub fn loop_iterations(&self, path_index: usize) -> Option<&IntegerTerm> {
         self.paths[path_index]
             .loop_invariant_correspondence
             .iterations
@@ -5138,7 +5124,7 @@ impl VerifiedLoopRule {
     }
 
     /// The loop's head state on this path, recorded as `loop(i).head`.
-    pub(crate) fn loop_head_state(&self, path_index: usize) -> Option<&ExecutionState> {
+    pub fn loop_head_state(&self, path_index: usize) -> Option<&ExecutionState> {
         self.paths[path_index]
             .loop_invariant_correspondence
             .head
@@ -5155,7 +5141,7 @@ impl VerifiedLoopRule {
 }
 
 impl TerminationError {
-    pub(crate) fn kind(&self) -> TerminationErrorKind {
+    pub fn kind(&self) -> TerminationErrorKind {
         self.kind
     }
 
@@ -5709,7 +5695,7 @@ mod retained_loadable_count_tests {
 
 /// The part of a contract interface where two interfaces first differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InterfacePart {
+pub enum InterfacePart {
     Return,
     Exceptions,
     Parameters,
@@ -5729,9 +5715,9 @@ pub(crate) enum InterfacePart {
 /// Where two contract interfaces first differ: the part, and for a list of
 /// clauses the zero-based position of the first clause that differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct InterfaceDifference {
-    pub(crate) part: InterfacePart,
-    pub(crate) clause: Option<usize>,
+pub struct InterfaceDifference {
+    pub part: InterfacePart,
+    pub clause: Option<usize>,
 }
 
 impl Proposition {
@@ -5739,7 +5725,7 @@ impl Proposition {
     /// producer and exact query builds the fact here, so one point quotes one
     /// memory: a verified view of the point's state is replaced by that state
     /// ([`super::program_point::PathLink::state_memory`]).
-    pub(crate) fn memory_loadable(
+    pub fn memory_loadable(
         memory: &SymbolicMemory,
         point: super::program_point::PathLink,
         base: Address,

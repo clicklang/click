@@ -1002,7 +1002,7 @@ pub(super) fn spec_proposition_current_parameter_accesses(
 /// parameter through the caller-side contract view. This source-level check
 /// runs while the function contract is assembled, before any proof tactic can
 /// publish the private copy as a caller fact.
-pub(crate) fn modified_by_value_aggregate_parameter_with_current_ensure_in_source(
+pub fn modified_by_value_aggregate_parameter_with_current_ensure_in_source(
     function: &ProgramFunction,
 ) -> Option<String> {
     function

@@ -60,7 +60,7 @@ fn under_ordered_bounds<'a, const N: usize>(
 
 /// Distinct indices of one typed array describe disjoint complete elements.
 /// Pointer offsets use exact scaled coordinates, not modular byte arithmetic.
-pub(crate) fn prove_separation_elements(
+pub fn prove_separation_elements(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -101,7 +101,7 @@ pub(crate) fn prove_separation_elements(
 /// which are equal exactly when the indices are (memory resolution reads
 /// scaled offsets the same way), and the premise is the index disequality in
 /// the index format.
-pub(crate) fn prove_separation_distinct_elements(
+pub fn prove_separation_distinct_elements(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -132,7 +132,7 @@ pub(crate) fn prove_separation_distinct_elements(
     ))
 }
 
-pub(crate) fn prove_separation_restrict(
+pub fn prove_separation_restrict(
     left: Resource,
     right: Resource,
     left_part: Resource,
@@ -163,7 +163,7 @@ pub(crate) fn prove_separation_restrict(
 
 /// A nested element interval denotes a contained resource. Both ranges are
 /// constructed with one base and width; no facts or memory are inspected.
-pub(crate) fn prove_separation_subrange(
+pub fn prove_separation_subrange(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -191,7 +191,7 @@ pub(crate) fn prove_separation_subrange(
 
 /// Adjacent ordered intervals are disjoint and cover their concatenation. Exact coordinates avoid
 /// endpoint subtraction and wrapping; the constructor inspects no proof state.
-pub(crate) fn prove_separation_adjacent_ranges(
+pub fn prove_separation_adjacent_ranges(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -226,7 +226,7 @@ pub(crate) fn prove_separation_adjacent_ranges(
 /// Rebase the same interval to its first element. The explicit nonnegative
 /// ordered bounds make the subtraction exact in both admitted formats.
 /// This constructs descriptors; it neither grants ownership nor reads facts.
-pub(crate) fn prove_separation_rebase(
+pub fn prove_separation_rebase(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -286,7 +286,7 @@ pub(crate) fn prove_separation_rebase(
 
 /// An explicitly bounded index denotes one complete element of its interval.
 /// Offset construction is exact; no wrapping `i + 1` endpoint is introduced.
-pub(crate) fn prove_separation_contains_element(
+pub fn prove_separation_contains_element(
     base: Pointer,
     width: u32,
     format: MachineIntegerType,
@@ -340,7 +340,7 @@ pub(crate) fn prove_separation_contains_element(
 
 /// Resource laws construct only the explicitly supplied proposition tree.
 /// They neither inspect ownership nor discover containment paths.
-pub(crate) fn prove_resource_law(name: &str, args: &[Resource]) -> Option<Theorem> {
+pub fn prove_resource_law(name: &str, args: &[Resource]) -> Option<Theorem> {
     let contains = |a: &Resource, b: &Resource| Proposition::ResourceContains {
         parent: Box::new(a.clone()),
         child: Box::new(b.clone()),
@@ -396,7 +396,7 @@ pub(crate) fn resource_viewable(
     }
 }
 
-pub(crate) fn prove_viewable_restrict(
+pub fn prove_viewable_restrict(
     memory: &SymbolicMemory,
     point: crate::kernel::program_point::PathLink,
     parent: Resource,
@@ -418,7 +418,7 @@ pub(crate) fn prove_viewable_restrict(
 /// Pure viewability of two resources at one point gives viewability of
 /// their separating conjunction. It claims nothing about disjointness: the
 /// conjunction only names both regions, and each is viewable on its own.
-pub(crate) fn prove_viewable_star(
+pub fn prove_viewable_star(
     memory: &SymbolicMemory,
     point: crate::kernel::program_point::PathLink,
     left: Resource,
@@ -440,7 +440,7 @@ pub(crate) fn prove_viewable_star(
 
 /// Observe the live storage named by one exact held permission. This says
 /// nothing about initialization or the value stored in any cell.
-pub(crate) fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -> Option<Theorem> {
+pub fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -> Option<Theorem> {
     crate::instrumentation::record_deterministic_work(1);
     let resource = Resource::Memory(range.clone());
     if !state

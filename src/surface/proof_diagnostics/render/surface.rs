@@ -3560,22 +3560,21 @@ impl Printer<'_> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
-        match argument {
-            crate::kernel::program_argument!(value) => self.cvalue(value, depth + 1),
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value))
-                if let Some(leaf) = value.operand_view().written_leaf() =>
-            {
+        use crate::kernel::PureFunctionArgumentView as Argument;
+        match argument.view() {
+            Argument::Program(value) => self.cvalue(value, depth + 1),
+            Argument::Machine(value) if let Some(leaf) = value.operand_view().written_leaf() => {
                 self.machine_argument_leaf(value.ty(), leaf, depth + 1)
             }
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+            Argument::Machine(value) => {
                 if let Err(elided) = self.enter(depth + 1) {
                     return elided;
                 }
                 self.machine_cvalue(value.ty(), value.operand_view(), depth + 2)
             }
-            PureFunctionArgument::Integer(value) => self.integer(value, depth + 1),
-            PureFunctionArgument::Algebraic(value) => self.algebraic(value, depth + 1),
-            PureFunctionArgument::ArrayRef {
+            Argument::Integer(value) => self.integer(value, depth + 1),
+            Argument::Algebraic(value) => self.algebraic(value, depth + 1),
+            Argument::ArrayRef {
                 point: memory,
                 pointer: crate::kernel::ProgramValue::Pointer(pointer),
                 element_type,
@@ -3612,7 +3611,7 @@ impl Printer<'_> {
                     None => self.pointer(pointer.address(), depth + 1),
                 }
             }
-            PureFunctionArgument::ArrayRef { .. } => self.placeholder(|_| "<array>".into()),
+            Argument::ArrayRef { .. } => self.placeholder(|_| "<array>".into()),
         }
     }
 

@@ -15,20 +15,20 @@ use std::sync::Arc;
 /// kernel owns the facts and the persistent branch shape; it
 /// never interprets `E` as evidence.
 #[derive(Clone)]
-pub(crate) struct ProofBranchState<E> {
-    pub(crate) facts: PureFactStore,
-    pub(crate) execution: Option<Arc<E>>,
+pub struct ProofBranchState<E> {
+    pub facts: PureFactStore,
+    pub execution: Option<Arc<E>>,
 }
 
 /// One open branch: its current obligation and path-local state.
 #[derive(Clone)]
-pub(crate) struct ProofBranch<O, E> {
-    pub(crate) obligation: O,
-    pub(crate) state: ProofBranchState<E>,
+pub struct ProofBranch<O, E> {
+    pub obligation: O,
+    pub state: ProofBranchState<E>,
 }
 
 impl<O: Clone, E: Clone> ProofBranch<O, E> {
-    pub(crate) fn new(obligation: O, state: ProofBranchState<E>) -> Self {
+    pub fn new(obligation: O, state: ProofBranchState<E>) -> Self {
         Self { obligation, state }
     }
 
@@ -36,7 +36,7 @@ impl<O: Clone, E: Clone> ProofBranch<O, E> {
         Self::new(obligation, self.state.clone())
     }
 
-    pub(crate) fn with_state(&self, state: ProofBranchState<E>) -> Self {
+    pub fn with_state(&self, state: ProofBranchState<E>) -> Self {
         Self::new(self.obligation.clone(), state)
     }
 }
@@ -46,15 +46,15 @@ impl<O: Clone, E: Clone> ProofBranch<O, E> {
 /// Identity comparison is meaningful only along one ancestry chain or
 /// against the recorded structure that allocated the id.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct BranchId(u64);
+pub struct BranchId(u64);
 
 impl BranchId {
-    pub(crate) const ROOT: Self = Self(1);
+    pub const ROOT: Self = Self(1);
 }
 
 /// Identity of one audited split within a proof lineage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SplitId {
+pub struct SplitId {
     index: u64,
     parent: BranchId,
     exhaustive_cases: bool,
@@ -93,7 +93,7 @@ impl SplitId {
 /// A retired branch id is never reused. Candidate forks share the persistent
 /// map root, so a local update copies only the changed map paths.
 #[derive(Clone)]
-pub(crate) struct ProofBranches<B> {
+pub struct ProofBranches<B> {
     open: PersistentMap<BranchId, B>,
     /// The checked judgment that created this proof lineage. Closing the root
     /// retires its branch identity, but finalization still needs to identify
@@ -122,7 +122,7 @@ impl<B: Clone> ProofBranches<B> {
         Arc::ptr_eq(&self.root, &other.root)
     }
 
-    pub(crate) fn get(&self, at: BranchId) -> Option<&B> {
+    pub fn get(&self, at: BranchId) -> Option<&B> {
         self.open.get(&at)
     }
 
@@ -132,12 +132,12 @@ impl<B: Clone> ProofBranches<B> {
         at.0 >= BranchId::ROOT.0 && at.0 < self.next_id
     }
 
-    #[cfg(test)]
-    pub(crate) fn ids(&self) -> impl Iterator<Item = BranchId> + '_ {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ids(&self) -> impl Iterator<Item = BranchId> + '_ {
         self.open.keys().copied()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (BranchId, &B)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = (BranchId, &B)> + '_ {
         self.open.iter().map(|(id, branch)| (*id, branch))
     }
 
@@ -192,7 +192,7 @@ impl<B: Clone> ProofBranches<B> {
     }
 
     /// Whether any judgment in this lineage has already been discharged.
-    pub(crate) fn has_closed_branch(&self) -> bool {
+    pub fn has_closed_branch(&self) -> bool {
         self.has_closed_branch
     }
 
@@ -383,8 +383,8 @@ impl<B: Clone> ProofBranches<B> {
         self.open.is_empty()
     }
 
-    #[cfg(test)]
-    pub(crate) fn next_id_for_test(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn next_id_for_test(&self) -> u64 {
         self.next_id
     }
 }

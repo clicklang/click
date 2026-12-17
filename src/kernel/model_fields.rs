@@ -31,7 +31,7 @@ use std::sync::Arc;
 /// The variable a freshly minted field value is, for all three field kinds. A
 /// value that is not a bare variable was not minted as an arbitrary model and
 /// has no origin.
-pub(crate) fn algebraic_value_variable<'a>(
+pub fn algebraic_value_variable<'a>(
     value: impl Into<crate::kernel::ResourceFieldValue<'a>>,
 ) -> Option<Variable> {
     match value.into() {
@@ -66,7 +66,7 @@ pub(crate) fn algebraic_value_variable<'a>(
 /// that made the mint logs it (`ExecutionState::mint_log`), and the surface
 /// names it where the transition that made it is recorded.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct MintId(u64);
+pub struct MintId(u64);
 
 impl MintId {
     /// A mint no other in this verification session is: one counter step.
@@ -78,8 +78,8 @@ impl MintId {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(id: u64) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(id: u64) -> Self {
         Self(id)
     }
 }
@@ -96,7 +96,7 @@ const MAX_REGISTERED: usize = 100_000;
 /// and the only place that knows why a field vector is fresh is the place that
 /// made it fresh.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ModelMint {
+pub enum ModelMint {
     /// A call returned ownership of the instance. Its identity survived and its
     /// field values did not, so only the callee's own `ensures` relate the two.
     /// `by_proof_step` records that the call was a tactic or lemma
@@ -139,7 +139,7 @@ impl ModelMint {
     /// The tactic or lemma whose application made this mint, where a proof
     /// step made it. A proof step runs no target-language statement, so no
     /// program point names what it minted.
-    pub(crate) fn proof_step_callee(&self) -> Option<&str> {
+    pub fn proof_step_callee(&self) -> Option<&str> {
         match self {
             ModelMint::CallReturn {
                 callee,
@@ -157,40 +157,40 @@ impl ModelMint {
 /// One fresh model-field variable: which instance's field it is, and why it
 /// exists.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ModelFieldOrigin {
+pub struct ModelFieldOrigin {
     /// The instance the field belongs to, by the identity the state indexes.
-    pub(crate) identity: InstanceId,
+    pub identity: InstanceId,
     /// The field's declared name, for spelling `c.rank`.
-    pub(crate) field: Arc<str>,
-    pub(crate) field_index: usize,
-    pub(crate) minted_by: ModelMint,
+    pub field: Arc<str>,
+    pub field_index: usize,
+    pub minted_by: ModelMint,
     /// The point the mint starts from, as its instance records it
     /// (`crate::kernel::IntroducedAt::point`).
-    pub(crate) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    pub minted_at: Option<crate::kernel::program_point::ProgramPointId>,
     /// The mint itself, which the path that made it logs.
-    pub(crate) mint_id: Option<MintId>,
+    pub mint_id: Option<MintId>,
     /// The instance that holds the value now, where a step other than the
     /// mint moved it: a `fold` that built a new instance from it. The fields
     /// above stay the minted holder, which the states up to the move hold
     /// it in; this is the holder the current state holds it in.
-    pub(crate) holder: Option<ModelFieldHolder>,
+    pub holder: Option<ModelFieldHolder>,
 }
 
 /// One instance field that holds a model-field value, with the binder that
 /// spells the instance.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ModelFieldHolder {
-    pub(crate) identity: InstanceId,
-    pub(crate) field: Arc<str>,
-    pub(crate) field_index: usize,
+pub struct ModelFieldHolder {
+    pub identity: InstanceId,
+    pub field: Arc<str>,
+    pub field_index: usize,
     /// An instance identity can be reused by a different binder, so a moved
     /// value keeps the spelling of the binder that received it.
-    pub(crate) owner: Option<Arc<str>>,
+    pub owner: Option<Arc<str>>,
 }
 
 impl ModelFieldOrigin {
     /// The instance field the mint placed the value in.
-    pub(crate) fn minted_holder(&self) -> ModelFieldHolder {
+    pub fn minted_holder(&self) -> ModelFieldHolder {
         ModelFieldHolder {
             identity: self.identity,
             field: self.field.clone(),
@@ -207,7 +207,7 @@ impl ModelFieldOrigin {
 
     /// The instance field that holds the value in the current state: the
     /// one a recorded move placed it in, else the minted one.
-    pub(crate) fn current_holder(&self) -> ModelFieldHolder {
+    pub fn current_holder(&self) -> ModelFieldHolder {
         self.holder.clone().unwrap_or_else(|| self.minted_holder())
     }
 }
@@ -312,7 +312,7 @@ impl ModelFieldOrigin {
     /// `None` unless both halves are known: a half-spelled name would be worse
     /// than the kernel variable it replaced, because it would look like source
     /// the reader could search for.
-    pub(crate) fn surface(&self) -> Option<String> {
+    pub fn surface(&self) -> Option<String> {
         let holder = self.current_holder();
         let field = format!("{}.{}", holder.owner?, holder.field);
         Some(match self.minted_by {
@@ -325,7 +325,7 @@ impl ModelFieldOrigin {
     /// always denotes it, since the entry model never changes. `None` for any
     /// other mint, including a model a later step replaced, whose source name
     /// depends on the point it is read at.
-    pub(crate) fn entry_surface(&self) -> Option<String> {
+    pub fn entry_surface(&self) -> Option<String> {
         let ModelMint::ContractEntry { owner } = &self.minted_by else {
             return None;
         };
@@ -336,16 +336,16 @@ impl ModelFieldOrigin {
 /// A population's function-entry count, as a diagnostic spells it: the
 /// family, its anchor pointer, and how many wildcard arguments follow it.
 #[derive(Clone, Debug)]
-pub(crate) struct PopulationEntryCount {
-    pub(crate) family: Arc<str>,
-    pub(crate) anchor: crate::kernel::Address,
-    pub(crate) wildcards: usize,
+pub struct PopulationEntryCount {
+    pub family: Arc<str>,
+    pub anchor: crate::kernel::Address,
+    pub wildcards: usize,
     /// An exact member's arguments, anchor first, for the entry count of
     /// one member, `old(count(R(a, k)))`; `None` for a population's total.
-    pub(crate) member: Option<Arc<[crate::kernel::AlgebraicValue]>>,
+    pub member: Option<Arc<[crate::kernel::AlgebraicValue]>>,
     /// Whether a lock acquired the import this count belongs to, so the
     /// count is the one the lock returned rather than the entry value.
-    pub(crate) acquired: bool,
+    pub acquired: bool,
 }
 
 /// How many mints this session has drawn, which a reusable session captures

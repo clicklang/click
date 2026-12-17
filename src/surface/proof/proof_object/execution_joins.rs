@@ -3564,7 +3564,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn try_focused_execute_to_exit(
         &self,
     ) -> Result<Option<Self>, ClickError> {
-        crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+        crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
             self,
             Vec::new(),
             &mut BTreeSet::new(),
@@ -3629,7 +3629,7 @@ impl<'a> Proof<'a> {
         let (mut advanced, record) = self.prepare_focused_execute_cases(condition)?;
         for take_then in [true, false] {
             let Some(next) =
-                crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+                crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
                     &(advanced.focus_execution_if_arm(&record, take_then)?),
                     enclosing.to_vec(),
                     retried_requirements,

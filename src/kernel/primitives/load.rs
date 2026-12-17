@@ -112,7 +112,7 @@ impl Load {
     /// The load of `cell` at `point`. The one constructor: the identity is
     /// the point's read key and the cell; a later selection with the same
     /// key returns the load already interned, keeping its first point.
-    pub(crate) fn at(point: ProgramPoint, cell: &Address) -> Self {
+    pub fn at(point: ProgramPoint, cell: &Address) -> Self {
         Self::interned(point, cell, Origin::ReadSite).expect("an inserting lookup returns a load")
     }
 
@@ -146,7 +146,7 @@ impl Load {
         // where `ProgramPoint` compared memories by content. Terms of an
         // earlier arena can still meet this one's in the process-wide term
         // interner; `Load`'s equality keeps them apart.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if point.read_version_id().is_none() && !CROSS_ARENA_LOADS.with(std::cell::Cell::get) {
             assert_eq!(
                 point.seen_memory().arena_id().0,
@@ -236,23 +236,23 @@ impl Load {
     }
 
     /// The pointer address this load holds, undisplaced.
-    pub(crate) fn address(&self) -> Address {
+    pub fn address(&self) -> Address {
         Address::new(self.base(), AddressOffset::constant(0))
     }
 
     /// The selection the load was first built from. Its read key is the
     /// load's; its kind (exact, indexed, entry) is whichever came first.
-    pub(crate) fn point(&self) -> &ProgramPoint {
+    pub fn point(&self) -> &ProgramPoint {
         &self.node.point
     }
 
     /// The cell whose bytes are loaded.
-    pub(crate) fn cell(&self) -> &Address {
+    pub fn cell(&self) -> &Address {
         &self.node.cell
     }
 
     /// The interned identity, for keys and printing.
-    pub(crate) fn id(&self) -> u64 {
+    pub fn id(&self) -> u64 {
         self.node.id
     }
 
@@ -268,7 +268,7 @@ impl Load {
     }
 
     /// Whether a version point names the load.
-    pub(crate) fn is_point_named(&self) -> bool {
+    pub fn is_point_named(&self) -> bool {
         self.node.point.read_version_id().is_some()
     }
 }
@@ -549,7 +549,7 @@ pub(crate) fn clear_load_interner() {
     LOAD_INTERNER.with(|interner| interner.borrow_mut().clear());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CROSS_ARENA_LOADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -575,8 +575,8 @@ pub(crate) fn interned_load_count() -> usize {
 }
 
 /// The content hashes and ids of the interned loads, in id order.
-#[cfg(test)]
-pub(crate) fn interned_load_contents() -> Vec<(u64, u64)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn interned_load_contents() -> Vec<(u64, u64)> {
     LOAD_INTERNER.with(|interner| {
         let mut loads: Vec<_> = interner
             .borrow()

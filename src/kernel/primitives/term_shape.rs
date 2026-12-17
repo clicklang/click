@@ -7,7 +7,7 @@ use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOp
 
 /// A two-operand arithmetic operator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) enum BitvectorBinaryOp {
+pub enum BitvectorBinaryOp {
     /// The machine operator and its evaluation format.
     Machine(MachineIntegerType, MachineBinaryOp),
     Float32(FloatBinaryOperator),
@@ -74,7 +74,7 @@ impl BitvectorUnaryOp {
 impl BitvectorBinaryOp {
     /// The C spelling of the operator. Signed and unsigned forms of one
     /// operation share a spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Machine(_, op) => op.program_symbol(),
             Self::Float32(operator) | Self::Float64(operator) => match operator {
@@ -153,7 +153,7 @@ impl BitvectorUnaryOp {
 /// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
 /// as [`StoredConditionTerm`]'s do; the format itself is kept for presentation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum BitvectorComparisonOp {
+pub enum BitvectorComparisonOp {
     Compare(MachineIntegerType, CompareRelation),
     Overflows(MachineIntegerType, OverflowOperation),
 }
@@ -203,7 +203,7 @@ impl Ord for BitvectorComparisonOp {
 
 impl CompareRelation {
     /// The same comparison with its operands exchanged.
-    pub(crate) fn mirrored(self) -> Self {
+    pub fn mirrored(self) -> Self {
         match self {
             Self::Equal => Self::Equal,
             Self::LessThan => Self::GreaterThan,
@@ -224,7 +224,7 @@ impl CompareRelation {
         })
     }
 
-    pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
+    pub fn holds<T: Ord>(self, left: T, right: T) -> bool {
         match self {
             Self::LessThan => left < right,
             Self::LessEqual => left <= right,
@@ -284,7 +284,7 @@ impl CompareRelation {
     }
 
     /// The C spelling of the relation.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::LessThan => "<",
             Self::LessEqual => "<=",
@@ -297,7 +297,7 @@ impl CompareRelation {
 
 impl OverflowOperation {
     /// The C spelling of the operation.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
             Self::Subtract => "-",
@@ -311,7 +311,7 @@ impl OverflowOperation {
 impl MachineBinaryOp {
     /// The C spelling of the operator. Signed and unsigned forms share a
     /// spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Add => "+",
             Self::Subtract => "-",
@@ -329,7 +329,7 @@ impl MachineBinaryOp {
 
 impl BitvectorComparisonOp {
     /// The format whose values the operands are read as.
-    pub(crate) fn format(self) -> MachineIntegerType {
+    pub fn format(self) -> MachineIntegerType {
         match self {
             Self::Compare(format, _) | Self::Overflows(format, _) => format,
         }
@@ -337,7 +337,7 @@ impl BitvectorComparisonOp {
 
     /// The C spelling of the comparison, or of the operation an overflow test
     /// guards. Signed and unsigned forms share a spelling.
-    pub(crate) fn program_symbol(self) -> &'static str {
+    pub fn program_symbol(self) -> &'static str {
         match self {
             Self::Compare(_, relation) => relation.program_symbol(),
             Self::Overflows(_, op) => op.program_symbol(),
@@ -346,13 +346,13 @@ impl BitvectorComparisonOp {
 
     /// Whether the condition is an overflow test of the operation
     /// [`Self::program_symbol`] spells, rather than a comparison.
-    pub(crate) fn is_overflow(self) -> bool {
+    pub fn is_overflow(self) -> bool {
         matches!(self, Self::Overflows(..))
     }
 
     /// The machine type the operands are read as. 64-bit equality ignores
     /// signedness, so it reads its operands as bare 64-bit words.
-    pub(crate) fn operand_type(self) -> &'static str {
+    pub fn operand_type(self) -> &'static str {
         match self {
             Self::Compare(MachineIntegerType::Int64, CompareRelation::Equal) => "bits64",
             other => other.format().name(),

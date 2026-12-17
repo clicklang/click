@@ -90,7 +90,9 @@ pub(super) fn rewrite_function_values<V>(
 
 impl Parser {
     fn parse_rust_closure_contract_name(&mut self, owner: &str) -> Result<String, ClickError> {
-        use crate::languages::rust::source_statements::{ClosureExpression, ClosureSite};
+        use crate::languages::rust::source_statements::{
+            ClosureExpression, ClosureSite, closure_contract_name,
+        };
         let mut statements = Vec::new();
         while self.chained_region_follows(&["statement"]) {
             self.expect(Token::Dot)?;
@@ -115,11 +117,13 @@ impl Parser {
             self.expect(Token::RParen)?;
             ClosureExpression::Argument { call, argument }
         };
-        Ok(ClosureSite {
-            statements,
-            expression,
-        }
-        .contract_name(owner))
+        Ok(closure_contract_name(
+            &ClosureSite {
+                statements,
+                expression,
+            },
+            owner,
+        ))
     }
 
     /// Read a Rust signature, including a closure's written expression path.

@@ -84,12 +84,12 @@ use crate::kernel::primitives::*;
 /// name embeds; a whole state is neither interned nor ordered, so it could not
 /// serve there.
 #[derive(Clone, Copy)]
-pub(crate) struct StatePoint<'a> {
+pub struct StatePoint<'a> {
     state: &'a ExecutionState,
 }
 
 impl<'a> StatePoint<'a> {
-    pub(crate) fn at(state: &'a ExecutionState) -> Self {
+    pub fn at(state: &'a ExecutionState) -> Self {
         Self { state }
     }
 
@@ -121,7 +121,7 @@ impl std::fmt::Debug for StatePoint<'_> {
 /// are added as variants here and in [`OwnedResource`]; callers that only
 /// build and pass a resource do not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TrackedResource<'a> {
+pub enum TrackedResource<'a> {
     /// One memory cell: this many bytes, starting at this address.
     ///
     /// The width is part of the resource because separation is a question
@@ -209,7 +209,7 @@ impl TrackedResource<'_> {
 
 /// [`TrackedResource`] owned, for the answers a diagnostic keeps past the question.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum OwnedResource {
+pub enum OwnedResource {
     Cell {
         pointer: Address,
         bytes: AccessExtent,
@@ -225,7 +225,7 @@ pub(crate) enum OwnedResource {
 }
 
 impl OwnedResource {
-    pub(crate) fn as_resource(&self) -> TrackedResource<'_> {
+    pub fn as_resource(&self) -> TrackedResource<'_> {
         match self {
             Self::Cell { pointer, bytes } => TrackedResource::Cell {
                 pointer,
@@ -257,9 +257,9 @@ pub(crate) struct LastSame {
 
 /// What happened at the point a walk stopped at, and why it stopped there.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Stop {
-    pub(crate) change: Change,
-    pub(crate) reason: StopReason,
+pub struct Stop {
+    pub change: Change,
+    pub reason: StopReason,
 }
 
 impl Stop {
@@ -305,7 +305,7 @@ impl Stop {
 /// The state-changing step recorded at a program point, in the tracker's
 /// terms rather than the DAG's.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Change {
+pub enum Change {
     /// One address was assigned.
     Store { pointer: Address },
     /// A compact range of cell values was recorded. The edge does not
@@ -418,7 +418,7 @@ impl Change {
 
 /// Why a walk stopped where it did.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum StopReason {
+pub enum StopReason {
     /// The step acted on this resource itself: the store wrote this cell, the
     /// allocation created this object, the lifetime end retired it.
     Affected,
@@ -442,7 +442,7 @@ pub(crate) enum StopReason {
 /// The check that would have had to succeed for the walk to carry the
 /// resource across the step — and so, what a repair has to establish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SeparationCheck {
+pub enum SeparationCheck {
     /// The written address had to be proven to address a different object,
     /// or a different offset in the same one.
     PointerDistinctness,
@@ -468,7 +468,7 @@ pub(crate) enum SeparationCheck {
 /// resource whose versions are values in two saved states: no recorded edge
 /// carries the change, so there is no point to name.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Sameness {
+pub enum Sameness {
     Same,
     /// A step between the two points wrote the resource.
     Changed {
@@ -485,7 +485,7 @@ pub(crate) enum Sameness {
 
 impl Sameness {
     /// The step that broke the chain, for the two answers that have one.
-    pub(crate) fn blocking_step(&self) -> Option<(Option<&ProgramPoint>, &Stop)> {
+    pub fn blocking_step(&self) -> Option<(Option<&ProgramPoint>, &Stop)> {
         match self {
             Self::Same => None,
             Self::Changed { at, by } => Some((at.as_ref(), by)),
@@ -501,26 +501,26 @@ const MAX_REPORTED_STEPS: usize = 64;
 /// refusal may say: the resource, the answer, and how many recorded steps
 /// the tracker crossed after the blocking one. Never the memory itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Explanation {
-    pub(crate) resource: OwnedResource,
+pub struct Explanation {
+    pub resource: OwnedResource,
     /// The point the question was asked at, for a resource that has one.
     /// Absent for the kinds whose points are saved states: a state is neither
     /// interned nor ordered, so it cannot be one of these.
     pub(crate) here: Option<ProgramPoint>,
     /// The other point, when the question had one.
     pub(crate) there: Option<ProgramPoint>,
-    pub(crate) outcome: Sameness,
+    pub outcome: Sameness,
     /// Recorded steps between the blocking step and `here`, capped at
     /// [`MAX_REPORTED_STEPS`]. The tracker crossed all of them, so a
     /// renderer may say they do not touch the resource.
-    pub(crate) crossed_after: usize,
+    pub crossed_after: usize,
 }
 
 impl Explanation {
     /// True when `there` is the earlier of the two points, which is the one a
     /// refusal says the resource may have changed *since*. False when the
     /// question had a single point, or when the two are not comparable.
-    pub(crate) fn there_is_earlier(&self) -> bool {
+    pub fn there_is_earlier(&self) -> bool {
         match (&self.here, &self.there) {
             (Some(here), Some(there)) => here.is_later_than(there),
             _ => false,
@@ -856,7 +856,7 @@ fn replacing_change(
 }
 
 /// [`same_at_states`], with the bounded context a refusal prints.
-pub(crate) fn explain_at_states(
+pub fn explain_at_states(
     resource: TrackedResource<'_>,
     here: StatePoint<'_>,
     there: StatePoint<'_>,
@@ -909,7 +909,7 @@ fn version_at_state(resource: TrackedResource<'_>, point: StatePoint<'_>) -> Opt
 
 /// [`same`], with the bounded context a refusal prints.
 #[track_caller]
-pub(crate) fn explain(
+pub fn explain(
     resource: TrackedResource<'_>,
     here: &ProgramPoint,
     there: &ProgramPoint,
@@ -923,7 +923,7 @@ pub(crate) fn explain(
 /// A resource nothing has touched since the beginning of the history
 /// answers [`Sameness::Same`].
 #[track_caller]
-pub(crate) fn explain_last_same(resource: TrackedResource<'_>, here: &ProgramPoint) -> Explanation {
+pub fn explain_last_same(resource: TrackedResource<'_>, here: &ProgramPoint) -> Explanation {
     let outcome = match last_same(resource, here) {
         Some(last) => match last.stopped_by.reason {
             StopReason::HistoryEnds => Sameness::Same,
@@ -1023,9 +1023,9 @@ thread_local! {
 /// One read of a resource by a term: which resource, and the program point
 /// the term reads it at.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ResourceRead {
-    pub(crate) resource: OwnedResource,
-    pub(crate) point: ProgramPoint,
+pub struct ResourceRead {
+    pub resource: OwnedResource,
+    pub point: ProgramPoint,
 }
 
 /// The resources a proposition reads, in traversal order.
@@ -1033,7 +1033,7 @@ pub(crate) struct ResourceRead {
 /// This is a diagnostic-only traversal of the shapes a memory-reading fact
 /// takes. A shape it does not know contributes no read, so a refusal built on
 /// it simply has nothing to say — it never says something false.
-pub(crate) fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
+pub fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
     let mut reads = Vec::new();
     collect_proposition_reads(fact, &mut reads);
     reads
@@ -1094,7 +1094,7 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
 /// Both sides must read the same resources in the same order; a pair that
 /// differs in anything else is a different proposition, not another version
 /// of this one.
-pub(crate) fn version_mismatch(
+pub fn version_mismatch(
     left: &Proposition,
     right: &Proposition,
 ) -> Option<(OwnedResource, ProgramPoint, ProgramPoint)> {
@@ -1120,13 +1120,13 @@ pub(crate) fn version_mismatch(
 /// Whether a proposition reads any resource at all. A fact that reads none
 /// has no version to differ about, which is what lets a diagnostic rule out
 /// this whole class before looking at anything else.
-pub(crate) fn reads_any_resource(fact: &Proposition) -> bool {
+pub fn reads_any_resource(fact: &Proposition) -> bool {
     !reads_of_proposition(fact).is_empty()
 }
 
 /// The resource one proposition reads at two different program points — the
 /// shape an equation between a term and its own earlier value takes.
-pub(crate) fn internal_version_mismatch(
+pub fn internal_version_mismatch(
     fact: &Proposition,
 ) -> Option<(OwnedResource, ProgramPoint, ProgramPoint)> {
     let reads = reads_of_proposition(fact);

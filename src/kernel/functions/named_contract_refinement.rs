@@ -165,7 +165,7 @@ pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> S
 /// The C spelling of a kernel C type, for a diagnostic that has to say what
 /// type a value had. An aggregate pointer is spelled by its pointer type, as
 /// [`program_parameter_type_spelling`] explains.
-pub(crate) fn program_type_spelling(program_type: ProgramType) -> &'static str {
+pub fn program_type_spelling(program_type: ProgramType) -> &'static str {
     match program_type {
         ProgramType::Parameter(name) => name.name(),
         ProgramType::ParameterPointer(name) => {
@@ -1052,7 +1052,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
 /// the joined state.
 /// The fields depend on nothing but the arguments, so the proof side and the
 /// kernel's check of the join arrive at the same fields.
-pub(crate) fn interface_join_instance_fields(
+pub fn interface_join_instance_fields(
     schema: &ResourceFieldSchema,
     identity: InstanceId,
     next_kernel_variable: u64,

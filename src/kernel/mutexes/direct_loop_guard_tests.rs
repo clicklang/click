@@ -1,6 +1,6 @@
-use super::direct_loop_guard::{
-    normalize_direct_loop_guards, prepare_direct_loop_guard, select_direct_loop_guards,
-};
+#[cfg(test)]
+use super::direct_loop_guard::normalize_direct_loop_guards;
+use super::direct_loop_guard::{prepare_direct_loop_guard, select_direct_loop_guards};
 use super::*;
 use crate::kernel::*;
 
@@ -62,6 +62,13 @@ fn carrier(state: &ExecutionState) -> Arc<ConditionalMutexGuard> {
         .unwrap()
         .head
         .clone()
+}
+
+#[cfg(feature = "test-support")]
+pub fn direct_loop_guard_clause() -> (ExecutionState, ResourceFact) {
+    let top = head(&entry(), 713);
+    let owned = ResourceFact::own(Resource::ConditionalMutexGuard(carrier(&top)));
+    (top, owned)
 }
 
 #[test]
@@ -203,30 +210,6 @@ fn direct_loop_guard_is_typed_and_affine_even_when_empty() {
                 &PureFactContext::new()
             )
             .is_err()
-    );
-}
-
-#[test]
-fn direct_loop_guard_has_the_existing_conditional_clause_spelling() {
-    let top = head(&entry(), 713);
-    let owned = ResourceFact::own(Resource::ConditionalMutexGuard(carrier(&top)));
-    let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::with_state(
-        crate::surface::ParameterBinding::default(),
-        &top,
-    );
-    let source = crate::surface::proof_diagnostics::render::render_resource_fact_spelled(
-        &owned,
-        &mut labels,
-    );
-    assert!(source.starts_with("if "), "{source}");
-    assert!(source.contains("owns mutex_guard("), "{source}");
-    let sidecar =
-        format!("void example(int32* mutex) {{ ensures true; }} by {{ loop {{ {source} }} }}");
-    crate::surface::parse(&sidecar)
-        .expect("the typed carrier uses the existing conditional clause syntax");
-    assert!(
-        !source.contains("$conditional") && !source.contains("active"),
-        "{source}"
     );
 }
 

@@ -1786,7 +1786,7 @@ pub(crate) fn resource_context_has_symbolic_range_read(
 impl LocalEnvironment {
     /// The innermost live declaration spelled `source`, when a local is
     /// one: a local that hides a parameter of that spelling. One lookup.
-    pub(crate) fn visible_local_declaration(
+    pub fn visible_local_declaration(
         &self,
         source: &str,
     ) -> Option<&crate::kernel::LocalBindingId> {
@@ -1797,7 +1797,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn resolve_binding(&self, name: &BindingName) -> BindingName {
+    pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
         if matches!(name, BindingName::ReferenceCarrier(_)) {
             crate::instrumentation::record_deterministic_work(1);
         }
@@ -1832,7 +1832,7 @@ impl LocalEnvironment {
     }
     /// The source spelling of this active lexical binding, for source-name
     /// environments. Hidden declarations remain addressable by their typed ID.
-    pub(crate) fn active_source_name<'a>(&self, name: &'a BindingName) -> Option<&'a str> {
+    pub fn active_source_name<'a>(&self, name: &'a BindingName) -> Option<&'a str> {
         let source = match name {
             BindingName::Local(id) => id.spelling()?,
             BindingName::Static(id) => id.spelling(),
@@ -2270,7 +2270,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn nonvolatile_scalar(
+    pub fn nonvolatile_scalar(
         &self,
         name: &BindingName,
         expected_type: ProgramType,
@@ -2449,7 +2449,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn scalar_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn scalar_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::Object { program_type, .. }) => Some(*program_type),
@@ -2468,7 +2468,7 @@ impl LocalEnvironment {
 
     /// Whether `name` is bound here at all: a scalar, an array, an aggregate
     /// or a global object, whatever its type.
-    pub(crate) fn binds(&self, name: impl Into<BindingName>) -> bool {
+    pub fn binds(&self, name: impl Into<BindingName>) -> bool {
         self.binding(name).is_some()
     }
 
@@ -2506,14 +2506,14 @@ impl LocalEnvironment {
         })
     }
 
-    pub(crate) fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
+    pub fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
         self.slots.get(pointer)
     }
 
     /// Whether `name` is an array of scalars: its recorded element type is
     /// the declared one, so `name[i]` reads one of them. An array of structs
     /// records its byte storage instead.
-    pub(crate) fn declares_scalar_array(&self, name: &BindingName) -> bool {
+    pub fn declares_scalar_array(&self, name: &BindingName) -> bool {
         matches!(
             self.binding(name),
             Some(LocalBinding::ArrayObject {
@@ -2526,7 +2526,7 @@ impl LocalEnvironment {
     /// The array objects whose slots lie in `block`, with their element
     /// types and slots, found through the slot index as
     /// [`Self::names_with_slot_in`] finds them.
-    pub(crate) fn array_objects_with_slot_in(
+    pub fn array_objects_with_slot_in(
         &self,
         block: &AddressBase,
     ) -> Vec<(&BindingName, ProgramType, &Address)> {
@@ -2591,7 +2591,7 @@ impl LocalEnvironment {
     }
 
     /// The storage address of a global object binding.
-    pub(crate) fn global_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
+    pub fn global_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::GlobalObject { slot, .. }) => Some(slot),
@@ -2599,10 +2599,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn aggregate_object_pointer(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<&Address> {
+    pub fn aggregate_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::AggregateObject { slot, .. }) => Some(slot),
@@ -2610,10 +2607,7 @@ impl LocalEnvironment {
         }
     }
 
-    pub(crate) fn aggregate_layout(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<&AggregateLayout> {
+    pub fn aggregate_layout(&self, name: impl Into<BindingName>) -> Option<&AggregateLayout> {
         let name = self.resolve_binding(&name.into());
         match self.binding(&name) {
             Some(LocalBinding::AggregateObject { layout, .. }) => Some(layout),
@@ -2694,7 +2688,7 @@ fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'
 
 /// Compare the selected operands only after the held-value index finds a candidate.
 #[derive(Clone, Copy)]
-pub(crate) struct RecordedCompound<'a>(MachineOperandView<'a>);
+pub struct RecordedCompound<'a>(MachineOperandView<'a>);
 
 impl PartialEq for RecordedCompound<'_> {
     fn eq(&self, other: &Self) -> bool {
@@ -2707,7 +2701,7 @@ impl Eq for RecordedCompound<'_> {}
 /// Written identity of a recorded scalar. A counted application keeps its
 /// argument payload identity across recorded states.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum RecordedInteger<'a> {
+pub enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
     /// The counted application's payload (equality) and its creation number
     /// (the fingerprint, which must not change between runs).
@@ -2756,7 +2750,7 @@ impl<'a> RecordedInteger<'a> {
         }
     }
 
-    pub(crate) fn fingerprint(&self) -> u64 {
+    pub fn fingerprint(&self) -> u64 {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match self {
             Self::Compound(operand) => {
@@ -2957,7 +2951,7 @@ fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
 /// Local names, call steps and recorded cells use the same shallow key.
 /// Only an immediate binary includes the heads of its two arguments.
 /// Full identity is checked within each bucket.
-pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
+pub fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
     use KernelTermNode as N;
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
@@ -3003,7 +2997,7 @@ pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Optio
 }
 
 /// The read identity of an operand being raised, when it is a read.
-pub(crate) fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Option<u64> {
+pub fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Option<u64> {
     let (load, kind) = operand.held_read_identity()?;
     held_load_key_hash((&load, kind))
 }
@@ -3012,7 +3006,7 @@ pub(crate) fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Opt
 /// exact match a holding passes after its fingerprint selected it.
 /// A read is the same read when its load and kind are: a cell holding a
 /// native read and a shared read slot of that load hold one value.
-pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperandView<'_>) -> bool {
+pub fn value_holds_operand(value: &ExecutionValue, operand: MachineOperandView<'_>) -> bool {
     match operand {
         MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
             Some(read @ RecordedInteger::Read(..)) => {
@@ -3050,7 +3044,7 @@ fn recorded_program_integer(value: &ProgramValue) -> Option<RecordedInteger<'_>>
 /// The recorded-local key of an operand being raised. A shared read is keyed
 /// by its load, as a recorded native read is; a shared compound has no
 /// recorded-local key.
-pub(crate) fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
+pub fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
     match operand {
         MachineOperandView::Shared(_) => RecordedInteger::from_operand(operand).or_else(|| {
             let (load, kind) = operand.held_read_identity()?;
@@ -3393,7 +3387,7 @@ impl LocalEnvironment {
     /// nested struct's fields are listed flattened, by name); no other local
     /// is visited. Only `int32` and `uint8` fields, and arrays of them, are
     /// elements here.
-    pub(crate) fn aggregate_element_at(
+    pub fn aggregate_element_at(
         &self,
         cell: &Address,
     ) -> Option<(&BindingName, &AggregateField, u32)> {
@@ -3443,7 +3437,7 @@ impl LocalEnvironment {
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
     /// Looking up a spelling visits these candidates, never unrelated locals.
-    pub(crate) fn pointer_objects_in_block<'a>(
+    pub fn pointer_objects_in_block<'a>(
         &'a self,
         block: &AddressBase,
     ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
@@ -3462,7 +3456,7 @@ impl LocalEnvironment {
     /// Pointer-valued locals in name order holding exactly `address`, from
     /// an index keyed by the held address: the objects a pointer derived
     /// from that address may be named from.
-    pub(crate) fn pointer_objects_at<'a>(
+    pub fn pointer_objects_at<'a>(
         &'a self,
         address: &Address,
     ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
@@ -3482,7 +3476,7 @@ impl LocalEnvironment {
     /// variable `variable`: the index narrows the candidates to those keyed
     /// by its leaf, and each is compared by its recorded leaf, whatever its
     /// carrier.
-    pub(crate) fn names_holding_variable(
+    pub fn names_holding_variable(
         &self,
         variable: Variable,
     ) -> impl Iterator<Item = &BindingName> + '_ {
@@ -3508,7 +3502,7 @@ impl LocalEnvironment {
     /// own key: a read by its load identity, as a cell holding it is
     /// matched, and any other root by
     /// [`names_holding_kernel_integer`](Self::names_holding_kernel_integer).
-    pub(crate) fn names_holding_operand<'a>(
+    pub fn names_holding_operand<'a>(
         &'a self,
         root: &KernelTerm,
     ) -> Box<dyn Iterator<Item = &'a BindingName> + 'a> {
@@ -3533,7 +3527,7 @@ impl LocalEnvironment {
 
     /// Name a common arithmetic value using the same indexed candidates as
     /// native spelling. Import only the selected candidate for exact matching.
-    pub(crate) fn names_holding_kernel_integer<'a, 't>(
+    pub fn names_holding_kernel_integer<'a, 't>(
         &'a self,
         term: &'t KernelTerm,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
@@ -3590,10 +3584,7 @@ impl LocalEnvironment {
 
     /// The names, in name order, of the objects holding exactly the named
     /// specification value `term`, by the same index.
-    pub(crate) fn names_holding_algebraic<'a>(
-        &'a self,
-        term: &AlgebraicTerm,
-    ) -> Vec<&'a BindingName> {
+    pub fn names_holding_algebraic<'a>(&'a self, term: &AlgebraicTerm) -> Vec<&'a BindingName> {
         let Some(fingerprint) = held_algebraic_fingerprint(term) else {
             return Vec::new();
         };
@@ -3629,7 +3620,7 @@ impl LocalEnvironment {
     /// with the term each holds now: every scalar object when there is no
     /// earlier environment. Shared subtrees are skipped, so for environments
     /// derived from one another the walk visits only the changed bindings.
-    pub(crate) fn changed_integer_holdings<'a>(
+    pub fn changed_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(&'a BindingName, RecordedInteger<'a>)> {
@@ -3658,7 +3649,7 @@ impl LocalEnvironment {
     /// is no earlier environment. The walk visits only the changed bindings
     /// of environments derived from one another, as
     /// [`Self::changed_integer_holdings`] does.
-    pub(crate) fn changed_address_bases<'a>(
+    pub fn changed_address_bases<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(&'a BindingName, &'a AddressBase)> {
@@ -3683,7 +3674,7 @@ impl LocalEnvironment {
     }
 
     /// Whether the object `name` holds a pointer into `block`.
-    pub(crate) fn holds_pointer_in_block(
+    pub fn holds_pointer_in_block(
         &self,
         name: impl Into<BindingName>,
         block: &AddressBase,
@@ -3693,11 +3684,7 @@ impl LocalEnvironment {
     }
 
     /// Whether the scalar object `name` holds exactly `term`.
-    pub(crate) fn holds_integer(
-        &self,
-        name: impl Into<BindingName>,
-        term: RecordedInteger<'_>,
-    ) -> bool {
+    pub fn holds_integer(&self, name: impl Into<BindingName>, term: RecordedInteger<'_>) -> bool {
         let name = self.resolve_binding(&name.into());
         self.bindings.get(&name).and_then(recorded_integer) == Some(term)
     }
@@ -4226,7 +4213,7 @@ impl CallKeptRanges {
 
     /// Recorded caller ranges, for state diagnostics: the listed
     /// ranges and those of every argument-direct composite.
-    pub(crate) fn diagnostic_ranges(&self) -> ResourceContext {
+    pub fn diagnostic_ranges(&self) -> ResourceContext {
         let mut ranges = self.identity.ranges.clone();
         for fact in self.identity.composites.keys() {
             for range in self.direct_ranges(fact) {
@@ -4245,7 +4232,7 @@ impl CallKeptRanges {
     }
 
     /// Recorded placement premises, for state diagnostics.
-    pub(crate) fn diagnostic_premises(&self) -> &[(StoredConditionTerm, bool)] {
+    pub fn diagnostic_premises(&self) -> &[(StoredConditionTerm, bool)] {
         &self.premises
     }
 
@@ -4865,7 +4852,7 @@ impl SymbolicMemory {
         self.blocks.get(&pointer.base)?.declared_class.clone()
     }
 
-    pub(crate) fn has_boolean_cell_type(&self, pointer: &Address) -> bool {
+    pub fn has_boolean_cell_type(&self, pointer: &Address) -> bool {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         self.declared_class(pointer)
             .or_else(|| self.heap_effective_class(pointer))
@@ -4914,7 +4901,7 @@ impl SymbolicMemory {
     /// A fresh block whose object, or every element of it, has
     /// `declared_class` (`design/effective-types.md`). The class is part of
     /// the declaration, so the block-declared derivation covers it.
-    pub(crate) fn with_classed_block(
+    pub fn with_classed_block(
         self,
         block: AddressBase,
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -5076,7 +5063,7 @@ impl SymbolicMemory {
     /// end of the block is treated as possibly unwritten. That is
     /// conservative for other memory of the same block, which then needs
     /// write or `defined` evidence too.
-    pub(crate) const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
+    pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
 
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
@@ -5199,7 +5186,7 @@ impl SymbolicMemory {
     /// or before a declaration is re-entered. The tombstone is semantic: it
     /// makes aliases to the old object invalid instead of merely making an
     /// eventual load unresolved because the block disappeared.
-    pub(crate) fn without_local_block(&self, block: &AddressBase) -> Self {
+    pub fn without_local_block(&self, block: &AddressBase) -> Self {
         if !self.blocks.contains_key(block) && self.forgotten.ended_local_blocks.contains(block) {
             return self.clone();
         }
@@ -5894,7 +5881,7 @@ impl SymbolicMemory {
     /// Name the success identity already reserved by this allocation producer.
     /// This is a value observation, not evidence that allocation succeeded or
     /// that the object is still live. No facts or memory history are consulted.
-    pub(crate) fn fresh_allocation_identity(&self, result: &Pointer) -> Option<Pointer> {
+    pub fn fresh_allocation_identity(&self, result: &Pointer) -> Option<Pointer> {
         let base = result.address();
         match base.base {
             AddressBase::Heap(_) => Some(result.clone()),
@@ -7219,8 +7206,8 @@ impl SymbolicMemory {
                 .is_without(&before.union_cells, &dropped_union_cells)
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_seeded_cells(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_seeded_cells(
         self,
         base: Address,
         element_width: u32,
@@ -7253,7 +7240,7 @@ impl SymbolicMemory {
     ///
     /// A recorded source point is retained for each slot whose version the
     /// typed read selector can name.
-    pub(crate) fn with_seeded_cells_at(
+    pub fn with_seeded_cells_at(
         mut self,
         base: Address,
         element_width: u32,
@@ -8099,7 +8086,7 @@ impl SymbolicMemory {
         self.materialize_cell_at(pointer, program_type, &ProgramPoint::unplaced(&source))
     }
 
-    pub(crate) fn materialize_cell_at(
+    pub fn materialize_cell_at(
         self,
         pointer: Address,
         program_type: ProgramType,
@@ -8534,7 +8521,7 @@ impl SymbolicMemory {
     /// As [`Self::changed_cell_integer_fingerprints`], with each value's
     /// read identity when it holds a read ([`held_read_key_hash`]) and the
     /// address of the cell that holds it, in ascending address order.
-    pub(crate) fn changed_cell_integer_holdings<'a>(
+    pub fn changed_cell_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
     ) -> Vec<(u64, Option<u64>, &'a Address)> {
@@ -9277,7 +9264,7 @@ impl SymbolicMemory {
 
     /// Populate the derived cell partition while establishing function inputs,
     /// so the first field store pays only for its own cached cells.
-    pub(crate) fn prepare_parameter_store_partition(
+    pub fn prepare_parameter_store_partition(
         &self,
         resources: &ResourceContext,
         assumptions: &PureFactContext,
@@ -9693,7 +9680,7 @@ impl SymbolicMemory {
     /// The intended end state is an `AddressBase` variant that carries the
     /// binding, as `AutomaticLocal` does; it waits for pointer representation
     /// to unfreeze.
-    pub(crate) fn named_local_binding(block: &AddressBase) -> Option<BindingName> {
+    pub fn named_local_binding(block: &AddressBase) -> Option<BindingName> {
         let AddressBase::Concrete(block) = block else {
             return None;
         };
@@ -9755,7 +9742,7 @@ impl SymbolicMemory {
         Address::new(block, AddressOffset::constant(0))
     }
 
-    pub(crate) fn global_pointer(name: impl Into<BindingName>) -> Address {
+    pub fn global_pointer(name: impl Into<BindingName>) -> Address {
         let block = match name.into() {
             BindingName::Static(binding) => AddressBase::StaticObject { binding },
             BindingName::Named(name) => format!("global:{name}").into(),
@@ -9770,7 +9757,7 @@ impl SymbolicMemory {
         Address::new(block, AddressOffset::constant(0))
     }
 
-    pub(crate) fn string_literal_pointer(identity: &StringLiteralId, bytes: &[u8]) -> Address {
+    pub fn string_literal_pointer(identity: &StringLiteralId, bytes: &[u8]) -> Address {
         Address::new(
             AddressBase::StringLiteral {
                 identity: identity.clone(),
@@ -9780,7 +9767,7 @@ impl SymbolicMemory {
         )
     }
 
-    pub(crate) fn static_pointer(function: &str, name: impl Into<BindingName>) -> Address {
+    pub fn static_pointer(function: &str, name: impl Into<BindingName>) -> Address {
         let block = match name.into() {
             BindingName::Static(binding) => AddressBase::StaticObject { binding },
             BindingName::Named(name) => format!("static:{function}:{name}").into(),
@@ -9838,7 +9825,7 @@ impl SymbolicMemory {
         }
     }
 
-    pub(crate) fn has_block(&self, block: &AddressBase) -> bool {
+    pub fn has_block(&self, block: &AddressBase) -> bool {
         self.blocks.contains_key(block)
     }
 
@@ -9918,7 +9905,7 @@ impl SymbolicMemory {
         self.blocks.range(first..end).next().is_some()
     }
 
-    pub(crate) fn is_read_only_block(&self, block: &AddressBase) -> bool {
+    pub fn is_read_only_block(&self, block: &AddressBase) -> bool {
         self.blocks
             .get(block)
             .is_some_and(MemoryBlock::is_read_only)
@@ -10427,7 +10414,7 @@ impl ExecutionState {
     /// Check restoration at a proof-only join. Compare the resource
     /// exchanges since the split and use persistent identities for memory
     /// and the rest of the execution state.
-    pub(crate) fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
+    pub fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
         self.memory().same_storage_roots(entry.memory())
             && self.borrow_bindings() == entry.borrow_bindings()
             && self
@@ -10439,7 +10426,7 @@ impl ExecutionState {
                 .shares_non_memory_storage_with(entry)
     }
 
-    pub(crate) fn resource_instance_at_path(
+    pub fn resource_instance_at_path(
         &self,
         identity: impl Into<InstanceRef>,
         children: &[String],
@@ -10478,7 +10465,7 @@ impl ExecutionState {
         Some(identity)
     }
 
-    pub(crate) fn opened_iterated_clause_at_path(
+    pub fn opened_iterated_clause_at_path(
         &self,
         identity: InstanceId,
         children: &[String],
@@ -10490,7 +10477,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn opened_resource_at_path(
+    pub fn opened_resource_at_path(
         &self,
         identity: impl Into<InstanceRef>,
         children: &[String],
@@ -10502,7 +10489,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn resource_witness(
+    pub fn resource_witness(
         &self,
         identity: InstanceRef,
         children: &[String],
@@ -10521,7 +10508,7 @@ impl ExecutionState {
     /// The value `identity` last held on this path before it was retired:
     /// one lookup. Only a proof term's `at(point, ...)` reads it; contract
     /// evaluation reads held instances only. This never grants ownership.
-    pub(crate) fn retired_resource_instance(
+    pub fn retired_resource_instance(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10534,7 +10521,7 @@ impl ExecutionState {
 
     /// Model reads may use an opening's captured fields. Resource operations
     /// use the separate live-instance lookup.
-    pub(crate) fn projected_resource_field(
+    pub fn projected_resource_field(
         &self,
         identity: InstanceRef,
         children: &[String],
@@ -10603,7 +10590,7 @@ impl ExecutionState {
     /// The instance a field read names. [`InstanceRef::Body`] is the opened
     /// instance its body binding names, or else the field view of a
     /// definition evaluated without one.
-    pub(crate) fn resource_instance_fields(
+    pub fn resource_instance_fields(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10626,7 +10613,7 @@ impl ExecutionState {
     }
     /// The owned instance a reference names. [`InstanceRef::Body`] names
     /// only an opened instance: a definition's field view is never owned.
-    pub(crate) fn owned_resource_instance(
+    pub fn owned_resource_instance(
         &self,
         identity: impl Into<InstanceRef>,
     ) -> Option<&ResourceInstance> {
@@ -10636,7 +10623,7 @@ impl ExecutionState {
         };
         self.resources.owned_instance(actual)
     }
-    pub(crate) fn resolve_named_mutex_authority(
+    pub fn resolve_named_mutex_authority(
         &self,
         identity: MutexAuthorityId,
     ) -> Option<&ResourceFact> {
@@ -10719,7 +10706,7 @@ impl ExecutionState {
 
     /// Initialize the checked creation ledger only at a fresh source proof
     /// entry, before any C statement executes.
-    pub(crate) fn with_population_creation_tracking(mut self) -> Self {
+    pub fn with_population_creation_tracking(mut self) -> Self {
         if self.population_effects.creation.is_none() {
             Arc::make_mut(&mut self.population_effects).creation =
                 Some(super::super::population_authority::storage_creation::CreationEvents::new());
@@ -10730,7 +10717,7 @@ impl ExecutionState {
     /// Equality that also identifies two creation ledgers recording nothing.
     /// Separately built entry states for one contract differ only in their
     /// fresh ledger names, which nothing else in the state refers to.
-    pub(crate) fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
+    pub fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
         if self == other {
             return true;
         }
@@ -10814,7 +10801,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn import_opaque_population_inputs(
+    pub fn import_opaque_population_inputs(
         &self,
         authority: &ResourceFact,
     ) -> Result<Self, String> {
@@ -10922,7 +10909,7 @@ impl ExecutionState {
 
     /// Import exactly the authority and identified member declared at a
     /// wildcard helper entry. Neither input is a population creation event.
-    pub(crate) fn import_opaque_wildcard_population(
+    pub fn import_opaque_wildcard_population(
         &self,
         authority: &ResourceFact,
         member: &ResourceFact,
@@ -10958,7 +10945,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn import_opaque_wildcard_authority(
+    pub fn import_opaque_wildcard_authority(
         &self,
         authority: &ResourceFact,
     ) -> Result<Self, String> {
@@ -10985,7 +10972,7 @@ impl ExecutionState {
         Ok(next)
     }
 
-    pub(crate) fn with_checked_current_control_wrapper(
+    pub fn with_checked_current_control_wrapper(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11016,7 +11003,7 @@ impl ExecutionState {
 
     /// Whether an exact resource belongs to an established or imported population.
     /// Wrapping such a resource's body must use the population exchange law.
-    pub(crate) fn tracks_authority_member(&self, selected: &ResourceFact) -> bool {
+    pub fn tracks_authority_member(&self, selected: &ResourceFact) -> bool {
         let Resource::Composite { name, arguments } = selected.resource() else {
             return false;
         };
@@ -11037,7 +11024,7 @@ impl ExecutionState {
     /// Project the exact body of a folded, field-free control resource for
     /// checking its current facts. This does not publish the projection: the
     /// resource-rewrite certificate independently checks the eventual exchange.
-    pub(crate) fn checked_authority_wrapper_projection(
+    pub fn checked_authority_wrapper_projection(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11048,7 +11035,7 @@ impl ExecutionState {
 
     /// Closing an open control checks actual owned children, not its suspended
     /// invariant. This projection grants custody reads and publishes no facts.
-    pub(crate) fn checked_authority_wrapper_closing_projection(
+    pub fn checked_authority_wrapper_closing_projection(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11086,7 +11073,7 @@ impl ExecutionState {
             .map_err(|error| format!("control body ownership refused: {error}"))
     }
 
-    pub(crate) fn checked_authority_wrapper_body(
+    pub fn checked_authority_wrapper_body(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11110,7 +11097,7 @@ impl ExecutionState {
     /// Before a fold, require the exact body already owned. The certificate
     /// still checks the resulting exchange; this preflight only refuses a
     /// fold whose body is not yet owned.
-    pub(crate) fn checked_authority_wrapper_fold_preflight(
+    pub fn checked_authority_wrapper_fold_preflight(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11266,7 +11253,7 @@ impl ExecutionState {
     /// A standalone helper assumes a folded control from its caller. Only the
     /// checked body of that exact owned wrapper may seed its opaque population
     /// inputs; no direct authority or creator right is manufactured here.
-    pub(crate) fn import_opaque_control_wrapper(
+    pub fn import_opaque_control_wrapper(
         &self,
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
@@ -11683,7 +11670,7 @@ impl ExecutionState {
     /// Exchange one member and its private owned-memory body while the
     /// matching authority is owned. The resource and population ledgers
     /// advance together.
-    pub(crate) fn checked_population_member_exchange(
+    pub fn checked_population_member_exchange(
         &self,
         selected: &ResourceFact,
         produce: bool,
@@ -12107,7 +12094,7 @@ impl ExecutionState {
         self.next_local_lifetime
     }
 
-    pub(crate) fn with_next_local_lifetime(mut self, next: u64) -> Self {
+    pub fn with_next_local_lifetime(mut self, next: u64) -> Self {
         self.next_local_lifetime = next;
         self
     }
@@ -12121,8 +12108,8 @@ impl ExecutionState {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_nonlocal_storage_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_nonlocal_storage_with(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(
             &self.state_at().memory.blocks,
             &other.state_at().memory.blocks,
@@ -12153,8 +12140,8 @@ impl ExecutionState {
 
     /// Binds `name` to a local aggregate object of `layout` at `slot`, for
     /// tests that need one without running its declaration.
-    #[cfg(test)]
-    pub(crate) fn with_aggregate_local(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_aggregate_local(
         mut self,
         name: impl Into<BindingName>,
         layout: AggregateLayout,
@@ -12168,7 +12155,7 @@ impl ExecutionState {
     /// automatic object, rather than assigning the object the name resolves
     /// to: a theorem's parameter names its argument, even where the program
     /// has a live local of the same spelling.
-    pub(crate) fn with_logical_local(
+    pub fn with_logical_local(
         mut self,
         name: impl Into<BindingName>,
         value: impl Into<ExecutionValue>,
@@ -12181,7 +12168,7 @@ impl ExecutionState {
 
     /// Bind an existing producer for proof-side expression lowering through
     /// the same local type/qualifier policy as `with_local`.
-    pub(crate) fn with_retained_local(
+    pub fn with_retained_local(
         mut self,
         name: impl Into<BindingName>,
         value: ExecutionValue,
@@ -12234,10 +12221,7 @@ impl ExecutionState {
     /// Install a proof-only view at the current point. Settle genuine source
     /// steps first. Keep the path's versions available through a certified
     /// naming suffix without turning those cache entries into execution steps.
-    pub(crate) fn with_materialized_memory_at_current_point(
-        mut self,
-        mut memory: SymbolicMemory,
-    ) -> Self {
+    pub fn with_materialized_memory_at_current_point(mut self, mut memory: SymbolicMemory) -> Self {
         let source = super::intern_memory_ref(&self.state_at().memory);
         let view = super::intern_memory_ref(&memory);
         let verified = super::program_point::StepLog::materializes_from(
@@ -12258,7 +12242,7 @@ impl ExecutionState {
 
     /// Start the path of a standalone function proof after preparing its
     /// storage. Contract-provided cells belong to this entry point.
-    pub(crate) fn begin_function_entry_memory(mut self) -> Self {
+    pub fn begin_function_entry_memory(mut self) -> Self {
         self.state_at_mut().memory.pending_steps = None;
         let memory = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = super::program_point::PathLink::function_entry(memory);
@@ -12272,7 +12256,7 @@ impl ExecutionState {
     /// read setup makes is named at the entry point
     /// (`design/point-named-reads.md`, F2). The proof entry's binding ends
     /// the setup ([`Self::end_function_entry_setup`]).
-    pub(crate) fn begin_function_entry_setup(mut self) -> Self {
+    pub fn begin_function_entry_setup(mut self) -> Self {
         self.state_at_mut().memory.pending_steps = None;
         let memory = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = super::program_point::PathLink::function_entry_setup(memory);
@@ -12283,7 +12267,7 @@ impl ExecutionState {
     /// state ([`super::program_point::PathLink::recording_entry_memory`]):
     /// the globals' and string literals' contents, before the input objects
     /// and loadable cells, which name their reads at the entry point.
-    pub(crate) fn record_function_entry_memory(mut self) -> Self {
+    pub fn record_function_entry_memory(mut self) -> Self {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "function entry memory is recorded between points"
@@ -12315,7 +12299,7 @@ impl ExecutionState {
     /// Install a provisional or finished memory view during function entry
     /// setup. The setup log describes initial contents and does not record
     /// executed statements. Keep the ordinary resource invalidation checks.
-    pub(crate) fn with_function_entry_memory(mut self, memory: SymbolicMemory) -> Self {
+    pub fn with_function_entry_memory(mut self, memory: SymbolicMemory) -> Self {
         self.replace_memory(memory, false);
         self.state_at_mut().memory.pending_steps = None;
         let point = std::mem::take(&mut self.state_at_mut().point);
@@ -12333,7 +12317,7 @@ impl ExecutionState {
     /// compared by what each changed from `base`
     /// ([`SymbolicMemory::eq_relative_to`]), so the cost is the arms' changes; the
     /// answer is exact whatever the memories share.
-    pub(crate) fn eq_with_memories_from(&self, other: &Self, base: &SymbolicMemory) -> bool {
+    pub fn eq_with_memories_from(&self, other: &Self, base: &SymbolicMemory) -> bool {
         if !self
             .state_at()
             .memory
@@ -12348,7 +12332,7 @@ impl ExecutionState {
         *self == other
     }
 
-    pub(crate) fn set_memory(&mut self, memory: SymbolicMemory) {
+    pub fn set_memory(&mut self, memory: SymbolicMemory) {
         self.set_memory_with_checked_stores(memory, false);
     }
 
@@ -12368,12 +12352,12 @@ impl ExecutionState {
     /// invalidation, and stand where `source` stands: the steps that made
     /// that memory were taken on `source`'s path, so this state's path
     /// continues from there.
-    pub(crate) fn set_memory_of(&mut self, source: &Self) {
+    pub fn set_memory_of(&mut self, source: &Self) {
         self.set_memory_continuing(source, source.state_at().memory.clone());
     }
 
     /// [`Self::set_memory_of`], by value.
-    pub(crate) fn with_memory_of(mut self, source: &Self) -> Self {
+    pub fn with_memory_of(mut self, source: &Self) -> Self {
         self.set_memory_of(source);
         self
     }
@@ -12448,14 +12432,14 @@ impl ExecutionState {
     }
 
     /// The point this state stands at on its path.
-    pub(crate) fn program_point(&self) -> super::ProgramPoint {
+    pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
     }
 
     /// A fresh state standing at `point`: its memory and its place on the
     /// path. A state that evaluates something at a point (a resource body,
     /// a callee frame) starts here, so its reads stay on the point's path.
-    pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
+    pub fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::blank();
         state.install_memory(point.seen_memory().memory().clone());
         state.state_at_mut().point = point.path_link().clone();
@@ -12468,7 +12452,7 @@ impl ExecutionState {
     /// caller's memory value, not only equal contents, because a call's
     /// requirements are matched to the memory they were evaluated in by its
     /// storage.
-    pub(crate) fn at_state(state: &Self) -> Self {
+    pub fn at_state(state: &Self) -> Self {
         let point = state.program_point();
         let mut fresh = Self::blank();
         fresh.install_memory(state.state_at().memory.clone());
@@ -12478,14 +12462,14 @@ impl ExecutionState {
     }
 
     /// Where on its path this state stands.
-    pub(crate) fn path_link(&self) -> &super::program_point::PathLink {
+    pub fn path_link(&self) -> &super::program_point::PathLink {
         &self.state_at().point
     }
 
     /// The point this state's memory is the state at, for a fact that
     /// quotes it: where the state stands. A state with staged steps stands
     /// between points, and no fact quotes its memory.
-    pub(crate) fn memory_point(&self) -> super::program_point::PathLink {
+    pub fn memory_point(&self) -> super::program_point::PathLink {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a fact quotes a state with staged steps before its atomic region completes"
@@ -12495,13 +12479,13 @@ impl ExecutionState {
 
     /// The identity of the point this state stands at, without interning its
     /// memory.
-    pub(crate) fn program_point_id(&self) -> Option<super::program_point::ProgramPointId> {
+    pub fn program_point_id(&self) -> Option<super::program_point::ProgramPointId> {
         self.state_at().point.id()
     }
 
     /// Point of an observation in this state: the point it stands at. A
     /// state with staged steps is between points and is never observed.
-    pub(crate) fn observation_point_id(&self) -> Option<super::program_point::ProgramPointId> {
+    pub fn observation_point_id(&self) -> Option<super::program_point::ProgramPointId> {
         assert!(
             self.state_at().memory.pending_steps.is_none(),
             "a state with staged steps is read before its atomic region completes"
@@ -12546,7 +12530,7 @@ impl ExecutionState {
 
     /// Ends the atomic region in progress at a new point, even when it
     /// staged nothing: a contract call's exit, which follows its effect point.
-    pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
+    pub fn complete_staged_memory_at_new_point(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
         self.state_at_mut().point = self.state_at().point.at_new_point(shared, steps);
@@ -12575,7 +12559,7 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
-    pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
+    pub fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;
         };
@@ -12608,7 +12592,7 @@ impl ExecutionState {
     /// resource invalidation of [`Self::set_memory_of`]: for a state rebuilt
     /// around unchanged memory, or one taking the memory a transition that
     /// already accounted for its resources produced.
-    pub(crate) fn keep_memory_of(&mut self, before: &Self) {
+    pub fn keep_memory_of(&mut self, before: &Self) {
         self.at = before.at.clone();
     }
 
@@ -12627,7 +12611,7 @@ impl ExecutionState {
         );
     }
 
-    pub(crate) fn prepare_interface_join_point(
+    pub fn prepare_interface_join_point(
         &mut self,
         arms: [&Self; 2],
         split: &Self,
@@ -12700,14 +12684,14 @@ impl ExecutionState {
 
     /// Summarize the installed inputs while establishing an execution entry.
     /// Later calls need only the bindings and resources changed from it.
-    pub(crate) fn prepare_execution_variable_reservations(&self) {
+    pub fn prepare_execution_variable_reservations(&self) {
         crate::kernel::reasoning::execution_state_variable_bound(self);
     }
 
     /// This state with the instance `identity` recorded as first named
     /// `name` by its source binder. Provenance only; see
     /// [`ResourceContext::with_instance_source_name`].
-    pub(crate) fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
+    pub fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
         self.resources = self.resources.with_instance_source_name(identity, name);
         self
     }
@@ -12721,7 +12705,7 @@ impl ExecutionState {
     /// occurrences created by that rewrite.  The destination occurrences are
     /// supplied by the resource algebra; this method never derives them from
     /// equal facts or from the active ledger.
-    pub(crate) fn with_resource_context_and_borrow_dependencies(
+    pub fn with_resource_context_and_borrow_dependencies(
         mut self,
         resources: ResourceContext,
         dependencies: impl IntoIterator<
@@ -12737,10 +12721,10 @@ impl ExecutionState {
         }
         self
     }
-    pub(crate) fn borrow_ledger(&self) -> Option<&crate::kernel::borrows::BorrowLedger> {
+    pub fn borrow_ledger(&self) -> Option<&crate::kernel::borrows::BorrowLedger> {
         self.borrow_ledger.as_ref()
     }
-    pub(crate) fn with_borrow_ledger(
+    pub fn with_borrow_ledger(
         mut self,
         ledger: Option<crate::kernel::borrows::BorrowLedger>,
     ) -> Self {
@@ -12748,11 +12732,11 @@ impl ExecutionState {
         self
     }
 
-    pub(crate) fn borrow_participant(&self) -> Option<crate::kernel::borrows::BorrowParticipantId> {
+    pub fn borrow_participant(&self) -> Option<crate::kernel::borrows::BorrowParticipantId> {
         self.borrow_participant
     }
 
-    pub(crate) fn with_borrow_participant(
+    pub fn with_borrow_participant(
         mut self,
         participant: Option<crate::kernel::borrows::BorrowParticipantId>,
     ) -> Self {
@@ -12760,7 +12744,7 @@ impl ExecutionState {
         self
     }
 
-    pub(crate) fn borrow_bindings(&self) -> crate::kernel::borrows::BorrowBindings {
+    pub fn borrow_bindings(&self) -> crate::kernel::borrows::BorrowBindings {
         crate::kernel::borrows::BorrowBindings::from_state(self.resources.borrow_dependency_state())
     }
 
@@ -12791,11 +12775,11 @@ impl ExecutionState {
         &self.locals
     }
 
-    pub(crate) fn local_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn local_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         self.locals.object_type(name)
     }
 
-    pub(crate) fn global_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
+    pub fn global_object_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = name.into();
         self.locals
             .is_global_object(&name)
@@ -12803,10 +12787,7 @@ impl ExecutionState {
             .flatten()
     }
 
-    pub(crate) fn global_array_element_type(
-        &self,
-        name: impl Into<BindingName>,
-    ) -> Option<ProgramType> {
+    pub fn global_array_element_type(&self, name: impl Into<BindingName>) -> Option<ProgramType> {
         let name = name.into();
         self.locals
             .is_array_object(&name)
@@ -12862,7 +12843,7 @@ impl ExecutionState {
     /// The value one scalar local or parameter holds now, by name: a stored
     /// local's slot cell, or a logical parameter's binding, which no store
     /// can change. Nothing when a stored slot's cell is not known.
-    pub(crate) fn retained_scalar_local_value(
+    pub fn retained_scalar_local_value(
         &self,
         name: impl Into<BindingName>,
     ) -> Option<ExecutionValue> {
@@ -12883,7 +12864,7 @@ impl ExecutionState {
         }
     }
 
-    pub(crate) fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+    pub fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
         self.retained_scalar_local_value(name)
             .map(ExecutionValue::into_native)
     }
@@ -12921,7 +12902,7 @@ impl ExecutionState {
     /// A speculative spelling lookup visits only declared local slots. It
     /// borrows each atom, never materializing all local values or array runs.
     /// Slot order retains the same deterministic first name as local_cell_values.
-    pub(crate) fn local_name_holding_bitvector_variable(
+    pub fn local_name_holding_bitvector_variable(
         &self,
         variable: Variable,
     ) -> Option<&BindingName> {
@@ -12947,7 +12928,7 @@ impl ExecutionState {
     }
 
     /// An atom's recorded load address selects one local slot directly.
-    pub(crate) fn local_name_holding_bitvector_variable_at(
+    pub fn local_name_holding_bitvector_variable_at(
         &self,
         variable: Variable,
         pointer: &Address,
@@ -13133,11 +13114,11 @@ pub(crate) fn register_aggregate_argument_source(slot: &AddressBase, source: &Ad
     });
 }
 
-pub(crate) fn registered_aggregate_argument_source(slot: &AddressBase) -> Option<Address> {
+pub fn registered_aggregate_argument_source(slot: &AddressBase) -> Option<Address> {
     AGGREGATE_ARGUMENT_SOURCES.with(|sources| sources.borrow().get(slot).cloned())
 }
 
-pub(crate) fn register_block_alignment(block: &AddressBase, alignment: u32) {
+pub fn register_block_alignment(block: &AddressBase, alignment: u32) {
     if alignment < 2 {
         return;
     }
@@ -13247,7 +13228,7 @@ pub(in crate::kernel) enum ResourceParameterRefusal {
     WrongType(usize),
 }
 
-pub(crate) fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
+pub fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| *key.borrow_mut() = std::sync::Arc::new(()));
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| *registry.borrow_mut() = names);
     advance_never_address_taken_generation();
@@ -13260,7 +13241,7 @@ pub(crate) fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {
 /// tables that may already hold an answer computed while the name was still
 /// in the registry. Today no caller joins a session with different sources,
 /// and this keeps that from becoming a silent staleness bug if one appears.
-pub(crate) fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>) -> bool {
+pub fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>) -> bool {
     let changed = NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| {
         let mut registry = registry.borrow_mut();
         let before = registry.len();
@@ -14917,13 +14898,13 @@ mod named_local_binding_tests {
 /// bucket of the key built from its input and compares only those
 /// candidates; the index is maintained where a result is set or ended.
 #[derive(Clone, Default)]
-pub(crate) struct StepResults {
+pub struct StepResults {
     values: crate::persistent::PersistentMap<u32, StoredExecutionValue>,
     by_key: crate::persistent::PersistentMap<(u64, u32), ()>,
 }
 
 impl StepResults {
-    pub(crate) fn get(&self, call: &u32) -> Option<&StoredExecutionValue> {
+    pub fn get(&self, call: &u32) -> Option<&StoredExecutionValue> {
         self.values.get(call)
     }
 
@@ -14935,7 +14916,7 @@ impl StepResults {
         self.values.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&u32, &StoredExecutionValue)> {
+    pub fn iter(&self) -> impl Iterator<Item = (&u32, &StoredExecutionValue)> {
         self.values.iter()
     }
 
@@ -14958,7 +14939,7 @@ impl StepResults {
 
     /// The results that are exactly the variable `variable`, in call order:
     /// its leaf's bucket, each compared by its recorded leaf.
-    pub(crate) fn keyed_by_variable(
+    pub fn keyed_by_variable(
         &self,
         variable: Variable,
     ) -> impl Iterator<Item = (u32, &StoredExecutionValue)> + '_ {
@@ -14969,13 +14950,13 @@ impl StepResults {
 
     /// The call step whose result is the machine integer `term`: one keyed
     /// bucket, then the same exact match a local holding `term` passes.
-    pub(crate) fn step_holding_kernel_integer(&self, term: &KernelTerm) -> Option<u32> {
+    pub fn step_holding_kernel_integer(&self, term: &KernelTerm) -> Option<u32> {
         self.bucket(held_kernel_term_fingerprint(term))
             .find_map(|(step, held)| held_value_is_kernel_integer(held, term).then_some(step))
     }
 
     /// The pointer results at `address`, in call order.
-    pub(crate) fn keyed_by_address<'a>(
+    pub fn keyed_by_address<'a>(
         &'a self,
         address: &Address,
     ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
@@ -14983,7 +14964,7 @@ impl StepResults {
     }
 
     /// The specification-value results that are `variable`, in call order.
-    pub(crate) fn keyed_by_algebraic_variable<'a>(
+    pub fn keyed_by_algebraic_variable<'a>(
         &'a self,
         variable: &Variable,
     ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {

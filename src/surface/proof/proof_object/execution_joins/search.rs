@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Splits the proof on `split`, the variants of the enum a Rust `match`
     /// selects among, and runs each arm to function exit: the proof `match`
     /// a sidecar would write, each arm running to function exit. Arms the facts
@@ -93,7 +93,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let index = *index;
         let entered = search_input.enter_execution_match_arm(plan, index)?;
         let marker = entered.checkpoint();
-        let Some(proof) = crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+        let Some(proof) = crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
             &(entered),
             enclosing.to_vec(),
             retried_requirements,
@@ -248,7 +248,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 proof = next;
                 continue;
             }
-            if let Some(next) = crate::kernel::search::ProofSearch::try_smart_statement_step(
+            if let Some(next) = crate::surface::proof::ProofSearch::try_smart_statement_step(
                 &(proof),
                 ProofStep::Step,
                 retried_requirements,

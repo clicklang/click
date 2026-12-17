@@ -102,7 +102,7 @@ impl IntegerFoldIndexResult {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl From<IntegerRangeFoldIndex> for IntegerFoldIndexResult {
     fn from(value: IntegerRangeFoldIndex) -> Self {
         let (kind, start, end) =

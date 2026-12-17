@@ -682,13 +682,23 @@ fn scoped_private_exit_checks_each_assertion_once() {
 }
 
 /// A checked return has the same continuation ownership as explicit finish.
-/// The assertion outside the resource scope belongs only to the live path.
+/// The live paths join before the assertion outside the resource scope.
 #[test]
-fn resource_scope_hands_the_outer_suffix_to_one_survivor() {
-    for split in [
-        "if x == 0 { step(); } else {}",
-        "if x == 0 { finish(); step(); } else {}",
-        "cases { x != 0 => {} x == 0 => { step(); } }",
+fn resource_scope_checks_the_outer_suffix_once() {
+    let binary = "x != 0 or x == 0";
+    for (coverage, split, assertion) in [
+        (binary, "if x == 0 { step(); } else {}", "x != 0"),
+        (binary, "if x == 0 { finish(); step(); } else {}", "x != 0"),
+        (
+            binary,
+            "cases { x != 0 => {} x == 0 => { step(); } }",
+            "x != 0",
+        ),
+        (
+            "x == 1 or x == 0 or x == 2",
+            "cases { x == 1 => {} x == 0 => { step(); } x == 2 => {} }",
+            "x == x",
+        ),
     ] {
         let source = format!(
             r#"verifying "id.c";
@@ -697,12 +707,12 @@ fn resource_scope_hands_the_outer_suffix_to_one_survivor() {
                 owns p[0..1];
             }}
             int32 id(int32* p, int32 x) {{
-                requires x != 0 or x == 0;
+                requires {coverage};
                 owns r: slot(p);
                 ensures result == x;
             }} by {{
                 with(r) {{ {split} }}
-                have x != 0 by close();
+                have {assertion} by close();
                 step();
             }}"#
         );

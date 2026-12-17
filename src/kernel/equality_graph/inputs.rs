@@ -287,14 +287,14 @@ impl EqualityGraph {
 
 /// An immutable diagnostic checkpoint. Retaining the tail before a step also
 /// handles queries that add checked evidence through a shared context.
-pub(crate) struct ReadEqualityCheckpoint {
+pub struct ReadEqualityCheckpoint {
     origin: Arc<()>,
     history: Option<Arc<History>>,
 }
 
-pub(crate) struct ReadEqualityDelta {
-    pub(crate) context_changed: bool,
-    pub(crate) equalities: Vec<crate::kernel::Proposition>,
+pub struct ReadEqualityDelta {
+    pub context_changed: bool,
+    pub equalities: Vec<crate::kernel::Proposition>,
 }
 
 fn is_scalar_read(view: MachineOperandView<'_>) -> bool {

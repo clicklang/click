@@ -44,11 +44,11 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         }
     }
 
-    pub(crate) fn root(&self) -> &KernelTerm {
+    pub fn root(&self) -> &KernelTerm {
         &self.root
     }
 
-    pub(crate) fn float_view(&self) -> FloatOperandView<'_> {
+    pub fn float_view(&self) -> FloatOperandView<'_> {
         FloatOperandView::Shared(&self.root)
     }
 
@@ -80,14 +80,14 @@ impl<const WIDE: bool> Hash for RetainedFloat<WIDE> {
 }
 
 impl KernelFloatType {
-    pub(crate) fn from_program_type(ty: ProgramType) -> Option<Self> {
+    pub fn from_program_type(ty: ProgramType) -> Option<Self> {
         match ty {
             ProgramType::Float32 => Some(Self::Float32),
             ProgramType::Float64 => Some(Self::Float64),
             _ => None,
         }
     }
-    pub(crate) fn program_type(self) -> ProgramType {
+    pub fn program_type(self) -> ProgramType {
         match self {
             Self::Float32 => ProgramType::Float32,
             Self::Float64 => ProgramType::Float64,
@@ -126,12 +126,12 @@ impl KernelFloatType {
 /// evaluate an operation or consult facts. Compound native payloads remain an
 /// explicit boundary until their operation slices migrate.
 #[derive(Clone, Copy)]
-pub(crate) enum FloatOperandView<'a> {
+pub enum FloatOperandView<'a> {
     Shared(&'a KernelTerm),
 }
 impl<'a> MachineOperandView<'a> {
     /// A float operation carried in an untyped word argument.
-    pub(crate) fn float_operation(self) -> Option<FloatOperandView<'a>> {
+    pub fn float_operation(self) -> Option<FloatOperandView<'a>> {
         match self.written_producer() {
             Self::Shared(root)
                 if matches!(
@@ -149,7 +149,7 @@ impl<'a> MachineOperandView<'a> {
 impl<'a> FloatOperandView<'a> {
     /// Follow a retained argument to its producer. A supplied scalar can
     /// still carry a machine expression at a float operand position.
-    pub(crate) fn producer(mut self) -> Self {
+    pub fn producer(mut self) -> Self {
         while let Self::Shared(root) = self
             && let Some(producer) = Self::argument_root(root)
         {
@@ -158,7 +158,7 @@ impl<'a> FloatOperandView<'a> {
         self
     }
 
-    pub(crate) fn scalar_operand(self) -> Result<Self, MachineOperandView<'a>> {
+    pub fn scalar_operand(self) -> Result<Self, MachineOperandView<'a>> {
         match self.producer() {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ImportedScalar(_) => Err(MachineOperandView::Shared(root)),
@@ -173,20 +173,20 @@ impl<'a> FloatOperandView<'a> {
         }
     }
 
-    pub(crate) fn from_value(value: &'a ProgramValue) -> Option<Self> {
+    pub fn from_value(value: &'a ProgramValue) -> Option<Self> {
         match value {
             ProgramValue::Float32(term) => Some(Self::Shared(term.root())),
             ProgramValue::Float64(term) => Some(Self::Shared(term.root())),
             _ => None,
         }
     }
-    pub(crate) fn from_shared(root: &'a KernelTerm) -> Option<Self> {
+    pub fn from_shared(root: &'a KernelTerm) -> Option<Self> {
         let KernelType::Program(ty) = root.ty() else {
             return None;
         };
         KernelFloatType::from_program_type(*ty).map(|_| Self::Shared(root))
     }
-    pub(crate) fn format(self) -> KernelFloatType {
+    pub fn format(self) -> KernelFloatType {
         match self {
             Self::Shared(root) => {
                 let KernelType::Program(ty) = root.ty() else {
@@ -206,7 +206,7 @@ impl<'a> FloatOperandView<'a> {
         Some(root)
     }
 
-    pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
+    pub fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
@@ -224,11 +224,11 @@ impl<'a> FloatOperandView<'a> {
         }
     }
     /// Read a literal operand without evaluating a compound float expression.
-    pub(crate) fn literal_bits(self) -> Option<u64> {
+    pub fn literal_bits(self) -> Option<u64> {
         let (carrier, bits) = self.literal()?;
         self.format().carrier_bits(carrier, bits)
     }
-    pub(crate) fn variable(self) -> Option<Variable> {
+    pub fn variable(self) -> Option<Variable> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Variable(variable) => Some(*variable),
@@ -247,21 +247,21 @@ impl<'a> FloatOperandView<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static FLOAT_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 impl KernelTermExport {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn record_float_output() {
         FLOAT_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
     }
 
-    #[cfg(test)]
-    pub(crate) fn float_export_count() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn float_export_count() -> usize {
         FLOAT_EXPORT_COUNT.with(std::cell::Cell::get)
     }
-    pub(crate) fn float(term: &KernelTerm) -> Result<ProgramValue, &'static str> {
+    pub fn float(term: &KernelTerm) -> Result<ProgramValue, &'static str> {
         let view = FloatOperandView::from_shared(term).ok_or("expected float term")?;
         Ok(view.format().retain(term.clone()))
     }

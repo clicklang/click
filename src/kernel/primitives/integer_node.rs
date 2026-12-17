@@ -14,7 +14,7 @@ use super::*;
 use num_bigint::BigInt;
 
 /// One step of an Integer term, read from its root node.
-pub(crate) enum IntegerNode<'a> {
+pub enum IntegerNode<'a> {
     Constant(&'a BigInt),
     Variable(Variable),
     /// A machine observation read as an Integer.
@@ -36,7 +36,7 @@ pub(crate) enum IntegerNode<'a> {
 
 impl SharedIntegerTerm {
     /// This term's root node as an [`IntegerNode`].
-    pub(crate) fn node(&self) -> IntegerNode<'_> {
+    pub fn node(&self) -> IntegerNode<'_> {
         let child = |root: &KernelTerm| SharedIntegerTerm::from_root(root.clone());
         match self.root().node() {
             KernelTermNode::IntegerLiteral(value) => IntegerNode::Constant(value),
@@ -74,7 +74,7 @@ impl SharedIntegerTerm {
 
     /// The machine observation this term is, read from its root: the
     /// [`IntegerNode::Machine`] payload, without reading any other node kind.
-    pub(crate) fn machine(&self) -> Option<SharedMachineIntegerTerm> {
+    pub fn machine(&self) -> Option<SharedMachineIntegerTerm> {
         self.root().exact_shared_integer_observation()
     }
 
@@ -90,7 +90,7 @@ impl SharedIntegerTerm {
     // while lowering a written read keeps `written_point: true` (cpp-stack,
     // `to_integer(old(this->count))`). Once an observation has one Integer
     // root, this is identity equality and should be removed.
-    pub(crate) fn same_node(&self, other: &SharedIntegerTerm) -> bool {
+    pub fn same_node(&self, other: &SharedIntegerTerm) -> bool {
         if self == other {
             return true;
         }
@@ -104,10 +104,7 @@ impl SharedIntegerTerm {
     /// The product of two shared terms, folded as [`IntegerTerm::multiply`]
     /// folds it: literal operands multiply, a zero operand gives zero and a
     /// one operand gives the other operand.
-    pub(crate) fn multiply(
-        left: &SharedIntegerTerm,
-        right: &SharedIntegerTerm,
-    ) -> SharedIntegerTerm {
+    pub fn multiply(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> SharedIntegerTerm {
         use num_traits::{One, Zero};
         match (left.as_constant(), right.as_constant()) {
             (Some(a), Some(b)) => IntegerTerm::multiply(
@@ -127,24 +124,24 @@ impl SharedIntegerTerm {
     /// This term's value under its observation's value relation (rule W),
     /// one step: the observation's reading, or the term itself. The shared
     /// counterpart of `IntegerTerm::value_read`.
-    pub(crate) fn value_reading_or_self(&self) -> SharedIntegerTerm {
+    pub fn value_reading_or_self(&self) -> SharedIntegerTerm {
         self.observation_value_reading()
             .unwrap_or_else(|| self.clone())
     }
 }
 
 /// An Integer fold's parts, with Integer children as shared handles.
-pub(crate) struct IntegerFoldNode {
-    pub(crate) index: IntegerRangeFoldIndex,
-    pub(crate) initial: SharedIntegerTerm,
-    pub(crate) accumulator: Variable,
-    pub(crate) item: Variable,
-    pub(crate) body: SharedIntegerTerm,
+pub struct IntegerFoldNode {
+    pub index: IntegerRangeFoldIndex,
+    pub initial: SharedIntegerTerm,
+    pub accumulator: Variable,
+    pub item: Variable,
+    pub body: SharedIntegerTerm,
 }
 
 impl KernelFold {
     /// This Integer fold's parts. Machine endpoints keep their common roots.
-    pub(crate) fn integer_parts(&self) -> Result<IntegerFoldNode, &'static str> {
+    pub fn integer_parts(&self) -> Result<IntegerFoldNode, &'static str> {
         let IntegerTerm::RangeFold {
             index,
             initial,
@@ -167,7 +164,7 @@ impl KernelFold {
 
 impl KernelMatch {
     /// This Integer match's scrutinee and arms.
-    pub(crate) fn integer_parts(
+    pub fn integer_parts(
         &self,
     ) -> Result<(Box<AlgebraicTerm>, Vec<AlgebraicIntegerMatchArm>), &'static str> {
         let IntegerTerm::AlgebraicMatch { scrutinee, arms } =
@@ -191,7 +188,7 @@ impl IntegerComparisonOperator {
     /// [`IntegerComparisonOperator::condition`] over shared operands: two
     /// literals fold to the comparison's truth, anything else is the
     /// written comparison.
-    pub(crate) fn shared_condition(
+    pub fn shared_condition(
         self,
         left: SharedIntegerTerm,
         right: SharedIntegerTerm,

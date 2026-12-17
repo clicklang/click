@@ -17,7 +17,7 @@ use crate::kernel::{CompareRelation, MachineIntegerType, StoredMachineTerm};
 
 /// The element-level proof steps and the whole-range conversions.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IteratedStep {
+pub enum IteratedStep {
     /// The named clause supplies the range at the written index.
     UnfoldSlot {
         template: IteratedMemory,
@@ -393,7 +393,7 @@ fn fold_slot(
 }
 
 /// Checks whether the clause or slot captured by a `with` is already held.
-pub(crate) fn iterated_scope_is_restored(
+pub fn iterated_scope_is_restored(
     state: &ExecutionState,
     restoration: &IteratedStep,
     assumptions: &PureFactContext,

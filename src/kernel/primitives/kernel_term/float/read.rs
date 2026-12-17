@@ -2,7 +2,7 @@
 use super::*;
 
 impl KernelFloatType {
-    pub(crate) fn load_kind(self) -> LoadKind {
+    pub fn load_kind(self) -> LoadKind {
         match self {
             Self::Float32 => LoadKind::Float32,
             Self::Float64 => LoadKind::Float64,
@@ -13,7 +13,7 @@ impl KernelFloatType {
 impl FloatOperandView<'_> {
     /// Keep the actual load kind of imported inputs, even when it differs
     /// from the float carrier. Only a typed float read implies its kind.
-    pub(crate) fn written_cell(self) -> Option<(KernelMemoryRead, LoadKind)> {
+    pub fn written_cell(self) -> Option<(KernelMemoryRead, LoadKind)> {
         match self.producer() {
             Self::Shared(root) if let KernelTermNode::FloatRead(read) = root.node() => {
                 Some((read.clone(), self.format().load_kind()))
@@ -24,7 +24,7 @@ impl FloatOperandView<'_> {
 }
 
 impl KernelTerm {
-    pub(crate) fn float_read(
+    pub fn float_read(
         format: KernelFloatType,
         point: ProgramPoint,
         address: SharedAddress,
@@ -46,7 +46,7 @@ impl KernelTerm {
 
     /// A float read's selected point, written address and load kind, read
     /// from the node without exporting a written word.
-    pub(crate) fn float_read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    pub fn float_read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
         let KernelTermNode::FloatRead(read) = self.node() else {
             return None;
         };

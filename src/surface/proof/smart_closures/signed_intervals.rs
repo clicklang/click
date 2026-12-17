@@ -330,7 +330,7 @@ fn integer_order(
     }
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Carry one checked native order to an exact Integer endpoint. A change
     /// in strictness needs an explicit discreteness law. Keep the value at the
     /// cited read's exact state.

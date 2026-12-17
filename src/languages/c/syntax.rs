@@ -8946,7 +8946,7 @@ impl Parser {
         name: &str,
         storage: LocalStorage,
     ) -> Result<BindingName, CSyntaxError> {
-        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
+        if super::thread_runtime::is_thread_function(name) {
             self.shadowed_pthread_names.insert(name.to_string());
         }
         if self.enum_constants.contains_key(name) {

@@ -477,7 +477,7 @@ pub(crate) struct CheckedPopulationAuthorityExchange {
 /// Evidence for one member entering or leaving a registered population.
 /// The proof checker must also check the corresponding resource exchange.
 #[derive(Clone, Debug)]
-pub(crate) struct CheckedPopulationMemberExchange {
+pub struct CheckedPopulationMemberExchange {
     before: u64,
     after: u64,
     description: ResourceDescription,

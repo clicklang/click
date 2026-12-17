@@ -41,7 +41,7 @@ impl KernelTerm {
         ])
     }
 
-    pub(crate) fn boolean_literal(value: bool) -> Self {
+    pub fn boolean_literal(value: bool) -> Self {
         // These two closed roots contain no declaration or session data.
         static LITERALS: [OnceLock<KernelTerm>; 2] = [const { OnceLock::new() }; 2];
         LITERALS[usize::from(value)]
@@ -49,7 +49,7 @@ impl KernelTerm {
             .clone()
     }
 
-    pub(crate) fn boolean_if(arguments: [Self; 3]) -> Self {
+    pub fn boolean_if(arguments: [Self; 3]) -> Self {
         Self::conditional(KernelType::Bool, arguments, false)
     }
 
@@ -82,14 +82,14 @@ impl KernelTerm {
             _ => Self::boolean_if_raw([guard, yes, no]),
         }
     }
-    pub(crate) fn boolean_equal([left, right]: [Self; 2]) -> Self {
+    pub fn boolean_equal([left, right]: [Self; 2]) -> Self {
         if BooleanOperandView::Shared(&left).syntax_equal(BooleanOperandView::Shared(&right)) {
             Self::boolean_literal(true)
         } else {
             Self::boolean_equal_raw([left, right])
         }
     }
-    pub(crate) fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
+    pub fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
         if let Some(value) = BooleanOperandView::Shared(&operand).constant() {
             KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
                 destination.format(),

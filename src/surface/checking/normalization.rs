@@ -1530,7 +1530,7 @@ mod tests {
     #[test]
     fn a_thread_handle_remains_symbolic_in_a_written_word_slot() {
         let _session = crate::kernel::VerificationSession::enter();
-        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId(13));
+        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId::for_test(13));
         let slot = t::written_slot(MachineIntegerType::UInt64, handle.clone());
         for root in [&handle, &slot] {
             assert_eq!(

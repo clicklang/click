@@ -3740,8 +3740,8 @@ fn written_program_bool_root(
     if root.ty() != &KernelType::Program(ProgramType::Bool) {
         return None;
     }
-    let word = match root.written_argument() {
-        Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) => word.operand_view(),
+    let word = match root.written_argument().and_then(|arg| arg.program_input()) {
+        Some(ProgramValue::Bool(word)) => word.operand_view(),
         _ => MachineOperandView::Shared(root),
     };
     Some(word)
@@ -4892,10 +4892,9 @@ impl RecordedStates {
         Self::read_scalar_key(value).or_else(|| {
             let written = match value.value() {
                 crate::kernel::ExecutionValue::Native(input) => Some(input),
-                crate::kernel::ExecutionValue::Shared(root) => match root.written_argument() {
-                    Some(crate::kernel::program_argument!(input)) => Some(input),
-                    _ => None,
-                },
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    root.written_argument().and_then(|arg| arg.program_input())
+                }
             };
             let value @ ProgramValue::PointerInteger(_) = written? else {
                 return None;

@@ -2,7 +2,7 @@
 //! children once; caching boxed prefixes would clone every nested match again.
 use super::*;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ALGEBRAIC_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -10,7 +10,7 @@ thread_local! {
 impl KernelTermImport {
     /// Import constructor fields in source order without recursive boxed-prefix
     /// copies. Unmigrated families keep their exact producer-owned payload.
-    pub(crate) fn algebraic(&mut self, source: &AlgebraicTerm) -> KernelTerm {
+    pub fn algebraic(&mut self, source: &AlgebraicTerm) -> KernelTerm {
         enum Task<'a> {
             Term(&'a AlgebraicTerm),
             ProgramParameter,
@@ -156,7 +156,7 @@ impl KernelTermImport {
 impl KernelTerm {
     /// Borrow the explicit native output of an algebraic root.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn algebraic_native_term(&self) -> Option<&AlgebraicTerm> {
+    pub fn algebraic_native_term(&self) -> Option<&AlgebraicTerm> {
         let ProgramValue::Parameter(value) = self.algebraic_native_value()? else {
             unreachable!("algebraic value descriptor");
         };
@@ -227,15 +227,15 @@ impl KernelTermExport {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn algebraic_export_count() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn algebraic_export_count() -> usize {
         ALGEBRAIC_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn algebraic(&mut self, term: &KernelTerm) -> Result<AlgebraicTerm, &'static str> {
         let _conversion = crate::omt_census::enter("algebraic");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ALGEBRAIC_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         enum Task<'a> {
             Enter(&'a KernelTerm),
@@ -595,7 +595,7 @@ mod scaling_tests {
 }
 
 impl KernelTerm {
-    pub(crate) fn program_parameter(operand: Self) -> Self {
+    pub fn program_parameter(operand: Self) -> Self {
         let KernelType::Algebraic(ty) = operand.ty() else {
             panic!("program parameter requires an algebraic operand");
         };

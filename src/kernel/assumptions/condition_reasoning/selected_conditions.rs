@@ -612,7 +612,7 @@ mod memory_condition_match_tests {
 }
 
 impl SelectedFacts<'_> {
-    pub(crate) fn decide_selected_field(&self, field: &StoredConditionTerm) -> Option<bool> {
+    pub fn decide_selected_field(&self, field: &StoredConditionTerm) -> Option<bool> {
         let view = field.producer_view();
         if let Some(result) =
             field.with_written_pointer_equality(|pair| self.decide_selected_pointer(field, pair))

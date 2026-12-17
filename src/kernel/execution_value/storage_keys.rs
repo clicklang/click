@@ -273,7 +273,7 @@ pub(in crate::kernel) struct PointerIntegerStorageKey {
 impl KernelTerm {
     /// A field holding a machine call retains the argument carriers of the
     /// captured application. An uncaptured call already has its typed inputs.
-    pub(crate) fn machine_call_result_key(&self) -> ScalarStorageKey {
+    pub fn machine_call_result_key(&self) -> ScalarStorageKey {
         match self.captured_machine_application() {
             Some(application) => ScalarStorageKey::captured_call(application),
             None => self.scalar_storage_key(),
@@ -492,7 +492,7 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(crate) use scalar::ScalarStorageKey;
+pub use scalar::ScalarStorageKey;
 pub(in crate::kernel) use scalar::{ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom};
 
 thread_local! {

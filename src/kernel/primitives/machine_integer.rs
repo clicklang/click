@@ -59,7 +59,7 @@ impl WrittenMachineRead {
                 .unwrap_or_else(|| point.for_exact_read()),
             Some(_) => point,
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::mixed_read_names::record_producer(
             &point,
             &pointer,
@@ -114,9 +114,7 @@ impl WrittenMachineRead {
         self.point.point()
     }
 
-    pub(crate) fn written_read_parts(
-        &self,
-    ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
+    pub fn written_read_parts(&self) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
         (self.point(), self.address(), self.kind)
     }
 
@@ -146,7 +144,7 @@ impl WrittenMachineRead {
         self.cell.load().id()
     }
 
-    pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
+    pub fn identity(&self) -> (super::Load, super::LoadKind) {
         let (load, kind) = self.borrowed_identity();
         (load.clone(), kind)
     }
@@ -165,7 +163,7 @@ impl WrittenMachineRead {
     }
 
     /// Retain the selected load with its own integer format and written address.
-    pub(crate) fn integer_operand(&self) -> Option<super::KernelTerm> {
+    pub fn integer_operand(&self) -> Option<super::KernelTerm> {
         Some(super::KernelTerm::from_owned_machine_read(
             self.kind.written_integer_format()?,
             self.clone(),
@@ -239,7 +237,7 @@ impl MachineIntegerFormat {
         self.signed
     }
 
-    pub(crate) const fn mask(self) -> u128 {
+    pub const fn mask(self) -> u128 {
         if self.bits() == 128 {
             u128::MAX
         } else {
@@ -344,7 +342,7 @@ impl MachineIntegerConstant {
     /// The constant named by a typed literal,
     /// whose bits its builders already checked. Charges no work: reading the
     /// node's fields does not.
-    pub(crate) const fn from_term_bits(format: MachineIntegerFormat, bits: u128) -> Self {
+    pub const fn from_term_bits(format: MachineIntegerFormat, bits: u128) -> Self {
         debug_assert!(bits <= format.mask());
         Self { format, bits }
     }
@@ -525,7 +523,7 @@ impl MachineIntegerType {
         MachineIntegerFormat::new(width, signed)
     }
 
-    pub(crate) fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
+    pub fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
         use crate::kernel::WrittenMachineLeaf as Leaf;
         if self.format().bits() != 128 {
             return false;
@@ -546,7 +544,7 @@ impl MachineIntegerType {
             if destination == self && operand.accepts_cast_operand(source))
     }
 
-    pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
+    pub fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
         if self.format() != value.format() {
             return None;
         }
@@ -584,10 +582,7 @@ impl MachineIntegerType {
 /// the difference graph relate it to its operand's word (rule K8, a
 /// relation: the operand's word is the canonical carrier of its value, the
 /// Stage 0 invariant). One comparison.
-pub(crate) fn is_narrow_widening32(
-    source: MachineIntegerType,
-    destination: MachineIntegerType,
-) -> bool {
+pub fn is_narrow_widening32(source: MachineIntegerType, destination: MachineIntegerType) -> bool {
     source.format().bits() < 32 && destination.format().bits() == 32
 }
 

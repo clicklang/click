@@ -790,9 +790,9 @@ pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions_at_no_sta
 /// definition. The indexed declared facts retain source correspondence for
 /// presentation, without lowering the Click source a second time.
 #[derive(Default)]
-pub(crate) struct InstantiatedCompositeResourceFacts {
-    pub(crate) propositions: Vec<Proposition>,
-    pub(crate) declared: Vec<(usize, Proposition)>,
+pub struct InstantiatedCompositeResourceFacts {
+    pub propositions: Vec<Proposition>,
+    pub declared: Vec<(usize, Proposition)>,
 }
 
 #[cfg(test)]
@@ -813,7 +813,7 @@ pub(crate) fn instantiate_composite_resource_facts(
 }
 
 /// Instantiate the definition in a frame at the selected observation point.
-pub(crate) fn instantiate_composite_resource_facts_at(
+pub fn instantiate_composite_resource_facts_at(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
@@ -832,7 +832,7 @@ pub(crate) fn instantiate_composite_resource_facts_at(
 
 /// Instantiate the definition in `state`, which keeps its populations: a
 /// fact that counts members reads them there.
-pub(crate) fn instantiate_composite_resource_facts_in(
+pub fn instantiate_composite_resource_facts_in(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -889,7 +889,7 @@ fn bind_composite_resource_parameters<'d>(
 /// A guarded composite's body condition, lowered at `state` from the
 /// compiled definition at the instance's arguments; `None` for an
 /// unguarded body. The condition reads only the definition's parameters.
-pub(crate) fn lower_composite_resource_condition(
+pub fn lower_composite_resource_condition(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -916,7 +916,7 @@ pub(crate) fn lower_composite_resource_condition(
 /// is refused names the refusal. A source fact that names a predicate
 /// compiles to the named fact followed by its unfolded definition; the
 /// named fact is the requirement, and the definition follows from it.
-pub(crate) fn lower_composite_resource_required_facts(
+pub fn lower_composite_resource_required_facts(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -973,7 +973,7 @@ pub(crate) fn lower_composite_resource_required_facts(
 /// later clause may address through a cell an earlier one exposed, as the
 /// kernel's own expansion does. A guarded body's caller has already selected
 /// it; the condition is not evaluated here.
-pub(crate) fn lower_composite_resource_contained(
+pub fn lower_composite_resource_contained(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -1041,7 +1041,7 @@ pub(crate) fn lower_composite_resource_contained(
 ///
 /// Cost is one evaluation of the selected arm's memory clauses, or of each
 /// possible arm's, with their earlier children as read supply.
-pub(crate) fn instance_body_memory_children(
+pub fn instance_body_memory_children(
     instance: &ResourceInstance,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -1195,7 +1195,7 @@ fn evaluate_memory_children(
 /// Which written value of a contained clause an evaluation domain belongs
 /// to: a declared resource's argument, or a memory segment's endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ContainedValueSlot {
+pub enum ContainedValueSlot {
     Argument(usize),
     SegmentBase,
     SegmentStart,
@@ -1206,10 +1206,10 @@ pub(crate) enum ContainedValueSlot {
 /// the conditions under which it denotes a value at the instance's
 /// arguments, and the loads it reads.
 #[derive(Clone, Debug)]
-pub(crate) struct ContainedValueDomain {
-    pub(crate) clause: usize,
-    pub(crate) slot: ContainedValueSlot,
-    pub(crate) obligations: Vec<ProofObligation>,
+pub struct ContainedValueDomain {
+    pub clause: usize,
+    pub slot: ContainedValueSlot,
+    pub obligations: Vec<ProofObligation>,
 }
 
 /// The evaluation domains a `fold` of `composite` must establish for its
@@ -1218,7 +1218,7 @@ pub(crate) struct ContainedValueDomain {
 /// fold owes them. A value with no defined evaluation owes `false`. Only the
 /// domains are computed: the children themselves come from
 /// [`lower_composite_resource_contained`], and no fact changes either.
-pub(crate) fn composite_resource_contained_value_domains(
+pub fn composite_resource_contained_value_domains(
     composite: &Resource,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -1318,7 +1318,7 @@ fn bind_composite_resource_body<'d>(
 /// Private member invariants may read only their own body, even when the
 /// ambient proof owns other memory. Otherwise opening one member after an
 /// unrelated write could publish a false current invariant.
-pub(crate) fn instantiate_private_member_body_facts(
+pub fn instantiate_private_member_body_facts(
     composite: &ResourceFact,
     definition: &CompositeResourceDefinition,
     state: &ExecutionState,

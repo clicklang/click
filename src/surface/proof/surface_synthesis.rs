@@ -12636,11 +12636,11 @@ fn synthesize_legacy_call_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    use crate::kernel::PureFunctionArgumentView as Argument;
     // The returned value is `result` wherever it is passed, as the contract
     // writes it.
-    if let crate::kernel::program_argument!(_)
-    | crate::kernel::PureFunctionArgument::SharedMachine(_) = value
-    {
+    let argument = value.view();
+    if let Argument::Program(_) | Argument::Machine(_) = argument {
         let root = crate::kernel::KernelTermImport::default().argument(value);
         let root = match root.node() {
             crate::kernel::KernelTermNode::ProgramParameter { operand } => operand.clone(),
@@ -12650,10 +12650,10 @@ fn synthesize_legacy_call_argument(
             return Some(result);
         }
     }
-    Some(match value {
+    Some(match argument {
         // As `raise_call_argument`: a proof name, the literal `0` for null,
         // or else the pointer itself.
-        crate::kernel::program_argument!(value @ ProgramValue::Pointer(pointer)) => {
+        Argument::Program(value @ ProgramValue::Pointer(pointer)) => {
             if let Some(name) = pointer_names::native_name(value) {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
             } else if pointer.address() == &Address::null() {
@@ -12662,18 +12662,18 @@ fn synthesize_legacy_call_argument(
                 synthesize_surface_value_in_scope(value, parameter_binding, state, bound_variables)?
             }
         }
-        crate::kernel::program_argument!(ProgramValue::Bool(word)) => {
+        Argument::Program(ProgramValue::Bool(word)) => {
             synthesize_retained_bool(word, parameter_binding, state, bound_variables)?
         }
-        crate::kernel::program_argument!(
-            value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)),
-        ) if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() => {
+        Argument::Program(value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)))
+            if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>
+        {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
         }
         // A word carries its own width. A computed pointer address or tag
         // lowers from its numeric operand. A complete pointer word has an
         // independent identity that a spelling of the number would lose.
-        crate::kernel::program_argument!(value)
+        Argument::Program(value)
             if !matches!(value, ProgramValue::PointerInteger(record) if record.is_opaque_word())
                 && let Some((_, word)) = value.numeric_value().written_integer_operand() =>
         {
@@ -12681,24 +12681,22 @@ fn synthesize_legacy_call_argument(
             // As `raise_call`: an `int32` literal argument is written bare.
             unsuffixed_int32_literal(&raised).unwrap_or(raised)
         }
-        crate::kernel::PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
-            value,
-        )) => raise_operand_word(
+        Argument::Machine(value) => raise_operand_word(
             Some(value.ty()),
             MachineOperandView::Shared(value.written_producer()),
             parameter_binding,
             state,
             bound_variables,
         )?,
-        crate::kernel::PureFunctionArgument::Integer(value) => {
+        Argument::Integer(value) => {
             synthesize_surface_integer(value, parameter_binding, state, bound_variables)?
         }
-        crate::kernel::PureFunctionArgument::Algebraic(value) => {
+        Argument::Algebraic(value) => {
             synthesize_surface_algebraic(value, parameter_binding, state, bound_variables)?
         }
         // A substituted call can retain its written array slot. Project that
         // slot to the same state-bearing operand as a freshly lowered call.
-        crate::kernel::PureFunctionArgument::ArrayRef {
+        Argument::ArrayRef {
             pointer: ProgramValue::Pointer(_),
             ..
         } => {
@@ -16887,10 +16885,9 @@ fn synthesize_surface_algebraic_unaudited(
                         {
                             return ty == &term.algebraic_type && held == variable;
                         }
-                        matches!(
-                            root.written_argument(),
-                            Some(crate::kernel::program_argument!(held)) if matches_written(held)
-                        )
+                        root.written_argument()
+                            .and_then(|arg| arg.program_input())
+                            .is_some_and(matches_written)
                     }
                 }
             };

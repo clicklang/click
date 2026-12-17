@@ -1611,7 +1611,7 @@ fn memory_region_write_obligation_outcome(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<StatementOutcome> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast =
         crate::kernel::search::FastOperationScope::enter("memory region write borrow check");
     let storage = storage_range(pointer, bytes.into());

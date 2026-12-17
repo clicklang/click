@@ -76,9 +76,9 @@ thread_local! {
 
 /// Retain observations only while lowering and applying an explicit preservation step.
 /// Nested scopes have isolated tables; dropping a scope restores its caller.
-pub(crate) struct ReadScope(Option<Reads>);
+pub struct ReadScope(Option<Reads>);
 impl ReadScope {
-    pub(crate) fn enter() -> Self {
+    pub fn enter() -> Self {
         Self(READS.with(|reads| reads.replace(Some(Reads::default()))))
     }
 }
@@ -324,7 +324,7 @@ mod tests {
 /// A selected field, supplied by the resource-field evaluator. No ambient
 /// resource or field search is needed to apply the preservation primitive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct FieldSelection {
+pub struct FieldSelection {
     pub(crate) identity: InstanceId,
     pub(crate) index: usize,
 }
@@ -332,12 +332,12 @@ thread_local! {
     static FIELD_SELECTION: std::cell::RefCell<Option<Result<Option<FieldSelection>, ()>>> = const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) struct FieldScope(Option<Result<Option<FieldSelection>, ()>>);
+pub struct FieldScope(Option<Result<Option<FieldSelection>, ()>>);
 impl FieldScope {
-    pub(crate) fn enter() -> Self {
+    pub fn enter() -> Self {
         Self(FIELD_SELECTION.with(|slot| slot.replace(Some(Ok(None)))))
     }
-    pub(crate) fn selected(&self) -> Result<Option<FieldSelection>, &'static str> {
+    pub fn selected(&self) -> Result<Option<FieldSelection>, &'static str> {
         FIELD_SELECTION.with(|slot| *slot.borrow().as_ref().unwrap())
             .map_err(|_| "preserve must select one resource field; split compound observations into explicit links")
     }
@@ -347,7 +347,7 @@ impl Drop for FieldScope {
         FIELD_SELECTION.with(|slot| *slot.borrow_mut() = self.0.take());
     }
 }
-pub(crate) fn record_field(instance: &ResourceInstance, index: usize) {
+pub fn record_field(instance: &ResourceInstance, index: usize) {
     FIELD_SELECTION.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(selection) = slot.as_mut() else {

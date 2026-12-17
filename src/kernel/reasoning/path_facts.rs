@@ -218,7 +218,7 @@ fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Op
     })
 }
 
-pub(crate) fn solve_builtin_prop(proposition: &Proposition) -> bool {
+pub fn solve_builtin_prop(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
             algebraic_terms_equal(left, right)
@@ -2553,19 +2553,19 @@ pub(in crate::kernel) fn decide_with_facts(
         })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CONTEXT_REBUILD_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CONTRACT_PATH_CONTEXT_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_contract_path_context_entries(entries: usize) {
     CONTRACT_PATH_CONTEXT_ENTRIES.with(|count| count.set(count.get() + entries));
 }
 
-#[cfg(test)]
-pub(crate) fn contract_path_context_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn contract_path_context_entries() -> usize {
     CONTRACT_PATH_CONTEXT_ENTRIES.with(std::cell::Cell::get)
 }
 
@@ -2578,18 +2578,18 @@ pub(crate) fn contract_path_context_entries() -> usize {
 /// context from a growing list once per item shows as quadratic work; this
 /// count lets a scaling regression pin the builds alone.
 pub(crate) fn count_context_rebuild_entries(_entries: usize) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_context_entries_for_tests(_entries);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_context_entries_for_tests(entries: usize) {
     CONTEXT_REBUILD_ENTRIES.with(|count| count.set(count.get() + entries));
 }
 
 /// The context entries built so far on this thread, charged or not.
-#[cfg(test)]
-pub(crate) fn context_rebuild_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn context_rebuild_entries() -> usize {
     CONTEXT_REBUILD_ENTRIES.with(std::cell::Cell::get)
 }
 

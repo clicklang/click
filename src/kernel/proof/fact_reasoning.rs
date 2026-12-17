@@ -6,9 +6,9 @@ pub(in crate::kernel) use computation::{
     closed_algebraic_if_comparison, closed_integer_if_comparison, is_literal_value_if_guard_root,
     literal_value_if_guard, reduce_known_int32_match_comparison,
 };
-pub(crate) use computation::{computes_leaf, trivial_condition_value};
-pub(crate) use known_bridges::literal_mask_bounds;
-pub(crate) use known_bridges::{
+pub use computation::{computes_leaf, trivial_condition_value};
+pub use known_bridges::literal_mask_bounds;
+pub use known_bridges::{
     is_quotient_remainder_order, known_bridge_leaf, known_shifted_one, pointer_projection_source,
 };
 pub(in crate::kernel) use known_bridges::{
@@ -19,7 +19,7 @@ use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::*;
 
-pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
+pub fn normalizes_context_free(goal: &Proposition) -> bool {
     if let Some(reduced) = closed_algebraic_if_comparison(goal)
         && normalizes_context_free(&reduced)
     {
@@ -218,7 +218,7 @@ fn retained_affine_proofs_keep_shared_work_and_read_selection() {
 /// top-level conjunction, disjunction, and implication construction must be
 /// explicit, while the remaining logical constructors continue through the
 /// compatibility path below.
-pub(crate) fn normalizes_context_free_leaf(goal: &Proposition) -> bool {
+pub fn normalizes_context_free_leaf(goal: &Proposition) -> bool {
     if matches!(
         goal,
         Proposition::And(_, _)
@@ -283,7 +283,7 @@ pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> 
 
 /// Exchange operands and mirror the relation without changing polarity.
 /// This also works for float orders with NaNs, unlike taking a complement.
-pub(crate) fn mirrored_comparison_leaf(leaf: &Proposition) -> Option<Proposition> {
+pub fn mirrored_comparison_leaf(leaf: &Proposition) -> Option<Proposition> {
     if let Proposition::Equal(left, right) = leaf {
         return Some(Proposition::Equal(right.clone(), left.clone()));
     }
@@ -359,7 +359,7 @@ fn instance_guard_folds_to_true(guard: &Proposition) -> bool {
 /// Whether an instance guard folds to false the same way: one false conjunct
 /// refutes a conjunction, and a disjunction needs both sides refuted. Each
 /// leaf is refuted through the normalization leaf on its negation.
-pub(crate) fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
+pub fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
     match guard {
         Proposition::And(left, right) => {
             instance_guard_folds_to_false(left) || instance_guard_folds_to_false(right)
@@ -371,12 +371,12 @@ pub(crate) fn instance_guard_folds_to_false(guard: &Proposition) -> bool {
     }
 }
 
-pub(crate) use crate::kernel::spec::is_single_normalization_condition;
+pub use crate::kernel::spec::is_single_normalization_condition;
 
 /// Reduce checked, explicitly cited conditions and equalities established by
 /// the current trusted graph, then normalize the resulting leaf.
 /// Graph queries use the maintained context; they never scan ambient facts.
-pub(crate) fn normalize_using_conditions(
+pub fn normalize_using_conditions(
     goal: &Proposition,
     premises: &[Proposition],
     facts: &super::PureFactStore,
@@ -969,13 +969,13 @@ enum ConstantComparisonSubject {
 }
 
 #[derive(Debug)]
-pub(crate) enum ConditionalNormalizationError {
+pub enum ConditionalNormalizationError {
     UnavailablePremise(#[cfg_attr(not(test), allow(dead_code))] usize),
     UnsupportedPremise(#[cfg_attr(not(test), allow(dead_code))] usize),
     DoesNotNormalize,
 }
 
-pub(crate) enum ForallInstantiationError {
+pub enum ForallInstantiationError {
     RequiresUniversal,
     /// The argument's carrier is not the binder's sort.
     ArgumentSort,
@@ -989,14 +989,14 @@ pub(crate) enum ForallInstantiationError {
 /// carrier. Machine words retain their width and signedness, and pointers
 /// retain their subobject provenance.
 #[derive(Clone, Debug)]
-pub(crate) enum InstanceArgument {
+pub enum InstanceArgument {
     Machine(StoredProgramValue),
     Algebraic(AlgebraicTerm),
     Integer(SharedIntegerTerm),
     Pointer(Pointer),
 }
 
-pub(crate) fn discharge_instantiated_guards(
+pub fn discharge_instantiated_guards(
     instantiated: Proposition,
     premises: &[Proposition],
 ) -> Result<(Vec<Proposition>, Proposition), ForallInstantiationError> {
@@ -1112,7 +1112,7 @@ pub(crate) fn is_implicit_fact_transport_context(proposition: &Proposition) -> b
 /// The fixed set of condition forms accepted by
 /// `condition_polarity_equivalent`. Callers can probe an exact index for these
 /// instead of maintaining another project-sized index.
-pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposition> {
+pub fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposition> {
     polarity_forms_by(proposition, OrderFamilies::Word32)
 }
 
@@ -1121,7 +1121,7 @@ pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposi
 /// closers (`close()`, and the written step that adds the goal under its
 /// other spelling) probe an exact index for these; the planners and
 /// availability paths keep [`condition_polarity_forms`].
-pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
+pub fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     let Some((source, value)) = condition_claim(proposition) else {
         return polarity_forms_by(proposition, OrderFamilies::All);
     };
@@ -1354,7 +1354,7 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     forms
 }
 
-pub(crate) fn exact_fact_is_available(
+pub fn exact_fact_is_available(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> bool {
@@ -1365,7 +1365,7 @@ pub(crate) fn exact_fact_is_available(
 /// Native/shared equality aliases belong at these explicit checking boundaries;
 /// exposing them to general candidate matching creates new search branches.
 /// Traverse each listed conjunction once, without rebuilding a fact context.
-pub(crate) fn listed_comparison_fact_is_available(
+pub fn listed_comparison_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
 ) -> bool {
@@ -1534,7 +1534,7 @@ pub(crate) fn separation_bridged_fact_is_available(
         && separation_bridged_available(required, available, assumptions, framing)
 }
 
-pub(crate) fn exact_fact_contains_conjunct(fact: &Proposition, required: &Proposition) -> bool {
+pub fn exact_fact_contains_conjunct(fact: &Proposition, required: &Proposition) -> bool {
     condition_polarity_equivalent(fact, required)
         || matches!((fact, required),
             (Proposition::ForAll { .. }, Proposition::ForAll { .. })
@@ -1545,7 +1545,7 @@ pub(crate) fn exact_fact_contains_conjunct(fact: &Proposition, required: &Propos
                 || exact_fact_contains_conjunct(right, required))
 }
 
-pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Proposition) -> bool {
+pub fn propositions_are_exact_negations(left: &Proposition, right: &Proposition) -> bool {
     match (left, right) {
         (
             Proposition::ConditionIs(left_condition, left_value),
@@ -1571,7 +1571,7 @@ pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Propo
 /// `b >= a`, `a < b` and `not (a >= b)`). This is the equivalence every
 /// availability path and planner accepts; [`order_claim_equivalent`] extends
 /// it to the other order families for the explicit closers.
-pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
+pub fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
     if shared_orders_match(left, right, true) || left == right {
         return true;
     }
@@ -1607,7 +1607,7 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// mirrored or complemented over the same operands. Two
 /// [`condition_polarity_equivalent`] propositions that differ in anything
 /// else, such as an operand or the comparison kind, do not.
-pub(crate) fn differs_only_in_polarity(left: &Proposition, right: &Proposition) -> bool {
+pub fn differs_only_in_polarity(left: &Proposition, right: &Proposition) -> bool {
     shared_orders_match(left, right, false)
         || matches!(
             (condition_claim(left), condition_claim(right)),
@@ -1619,7 +1619,7 @@ pub(crate) fn differs_only_in_polarity(left: &Proposition, right: &Proposition) 
 /// [`condition_polarity_equivalent`] over every order family the kernel
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
-pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
+pub fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
     shared_orders_match(left, right, false)
         || mirrored_float_claims_match(left, right)
         || polarity_equivalent_by(left, right, OrderFamilies::All)
@@ -1988,7 +1988,7 @@ fn canonical_order(
     }
 }
 
-pub(crate) fn quantified_equivalent_available_fact(
+pub fn quantified_equivalent_available_fact(
     required: &Proposition,
     available: &[Proposition],
 ) -> Option<Proposition> {
@@ -2228,7 +2228,7 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
     }
 }
 
-pub(crate) fn atomic_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
+pub fn atomic_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
     let mut next = Some(proposition);
     let mut pending = Vec::new();
     std::iter::from_fn(move || {
@@ -2262,7 +2262,7 @@ pub(crate) fn exactly_available_fact(
         .find_map(|fact| matching_conjunct(fact, required))
 }
 
-pub(crate) fn directly_matching_separation_fact(
+pub fn directly_matching_separation_fact(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> Option<Proposition> {
@@ -2300,7 +2300,7 @@ pub(crate) fn directly_matching_separation_fact_under(
     })
 }
 
-pub(crate) fn directly_covering_loadability_fact(
+pub fn directly_covering_loadability_fact(
     required: &Proposition,
     available: &(impl super::PropositionSource + ?Sized),
 ) -> Option<Proposition> {
@@ -2320,14 +2320,14 @@ pub(crate) fn directly_covering_loadability_fact(
 /// decide this against a whole fact list through the list's conjunct index
 /// (`PureFactList::directly_conflicts_with`); this pairwise form is its
 /// specification, which the list's tests check it against.
-#[cfg(test)]
-pub(crate) fn exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub fn exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
     let left = left.clone();
     let right = right.clone();
     normalized_exact_facts_directly_conflict(&left, &right)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn normalized_exact_facts_directly_conflict(left: &Proposition, right: &Proposition) -> bool {
     match (left, right) {
         (Proposition::And(first, second), _) => {
@@ -2358,10 +2358,7 @@ fn normalized_exact_facts_directly_conflict(left: &Proposition, right: &Proposit
 /// retained atomic memory/resource checker. There is no logical search, so a
 /// contradiction that needs a derivation is reported as "no conflict" and the
 /// fact stays; the consumers all treat this as a suppression or vacuity hint.
-pub(crate) fn fact_conflicts_with_assumptions(
-    fact: &Proposition,
-    assumptions: &PureFactContext,
-) -> bool {
+pub fn fact_conflicts_with_assumptions(fact: &Proposition, assumptions: &PureFactContext) -> bool {
     let refuted = |goal: Proposition| {
         crate::kernel::prelude::required_obligation_is_exactly_discharged(assumptions, &goal)
     };
@@ -3823,7 +3820,7 @@ pub(crate) fn condition_bridged_fact_is_available(
 /// candidates are the facts sharing the required proposition's state-blind
 /// key, selected by one pass over the slice, as the exact slice checks beside
 /// it already do.
-pub(crate) fn condition_bridged_fact_is_available_among(
+pub fn condition_bridged_fact_is_available_among(
     required: &Proposition,
     facts: &(impl super::PropositionSource + ?Sized),
     assumptions: &PureFactContext,
@@ -5137,10 +5134,7 @@ mod index_sum_offset_tests {
 }
 
 /// Decide the supplied proposition without premise discovery.
-pub(crate) fn holds_by_lookup_or_decision(
-    context: &PureFactContext,
-    proposition: &Proposition,
-) -> bool {
+pub fn holds_by_lookup_or_decision(context: &PureFactContext, proposition: &Proposition) -> bool {
     if context.proves_exact(proposition) {
         return true;
     }

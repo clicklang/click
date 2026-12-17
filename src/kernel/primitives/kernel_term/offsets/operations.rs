@@ -30,7 +30,7 @@ impl KernelAddressOffset {
 }
 
 impl SharedAddressOffset {
-    pub(crate) fn as_const(&self) -> Option<i64> {
+    pub fn as_const(&self) -> Option<i64> {
         self.0.constant
     }
 
@@ -287,7 +287,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
     a
 }
 impl KernelTerm {
-    pub(crate) fn address_offset_equal_raw(arguments: [SharedAddressOffset; 2]) -> Self {
+    pub fn address_offset_equal_raw(arguments: [SharedAddressOffset; 2]) -> Self {
         Self::intern(
             KernelType::Bool,
             KernelTermNode::AddressOffsetEqual { arguments },

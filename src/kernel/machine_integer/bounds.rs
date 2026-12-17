@@ -38,7 +38,7 @@ fn unsigned_constant(literal: &KernelMachineLiteral) -> Option<BigInt> {
 
 /// A count literal keeps its own promoted type, which need not be the
 /// shifted operand's type (for example a uint64 shifted by an int32 literal).
-pub(crate) fn constant_shift_count(count: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
+pub fn constant_shift_count(count: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
     let literal = count.written_literal()?;
     let (format, _) = literal.written_bits();
     literal.constant_at(format)?.to_integer().to_u32()
@@ -62,10 +62,7 @@ pub(crate) fn positive_literal_remainder_divisor(
 /// divisor that is not a positive constant of the value's format, a shift
 /// by the width or more, an unsigned remainder's lower bound, and a format
 /// with no division nodes (`representation::view_division`) have none.
-pub(crate) fn operation_bound(
-    value: &SharedMachineIntegerTerm,
-    upper: bool,
-) -> Option<Proposition> {
+pub fn operation_bound(value: &SharedMachineIntegerTerm, upper: bool) -> Option<Proposition> {
     let ty = value.ty();
     let format = ty.format();
     let signed = format.is_signed();

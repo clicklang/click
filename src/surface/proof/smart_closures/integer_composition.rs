@@ -1276,7 +1276,7 @@ pub(super) fn note_refusal(message: impl Into<String>) {
     LAST_FAILURE.with(|failure| *failure.borrow_mut() = Some(message));
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Close an impossible branch by establishing the selected fact's
     /// opposite. Only the written comparison enters the algebra planner.
     pub(in crate::surface::proof) fn close_refuted_fact(
@@ -2316,7 +2316,7 @@ mod tests {
             conclusion: depth,
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::apply_integer_composition(
+            crate::surface::proof::ProofSearch::apply_integer_composition(
                 &root,
                 &plan,
                 &[(premise, surface)],
@@ -2437,7 +2437,7 @@ mod tests {
             nodes,
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::apply_integer_composition(
+            crate::surface::proof::ProofSearch::apply_integer_composition(
                 &root,
                 &plan,
                 &pairs,

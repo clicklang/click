@@ -111,7 +111,7 @@ pub(super) struct FactPresentation {
 }
 
 impl FactPresentation {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn get(&self, index: usize) -> Option<&Proposition> {
         self.entries.get_index(index).map(|(_, fact)| fact.as_ref())
     }

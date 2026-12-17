@@ -1,7 +1,7 @@
 //! Search exposes historical endpoint equalities as ordinary, explicit facts.
 use super::*;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the individual effects that a selected indexed read survived.
     /// Every proposed footprint separation and preservation is checked in
     /// an ordinary have. The final equality checks the goal's actual points.
