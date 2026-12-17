@@ -1335,10 +1335,19 @@ impl<'a> Planner<'a> {
             })?;
             sum = next;
         }
-        if sum == *target {
+        self.weaken_affine_sum(node, &sum, target)
+    }
+
+    fn weaken_affine_sum(
+        &mut self,
+        node: usize,
+        total: &SignedArithmeticClaim,
+        target: &SignedArithmeticClaim,
+    ) -> Option<usize> {
+        if total == target {
             return Some(node);
         }
-        if sum.terms != target.terms || sum.constant < target.constant {
+        if total.terms != target.terms || total.constant < target.constant {
             return None;
         }
         let trivial = self.push(SignedArithmeticNode::Trivial {
@@ -1346,7 +1355,7 @@ impl<'a> Planner<'a> {
                 carrier: target.carrier,
                 relation: SignedArithmeticRelation::LessEqual,
                 terms: BTreeMap::new(),
-                constant: &target.constant - &sum.constant,
+                constant: &target.constant - &total.constant,
             },
         })?;
         self.push(SignedArithmeticNode::Add {
@@ -1473,25 +1482,7 @@ impl<'a> Planner<'a> {
             });
         }
         let (node, total) = sum?;
-        if total == *target {
-            return Some(node);
-        }
-        if total.terms != target.terms || total.constant < target.constant {
-            return None;
-        }
-        let trivial = self.push(SignedArithmeticNode::Trivial {
-            result: SignedArithmeticClaim {
-                carrier: target.carrier,
-                relation: SignedArithmeticRelation::LessEqual,
-                terms: BTreeMap::new(),
-                constant: &target.constant - &total.constant,
-            },
-        })?;
-        self.push(SignedArithmeticNode::Add {
-            left: node,
-            right: trivial,
-            result: target.clone(),
-        })
+        self.weaken_affine_sum(node, &total, target)
     }
 
     /// A two-premise sum where one addend is a direction of an equality

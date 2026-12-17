@@ -7612,6 +7612,17 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
     resource: &ResourceClause,
     substitutions: &ContractSubstitutions<'_>,
 ) -> Result<ResourceClause, String> {
+    let rename = |binding: &ResourceInstanceBinding| {
+        let mut renamed = binding.clone();
+        if let Some(name) = binding
+            .identity
+            .instance()
+            .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
+        {
+            renamed.name = name;
+        }
+        renamed
+    };
     match resource {
         ResourceClause::Conditional {
             condition,
@@ -7627,17 +7638,7 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
             )?),
         }),
         ResourceClause::Named { binding, resource } => Ok(ResourceClause::Named {
-            binding: match binding
-                .identity
-                .instance()
-                .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
-            {
-                Some(name) => ResourceInstanceBinding {
-                    name,
-                    ..binding.clone()
-                },
-                None => binding.clone(),
-            },
+            binding: rename(binding),
             resource: Box::new(substitute_resource_clause_for_summary_in(
                 resource,
                 substitutions,
@@ -7683,22 +7684,7 @@ pub(in crate::surface) fn substitute_resource_clause_for_summary_in(
                 .iter()
                 .map(|resource| substitute_resource_clause_for_summary_in(resource, substitutions))
                 .collect::<Result<_, _>>()?,
-            resource_arguments: resource_arguments
-                .iter()
-                .map(|binding| {
-                    match binding
-                        .identity
-                        .instance()
-                        .and_then(|identity| substitutions.instance_rename(&binding.name, identity))
-                    {
-                        Some(name) => ResourceInstanceBinding {
-                            name,
-                            ..binding.clone()
-                        },
-                        None => binding.clone(),
-                    }
-                })
-                .collect(),
+            resource_arguments: resource_arguments.iter().map(rename).collect(),
             access: *access,
             kind: *kind,
             name: name.clone(),

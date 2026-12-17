@@ -2751,6 +2751,29 @@ impl AnnotationLowerer<'_> {
 /// lowering reads as an Integer has its typed form. Any other construct is
 /// refused as an internal error: no checked clause reaches one.
 impl Elaborator<'_> {
+    /// Use the selected scope when available. Otherwise keep the current
+    /// typing and let lowering resolve the state reference itself.
+    fn state_surface_term(
+        &self,
+        selector: Option<crate::surface::ProgramPointSelector>,
+        expression: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+        elaborate: impl FnOnce(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
+    ) -> SurfaceTerm {
+        let scope = match &selector {
+            Some(point) => typing.at_point(point, &self.point_inputs()).ok().flatten(),
+            None => typing.at_entry(&self.point_inputs()).ok(),
+        };
+        let operand = Box::new(match &scope {
+            Some(scope) => elaborate(self, expression, &typing.over(&**scope)),
+            None => elaborate(self, expression, typing),
+        });
+        match selector {
+            Some(selector) => SurfaceTerm::At { selector, operand },
+            None => SurfaceTerm::Old { operand },
+        }
+    }
+
     pub(super) fn integer_surface_term(
         &self,
         term: SyntaxTerm,
@@ -3024,32 +3047,17 @@ impl Elaborator<'_> {
             // A state reference's operand is typed where it is read, in that
             // point's scope, or in this one where the point has none here.
             SyntaxTerm::Old(operand) => {
-                let entry = typing.at_entry(&self.point_inputs()).ok();
-                let operand = match &entry {
-                    Some(entry) => self.integer_surface_term(*operand, &typing.over(&**entry)),
-                    None => self.integer_surface_term(*operand, typing),
-                };
-                SurfaceTerm::Old {
-                    operand: Box::new(operand),
-                }
+                self.state_surface_term(None, *operand, typing, Self::integer_surface_term)
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } => {
-                let scope = typing
-                    .at_point(&selector, &self.point_inputs())
-                    .ok()
-                    .flatten();
-                let operand = match &scope {
-                    Some(scope) => self.integer_surface_term(*expression, &typing.over(&**scope)),
-                    None => self.integer_surface_term(*expression, typing),
-                };
-                SurfaceTerm::At {
-                    selector,
-                    operand: Box::new(operand),
-                }
-            }
+            } => self.state_surface_term(
+                Some(selector),
+                *expression,
+                typing,
+                Self::integer_surface_term,
+            ),
             SyntaxTerm::RangeFold {
                 start,
                 end,
@@ -4183,46 +4191,17 @@ impl Elaborator<'_> {
             // A state reference's operand is typed where it is read, in
             // that point's scope.
             SyntaxTerm::Old(operand) => {
-                // Where the entry has no scope of its own here, the operand
-                // is typed in this one: its names' types do not depend on
-                // the point, and lowering resolves the point itself.
-                let entry = typing.at_entry(&self.point_inputs()).ok();
-                let operand = match &entry {
-                    Some(entry) => self.native_surface_term(*operand, &typing.over(&**entry)),
-                    None => self.native_surface_term(*operand, typing),
-                };
-                SurfaceTerm::Old {
-                    operand: Box::new(operand),
-                }
+                self.state_surface_term(None, *operand, typing, Self::native_surface_term)
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } => {
-                let term = SyntaxTerm::At {
-                    selector,
-                    expression,
-                };
-                let SyntaxTerm::At {
-                    selector,
-                    expression,
-                } = term
-                else {
-                    unreachable!("rebuilt above");
-                };
-                let scope = typing
-                    .at_point(&selector, &self.point_inputs())
-                    .ok()
-                    .flatten();
-                let operand = match &scope {
-                    Some(scope) => self.native_surface_term(*expression, &typing.over(&**scope)),
-                    None => self.native_surface_term(*expression, typing),
-                };
-                SurfaceTerm::At {
-                    selector,
-                    operand: Box::new(operand),
-                }
-            }
+            } => self.state_surface_term(
+                Some(selector),
+                *expression,
+                typing,
+                Self::native_surface_term,
+            ),
             SyntaxTerm::Exact(operand) => SurfaceTerm::Exact {
                 place: diagnostics::describe_contract_expression(&operand),
                 operand: boxed_native(*operand),
@@ -5891,32 +5870,17 @@ impl Elaborator<'_> {
                 right: Box::new(self.sequence_surface_term(*right, typing)),
             },
             SyntaxTerm::Old(operand) => {
-                let entry = typing.at_entry(&self.point_inputs()).ok();
-                let operand = match &entry {
-                    Some(entry) => self.sequence_surface_term(*operand, &typing.over(&**entry)),
-                    None => self.sequence_surface_term(*operand, typing),
-                };
-                SurfaceTerm::Old {
-                    operand: Box::new(operand),
-                }
+                self.state_surface_term(None, *operand, typing, Self::sequence_surface_term)
             }
             SyntaxTerm::At {
                 selector,
                 expression,
-            } => {
-                let scope = typing
-                    .at_point(&selector, &self.point_inputs())
-                    .ok()
-                    .flatten();
-                let operand = match &scope {
-                    Some(scope) => self.sequence_surface_term(*expression, &typing.over(&**scope)),
-                    None => self.sequence_surface_term(*expression, typing),
-                };
-                SurfaceTerm::At {
-                    selector,
-                    operand: Box::new(operand),
-                }
-            }
+            } => self.state_surface_term(
+                Some(selector),
+                *expression,
+                typing,
+                Self::sequence_surface_term,
+            ),
             // Lowering reads no other form as a sequence.
             _ => SurfaceTerm::Refused {
                 message: "sequence equality requires a sequence on both sides".to_string(),

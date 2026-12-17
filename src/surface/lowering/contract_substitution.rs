@@ -1919,49 +1919,8 @@ pub(in crate::surface) fn apply_contract_lets_to_segment(
     bindings: &[ContractLetBinding],
 ) -> Result<ContractSegment, String> {
     let substitutions = contract_let_substitutions(bindings)?;
-    let surface = match segment.surface {
-        ContractSegmentSurface::Range { base, start, end } => ContractSegmentSurface::Range {
-            base: substitute_contract_expression(&base, &substitutions)?,
-            start: substitute_contract_expression(&start, &substitutions)?,
-            end: substitute_contract_expression(&end, &substitutions)?,
-        },
-        ContractSegmentSurface::StructRange {
-            base,
-            start,
-            end,
-            layout,
-        } => ContractSegmentSurface::StructRange {
-            base: substitute_contract_expression(&base, &substitutions)?,
-            start: substitute_contract_expression(&start, &substitutions)?,
-            end: substitute_contract_expression(&end, &substitutions)?,
-            layout: layout.clone(),
-        },
-        ContractSegmentSurface::Field {
-            base,
-            name,
-            element_width,
-            element_type,
-            value_bytes,
-        } => ContractSegmentSurface::Field {
-            base: base
-                .map(|base| substitute_contract_expression(&base, &substitutions).map(Box::new))
-                .transpose()?,
-            name,
-            element_width,
-            element_type,
-            value_bytes,
-        },
-        surface => surface,
-    };
-    let segment = ContractSegment {
-        element_type: segment.element_type,
-        uninitialized: segment.uninitialized,
-        state: segment.state,
-        base: substitute_program_expression(&segment.base, &substitutions)?,
-        start: substitute_program_expression(&segment.start, &substitutions)?,
-        end: substitute_program_expression(&segment.end, &substitutions)?,
-        surface,
-    };
+    let segment =
+        substitute_contract_segment(&segment, &ContractSubstitutions::new(&substitutions))?;
     reject_contract_where_let_references(
         &contract_segment_referenced_names(&segment),
         bindings,
