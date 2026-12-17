@@ -1916,25 +1916,60 @@ fn collect_algebraic_value_bound_identities(
     }
 }
 
+/// The borrowed inputs shared by variable collectors. A pointer word
+/// visits its numeric representation before its pointer, just as two values.
+enum CollectionValue<'a> {
+    Void,
+    Parameter(&'a AlgebraicTerm),
+    Pointer(&'a Pointer, Option<&'a ProgramValue>),
+    Integer(MachineOperandView<'a>),
+    Bool(MachineOperandView<'a>),
+    Float(&'a KernelTerm),
+}
+
+fn collection_value(value: &ProgramValue) -> CollectionValue<'_> {
+    match value {
+        ProgramValue::Void => CollectionValue::Void,
+        ProgramValue::Parameter(term) => CollectionValue::Parameter(term),
+        ProgramValue::Pointer(pointer) => CollectionValue::Pointer(pointer, None),
+        ProgramValue::PointerInteger(record) => {
+            CollectionValue::Pointer(&record.pointer, Some(&record.numeric))
+        }
+        ProgramValue::Bool(bits) => CollectionValue::Bool(bits.operand_view()),
+        ProgramValue::Float32(bits) => CollectionValue::Float(bits.root()),
+        ProgramValue::Float64(bits) => CollectionValue::Float(bits.root()),
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => CollectionValue::Integer(
+            value
+                .written_integer_operand()
+                .expect("retained integer operand")
+                .1,
+        ),
+    }
+}
+
 fn collect_program_value_bound_identities(
     value: &ProgramValue,
     variables: &mut BTreeSet<Variable>,
     _integer_seen: &mut SeenTerms,
 ) {
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            collect_program_value_bound_identities(&record.numeric, variables, _integer_seen);
-            collect_program_value_bound_identities(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                variables,
-                _integer_seen,
-            );
-        }
-        ProgramValue::Parameter(term) => {
+    match collection_value(value) {
+        CollectionValue::Parameter(term) => {
             collect_algebraic_term_bound_identities(term, variables, _integer_seen)
         }
-        ProgramValue::Void => {}
-        ProgramValue::Pointer(pointer) => {
+        CollectionValue::Void => {}
+        CollectionValue::Pointer(pointer, numeric) => {
+            if let Some(word) = numeric {
+                collect_program_value_bound_identities(word, variables, _integer_seen);
+            }
             for address in pointer.pointers() {
                 if let AddressBase::PureFunctionApplication(application) = &address.base
                     && _integer_seen.pointers.insert(application.id())
@@ -1948,34 +1983,15 @@ fn collect_program_value_bound_identities(
                 collect_bitvector_integer_variables(count, variables);
             }
         }
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
+        CollectionValue::Integer(operand) => {
             collect_bitvector_integer_variables(operand, variables);
         }
-        ProgramValue::Bool(bits) => {
-            collect_bitvector_integer_variables(bits.operand_view(), variables);
+        CollectionValue::Bool(operand) => {
+            collect_bitvector_integer_variables(operand, variables);
         }
-        ProgramValue::Float32(bits) => {
+        CollectionValue::Float(root) => {
             collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::IntegerFree,
-                variables,
-            );
-        }
-        ProgramValue::Float64(bits) => {
-            collect_float_variables(
-                bits.root(),
+                root,
                 retained_folds::FoldVariableRead::IntegerFree,
                 variables,
             );
@@ -3401,29 +3417,9 @@ fn collect_program_value_integer_variables(
     if checked_collection_checkpoint() {
         return;
     }
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            collect_program_value_integer_variables(&record.numeric, variables, seen);
-            collect_program_value_integer_variables(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                variables,
-                seen,
-            );
-        }
-        ProgramValue::Void => {}
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
+    match collection_value(value) {
+        CollectionValue::Void => {}
+        CollectionValue::Integer(operand) => {
             if let Some(call) = operand.counted_application() {
                 collect_application_integer_variables(call.arguments(), variables, seen);
             } else {
@@ -3432,32 +3428,29 @@ fn collect_program_value_integer_variables(
                 });
             }
         }
-        ProgramValue::Bool(value) => {
-            if let Some((_, condition)) = value.operand_view().boolean_conversion() {
+        CollectionValue::Bool(operand) => {
+            if let Some((_, condition)) = operand.boolean_conversion() {
                 if !checked_collection_checkpoint() {
                     collect_stored_condition_integer_variables(&condition, variables);
                 }
             } else {
-                visit_machine_operand_carrier_leaves(value.operand_view(), |leaf| {
+                visit_machine_operand_carrier_leaves(operand, |leaf| {
                     collect_operand_integer_variables_seen(leaf, variables, seen);
                 });
             }
         }
-        ProgramValue::Float32(value) => {
+        CollectionValue::Float(root) => {
             collect_float_variables(
-                value.root(),
+                root,
                 retained_folds::FoldVariableRead::IntegerFree,
                 variables,
             );
         }
-        ProgramValue::Float64(value) => {
-            collect_float_variables(
-                value.root(),
-                retained_folds::FoldVariableRead::IntegerFree,
-                variables,
-            );
+        CollectionValue::Pointer(_, Some(word)) => {
+            collect_program_value_integer_variables(word, variables, seen);
+            checked_collection_checkpoint();
         }
-        ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {}
+        CollectionValue::Pointer(_, None) | CollectionValue::Parameter(_) => {}
     }
 }
 
@@ -4710,36 +4703,16 @@ fn collect_capture_variables_in_program_value(
     if checked_collection_checkpoint() {
         return;
     }
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            collect_capture_variables_in_program_value(&record.numeric, variables, integer_seen);
-            collect_capture_variables_in_program_value(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                variables,
-                integer_seen,
-            );
-        }
-        ProgramValue::Parameter(term) => {
+    match collection_value(value) {
+        CollectionValue::Parameter(term) => {
             collect_capture_variables_in_algebraic_term(term, variables, integer_seen)
         }
-        ProgramValue::Void => {}
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
+        CollectionValue::Void => {}
+        CollectionValue::Integer(operand) => {
             collect_machine_capture_variables_seen(operand, variables, integer_seen)
         }
-        ProgramValue::Bool(bits) => {
-            if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
+        CollectionValue::Bool(operand) => {
+            if let Some((_, condition)) = operand.boolean_conversion() {
                 if !checked_collection_checkpoint() {
                     collect_condition_capture_variables(
                         condition.variable_collection_view(),
@@ -4748,28 +4721,23 @@ fn collect_capture_variables_in_program_value(
                     );
                 }
             } else {
-                collect_machine_capture_variables_seen(
-                    bits.operand_view(),
-                    variables,
-                    integer_seen,
-                );
+                collect_machine_capture_variables_seen(operand, variables, integer_seen);
             }
         }
-        ProgramValue::Float32(bits) => {
+        CollectionValue::Float(root) => {
             collect_float_variables(
-                bits.root(),
+                root,
                 retained_folds::FoldVariableRead::MachineCapture,
                 variables,
             );
         }
-        ProgramValue::Float64(bits) => {
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::MachineCapture,
-                variables,
-            );
-        }
-        ProgramValue::Pointer(pointer) => {
+        CollectionValue::Pointer(pointer, numeric) => {
+            if let Some(word) = numeric {
+                collect_capture_variables_in_program_value(word, variables, integer_seen);
+                if checked_collection_checkpoint() {
+                    return;
+                }
+            }
             for address in pointer.pointers() {
                 collect_pointer_capture_variables(address, variables, integer_seen);
             }
@@ -5654,47 +5622,32 @@ fn collect_program_value_scope_summary(
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
     }
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            let mut summary = collect_program_value_scope_summary(&record.numeric, summaries);
-            summary.merge(collect_program_value_scope_summary(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                summaries,
-            ));
-            summary
-        }
-        ProgramValue::Parameter(term) => collect_algebraic_scope_summary(term, summaries),
-        ProgramValue::Void => IntegerScopeSummary::default(),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
+    match collection_value(value) {
+        CollectionValue::Parameter(term) => collect_algebraic_scope_summary(term, summaries),
+        CollectionValue::Void => IntegerScopeSummary::default(),
+        CollectionValue::Integer(operand) => {
             collect_machine_operand_scope_summary(operand, summaries)
         }
-        ProgramValue::Bool(term) => {
-            if let Some((_, condition)) = term.operand_view().boolean_conversion() {
+        CollectionValue::Bool(operand) => {
+            if let Some((_, condition)) = operand.boolean_conversion() {
                 if checked_collection_checkpoint() {
                     IntegerScopeSummary::default()
                 } else {
                     collect_condition_scope_summary(condition.variable_collection_view(), summaries)
                 }
             } else {
-                collect_machine_operand_scope_summary(term.operand_view(), summaries)
+                collect_machine_operand_scope_summary(operand, summaries)
             }
         }
-        ProgramValue::Float32(term) => collect_float_scope_summary(term.root(), summaries),
-        ProgramValue::Float64(term) => collect_float_scope_summary(term.root(), summaries),
-        ProgramValue::Pointer(pointer) => {
+        CollectionValue::Float(root) => collect_float_scope_summary(root, summaries),
+        CollectionValue::Pointer(pointer, numeric) => {
             let mut summary = IntegerScopeSummary::default();
+            if let Some(word) = numeric {
+                summary = collect_program_value_scope_summary(word, summaries);
+                if checked_collection_checkpoint() {
+                    return summary;
+                }
+            }
             for address in pointer.pointers() {
                 summary.merge(collect_pointer_scope_summary(address, summaries));
             }
@@ -6150,62 +6103,38 @@ impl BinderVariables<'_> {
         if checked_collection_checkpoint() {
             return;
         }
-        match value {
-            ProgramValue::PointerInteger(record) => {
-                self.program_value(&record.numeric);
-                self.program_value(&ProgramValue::Pointer(*record.pointer.clone()));
-            }
-            ProgramValue::Parameter(term) => self.algebraic_term(term),
-            ProgramValue::Void => {}
-            value @ (ProgramValue::Int8(_)
-            | ProgramValue::UInt8(_)
-            | ProgramValue::Int16(_)
-            | ProgramValue::UInt16(_)
-            | ProgramValue::Int32(_)
-            | ProgramValue::UInt32(_)
-            | ProgramValue::Int64(_)
-            | ProgramValue::UInt64(_)
-            | ProgramValue::Int128(_)
-            | ProgramValue::UInt128(_)) => {
-                let (_, operand) = value
-                    .written_integer_operand()
-                    .expect("retained integer operand");
-                self.machine(operand)
-            }
-            ProgramValue::Bool(bits) => {
-                if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
+        match collection_value(value) {
+            CollectionValue::Parameter(term) => self.algebraic_term(term),
+            CollectionValue::Void => {}
+            CollectionValue::Integer(operand) => self.machine(operand),
+            CollectionValue::Bool(operand) => {
+                if let Some((_, condition)) = operand.boolean_conversion() {
                     if !checked_collection_checkpoint() {
                         self.condition(condition.variable_collection_view());
                     }
                 } else {
-                    self.machine(bits.operand_view());
+                    self.machine(operand);
                 }
             }
-            ProgramValue::Float32(bits) => {
+            CollectionValue::Float(root) => {
                 collect_float_variables(
-                    bits.root(),
+                    root,
                     retained_folds::FoldVariableRead::IntegerBinders,
                     self.integers,
                 );
                 collect_float_variables(
-                    bits.root(),
+                    root,
                     retained_folds::FoldVariableRead::MachineBinders,
                     self.machines,
                 );
             }
-            ProgramValue::Float64(bits) => {
-                collect_float_variables(
-                    bits.root(),
-                    retained_folds::FoldVariableRead::IntegerBinders,
-                    self.integers,
-                );
-                collect_float_variables(
-                    bits.root(),
-                    retained_folds::FoldVariableRead::MachineBinders,
-                    self.machines,
-                );
-            }
-            ProgramValue::Pointer(pointer) => {
+            CollectionValue::Pointer(pointer, numeric) => {
+                if let Some(word) = numeric {
+                    self.program_value(word);
+                    if checked_collection_checkpoint() {
+                        return;
+                    }
+                }
                 for address in pointer.pointers() {
                     self.pointer(address);
                 }
@@ -7535,49 +7464,26 @@ pub fn collect_program_value_bitvector_variables(
     value: &ProgramValue,
     variables: &mut BTreeSet<Variable>,
 ) {
-    match value {
-        ProgramValue::PointerInteger(record) => {
-            collect_program_value_bitvector_variables(&record.numeric, variables);
-            collect_program_value_bitvector_variables(
-                &ProgramValue::Pointer(*record.pointer.clone()),
-                variables,
-            );
-        }
-        ProgramValue::Parameter(term) => {
+    match collection_value(value) {
+        CollectionValue::Parameter(term) => {
             collect_algebraic_term_bitvector_variables(term, variables)
         }
-        ProgramValue::Void => {}
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)
-        | ProgramValue::Int32(_)
-        | ProgramValue::UInt32(_)
-        | ProgramValue::Int64(_)
-        | ProgramValue::UInt64(_)
-        | ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("retained integer operand");
+        CollectionValue::Void => {}
+        CollectionValue::Integer(operand) => {
             collect_machine_term_variables(operand, false, variables)
         }
-        ProgramValue::Bool(bits) => collect_bitvector_variables(bits.operand_view(), variables),
-        ProgramValue::Float32(bits) => {
+        CollectionValue::Bool(operand) => collect_bitvector_variables(operand, variables),
+        CollectionValue::Float(root) => {
             collect_float_variables(
-                bits.root(),
+                root,
                 retained_folds::FoldVariableRead::ExpressionFree,
                 variables,
             );
         }
-        ProgramValue::Float64(bits) => {
-            collect_float_variables(
-                bits.root(),
-                retained_folds::FoldVariableRead::ExpressionFree,
-                variables,
-            );
-        }
-        ProgramValue::Pointer(pointer) => {
+        CollectionValue::Pointer(pointer, numeric) => {
+            if let Some(word) = numeric {
+                collect_program_value_bitvector_variables(word, variables);
+            }
             collect_written_pointer_bitvector_variables(pointer, variables)
         }
     }
