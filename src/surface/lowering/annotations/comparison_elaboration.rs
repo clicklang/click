@@ -2756,6 +2756,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        let boxed_integer = |child: SyntaxTerm| Box::new(self.integer_surface_term(child, typing));
         // A generated binder bound as an Integer, by the clause or an
         // enclosing scope such as a witness's `let` alias.
         if let Some(binder) = term.generated_binder()
@@ -2766,8 +2767,8 @@ impl Elaborator<'_> {
         let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
             op,
             kind: ArithmeticKind::Integer,
-            left: Box::new(self.integer_surface_term(*left, typing)),
-            right: Box::new(self.integer_surface_term(*right, typing)),
+            left: boxed_integer(*left),
+            right: boxed_integer(*right),
         };
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it, and its reduction
@@ -2785,7 +2786,7 @@ impl Elaborator<'_> {
             && let Some(body) = self.specialized_application(name, arguments, typing)
         {
             return SurfaceTerm::Specialized {
-                body: Box::new(self.integer_surface_term(body, typing)),
+                body: boxed_integer(body),
             };
         }
         // An application of a Click function that returns an Integer, as
@@ -2810,7 +2811,7 @@ impl Elaborator<'_> {
             SyntaxTerm::Multiply(left, right) => binary(ArithmeticOperator::Multiply, left, right),
             SyntaxTerm::Negate(operand) => SurfaceTerm::Negate {
                 kind: ArithmeticKind::Integer,
-                operand: Box::new(self.integer_surface_term(*operand, typing)),
+                operand: boxed_integer(*operand),
             },
             SyntaxTerm::IntegerLiteral(text) => SurfaceTerm::IntegerLiteral {
                 text,
@@ -2837,7 +2838,7 @@ impl Elaborator<'_> {
             }
             // An Integer context's operand is an Integer.
             SyntaxTerm::IntegerContext(operand) => SurfaceTerm::IntegerContext {
-                operand: Box::new(self.integer_surface_term(*operand, typing)),
+                operand: boxed_integer(*operand),
             },
             // An Integer `let` binds an Integer for its Integer body.
             SyntaxTerm::Let {
@@ -2962,8 +2963,8 @@ impl Elaborator<'_> {
                 else_branch,
             } => SurfaceTerm::IntegerIf {
                 condition: Box::new(self.elaborate_clause(&condition, typing)),
-                then_branch: Box::new(self.integer_surface_term(*then_branch, typing)),
-                else_branch: Box::new(self.integer_surface_term(*else_branch, typing)),
+                then_branch: boxed_integer(*then_branch),
+                else_branch: boxed_integer(*else_branch),
             },
             // A truncating division's operands are Integers.
             SyntaxTerm::Call { name, arguments }
@@ -2972,8 +2973,8 @@ impl Elaborator<'_> {
                 let [left, right] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
                 SurfaceTerm::Truncating {
                     remainder: name == "truncating_remainder",
-                    left: Box::new(self.integer_surface_term(left, typing)),
-                    right: Box::new(self.integer_surface_term(right, typing)),
+                    left: boxed_integer(left),
+                    right: boxed_integer(right),
                 }
             }
             // `to_integer` of an Integer is that Integer, of a natural number
@@ -2989,7 +2990,7 @@ impl Elaborator<'_> {
                 let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
                 if self.contract_expression_is_integer(&argument, typing) {
                     SurfaceTerm::ToInteger {
-                        operand: Box::new(self.integer_surface_term(argument, typing)),
+                        operand: boxed_integer(argument),
                         native: false,
                     }
                 } else if self.is_nat_operand(&argument, typing) {
@@ -3300,6 +3301,7 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
         use ArithmeticOperator as Op;
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it.
@@ -3352,8 +3354,8 @@ impl Elaborator<'_> {
             };
             let [pointer, address] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
             return SurfaceTerm::PointerWithAddress {
-                pointer: Box::new(self.native_surface_term(pointer, typing)),
-                address: Box::new(self.native_surface_term(address, typing)),
+                pointer: boxed_native(pointer),
+                address: boxed_native(address),
             };
         }
         // An application of a Click function that returns a C value, as
@@ -3385,7 +3387,7 @@ impl Elaborator<'_> {
             && let Some(body) = self.specialized_application(name, arguments, typing)
         {
             return SurfaceTerm::Specialized {
-                body: Box::new(self.native_surface_term(body, typing)),
+                body: boxed_native(body),
             };
         }
         // A `let` lowering does not reduce first binds an algebraic or a
@@ -3690,7 +3692,7 @@ impl Elaborator<'_> {
                 )
             {
                 return SurfaceTerm::StateField {
-                    base: Box::new(self.native_surface_term(*base, typing)),
+                    base: boxed_native(*base),
                     read: lowered,
                     offset_bytes,
                 };
@@ -3717,7 +3719,7 @@ impl Elaborator<'_> {
             };
             return SurfaceTerm::Element {
                 array,
-                index: Box::new(self.native_surface_term(*index, typing)),
+                index: boxed_native(*index),
                 element,
             };
         }
@@ -3748,7 +3750,7 @@ impl Elaborator<'_> {
             return SurfaceTerm::FieldElement {
                 base: Box::new(base),
                 root,
-                index: Box::new(self.native_surface_term(*index, typing)),
+                index: boxed_native(*index),
                 element,
             };
         }
@@ -3776,23 +3778,17 @@ impl Elaborator<'_> {
                 };
                 match (left_width, right_width) {
                     (Some(element_width), None) => SurfaceTerm::PointerStep {
-                        pointer: Box::new(self.native_surface_term(*left, typing)),
-                        elements: Box::new(self.native_surface_term(*right, typing)),
+                        pointer: boxed_native(*left),
+                        elements: boxed_native(*right),
                         element_width,
                         backward: true,
                     },
-                    _ => binary(
-                        Op::Subtract,
-                        Box::new(self.native_surface_term(*left, typing)),
-                        Box::new(self.native_surface_term(*right, typing)),
-                    ),
+                    _ => binary(Op::Subtract, boxed_native(*left), boxed_native(*right)),
                 }
             }
-            SyntaxTerm::Multiply(left, right) => binary(
-                Op::Multiply,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
+            SyntaxTerm::Multiply(left, right) => {
+                binary(Op::Multiply, boxed_native(*left), boxed_native(*right))
+            }
             // Mathematical Integer division has no form yet: C division of
             // an Integer operand is refused as that, not by the operand.
             SyntaxTerm::Divide(ref left, ref right)
@@ -3812,53 +3808,37 @@ impl Elaborator<'_> {
                     ),
                 }
             }
-            SyntaxTerm::Divide(left, right) => binary(
-                Op::Divide,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::Remainder(left, right) => binary(
-                Op::Remainder,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::ShiftLeft(left, right) => binary(
-                Op::ShiftLeft,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::RustShiftLeft(left, right) => binary(
-                Op::RustShiftLeft,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::ShiftRight(left, right) => binary(
-                Op::ShiftRight,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
+            SyntaxTerm::Divide(left, right) => {
+                binary(Op::Divide, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::Remainder(left, right) => {
+                binary(Op::Remainder, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::ShiftLeft(left, right) => {
+                binary(Op::ShiftLeft, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::RustShiftLeft(left, right) => {
+                binary(Op::RustShiftLeft, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::ShiftRight(left, right) => {
+                binary(Op::ShiftRight, boxed_native(*left), boxed_native(*right))
+            }
             SyntaxTerm::RustShiftRight(left, right) => binary(
                 Op::RustShiftRight,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
+                boxed_native(*left),
+                boxed_native(*right),
             ),
-            SyntaxTerm::BitwiseAnd(left, right) => binary(
-                Op::BitwiseAnd,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::BitwiseOr(left, right) => binary(
-                Op::BitwiseOr,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
-            SyntaxTerm::BitwiseXor(left, right) => binary(
-                Op::BitwiseXor,
-                Box::new(self.native_surface_term(*left, typing)),
-                Box::new(self.native_surface_term(*right, typing)),
-            ),
+            SyntaxTerm::BitwiseAnd(left, right) => {
+                binary(Op::BitwiseAnd, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::BitwiseOr(left, right) => {
+                binary(Op::BitwiseOr, boxed_native(*left), boxed_native(*right))
+            }
+            SyntaxTerm::BitwiseXor(left, right) => {
+                binary(Op::BitwiseXor, boxed_native(*left), boxed_native(*right))
+            }
             SyntaxTerm::BitwiseNot(operand) => SurfaceTerm::BitwiseNot {
-                operand: Box::new(self.native_surface_term(*operand, typing)),
+                operand: boxed_native(*operand),
             },
             // A native `match` over a scrutinee of a known algebraic type,
             // with one arm per variant: each body a native term elaborated
@@ -3915,9 +3895,9 @@ impl Elaborator<'_> {
                     .with_declared(accumulator.clone(), int32.clone())
                     .with_declared(item.clone(), int32);
                 SurfaceTerm::NativeRangeFold {
-                    start: Box::new(self.native_surface_term(*start, typing)),
-                    end: Box::new(self.native_surface_term(*end, typing)),
-                    initial: Box::new(self.native_surface_term(*initial, typing)),
+                    start: boxed_native(*start),
+                    end: boxed_native(*end),
+                    initial: boxed_native(*initial),
                     body: Box::new(self.native_surface_term(*body, &body_typing)),
                     accumulator,
                     item,
@@ -3931,8 +3911,8 @@ impl Elaborator<'_> {
                 else_branch,
             } => SurfaceTerm::NativeIf {
                 condition: Box::new(self.elaborate_clause(&condition, typing)),
-                then_branch: Box::new(self.native_surface_term(*then_branch, typing)),
-                else_branch: Box::new(self.native_surface_term(*else_branch, typing)),
+                then_branch: boxed_native(*then_branch),
+                else_branch: boxed_native(*else_branch),
             },
             // The negation of a C value; lowering refuses an Integer's.
             SyntaxTerm::Negate(operand)
@@ -3940,7 +3920,7 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::Negate {
                     kind: ArithmeticKind::Native,
-                    operand: Box::new(self.native_surface_term(*operand, typing)),
+                    operand: boxed_native(*operand),
                 }
             }
             // A region's result, at the type of the value its call
@@ -4245,7 +4225,7 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Exact(operand) => SurfaceTerm::Exact {
                 place: diagnostics::describe_contract_expression(&operand),
-                operand: Box::new(self.native_surface_term(*operand, typing)),
+                operand: boxed_native(*operand),
             },
             // A call with no C value, which no form above reads, is refused
             // as lowering refuses the application.
@@ -6692,6 +6672,7 @@ impl Elaborator<'_> {
     ///
     /// A check that fails refuses the term with the error lowering reports.
     fn native_addition(&self, term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
+        let boxed_native = |child: SyntaxTerm| Box::new(self.native_surface_term(child, typing));
         let SyntaxTerm::Add(left, right) = &term else {
             unreachable!("native_addition elaborates an addition");
         };
@@ -6721,7 +6702,7 @@ impl Elaborator<'_> {
                 }
                 addends.reverse();
                 return SurfaceTerm::AddChain {
-                    base: Box::new(self.native_surface_term(current, typing)),
+                    base: boxed_native(current),
                     addends: addends
                         .into_iter()
                         .map(|addend| self.native_surface_term(addend, typing))
@@ -6750,8 +6731,8 @@ impl Elaborator<'_> {
         };
         if let Some((pointer, elements, element_width)) = chosen {
             return SurfaceTerm::PointerStep {
-                pointer: Box::new(self.native_surface_term(pointer, typing)),
-                elements: Box::new(self.native_surface_term(elements, typing)),
+                pointer: boxed_native(pointer),
+                elements: boxed_native(elements),
                 element_width,
                 backward: false,
             };
@@ -6780,8 +6761,8 @@ impl Elaborator<'_> {
         SurfaceTerm::Binary {
             op: ArithmeticOperator::Add,
             kind: ArithmeticKind::Native,
-            left: Box::new(self.native_surface_term(*left, typing)),
-            right: Box::new(self.native_surface_term(*right, typing)),
+            left: boxed_native(*left),
+            right: boxed_native(*right),
         }
     }
 }
