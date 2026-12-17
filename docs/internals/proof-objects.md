@@ -380,6 +380,23 @@ entry premises, and contract registration consumes the retained clause and
 producer-path identities. It does not lower the ensure again, including
 quantified ensures whose binders belong to the original obligation.
 
+During execution, a logical `if` or binary `cases` keeps a single proof
+cursor for the certificates of both arms. The shared arm interpreter
+passes only live states to the execution join, which checks that their
+program points agree. With one survivor, the driver restores the scope
+and checks the interface on that arm. With no survivors, the split
+retains its exit proofs and has no shared continuation.
+
+A contradiction proved at the split point can supply evidence to the
+other arm, so the driver checks that refutation first. For a chain of
+early returns the driver can keep the completed sibling's split record
+and check the remaining arm in the same stack frame.
+
+When expansion places a generated return selector into an existing
+`if` with the same condition, the selector's leading `finish()` belongs
+to the discarded selector. Only its body goes into the execution arm.
+An explicit `finish()` stays at its written position.
+
 Pure proposition proofs use the same arm and sequence interpreter as
 post-return proofs. For `if`, `cases` and `match`, each arm retains the
 kernel proof needed to focus its sibling and build the split certificate.

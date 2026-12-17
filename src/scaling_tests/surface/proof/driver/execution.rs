@@ -459,3 +459,44 @@ fn returned_matches_run_the_shared_suffix_once() {
         assert_eq!(visits, 1, "width {width}");
     }
 }
+
+/// Each nested split has a private exit. Only the surviving path reaches
+/// the shared fact and final return, regardless of which arm leaves.
+#[test]
+fn live_if_checks_the_shared_suffix_once() {
+    for depth in [2, 4, 8] {
+        let mut body = String::new();
+        for i in 0..depth {
+            let exit = "finish(); step();";
+            let (left, right) = if i % 2 == 0 {
+                (exit, body.as_str())
+            } else {
+                (body.as_str(), exit)
+            };
+            let op = if i % 2 == 0 { "==" } else { "!=" };
+            body = format!("if n {op} {i} {{ {left} }} else {{ {right} }}");
+        }
+        let source = format!(
+            r#"verifying "zero.c";
+            int32 zero(int32 n) {{
+                ensures result == 0;
+            }} by {{
+                if n >= 0 {{ {body} }} else {{}}
+                have n == n by close();
+                step();
+                close();
+            }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("zero.c", "int zero(int n) { return 0; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("depth {depth}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "depth {depth}");
+    }
+}

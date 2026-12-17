@@ -509,6 +509,16 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn live_if_keeps_the_written_finish_when_inlining_a_return_selector() {
+    let (source, sources) = mdtest_sources("mdtests/proof_if_arms_rejoin_at_the_implicit_tail.md");
+    let sources = crate::cli::source_refs(&sources);
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "finish();");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    assert_eq!(expanded.matches("finish();").count(), 1, "{expanded}");
+    replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn nested_return_finish_keeps_one_shared_contract_suffix() {
     let source = r#"verifying "id.c";
         int32 id(int32 x, int32 y) {

@@ -66,9 +66,19 @@ impl<S, E> ArmResult<S, E> {
 /// A nested split may contribute both a continuing state and private leaves.
 pub(in crate::surface::proof) fn interpret_arms<A, S, E>(
     arms: impl IntoIterator<Item = A>,
-    mut check: impl FnMut(A) -> Result<ArmResult<S, E>, ClickError>,
-    mut join: impl FnMut(S, S) -> Result<S, ClickError>,
+    check: impl FnMut(A) -> Result<ArmResult<S, E>, ClickError>,
+    join: impl FnMut(S, S) -> Result<S, ClickError>,
 ) -> Result<ArmResult<S, Vec<E>>, ClickError> {
+    try_interpret_arms(arms, check, join)
+}
+
+/// Execution can decline a proof shape as well as reject an invalid proof.
+/// Either stops the traversal immediately, without manufacturing an arm.
+pub(in crate::surface::proof) fn try_interpret_arms<A, S, E, X>(
+    arms: impl IntoIterator<Item = A>,
+    mut check: impl FnMut(A) -> Result<ArmResult<S, E>, X>,
+    mut join: impl FnMut(S, S) -> Result<S, X>,
+) -> Result<ArmResult<S, Vec<E>>, X> {
     let mut continuation = None;
     let mut evidence = Vec::new();
     let mut departures = Departures::default();
