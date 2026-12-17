@@ -877,113 +877,18 @@ fn written_range_fold(form: &StatedForm<'_>) -> Option<WrittenRangeFold> {
 /// Visit one written expression and every written subexpression inside it,
 /// including those inside the propositions a conditional expression carries.
 ///
-/// Every variant is listed, so a new one is a compile error here rather than
-/// a subterm a diagnostic silently walks past.
+/// Lambda bodies and resource counts are opaque to this diagnostic.
 pub(in crate::surface) fn walk_written_expressions(
     expression: &SyntaxTerm,
     visit: &mut impl FnMut(&SyntaxTerm),
 ) {
     visit(expression);
-    let mut children: Vec<&SyntaxTerm> = Vec::new();
-    match expression {
-        SyntaxTerm::IntegerContext(value) => children.push(value),
-
-        SyntaxTerm::Proposition(proposition) => {
-            walk_written_expressions_in_proposition(proposition, visit)
-        }
-        SyntaxTerm::Resource(_) => {}
-        SyntaxTerm::Lambda { .. } => {}
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            children.push(function);
-            children.extend(arguments);
-        }
-
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. }
-        | SyntaxTerm::ResourceWildcard
-        | SyntaxTerm::ResourceCount(_) => {}
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner)
-        | SyntaxTerm::BitwiseNot(inner)
-        | SyntaxTerm::Old(inner)
-        | SyntaxTerm::Exact(inner)
-        | SyntaxTerm::At {
-            expression: inner, ..
-        }
-        | SyntaxTerm::Field { base: inner, .. }
-        | SyntaxTerm::ArrayIndex { base: inner, .. } => children.push(inner),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments)
-        | SyntaxTerm::Call { arguments, .. } => children.extend(arguments),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            children.push(receiver);
-            children.extend(arguments);
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            children.push(scrutinee);
-            children.extend(arms.iter().map(|arm| &arm.body));
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::Index(left, right) => {
-            children.push(left);
-            children.push(right);
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            walk_written_expressions_in_proposition(condition, visit);
-            children.push(then_branch);
-            children.push(else_branch);
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            children.push(start);
-            children.push(end);
-            children.push(initial);
-            children.push(body);
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            children.push(value);
-            children.push(body);
-        }
-    }
-    for child in children {
-        walk_written_expressions(child, visit);
+    use crate::surface::validation::AnalysisInput;
+    if !matches!(
+        expression,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::ResourceCount(_)
+    ) {
+        walk_written_children(AnalysisInput::Term(expression), visit);
     }
 }
 
@@ -995,50 +900,20 @@ pub(in crate::surface) fn walk_written_expressions_in_proposition(
     proposition: &SyntaxProposition,
     visit: &mut impl FnMut(&SyntaxTerm),
 ) {
-    match proposition {
-        SyntaxProposition::Value(expression) => walk_written_expressions(expression, visit),
-        SyntaxProposition::Comparison { left, right, .. } => {
-            walk_written_expressions(left, visit);
-            walk_written_expressions(right, visit);
-        }
-        SyntaxProposition::FloatClassification { expression, .. }
-        | SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => walk_written_expressions(expression, visit),
-        SyntaxProposition::At { proposition, .. }
-        | SyntaxProposition::Not(proposition)
-        | SyntaxProposition::ForAll {
-            body: proposition, ..
-        }
-        | SyntaxProposition::Exists {
-            body: proposition, ..
-        } => walk_written_expressions_in_proposition(proposition, visit),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            walk_written_expressions_in_proposition(left, visit);
-            walk_written_expressions_in_proposition(right, visit);
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            walk_written_expressions(start, visit);
-            walk_written_expressions(end, visit);
-            walk_written_expressions_in_proposition(body, visit);
-        }
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                walk_written_expressions(argument, visit);
-            }
-        }
-        SyntaxProposition::Separate { .. }
-        | SyntaxProposition::ResourceViewable { .. }
-        | SyntaxProposition::Contains { .. }
-        | SyntaxProposition::Loadable { .. } => {}
-    }
+    walk_written_children(
+        crate::surface::validation::AnalysisInput::Proposition(proposition),
+        visit,
+    );
+}
+
+fn walk_written_children(
+    input: crate::surface::validation::AnalysisInput<'_>,
+    visit: &mut impl FnMut(&SyntaxTerm),
+) {
+    use crate::surface::validation::AnalysisInput;
+    input.for_each_child(|child| match child {
+        AnalysisInput::Term(term) => walk_written_expressions(term, visit),
+        AnalysisInput::Proposition(prop) => walk_written_expressions_in_proposition(prop, visit),
+        AnalysisInput::Resource(_) => {}
+    });
 }
