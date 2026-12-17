@@ -2329,39 +2329,27 @@ impl InterfaceType {
     }
 
     pub fn is_pointer(self) -> bool {
-        matches!(
-            self,
-            Self::VoidPointer
-                | Self::VoidPointerPointer
-                | Self::Pointer
-                | Self::Int32Pointer
-                | Self::Int8Pointer
-                | Self::Int16Pointer
-                | Self::UInt16Pointer
-                | Self::CharPointer(_)
-                | Self::UInt8Pointer
-                | Self::UInt32Pointer
-                | Self::Int128Pointer
-                | Self::Int64Pointer(_)
-                | Self::UInt128Pointer
-                | Self::UInt64Pointer(_)
-                | Self::Float32Pointer
-                | Self::Float64Pointer
-                | Self::Int8PointerPointer
-                | Self::Int16PointerPointer
-                | Self::UInt16PointerPointer
-                | Self::Int32PointerPointer
-                | Self::CharPointerPointer(_)
-                | Self::UInt8PointerPointer
-                | Self::UInt32PointerPointer
-                | Self::Int128PointerPointer
-                | Self::Int64PointerPointer(_)
-                | Self::UInt128PointerPointer
-                | Self::UInt64PointerPointer(_)
-                | Self::Float32PointerPointer
-                | Self::Float64PointerPointer
-                | Self::FunctionPointer(_)
-        )
+        self.is_numeric_pointer_pointer()
+            || matches!(
+                self,
+                Self::VoidPointer
+                    | Self::VoidPointerPointer
+                    | Self::Pointer
+                    | Self::Int32Pointer
+                    | Self::Int8Pointer
+                    | Self::Int16Pointer
+                    | Self::UInt16Pointer
+                    | Self::CharPointer(_)
+                    | Self::UInt8Pointer
+                    | Self::UInt32Pointer
+                    | Self::Int128Pointer
+                    | Self::Int64Pointer(_)
+                    | Self::UInt128Pointer
+                    | Self::UInt64Pointer(_)
+                    | Self::Float32Pointer
+                    | Self::Float64Pointer
+                    | Self::FunctionPointer(_)
+            )
     }
 
     pub fn is_object_pointer(self) -> bool {

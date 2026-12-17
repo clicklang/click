@@ -618,14 +618,15 @@ fn expand_source<'a>(
             }
             SourceDirective::Include(_) => push_blank_line(expanded, line_map),
             SourceDirective::SystemInclude(header) if active != ConditionalTruth::False => {
-                match (target, header.as_str()) {
-                    (_, "stdint.h" | "inttypes.h" | "stdbool.h") => {}
+                let modeled = match (target, header.as_str()) {
+                    (_, "stdint.h" | "inttypes.h" | "stdbool.h") => None,
                     (super::target::CTarget::X86_64LinuxUserspace, "stddef.h") => {
                         macros.insert(
                             "NULL".into(),
                             MacroDefinition::ObjectLike("((void*)0)".into()),
                         );
                         defined_macros.insert("NULL".into());
+                        None
                     }
                     (_, "limits.h") => {
                         define_limits_macros(
@@ -635,64 +636,18 @@ fn expand_source<'a>(
                             macros,
                             defined_macros,
                         )?;
+                        None
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
                         "assert.h" | "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h"
                         | "stdarg.h" | "sys/types.h" | "unistd.h",
-                    ) => {
-                        expand_source(
-                            &format!("<{header}>"),
-                            super::system_headers::declaration_header(header),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            false,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
-                    }
+                    ) => Some((super::system_headers::declaration_header(header), false)),
                     (super::target::CTarget::X86_64LinuxUserspace, "stdatomic.h") => {
-                        expand_source(
-                            "<stdatomic.h>",
-                            include_str!("modeled_stdatomic.h"),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            true,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
+                        Some((include_str!("modeled_stdatomic.h"), true))
                     }
                     (super::target::CTarget::X86_64LinuxUserspace, "pthread.h") => {
-                        expand_source(
-                            "<pthread.h>",
-                            include_str!("modeled_pthread.h"),
-                            sources,
-                            target,
-                            stack,
-                            dependencies,
-                            expanded_once,
-                            macros,
-                            defined_macros,
-                            Some((source_path, line_number)),
-                            true,
-                            expanded,
-                            line_map,
-                            origin_names,
-                        )?;
+                        Some((include_str!("modeled_pthread.h"), true))
                     }
                     _ => {
                         return Err(unsupported_system_header(
@@ -702,6 +657,24 @@ fn expand_source<'a>(
                             target,
                         ));
                     }
+                };
+                if let Some((text, builtin_pthread)) = modeled {
+                    expand_source(
+                        &format!("<{header}>"),
+                        text,
+                        sources,
+                        target,
+                        stack,
+                        dependencies,
+                        expanded_once,
+                        macros,
+                        defined_macros,
+                        Some((source_path, line_number)),
+                        builtin_pthread,
+                        expanded,
+                        line_map,
+                        origin_names,
+                    )?;
                 }
                 push_blank_line(expanded, line_map);
             }
