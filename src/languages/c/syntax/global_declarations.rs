@@ -608,25 +608,10 @@ impl Parser {
                         "inferred file-scope scalar array `{name}` has too many initializers"
                     ))
                 })?;
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in inferred file-scope scalar array `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in inferred file-scope scalar array `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "inferred file-scope scalar array `{name}` initializer"
+                ))? {
+                    break;
                 }
             }
         }
@@ -672,25 +657,10 @@ impl Parser {
                     "inferred file-scope multidimensional array `{name}` has too many initializer rows"
                 ))
             })?;
-            match self.peek() {
-                Some(Token::Comma) => {
-                    self.position += 1;
-                    if self.peek() == Some(&Token::RBrace) {
-                        break;
-                    }
-                }
-                Some(Token::RBrace) => break,
-                Some(token) => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in inferred file-scope multidimensional array `{name}` initializer, got {}",
-                        token.describe()
-                    )));
-                }
-                None => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in inferred file-scope multidimensional array `{name}` initializer, got end of input"
-                    )));
-                }
+            if !self.more_braced_items(format_args!(
+                "inferred file-scope multidimensional array `{name}` initializer"
+            ))? {
+                break;
             }
         }
         self.expect(Token::RBrace)?;
@@ -862,25 +832,8 @@ impl Parser {
                     storage,
                 )?;
                 values.insert(element_index, value);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in {context} `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in {context} `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("{context} `{name}` initializer"))? {
+                    break;
                 }
             }
         }

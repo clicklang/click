@@ -186,25 +186,8 @@ impl Parser {
                 .checked_add(1)
                 .ok_or_else(|| self.error_here(format!("enum `{name}` value is too large")))?;
 
-            match self.peek() {
-                Some(Token::Comma) => {
-                    self.position += 1;
-                    if self.peek() == Some(&Token::RBrace) {
-                        break;
-                    }
-                }
-                Some(Token::RBrace) => break,
-                Some(token) => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in enum `{name}`, got {}",
-                        token.describe()
-                    )));
-                }
-                None => {
-                    return Err(self.error_here(format!(
-                        "expected `,` or `}}` in enum `{name}`, got end of input"
-                    )));
-                }
+            if !self.more_braced_items(format_args!("enum `{name}`"))? {
+                break;
             }
         }
         self.expect(Token::RBrace)?;
