@@ -30748,6 +30748,7 @@ fn partial_join_certificates_replay() {
         ("returned_resources", "by_cases"),
         ("returned_resources", "by_match"),
         ("branch", "pick"),
+        ("maintain", "count"),
         ("double", "count_down"),
         ("mixedmatch", "count_down"),
         ("resource", "count_down"),

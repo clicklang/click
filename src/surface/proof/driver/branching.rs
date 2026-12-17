@@ -30,6 +30,11 @@ impl<S, E> ArmResult<S, E> {
         }
     }
 
+    pub(in crate::surface::proof) fn after(mut self, earlier: Departures) -> Self {
+        self.departures |= earlier;
+        self
+    }
+
     pub(in crate::surface::proof) fn finish(mut self) -> Self {
         self.departures.finished |= self.continuation.take().is_some();
         self
@@ -95,35 +100,59 @@ pub(in crate::surface::proof) enum PairRoute {
     Complete { all_refuted: bool },
 }
 
-pub(in crate::surface::proof) fn interpret_pair<A, X>(
+pub(in crate::surface::proof) enum Survivors<S> {
+    One(S),
+    Both(S, S),
+}
+
+/// Retain each live frontier until the owner can check its join interface.
+/// Infeasible arms have neither a continuation nor a checked departure.
+pub(in crate::surface::proof) fn interpret_binary<A, S, X>(
     [first, second]: [A; 2],
+    mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<S, ()>>, X>,
+) -> Result<ArmResult<Survivors<S>, ()>, X> {
+    fold_arms(
+        [(true, first), (false, second)],
+        |(side, arm)| {
+            Ok::<_, X>(check(side, arm)?.unwrap_or(ArmResult {
+                continuation: None,
+                evidence: (),
+                departures: Departures::default(),
+            }))
+        },
+        |previous, state| {
+            Ok(match previous {
+                None => Survivors::One(state),
+                Some(Survivors::One(first)) => Survivors::Both(first, state),
+                Some(Survivors::Both(..)) => unreachable!("binary split"),
+            })
+        },
+    )
+    .map(|result| result.map(|_| ()))
+}
+
+pub(in crate::surface::proof) fn interpret_pair<A, X>(
+    arms: [A; 2],
     mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<(), ()>>, X>,
 ) -> Result<PairRoute, X> {
     let mut whole_arm_left = false;
-    let result = fold_arms(
-        [(true, first), (false, second)],
-        |(side, arm)| {
-            let checked = check(side, arm)?;
-            // A nested split can retain private exits and still rejoin.
-            whole_arm_left |= checked
-                .as_ref()
-                .is_some_and(|arm| arm.continuation.is_none());
-            Ok::<_, X>(ArmResult {
-                continuation: checked
-                    .as_ref()
-                    .and_then(|arm| arm.continuation)
-                    .map(|()| side),
-                evidence: (),
-                departures: checked.map(|arm| arm.departures).unwrap_or_default(),
-            })
-        },
-        |_, side| Ok(side),
-    )?;
+    let result = interpret_binary(arms, |side, arm| {
+        let Some(checked) = check(side, arm)? else {
+            return Ok::<_, X>(None);
+        };
+        // A nested split can retain private exits and still rejoin.
+        whole_arm_left |= checked.continuation.is_none();
+        Ok(Some(ArmResult {
+            continuation: checked.continuation.map(|()| side),
+            evidence: (),
+            departures: checked.departures,
+        }))
+    })?;
     Ok(match result.continuation {
         None => PairRoute::Complete {
             all_refuted: !result.departures.finished,
         },
-        Some(side) if whole_arm_left => PairRoute::Resume(side),
+        Some(Survivors::One(side)) if whole_arm_left => PairRoute::Resume(side),
         Some(_) => PairRoute::Join,
     })
 }
@@ -209,30 +238,41 @@ fn fold_arms<A, S, T, E, X>(
 /// Consume each operation once, including the one that ends the block.
 /// A nested fork may have private exits and still supply a continuation.
 /// Do not even request the next operation once the last path has left.
-pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
+pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
     mut state: S,
+    mut evidence: E,
     steps: impl IntoIterator<Item = T>,
-    mut advance: impl FnMut(S, T) -> Result<ArmResult<S, E>, ClickError>,
-) -> Result<ArmResult<S, Vec<E>>, ClickError> {
-    let mut evidence = Vec::new();
+    mut advance: impl FnMut(S, E, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, E>, ClickError> {
     let mut departures = Departures::default();
     for step in steps {
-        let checked = advance(state, step)?;
-        evidence.push(checked.evidence);
-        departures |= checked.departures;
+        let checked = advance(state, evidence, step)?;
         let Some(next) = checked.continuation else {
-            return Ok(ArmResult {
-                continuation: None,
-                departures,
-                evidence,
-            });
+            return Ok(checked.after(departures));
         };
+        departures |= checked.departures;
+        evidence = checked.evidence;
         state = next;
     }
     Ok(ArmResult {
         continuation: Some(state),
         departures,
         evidence,
+    })
+}
+
+/// Independent step certificates accumulate in source order. Drivers that
+/// extend one checked proof can thread it directly through the same loop.
+pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
+    state: S,
+    steps: impl IntoIterator<Item = T>,
+    mut advance: impl FnMut(S, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, Vec<E>>, ClickError> {
+    interpret_sequence_with_evidence(state, Vec::new(), steps, |state, mut evidence, step| {
+        Ok(advance(state, step)?.map(|item| {
+            evidence.push(item);
+            evidence
+        }))
     })
 }
 
@@ -321,6 +361,32 @@ mod tests {
         };
         assert_eq!(live, [2, 4, 0]);
         assert_eq!(finished, [5, 1]);
+    }
+
+    #[test]
+    fn sequence_threads_one_cursor_across_private_exits() {
+        struct Cursor(usize);
+        let result = interpret_sequence_with_evidence(
+            (),
+            Cursor(0),
+            0..10_000,
+            |(), Cursor(position), step| {
+                assert_eq!(position, step);
+                let mut checked = ArmResult::continuing((), Cursor(position + 1));
+                if step == 0 {
+                    checked.departures.finished = true;
+                }
+                Ok(if step == 9_999 {
+                    checked.refute()
+                } else {
+                    checked
+                })
+            },
+        )
+        .unwrap();
+        assert!(result.continuation.is_none());
+        assert!(result.departures.finished && result.departures.refuted);
+        assert_eq!(result.evidence.0, 10_000);
     }
 
     #[test]

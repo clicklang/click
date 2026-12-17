@@ -420,6 +420,14 @@ When expansion places a generated return selector into an existing
 to the discarded selector. Only its body goes into the execution arm.
 An explicit `finish()` stays at its written position.
 
+Inside `maintain`, the same binary interpreter handles `if`, `cases`,
+the balanced groups of a `match`, two-way `branch` and `outcomes`. Each arm
+extends the checked iteration proof. The interpreter saves the live
+frontiers separately, so a second arm that finishes cannot overwrite the
+first arm’s continuation. With one survivor the driver resumes that arm.
+With two it checks the join interface. When neither survives, the iteration
+proof still records the private exits and refutations.
+
 Pure proposition proofs use the same arm and sequence interpreter as
 post-return proofs. For `if`, `cases` and `match`, each arm retains the
 kernel proof needed to focus its sibling and build the split certificate.
@@ -439,6 +447,12 @@ single survivor keeps its case assumptions. When several arms rejoin, each
 restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
+
+The sequence interpreter walks sibling nodes of a `maintain` block lazily.
+Each operation extends a single checked proof cursor. The driver enters
+nested regions for arms and scopes, so only nesting increases stack depth.
+At the end of an arm, a live cursor returns to the split that owns it.
+A private iteration exit retains its certificate and stops the sequence.
 
 The sequence interpreter retains each step’s evidence before deciding
 whether to request another step. A nested split can report private exits
