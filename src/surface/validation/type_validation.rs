@@ -462,23 +462,26 @@ fn validate_scoped_integer_proposition_one(
             // carrier check: algebraic validation has already resolved each
             // constructor binding, while this pass intentionally has no
             // datatype schema to distinguish same-named C and Integer fields.
-            let has_range_fold =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::RangeFold)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::RangeFold);
-            let has_algebraic_match =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::AlgebraicMatch)
-                    || contains_scoped_expression_shape(
-                        right,
-                        ScopedExpressionShape::AlgebraicMatch,
-                    );
-            let has_lambda = contains_scoped_expression_shape(left, ScopedExpressionShape::Lambda)
-                || contains_scoped_expression_shape(right, ScopedExpressionShape::Lambda);
-            // The kind scan gives a conditional with a C-valued branch no
-            // kind, so it cannot tell an Integer branch beside a C one;
-            // the scoped pass types each branch and refuses that mix.
-            let has_untyped_conditional = (left_kind.is_none() || right_kind.is_none())
-                && (contains_scoped_expression_shape(left, ScopedExpressionShape::Conditional)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::Conditional));
+            let mut has_range_fold = false;
+            let mut has_algebraic_match = false;
+            let mut has_conditional = false;
+            // A lambda alone requires scoped inference. Otherwise gather
+            // the remaining shape information in the same pass.
+            let has_lambda = [left, right].into_iter().any(|operand| {
+                any_scoped_shape(operand, &mut |shape| {
+                    match shape {
+                        ScopedExpressionShape::Lambda => return true,
+                        ScopedExpressionShape::RangeFold => has_range_fold = true,
+                        ScopedExpressionShape::AlgebraicMatch => has_algebraic_match = true,
+                        ScopedExpressionShape::Conditional => has_conditional = true,
+                    }
+                    false
+                })
+            });
+            // A conditional with an untyped branch needs the scoped check
+            // to reject mixed Integer and C branches.
+            let has_untyped_conditional =
+                has_conditional && (left_kind.is_none() || right_kind.is_none());
             if !has_lambda
                 && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
@@ -941,117 +944,28 @@ enum ScopedExpressionShape {
 }
 
 fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpressionShape) -> bool {
+    any_scoped_shape(expression, &mut |found| found == shape)
+}
+
+fn any_scoped_shape(
+    expression: &SyntaxTerm,
+    visit: &mut impl FnMut(ScopedExpressionShape) -> bool,
+) -> bool {
     if deep_literal_add_type(expression).is_some() {
         return false;
     }
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_scoped_expression_shape(value, shape),
-
-        SyntaxTerm::Proposition(_) => false,
-        SyntaxTerm::Resource(_) => false,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => {
-            shape == ScopedExpressionShape::Lambda || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            shape == ScopedExpressionShape::Lambda
-                || contains_scoped_expression_shape(function, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            shape == ScopedExpressionShape::AlgebraicMatch
-                || contains_scoped_expression_shape(scrutinee, shape)
-                || arms
-                    .iter()
-                    .any(|arm| contains_scoped_expression_shape(&arm.body, shape))
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            shape == ScopedExpressionShape::RangeFold
-                || contains_scoped_expression_shape(start, shape)
-                || contains_scoped_expression_shape(end, shape)
-                || contains_scoped_expression_shape(initial, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments)
-        | SyntaxTerm::Call { arguments, .. } => arguments
-            .iter()
-            .any(|argument| contains_scoped_expression_shape(argument, shape)),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contains_scoped_expression_shape(receiver, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::Index(left, right) => {
-            contains_scoped_expression_shape(left, shape)
-                || contains_scoped_expression_shape(right, shape)
-        }
-        SyntaxTerm::Field { base, .. }
-        | SyntaxTerm::CUnary { operand: base, .. }
-        | SyntaxTerm::MemoryLoad { pointer: base, .. }
-        | SyntaxTerm::Negate(base)
-        | SyntaxTerm::Old(base)
-        | SyntaxTerm::Exact(base)
-        | SyntaxTerm::At {
-            expression: base, ..
-        }
-        | SyntaxTerm::BitwiseNot(base) => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            shape == ScopedExpressionShape::Conditional
-                || contains_scoped_expression_shape(then_branch, shape)
-                || contains_scoped_expression_shape(else_branch, shape)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_scoped_expression_shape(value, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceCount(_)
-        | SyntaxTerm::ResourceWildcard => false,
-    }
+    let shape = match expression {
+        SyntaxTerm::ResourceCount(_) => return false,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => Some(ScopedExpressionShape::Lambda),
+        SyntaxTerm::AlgebraicMatch { .. } => Some(ScopedExpressionShape::AlgebraicMatch),
+        SyntaxTerm::RangeFold { .. } => Some(ScopedExpressionShape::RangeFold),
+        SyntaxTerm::If { .. } => Some(ScopedExpressionShape::Conditional),
+        _ => None,
+    };
+    shape.is_some_and(&mut *visit)
+        || AnalysisInput::Term(expression).any_child(
+            |child| matches!(child, AnalysisInput::Term(term) if any_scoped_shape(term, visit)),
+        )
 }
 
 fn contains_integer_expression_signal(
