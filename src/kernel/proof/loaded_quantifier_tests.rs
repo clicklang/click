@@ -158,12 +158,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
 
 #[test]
 fn loaded_quantifier_guard_matching_preserves_machine_binder_width() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new().with_block("loaded-quantifier", 64));
         let native = loaded_fact_of_format(&memory, Variable(940_001), false, format);

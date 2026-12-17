@@ -2664,12 +2664,7 @@ mod tests {
     #[ignore = "nightly: wide default expansion and replay"]
     fn integer_composition_wide_constant_keeps_integer_context_after_expansion() {
         let source = "theorem composition(z: Integer) { requires 0 <= z; requires z <= 4000; ensures z <= 18446744073709551615 by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2678,12 +2673,7 @@ mod tests {
     #[ignore = "nightly: two composed branches and replay"]
     fn integer_composition_closes_its_focused_conjunction_branch() {
         let source = "theorem composition(x: Integer) { requires x <= 3; ensures 2 * x <= 6 and 3 * x <= 9 by { all { 2 * x <= 6 => { deduce(x <= 3); } 3 * x <= 9 => { deduce(x <= 3); } } } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2692,12 +2682,7 @@ mod tests {
     #[ignore = "nightly: ordinary expansion and replay take 0.6–0.8s in parallel"]
     fn integer_composition_unrestricted_solve_uses_the_same_ordinary_emitter() {
         let source = "theorem composition(x: Integer, y: Integer) { requires x <= 3; requires y <= 4; ensures 2 * x + 3 * y <= 18 by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -2711,12 +2696,7 @@ mod tests {
             "theorem composition(x: Integer, y: Integer) { let z: Integer = x + y; requires z <= 3; ensures 2 * z <= 6 by { deduce(z <= 3); } }",
             "theorem composition(x: Integer, y: Integer) { requires x * y <= 3; ensures 2 * (x * y) <= 6 by { deduce(x * y <= 3); } }",
         ] {
-            let expanded = expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], "ensures"),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
             assert!(!expanded.contains("normalize("), "{expanded}");
             without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         }

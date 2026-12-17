@@ -807,12 +807,7 @@ mod compound_observation_lookup_tests {
     fn native_order_sources_retain_polarity_and_scope() {
         use crate::kernel::MachineOperandView as V;
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for truth in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
                 let root = terms::machine_binary(

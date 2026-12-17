@@ -5870,12 +5870,7 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
         IntegerTerm, KernelTerm, KernelTermExport, SharedIntegerTerm, test_terms as t,
     };
 
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let base = t::machine_variable(format, Variable(981_772));
         let observe = |root: &KernelTerm| {
             IntegerTerm::from_machine(format, MachineOperandView::Shared(root)).unwrap()

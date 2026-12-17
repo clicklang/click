@@ -5,12 +5,7 @@ use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn loaded_quantifier_matching_ignores_ambient_facts_and_retained_memory_size() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut costs = Vec::new();
         for size in [8, 16, 32, 64] {
             let _session = crate::kernel::VerificationSession::enter();

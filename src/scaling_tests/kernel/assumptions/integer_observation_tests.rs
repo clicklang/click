@@ -174,12 +174,7 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
 fn inverse_operation_mapping_retains_shared_prefixes() {
     use crate::kernel::machine_integer::identity::machine_operation_of_integer_value_shared;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, SharedMachineIntegerTerm};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for unrelated in [0, 128] {
             let _unrelated = (0..unrelated)
                 .map(|i| KernelTerm::variable(KernelType::Integer, Variable(984000 + i)))

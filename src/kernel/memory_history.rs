@@ -8969,12 +8969,7 @@ mod direct_unchanged_scaling_tests {
 fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
     use crate::kernel::{ExecutionFacts, ExecutionPureFact};
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let address = Address::symbolic(Variable(989_777));
         let before = SymbolicMemory::new();
         use crate::kernel::test_terms::{binary, machine_literal, machine_value, machine_variable};

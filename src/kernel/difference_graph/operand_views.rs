@@ -1217,12 +1217,7 @@ mod tests {
     fn shared_graph_order_preserves_direct_edges_and_negative_answers() {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let left = binary(
                 ty,
                 MachineBinaryOp::Add,
@@ -1280,12 +1275,7 @@ mod tests {
     fn shared_order_admission_matches_native_and_invalidates_only_its_branch() {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         let _session = crate::kernel::VerificationSession::enter();
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let left = binary(
                 ty,
                 MachineBinaryOp::Multiply,

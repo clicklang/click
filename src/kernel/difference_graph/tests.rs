@@ -1895,12 +1895,7 @@ fn cached_context_graph_tracks_shared_order_addition() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use crate::kernel::{KernelTermExport, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let ty = KernelType::Program(format.program_type());
         let a = KernelTerm::variable(ty.clone(), Variable(993221));
         let b = KernelTerm::variable(ty, Variable(993222));
@@ -1993,12 +1988,7 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use crate::kernel::{KernelTermExport, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let x = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993231));
         let root =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, [x.clone(), x]);

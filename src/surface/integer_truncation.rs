@@ -44,12 +44,7 @@ mod tests {
             let source =
                 format!("theorem truncation() {{ ensures {term} == {expected} by close(); }}");
             verify(&source);
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
             verify(&expanded);
             assert!(
                 verify_c_sources(
@@ -76,12 +71,7 @@ mod tests {
                     "theorem truncation(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by close(); }}"
                 );
                 verify(&source);
-                let expanded = expand_c_claim_source_by_label(
-                    &source,
-                    &[],
-                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-                )
-                .unwrap();
+                let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
                 verify(&expanded);
                 assert!(
                     verify_c_sources(&source.replace("requires b != 0;", ""), &[]).is_err(),
@@ -125,12 +115,7 @@ mod tests {
                 "theorem truncation(x: int32) {{ requires defined(x + 1); ensures {expression} == {expression} by close(); }}"
             );
             verify(&source);
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
             verify(&expanded);
             assert!(
                 verify_c_sources(&source.replace("requires defined(x + 1);", ""), &[]).is_err()
@@ -147,12 +132,7 @@ mod tests {
                 "function identity(x: Integer) -> Integer {{ x }} theorem client(a: Integer, b: Integer) {{ requires b != 0; ensures {expression} == {expression} by close(); }}"
             );
             verify(&source);
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
             verify(&expanded);
             assert!(verify_c_sources(&source.replace("requires b != 0;", ""), &[]).is_err());
         }

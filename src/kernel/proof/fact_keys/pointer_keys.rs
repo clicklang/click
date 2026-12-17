@@ -402,12 +402,7 @@ mod tests {
     #[test]
     fn shared_keys_match_native_addresses_metadata_and_widths() {
         let _session = VerificationSession::enter();
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let scalar = shared_machine(ty, machine_variable(ty, Variable(1010003)));
             let scaled = if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
                 AddressOffset::int32_scaled(scalar, -4)

@@ -3230,12 +3230,7 @@ mod native_observation_guard_tests {
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
         use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let variable = |id| crate::kernel::test_terms::machine_variable(format, Variable(id));
             let expression = crate::kernel::test_terms::binary(
                 format,
@@ -3347,12 +3342,7 @@ mod native_observation_guard_tests {
 
     #[test]
     fn bounded_integer_guards_use_native_facts_in_both_truth_directions() {
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let _session = crate::kernel::VerificationSession::enter();
             let (native, observed) = equalities(ty);
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();

@@ -4268,6 +4268,14 @@ fn substitute_program_expression_as_contract_with_numerals_in(
         );
     }
 
+    let boxed = |child: &ProgramExpression| {
+        substitute_program_expression_as_contract_with_numerals_in(
+            child,
+            substitutions,
+            contextual_numerals,
+        )
+        .map(Box::new)
+    };
     match expression {
         ProgramExpression::Value(value)
             if contextual_numerals
@@ -4276,12 +4284,7 @@ fn substitute_program_expression_as_contract_with_numerals_in(
                     .and_then(|word| word.written_input_view().written_word32()) =>
         {
             let signed = bits as i32;
-            let literal = SyntaxTerm::IntegerLiteral(i64::from(signed).unsigned_abs().to_string());
-            Ok(if signed < 0 {
-                SyntaxTerm::Negate(Box::new(literal))
-            } else {
-                literal
-            })
+            Ok(SyntaxTerm::signed_literal(signed))
         }
         ProgramExpression::Cast {
             expression: operand,
@@ -4334,157 +4337,41 @@ fn substitute_program_expression_as_contract_with_numerals_in(
                 })
             })
             .unwrap_or_else(|| SyntaxTerm::ProgramExpression(expression.clone()))),
-        ProgramExpression::Add(left, right) => Ok(SyntaxTerm::Add(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::Subtract(left, right) => Ok(SyntaxTerm::Subtract(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::Multiply(left, right) => Ok(SyntaxTerm::Multiply(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::Divide(left, right) => Ok(SyntaxTerm::Divide(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::Remainder(left, right) => Ok(SyntaxTerm::Remainder(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::ShiftLeft(left, right) => Ok(SyntaxTerm::ShiftLeft(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::RustShiftLeft(left, right) => Ok(SyntaxTerm::RustShiftLeft(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::ShiftRight(left, right) => Ok(SyntaxTerm::ShiftRight(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::RustShiftRight(left, right) => Ok(SyntaxTerm::RustShiftRight(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::BitwiseAnd(left, right) => Ok(SyntaxTerm::BitwiseAnd(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::BitwiseOr(left, right) => Ok(SyntaxTerm::BitwiseOr(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::BitwiseXor(left, right) => Ok(SyntaxTerm::BitwiseXor(
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                left,
-                substitutions,
-                contextual_numerals,
-            )?),
-            Box::new(substitute_program_expression_as_contract_with_numerals_in(
-                right,
-                substitutions,
-                contextual_numerals,
-            )?),
-        )),
-        ProgramExpression::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(Box::new(
-            substitute_program_expression_as_contract_with_numerals_in(
-                expression,
-                substitutions,
-                contextual_numerals,
-            )?,
-        ))),
+        ProgramExpression::Add(left, right) => Ok(SyntaxTerm::Add(boxed(left)?, boxed(right)?)),
+        ProgramExpression::Subtract(left, right) => {
+            Ok(SyntaxTerm::Subtract(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Multiply(left, right) => {
+            Ok(SyntaxTerm::Multiply(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Divide(left, right) => {
+            Ok(SyntaxTerm::Divide(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Remainder(left, right) => {
+            Ok(SyntaxTerm::Remainder(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::ShiftLeft(left, right) => {
+            Ok(SyntaxTerm::ShiftLeft(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::RustShiftLeft(left, right) => {
+            Ok(SyntaxTerm::RustShiftLeft(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::ShiftRight(left, right) => {
+            Ok(SyntaxTerm::ShiftRight(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::RustShiftRight(left, right) => {
+            Ok(SyntaxTerm::RustShiftRight(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseAnd(left, right) => {
+            Ok(SyntaxTerm::BitwiseAnd(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseOr(left, right) => {
+            Ok(SyntaxTerm::BitwiseOr(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseXor(left, right) => {
+            Ok(SyntaxTerm::BitwiseXor(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(boxed(expression)?)),
         ProgramExpression::Index(base, index) => Ok(substituted_index(
             substitute_program_expression_as_contract_with_numerals_in(
                 base,
@@ -4558,6 +4445,9 @@ pub(in crate::surface) fn substitute_program_expression_in(
         return substitute_program_expression_in(expression, &selected);
     }
 
+    let boxed = |child: &ProgramExpression| {
+        substitute_program_expression_in(child, substitutions).map(Box::new)
+    };
     match expression {
         ProgramExpression::StringLiteral(_)
         | ProgramExpression::Value(_)
@@ -4587,7 +4477,7 @@ pub(in crate::surface) fn substitute_program_expression_in(
             pointee_constant,
             explicit_qualification,
         } => Ok(ProgramExpression::Cast {
-            expression: Box::new(substitute_program_expression_in(expression, substitutions)?),
+            expression: boxed(expression)?,
             target_type: *target_type,
             integer_mode: *integer_mode,
             pointee_struct: pointee_struct.clone(),
@@ -4596,12 +4486,10 @@ pub(in crate::surface) fn substitute_program_expression_in(
             pointee_constant: *pointee_constant,
             explicit_qualification: *explicit_qualification,
         }),
-        ProgramExpression::Negate(expression) => Ok(ProgramExpression::Negate(Box::new(
-            substitute_program_expression_in(expression, substitutions)?,
-        ))),
-        ProgramExpression::FloatNegate(expression) => Ok(ProgramExpression::FloatNegate(Box::new(
-            substitute_program_expression_in(expression, substitutions)?,
-        ))),
+        ProgramExpression::Negate(expression) => Ok(ProgramExpression::Negate(boxed(expression)?)),
+        ProgramExpression::FloatNegate(expression) => {
+            Ok(ProgramExpression::FloatNegate(boxed(expression)?))
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -4619,31 +4507,27 @@ pub(in crate::surface) fn substitute_program_expression_in(
             variant,
             index,
         } => Ok(ProgramExpression::EnumField {
-            value: Box::new(substitute_program_expression_in(value, substitutions)?),
+            value: boxed(value)?,
             variant: variant.clone(),
             index: *index,
         }),
         ProgramExpression::EnumIs { value, variant } => Ok(ProgramExpression::EnumIs {
-            value: Box::new(substitute_program_expression_in(value, substitutions)?),
+            value: boxed(value)?,
             variant: variant.clone(),
         }),
-        ProgramExpression::SliceLength(slice) => Ok(ProgramExpression::SliceLength(Box::new(
-            substitute_program_expression_in(slice, substitutions)?,
-        ))),
-        ProgramExpression::SliceData(slice) => Ok(ProgramExpression::SliceData(Box::new(
-            substitute_program_expression_in(slice, substitutions)?,
-        ))),
+        ProgramExpression::SliceLength(slice) => Ok(ProgramExpression::SliceLength(boxed(slice)?)),
+        ProgramExpression::SliceData(slice) => Ok(ProgramExpression::SliceData(boxed(slice)?)),
         ProgramExpression::SliceFromRawParts { data, count } => {
             Ok(ProgramExpression::SliceFromRawParts {
-                data: Box::new(substitute_program_expression_in(data, substitutions)?),
-                count: Box::new(substitute_program_expression_in(count, substitutions)?),
+                data: boxed(data)?,
+                count: boxed(count)?,
             })
         }
         ProgramExpression::FloatClassification {
             expression,
             classification,
         } => Ok(ProgramExpression::FloatClassification {
-            expression: Box::new(substitute_program_expression_in(expression, substitutions)?),
+            expression: boxed(expression)?,
             classification: *classification,
         }),
         ProgramExpression::Ternary {
@@ -4651,15 +4535,9 @@ pub(in crate::surface) fn substitute_program_expression_in(
             then_branch,
             else_branch,
         } => Ok(ProgramExpression::Ternary {
-            condition: Box::new(substitute_program_expression_in(condition, substitutions)?),
-            then_branch: Box::new(substitute_program_expression_in(
-                then_branch,
-                substitutions,
-            )?),
-            else_branch: Box::new(substitute_program_expression_in(
-                else_branch,
-                substitutions,
-            )?),
+            condition: boxed(condition)?,
+            then_branch: boxed(then_branch)?,
+            else_branch: boxed(else_branch)?,
         }),
         ProgramExpression::AddressOf(body) | ProgramExpression::CheckedObjectAddress(body)
             if substitutions.current_program_values
@@ -4667,113 +4545,87 @@ pub(in crate::surface) fn substitute_program_expression_in(
         {
             Ok(expression.clone())
         }
-        ProgramExpression::AddressOf(body) => Ok(ProgramExpression::AddressOf(Box::new(
-            substitute_program_expression_in(body, substitutions)?,
-        ))),
+        ProgramExpression::AddressOf(body) => Ok(ProgramExpression::AddressOf(boxed(body)?)),
         ProgramExpression::CheckedObjectAddress(body) => {
-            Ok(ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_program_expression_in(body, substitutions)?,
-            )))
+            Ok(ProgramExpression::CheckedObjectAddress(boxed(body)?))
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             Ok(ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
+                pointer: boxed(pointer)?,
                 bytes: *bytes,
             })
         }
         ProgramExpression::Subobject { pointer, width } => Ok(ProgramExpression::Subobject {
-            pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
+            pointer: boxed(pointer)?,
             width: *width,
         }),
-        ProgramExpression::LessThan(left, right) => Ok(ProgramExpression::LessThan(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::LessEqual(left, right) => Ok(ProgramExpression::LessEqual(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::GreaterThan(left, right) => Ok(ProgramExpression::GreaterThan(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::GreaterEqual(left, right) => Ok(ProgramExpression::GreaterEqual(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Equal(left, right) => Ok(ProgramExpression::Equal(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::NotEqual(left, right) => Ok(ProgramExpression::NotEqual(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Not(body) => Ok(ProgramExpression::Not(Box::new(
-            substitute_program_expression_in(body, substitutions)?,
-        ))),
-        ProgramExpression::And(left, right) => Ok(ProgramExpression::And(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Or(left, right) => Ok(ProgramExpression::Or(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Add(left, right) => Ok(ProgramExpression::Add(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Subtract(left, right) => Ok(ProgramExpression::Subtract(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Multiply(left, right) => Ok(ProgramExpression::Multiply(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Divide(left, right) => Ok(ProgramExpression::Divide(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::Remainder(left, right) => Ok(ProgramExpression::Remainder(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::ShiftLeft(left, right) => Ok(ProgramExpression::ShiftLeft(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
+        ProgramExpression::LessThan(left, right) => {
+            Ok(ProgramExpression::LessThan(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::LessEqual(left, right) => {
+            Ok(ProgramExpression::LessEqual(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::GreaterThan(left, right) => {
+            Ok(ProgramExpression::GreaterThan(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::GreaterEqual(left, right) => {
+            Ok(ProgramExpression::GreaterEqual(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Equal(left, right) => {
+            Ok(ProgramExpression::Equal(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::NotEqual(left, right) => {
+            Ok(ProgramExpression::NotEqual(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Not(body) => Ok(ProgramExpression::Not(boxed(body)?)),
+        ProgramExpression::And(left, right) => {
+            Ok(ProgramExpression::And(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Or(left, right) => {
+            Ok(ProgramExpression::Or(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Add(left, right) => {
+            Ok(ProgramExpression::Add(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Subtract(left, right) => {
+            Ok(ProgramExpression::Subtract(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Multiply(left, right) => {
+            Ok(ProgramExpression::Multiply(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Divide(left, right) => {
+            Ok(ProgramExpression::Divide(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::Remainder(left, right) => {
+            Ok(ProgramExpression::Remainder(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::ShiftLeft(left, right) => {
+            Ok(ProgramExpression::ShiftLeft(boxed(left)?, boxed(right)?))
+        }
         ProgramExpression::RustShiftLeft(left, right) => Ok(ProgramExpression::RustShiftLeft(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
+            boxed(left)?,
+            boxed(right)?,
         )),
-        ProgramExpression::ShiftRight(left, right) => Ok(ProgramExpression::ShiftRight(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
+        ProgramExpression::ShiftRight(left, right) => {
+            Ok(ProgramExpression::ShiftRight(boxed(left)?, boxed(right)?))
+        }
         ProgramExpression::RustShiftRight(left, right) => Ok(ProgramExpression::RustShiftRight(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
+            boxed(left)?,
+            boxed(right)?,
         )),
-        ProgramExpression::BitwiseAnd(left, right) => Ok(ProgramExpression::BitwiseAnd(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::BitwiseOr(left, right) => Ok(ProgramExpression::BitwiseOr(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::BitwiseXor(left, right) => Ok(ProgramExpression::BitwiseXor(
-            Box::new(substitute_program_expression_in(left, substitutions)?),
-            Box::new(substitute_program_expression_in(right, substitutions)?),
-        )),
-        ProgramExpression::BitwiseNot(expression) => Ok(ProgramExpression::BitwiseNot(Box::new(
-            substitute_program_expression_in(expression, substitutions)?,
-        ))),
-        ProgramExpression::Load(body) => Ok(ProgramExpression::Load(Box::new(
-            substitute_program_expression_in(body, substitutions)?,
-        ))),
+        ProgramExpression::BitwiseAnd(left, right) => {
+            Ok(ProgramExpression::BitwiseAnd(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseOr(left, right) => {
+            Ok(ProgramExpression::BitwiseOr(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseXor(left, right) => {
+            Ok(ProgramExpression::BitwiseXor(boxed(left)?, boxed(right)?))
+        }
+        ProgramExpression::BitwiseNot(expression) => {
+            Ok(ProgramExpression::BitwiseNot(boxed(expression)?))
+        }
+        ProgramExpression::Load(body) => Ok(ProgramExpression::Load(boxed(body)?)),
         ProgramExpression::TypedLoad {
             pointer,
             value_type,
@@ -4782,17 +4634,16 @@ pub(in crate::surface) fn substitute_program_expression_in(
             access_class,
             source,
         } => Ok(ProgramExpression::TypedLoad {
-            pointer: Box::new(substitute_program_expression_in(pointer, substitutions)?),
+            pointer: boxed(pointer)?,
             value_type: *value_type,
             volatile: *volatile,
             pointee_constant: *pointee_constant,
             access_class: access_class.clone(),
             source: source.clone(),
         }),
-        ProgramExpression::Index(base, index) => Ok(ProgramExpression::Index(
-            Box::new(substitute_program_expression_in(base, substitutions)?),
-            Box::new(substitute_program_expression_in(index, substitutions)?),
-        )),
+        ProgramExpression::Index(base, index) => {
+            Ok(ProgramExpression::Index(boxed(base)?, boxed(index)?))
+        }
     }
 }
 

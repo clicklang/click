@@ -2612,12 +2612,7 @@ fn wide_conjunction_expansion_stays_parseable_and_checked() {
         conjuncts.join(" and ")
     );
     verify_click_theorems(&source).unwrap();
-    let expanded = crate::surface::expand_c_claim_source_by_label(
-        &source,
-        &[],
-        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
     verify_click_theorems(&expanded).unwrap();
     assert!(expanded.contains("have "), "{expanded}");
     let invalid = expanded.replacen("requires x <= 0;", "requires x <= 2;", 1);

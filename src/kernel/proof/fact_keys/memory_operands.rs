@@ -635,12 +635,7 @@ mod tests {
     #[test]
     fn shared_state_operand_keys_match_written_structure_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,

@@ -3523,12 +3523,8 @@ mod tests {
                 "theorem guarded({parameters}) {{ {guard} {observation} ensures to_integer({expression}) == 1 by {{ close(); }} }}"
             );
             crate::surface::verify_c_sources(&source, &[]).unwrap();
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures to_integer(");
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&guard, ""),
@@ -3625,12 +3621,7 @@ mod tests {
             "ensures x == 0 by { apply(identity(x)); rewrite(x, 0); close(); }",
             "ensures x == 0 by { have x == 0 by close(); rewrite(x, 0); close(); }",
         ] {
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], label),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], label);
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -3695,12 +3686,8 @@ mod tests {
         );
         for source in [source.to_string(), global_before_local] {
             crate::surface::verify_c_sources(&source, &[]).unwrap();
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures countdown(n)"),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures countdown(n)");
             crate::surface::proof::without_implicit_solve(|| {
                 crate::surface::verify_c_sources(&expanded, &[])
             })
@@ -3763,12 +3750,8 @@ mod tests {
             .unwrap()
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures guarded_countdown(n)"),
-        )
-        .unwrap();
+        let expanded =
+            crate::surface::claim_labels::expand_claim(source, &[], "ensures guarded_countdown(n)");
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         let missing_evidence = source
             .lines()
@@ -3867,12 +3850,7 @@ mod tests {
             "theorem branch_before_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
             "theorem branch_after_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
         ] {
-            let expanded = crate::surface::expand_c_claim_source_by_label(
-                source,
-                &[],
-                &crate::surface::claim_labels::claim(source, &[], theorem),
-            )
-            .unwrap();
+            let expanded = crate::surface::claim_labels::expand_claim(source, &[], theorem);
             crate::surface::without_implicit_solve(|| {
                 crate::surface::verify_c_sources(&expanded, &[])
             })
@@ -3902,12 +3880,7 @@ mod tests {
             census.iter().all(|line| line.starts_with("raised\t")),
             "{census:#?}"
         );
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            continuation,
-            &[],
-            &crate::surface::claim_labels::claim(continuation, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(continuation, &[], "ensures");
         crate::surface::without_implicit_solve(|| crate::surface::verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
         let dangling =
@@ -4042,13 +4015,7 @@ mod tests {
     #[test]
     fn obtained_machine_witness_scope_retains_authority_and_expands() {
         let fixture = include_str!("../../../mdtests/obtain_pure_witness_scope.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let verified = verify_instantiation_theorem(source)
             .expect("obtained witnesses must resolve in later pure tactics");
         assert!(verified.kernel_authority.is_some());

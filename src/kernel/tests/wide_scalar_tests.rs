@@ -330,16 +330,7 @@ fn wide_scalar_function_parameters_and_returns_keep_caller_storage() {
 
 #[test]
 fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
-    for source in [
-        MachineIntegerType::Int8,
-        MachineIntegerType::UInt8,
-        MachineIntegerType::Int16,
-        MachineIntegerType::UInt16,
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for source in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
         let term = machine_variable(source, Variable(149_003));
         let wide = machine_cast(source, MachineIntegerType::Int128, term.clone());
         // The observation keeps its widening as written; its value is the

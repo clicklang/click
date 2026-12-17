@@ -272,12 +272,7 @@ mod tests {
             cell.clone(),
             crate::kernel::test_terms::int32_literal_value(9),
         );
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let make = |memory| {
                 let value = SharedMachineIntegerTerm::from_shared(
                     format,

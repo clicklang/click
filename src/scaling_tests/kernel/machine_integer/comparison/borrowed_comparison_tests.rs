@@ -182,12 +182,7 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView as V,
     };
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -238,12 +233,7 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
 #[test]
 fn bitwise_conditional_arms_read_only_fixed_roots() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as O};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -300,12 +290,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as O, MachineOperandView as V,
     };
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();

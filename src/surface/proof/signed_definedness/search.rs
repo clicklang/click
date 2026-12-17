@@ -49,8 +49,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         for operand in [left, right] {
             for range in [
-                le(signed_literal(minimum), observe(operand)),
-                le(observe(operand), signed_literal(maximum)),
+                le(SyntaxTerm::signed_literal(minimum), observe(operand)),
+                le(observe(operand), SyntaxTerm::signed_literal(maximum)),
             ] {
                 let Some(next) = Self::ordinary_integer_fact(&proof, range.clone(), &[])? else {
                     return Ok(None);
@@ -60,8 +60,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         for bound in [
-            le(signed_literal(minimum), exact.clone()),
-            le(exact, signed_literal(maximum)),
+            le(SyntaxTerm::signed_literal(minimum), exact.clone()),
+            le(exact, SyntaxTerm::signed_literal(maximum)),
         ] {
             let Some(next) = Self::ordinary_integer_fact(
                 &proof,

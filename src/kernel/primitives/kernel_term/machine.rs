@@ -1586,12 +1586,7 @@ mod tests {
 
     #[test]
     fn machine_bridge_preserves_formats_payloads_and_structure() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let bits = match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => u128::from(u32::MAX),
                 MachineIntegerType::Int64 => 1_u128 << 63,

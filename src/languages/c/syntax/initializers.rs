@@ -327,25 +327,8 @@ impl Parser {
                     self.error_here(format!("array dimensions are too large for `{name}`"))
                 })?;
                 crate::instrumentation::record_deterministic_work(1);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `{name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `{name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("`{name}` initializer"))? {
+                    break;
                 }
             }
         }
@@ -445,25 +428,10 @@ impl Parser {
                     struct_name,
                     base_offset,
                 )?);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate array initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate array initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "aggregate array initializer for `{object_name}`"
+                ))? {
+                    break;
                 }
             }
         }
@@ -573,25 +541,10 @@ impl Parser {
                     base_offset,
                     field,
                 )?);
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in aggregate initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self
+                    .more_braced_items(format_args!("aggregate initializer for `{object_name}`"))?
+                {
+                    break;
                 }
             }
         }
@@ -784,25 +737,10 @@ impl Parser {
                     );
                 }
                 child_index += 1;
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer for `{object_name}`, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer for `{object_name}`, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!(
+                    "embedded struct array initializer for `{object_name}`"
+                ))? {
+                    break;
                 }
             }
         }
@@ -873,25 +811,8 @@ impl Parser {
                     );
                     field_index += 1;
                 }
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `struct {struct_name}` initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in `struct {struct_name}` initializer, got end of input"
-                        )));
-                    }
+                if !self.more_braced_items(format_args!("`struct {struct_name}` initializer"))? {
+                    break;
                 }
             }
         }
@@ -1142,25 +1063,8 @@ impl Parser {
                         zero_omitted,
                     )?);
                 }
-                match self.peek() {
-                    Some(Token::Comma) => {
-                        self.position += 1;
-                        if self.peek() == Some(&Token::RBrace) {
-                            break;
-                        }
-                    }
-                    Some(Token::RBrace) => break,
-                    Some(token) => {
-                        return Err(self.error_here(format!(
-                            "expected `,` or `}}` in embedded struct array initializer, got {}",
-                            token.describe()
-                        )));
-                    }
-                    None => {
-                        return Err(self.error_here(
-                            "expected `,` or `}` in embedded struct array initializer, got end of input",
-                        ));
-                    }
+                if !self.more_braced_items(format_args!("embedded struct array initializer"))? {
+                    break;
                 }
             }
         }

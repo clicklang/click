@@ -9,12 +9,7 @@ use super::*;
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn selected_pure_expansion_does_not_check_unrelated_proof_bodies() {
     let selected = "theorem selected(x: int32) { ensures x == x by { close(); } }\n";
-    expand_c_claim_source_by_label(
-        selected,
-        &[],
-        &crate::surface::claim_labels::claim(selected, &[], "selected(x: int32) { ‸ensures"),
-    )
-    .unwrap();
+    crate::surface::claim_labels::expand_claim(selected, &[], "selected(x: int32) { ‸ensures");
     let mut samples = Vec::new();
     for size in [4, 16, 64, 256] {
         let source = format!(

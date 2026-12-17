@@ -3219,12 +3219,7 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
         );
         verify_c_sources(&source, &[])
             .expect("each positional value keeps its declared binder type");
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], "ensures answer:"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures answer:");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("mixed binder orders cold-replay without search");
     }

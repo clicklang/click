@@ -12625,12 +12625,7 @@ mod integer_observation_tests {
             Op::GreaterThan,
             Op::GreaterEqual,
         ];
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             for comparison in comparisons {
                 for truth in [false, true] {
                     let condition = comparison.written(observe(ty, 801), observe(ty, 803));
@@ -12669,16 +12664,7 @@ mod integer_observation_tests {
             Op::GreaterThan,
             Op::GreaterEqual,
         ];
-        for ty in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             for comparison in comparisons {
                 for truth in [false, true] {
                     let condition = comparison.written(observe(ty, 1801), observe(ty, 1803));
@@ -12760,12 +12746,7 @@ mod integer_observation_tests {
 
     #[test]
     fn observation_contradictions_preserve_native_interoperability() {
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let source = Op::Equal.written(observe(ty, 1850), observe(ty, 1851));
             let (native, truth) =
                 native_comparison_of_integer_observation(source.producer_view(), true).unwrap();
@@ -13080,12 +13061,7 @@ mod integer_observation_tests {
 
     #[test]
     fn observation_equalities_join_native_classes_and_transport_orders() {
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             let original = Op::Equal.written(observe(ty, 1820), observe(ty, 1821));
             let native = |left, right| {
                 native_comparison_of_integer_observation(
@@ -13689,16 +13665,7 @@ mod integer_observation_tests {
     #[test]
     fn shared_comparison_queries_read_native_sources_in_both_polarities() {
         use crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison;
-        for ty in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             for relation in [
                 CompareRelation::LessThan,
                 CompareRelation::LessEqual,

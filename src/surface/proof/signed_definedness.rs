@@ -95,7 +95,7 @@ fn spell_signed_bound(
                 SignedDefinedWidth::Int64 => side.int64_constant(),
             };
             number.map(|value| match width {
-                SignedDefinedWidth::Int32 => signed_literal(value),
+                SignedDefinedWidth::Int32 => SyntaxTerm::signed_literal(value),
                 SignedDefinedWidth::Int64 => SyntaxTerm::ProgramExpression(
                     ProgramExpression::value(ProgramValue::int64_literal(value)),
                 ),
@@ -116,15 +116,6 @@ fn spell_signed_bound(
     } else {
         SyntaxProposition::Not(Box::new(comparison))
     })
-}
-
-fn signed_literal(value: i64) -> SyntaxTerm {
-    let magnitude = SyntaxTerm::IntegerLiteral(value.unsigned_abs().to_string());
-    if value < 0 {
-        SyntaxTerm::Negate(Box::new(magnitude))
-    } else {
-        magnitude
-    }
 }
 
 /// `term` with each summand of its sums and differences that `constant`

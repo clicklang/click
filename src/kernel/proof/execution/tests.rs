@@ -2980,12 +2980,7 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
 fn branch_interface_comparisons_retain_exact_shared_source_authority() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = |id| machine_variable(format, Variable(id));
         let expression = machine_binary(

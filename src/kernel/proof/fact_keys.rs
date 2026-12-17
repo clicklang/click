@@ -5960,16 +5960,7 @@ mod machine_quantifier_identity_tests {
     #[test]
     fn quantified_machine_comparisons_share_native_and_integer_identity() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             use IntegerComparisonOperator as Op;
             for (relation, operator) in [
                 (CompareRelation::Equal, Op::Equal),

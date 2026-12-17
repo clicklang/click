@@ -25,12 +25,7 @@ fn growing_conditional_joins_and_observations_keep_shared_prefixes() {
 
 #[test]
 fn selected_conditional_checks_retain_arms_at_every_machine_format() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let samples = [16usize, 64, 256].map(|size| {
             let _session = VerificationSession::enter();
             let guard = crate::kernel::StoredConditionTerm::variable(Variable(998190));
@@ -523,12 +518,7 @@ fn bitwise_arm_comparison(
 
 #[test]
 fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for operator in [
             MachineBinaryOp::BitwiseAnd,
             MachineBinaryOp::BitwiseOr,
@@ -684,12 +674,7 @@ fn bitwise_guard_comparison(
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for op in [
             MachineBinaryOp::BitwiseAnd,
             MachineBinaryOp::BitwiseOr,

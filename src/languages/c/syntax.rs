@@ -20416,6 +20416,27 @@ impl Parser {
         }
     }
 
+    /// Consume a separator, allowing a trailing comma. The caller consumes the closing brace.
+    fn more_braced_items(
+        &mut self,
+        context: std::fmt::Arguments<'_>,
+    ) -> Result<bool, CSyntaxError> {
+        match self.peek() {
+            Some(Token::Comma) => {
+                self.position += 1;
+                Ok(self.peek() != Some(&Token::RBrace))
+            }
+            Some(Token::RBrace) => Ok(false),
+            Some(token) => Err(self.error_here(format!(
+                "expected `,` or `}}` in {context}, got {}",
+                token.describe()
+            ))),
+            None => Err(self.error_here(format!(
+                "expected `,` or `}}` in {context}, got end of input"
+            ))),
+        }
+    }
+
     fn expect(&mut self, expected: Token) -> Result<(), CSyntaxError> {
         let at = self.error_context();
         match self.next() {
