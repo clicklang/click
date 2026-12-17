@@ -21202,73 +21202,26 @@ fn resolve_retained_aggregate_fields(
             return Ok(());
         }
     }
+    let mut resolve = |child: &mut ProgramExpression, value| {
+        resolve_retained_aggregate_fields(entry, state, child, value, assumptions, budget)
+    };
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::AddressOf(inner) | ProgramExpression::CheckedObjectAddress(inner) => {
-            resolve_retained_aggregate_fields(entry, state, inner, false, assumptions, budget)?
-        }
-        ProgramExpression::Cast {
-            expression: inner, ..
-        }
-        | ProgramExpression::FloatClassification {
-            expression: inner, ..
-        }
-        | ProgramExpression::Negate(inner)
-        | ProgramExpression::FloatNegate(inner)
-        | ProgramExpression::EnumField { value: inner, .. }
-        | ProgramExpression::EnumIs { value: inner, .. }
-        | ProgramExpression::SliceLength(inner)
-        | ProgramExpression::SliceData(inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. }
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. } => {
-            resolve_retained_aggregate_fields(entry, state, inner, true, assumptions, budget)?
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                resolve_retained_aggregate_fields(entry, state, field, true, assumptions, budget)?;
-            }
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+            resolve(place, false)
         }
         ProgramExpression::Ternary {
             condition,
             then_branch,
             else_branch,
         } => {
-            resolve_retained_aggregate_fields(entry, state, condition, true, assumptions, budget)?;
-            resolve_retained_aggregate_fields(
-                entry,
-                state,
-                then_branch,
-                as_value,
-                assumptions,
-                budget,
-            )?;
-            resolve_retained_aggregate_fields(
-                entry,
-                state,
-                else_branch,
-                as_value,
-                assumptions,
-                budget,
-            )?;
+            resolve(condition, true)?;
+            resolve(then_branch, as_value)?;
+            resolve(else_branch, as_value)
         }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            resolve_retained_aggregate_fields(entry, state, left, true, assumptions, budget)?;
-            resolve_retained_aggregate_fields(entry, state, right, true, assumptions, budget)?;
-        }
+        _ => crate::kernel::program_expression::try_for_each_child_mut(expression, |child| {
+            resolve(child, true)
+        }),
     }
-    Ok(())
 }
 
 pub(super) fn evaluate_function_resource_spec_with_entry(
