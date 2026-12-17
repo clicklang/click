@@ -2716,6 +2716,11 @@ impl<'a> Proof<'a> {
             })
     }
 
+    pub(in crate::surface::proof) fn has_checked_sequence_step(&self, site: usize) -> bool {
+        self.focused_outcome_data()
+            .is_some_and(|data| data.branch_decisions.sequence_steps.contains_key(&site))
+    }
+
     pub(in crate::surface::proof) fn checked_sequence_step(
         &self,
         site: usize,
