@@ -827,46 +827,7 @@ pub(super) mod tests {
         execution: CheckedFunctionExecution,
         rules: Vec<VerifiedLoopRule>,
     ) -> crate::kernel::CompletedContractExecution {
-        use crate::kernel::proof::*;
-        let core = execution.open_outcome(0).unwrap();
-        let mut closing = crate::kernel::ContractClosingContext::new(&execution).open(0, &core);
-        for goal in [
-            ContractClosingGoal::ReturnedResources,
-            ContractClosingGoal::AllocationLifetime,
-            ContractClosingGoal::WriteFootprint,
-        ] {
-            closing = closing.fixture_close_goal(goal);
-        }
-        let mut outcome =
-            FunctionOutcomeObligation::new(0, Arc::new(OutcomeProofState::new(core, ())));
-        outcome.claims = Some(OutcomeClaimGoals::open([], false));
-        outcome.closing = Some(closing);
-        let proof: ProofObject<
-            (),
-            crate::kernel::proof::ProofObligation<(), Arc<OutcomeProofState<()>>>,
-            (),
-        > = ProofObject::root(
-            (),
-            ProofBranch::new(
-                crate::kernel::proof::ProofObligation::FunctionOutcome(outcome),
-                ProofBranchState {
-                    facts: PureFactStore::default(),
-                    execution: None,
-                },
-            ),
-        );
-        let mut owner = proof
-            .open_contract_execution(
-                execution,
-                Some(root),
-                std::iter::once(proof.focused_branch()),
-            )
-            .unwrap();
-        proof
-            .complete_function_outcome_in_execution(&proof, &mut owner)
-            .unwrap()
-            .finish_contract_execution(owner)
-            .unwrap()
+        crate::kernel::CompletedContractExecution::fixture_completed_execution(root, execution)
             .with_loop_rules(rules.into())
     }
 

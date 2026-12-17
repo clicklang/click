@@ -10311,30 +10311,9 @@ fn pointer_offsets_match_by_shallow_fact_graph(
     right: &AddressOffset,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left == right {
-        return true;
-    }
-    match (left.view(), right.view()) {
-        (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-            pointer_offsets_match_by_shallow_fact_graph(left_a, right_a, assumptions)
-                && pointer_offsets_match_by_shallow_fact_graph(left_b, right_b, assumptions)
-        }
-        (
-            OffsetView::Int32Scaled {
-                index: left,
-                byte_width: left_width,
-            },
-            OffsetView::Int32Scaled {
-                index: right,
-                byte_width: right_width,
-            },
-        ) => {
-            left_width == right_width
-                && assumptions
-                    .int32_values_known_equal_views(left.operand_view(), right.operand_view())
-        }
-        _ => false,
-    }
+    left.matches_with_int32_indices(right, &|a, b| {
+        assumptions.int32_values_known_equal_views(a, b)
+    })
 }
 
 fn pointer_in_memory_range_for_memory_resolution(

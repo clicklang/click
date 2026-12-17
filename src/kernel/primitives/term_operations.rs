@@ -1485,6 +1485,34 @@ mod index_order_guard_tests {
 }
 
 impl AddressOffset {
+    /// Match sums in written order. Only equally scaled int32 leaves
+    /// consult the caller's equality relation.
+    pub(in crate::kernel) fn matches_with_int32_indices(
+        &self,
+        other: &Self,
+        equal: &impl Fn(MachineOperandView<'_>, MachineOperandView<'_>) -> bool,
+    ) -> bool {
+        if self == other {
+            return true;
+        }
+        match (self.view(), other.view()) {
+            (OffsetView::Add(a, b), OffsetView::Add(c, d)) => {
+                a.matches_with_int32_indices(c, equal) && b.matches_with_int32_indices(d, equal)
+            }
+            (
+                OffsetView::Int32Scaled {
+                    index: a,
+                    byte_width: aw,
+                },
+                OffsetView::Int32Scaled {
+                    index: b,
+                    byte_width: bw,
+                },
+            ) => aw == bw && equal(a.operand_view(), b.operand_view()),
+            _ => false,
+        }
+    }
+
     /// Regroup two exact pointer displacements by full-width unsigned
     /// indices, `(p + a) + b` and `p + (a + b)`, only when the `uint64`
     /// addition `a + b` does not wrap: the returned condition,

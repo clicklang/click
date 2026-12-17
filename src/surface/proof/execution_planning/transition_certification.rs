@@ -1153,32 +1153,12 @@ fn generated_load_bindings_from_facts(
         let Some(binding) = fact.generated_load_binding() else {
             continue;
         };
-        let variable = match binding {
-            crate::kernel::GeneratedLoadBinding::Exact { variable, .. }
-            | crate::kernel::GeneratedLoadBinding::Ambiguous { variable } => *variable,
-        };
-        let next = match bindings.get(&variable) {
-            Some(crate::kernel::GeneratedLoadBinding::Ambiguous { .. }) => continue,
-            Some(crate::kernel::GeneratedLoadBinding::Exact {
-                retained_state,
-                pointer,
-                load,
-                ..
-            }) => match binding {
-                crate::kernel::GeneratedLoadBinding::Exact {
-                    retained_state: next_state,
-                    pointer: next_pointer,
-                    load: next_load,
-                    ..
-                } if retained_state == next_state
-                    && pointer == next_pointer
-                    && load == next_load =>
-                {
-                    continue;
-                }
-                _ => crate::kernel::GeneratedLoadBinding::Ambiguous { variable },
-            },
-            None => binding.clone(),
+        let Some((variable, next)) =
+            crate::surface::proof::proof_object::generated_load_update(binding, |key| {
+                bindings.get(key)
+            })
+        else {
+            continue;
         };
         bindings.insert(variable, next);
     }
