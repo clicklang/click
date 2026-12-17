@@ -9,7 +9,7 @@ pub(crate) const PLAIN_CHAR_NEEDS_TARGET: &str = "plain `char` is signed or unsi
 /// Normalizes the specifier words starting a type. `plain_char` is the
 /// signedness the C target gives plain `char`; `None` means no target is
 /// selected, and spelling plain `char` is then refused.
-pub(crate) fn parse<'a>(
+pub fn parse<'a>(
     words: impl Iterator<Item = &'a str>,
     plain_char: Option<PlainChar>,
 ) -> Result<Option<(InterfaceType, usize)>, &'static str> {

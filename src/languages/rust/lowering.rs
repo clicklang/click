@@ -768,7 +768,10 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
 fn vec_type(element: &Type) -> Result<crate::kernel::TypeParameterName, String> {
     let element = scalar_type(element)?.to_kernel_type();
     Ok(crate::kernel::TypeParameterName::of(
-        &crate::surface::primitive_instance_type("Vec", &[AlgebraicValueType::Program(element)]),
+        &crate::program_types::primitive_instance_type(
+            "Vec",
+            &[AlgebraicValueType::Program(element)],
+        ),
     ))
 }
 /// A function-pointer type's signature, as a sidecar's `fn(i32) -> i32`

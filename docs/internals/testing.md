@@ -735,7 +735,7 @@ and can restore remote caches; it is not equivalent to a local unchanged run.
 
 ## Two library test targets in the budgeted gate
 
-The ordinary `scripts/check.sh` gate builds both workspace libraries with
+The ordinary `scripts/check.sh` gate builds the workspace with
 `--workspace --lib --features fast-gate`. `click-kernel` runs the kernel and
 shared data-structure tests. `clicklang` builds the `click` library test
 target for Surface, language frontends, cross-layer regressions, and the API
@@ -744,6 +744,22 @@ dev-dependency enables the kernel's `test-support` feature for fixtures,
 counters and discovery guards that cross the crate boundary. Cargo sets
 `cfg(test)` on the test target itself and compiles dependencies as libraries.
 Kernel-only tests stay under `cfg(test)`.
+
+The production workspace has four libraries. The root test harness compiles
+the program and Surface modules together because private frontend tests also
+invoke verification and Surface tests use CLI fixture loaders. This keeps
+test dependencies out of the production graph and preserves test names.
+Cargo also builds `click-program` and `click-verifier` as dependencies. A
+change to either layer can therefore still rebuild the combined test target.
+Use `cargo check --workspace --lib --bins` to check the production facade.
+For a focused check of the linked libraries with the pinned C++ exporter,
+use the same thread stack as the gate.
+
+```sh
+RUST_MIN_STACK=8388608 CLICK_CPP_EXPORTER="$PWD/target/cpp-exporter/click-cpp-exporter" \
+  cargo test --test cpp_import -- --ignored --exact \
+  locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path
+```
 
 Tests that launch the real `click` binary, including command dispatch and
 installation checks, remain in their standalone targets for

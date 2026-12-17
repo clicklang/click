@@ -286,7 +286,7 @@ impl Project {
         })
     }
 
-    pub(crate) fn set_interfaces(&mut self, interfaces: BTreeSet<String>) {
+    pub fn set_interfaces(&mut self, interfaces: BTreeSet<String>) {
         self.interfaces = interfaces;
     }
 
@@ -484,7 +484,7 @@ impl Project {
         self.capture_paths(paths, CaptureTool::Click)
     }
 
-    pub(crate) fn capture_manifest(&self, paths: &[PathBuf]) -> Result<(), String> {
+    pub fn capture_manifest(&self, paths: &[PathBuf]) -> Result<(), String> {
         if paths.len() != 1 {
             return Err("cargo click capture needs one Rust manifest unit".into());
         }
@@ -563,7 +563,7 @@ impl Project {
                     sources.retain(|source| wanted(name, &source.logical_source));
                     let exporter = match cpp_exporter {
                         Some(exporter) => exporter.as_os_str().to_owned(),
-                        None => crate::languages::cpp::runtime::resolve_exporter()
+                        None => crate::languages::cpp::resolve_exporter()
                             .map_err(|error| format!("prepare C++ unit `{name}`: {error}"))?
                             .into_os_string(),
                     };
@@ -614,10 +614,10 @@ impl Project {
             return Err("project lock exceeds its 16 MiB limit".into());
         }
         for (path, bytes) in &artifacts {
-            crate::cli::write_file_atomically(path, bytes)?;
+            crate::source::write_file_atomically(path, bytes)?;
         }
         create_parent(&self.lock_path())?;
-        crate::cli::write_file_atomically(&self.lock_path(), &encoded)
+        crate::source::write_file_atomically(&self.lock_path(), &encoded)
     }
 
     fn selected_sources<'a>(

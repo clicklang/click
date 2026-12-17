@@ -232,7 +232,7 @@ fn statement_mentioned_names(
 }
 
 /// The immediate subexpressions and substatements of one expression.
-pub(crate) fn child_expressions<'a>(
+pub fn child_expressions<'a>(
     expression: &'a CExpression,
     expressions: &mut Vec<&'a CExpression>,
     statements: &mut Vec<&'a CStatement>,
@@ -333,7 +333,7 @@ pub(crate) fn child_expressions<'a>(
 }
 
 /// The immediate subexpressions and substatements of one statement.
-pub(crate) fn child_statements<'a>(
+pub fn child_statements<'a>(
     statement: &'a CStatement,
     expressions: &mut Vec<&'a CExpression>,
     statements: &mut Vec<&'a CStatement>,

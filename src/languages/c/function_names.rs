@@ -4,7 +4,7 @@
 use crate::kernel::LocalFunctionId;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum FunctionName {
+pub enum FunctionName {
     External(String),
     TranslationUnit {
         identity: LocalFunctionId,
@@ -39,7 +39,7 @@ impl FunctionName {
 
 /// A bare name in a proof selects the callee at the current call site. A
 /// qualified key selects the exact translation unit.
-pub(crate) fn source_spelling(key: &str) -> &str {
+pub fn source_spelling(key: &str) -> &str {
     translation_unit_spelling(key).unwrap_or(key)
 }
 

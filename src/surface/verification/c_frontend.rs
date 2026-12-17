@@ -735,21 +735,18 @@ pub(super) fn link_c_units(
             }
         }
         if build_storage {
+            let _timing = VerificationTimingPhase::new("program-entry storage");
             parsed
                 .get_mut("main")
                 .expect("main was found")
                 .1
-                .program_entry_state = Some(std::sync::Arc::new({
-                let _timing = VerificationTimingPhase::new("program-entry storage");
-                crate::kernel::initialize_program_program_storage(storage_functions).ok_or_else(
-                    || {
-                        ClickError::new(format!(
-                            "verification budget exhausted inside {}",
-                            instrumentation::deadline_context()
-                        ))
-                    },
-                )?
-            }));
+                .initialize_program_storage(storage_functions)
+                .ok_or_else(|| {
+                    ClickError::new(format!(
+                        "verification budget exhausted inside {}",
+                        instrumentation::deadline_context()
+                    ))
+                })?;
         }
     }
     Ok(parsed)

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A C++ call whose receiver may be a derived object.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CppReceiverCall {
+pub struct CppReceiverCall {
     pub method: String,
     pub dispatch: crate::kernel::CallDispatch,
     pub holder: Option<String>,
@@ -22,17 +22,17 @@ pub(crate) struct CppReceiverCall {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
-    pub(crate) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
     /// The static storage of the functions this one calls directly, beyond
     /// its own, which its entry installs (`ProgramFunction::callee_static_storage`).
     /// Set once the program's functions are all imported.
-    pub(crate) callee_static_storage: Vec<crate::kernel::ProgramFunction>,
+    pub(super) callee_static_storage: Vec<crate::kernel::ProgramFunction>,
     /// A typed language frontend may provide executable kernel semantics
     /// directly while reusing this declaration interface for Surface Click
     /// contract checking. C parsing always leaves this absent.
     pub(super) prelowered_kernel_function: Option<crate::kernel::ProgramFunction>,
     /// The pinned external constructor modeled by a throw in the prepared body.
-    pub(crate) opaque_exception_constructor: Option<&'static str>,
+    pub(super) opaque_exception_constructor: Option<&'static str>,
     pub(super) return_type: InterfaceType,
     pub(super) return_pointee_constant: bool,
     pub(super) return_reference: bool,
@@ -46,7 +46,7 @@ pub struct ImportedFunction {
     pub(super) source_name: String,
     pub(super) name: String,
     /// The frontend deliberately omitted a local definition at capture or import.
-    pub(crate) interface_only: bool,
+    pub(super) interface_only: bool,
     pub(super) inline_body: bool,
     /// Calls used as expression observers must have contracts with views only.
     pub(super) requires_read_only_contract: bool,
@@ -68,7 +68,7 @@ pub struct ImportedFunction {
     /// once for every type; the instance's contract is its contract at the
     /// declaration's types.
     pub(super) generic_instance: Option<String>,
-    pub(crate) rust_destructor: Option<super::rust::names::RustDestructor>,
+    pub(super) rust_destructor: Option<super::rust::names::RustDestructor>,
     /// Whether a C++ call uses this method’s virtual interface.
     pub(super) cpp_virtual: bool,
     /// A C++ function's calls of methods on a receiver that may be an object
@@ -91,7 +91,7 @@ pub struct ImportedFunction {
     pub(super) prepared_record_layouts: std::sync::Arc<BTreeMap<String, RecordLayout>>,
     /// Source paths shared by overloaded C++ declarations.
     pub(super) cpp_overload_paths: Option<std::sync::Arc<BTreeMap<String, String>>>,
-    pub(crate) cpp_source_signature: Option<std::sync::Arc<str>>,
+    pub(super) cpp_source_signature: Option<std::sync::Arc<str>>,
     pub(super) enums: DeclarationMap<CEnumDefinition>,
     pub(super) unions: DeclarationMap<CUnionLayout>,
     pub(super) globals: DeclarationMap<CGlobal>,
@@ -153,26 +153,26 @@ pub struct ImportedFunction {
 /// The statements as written of a function whose front end lowers its own
 /// body, and the one each region of that body comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SourceSites {
+pub struct SourceSites {
     /// Each statement's path, `statement(i).statement(j)...`, by its index.
-    pub(crate) paths: Vec<Vec<u32>>,
+    pub paths: Vec<Vec<u32>>,
     /// The statement each region comes from, by region in the order the
     /// source layout numbers them; `None` for a region the lowering added.
-    pub(crate) regions: Vec<Option<u32>>,
-    pub(crate) object_bindings: Vec<ObjectBindingRegions>,
+    pub regions: Vec<Option<u32>>,
+    pub object_bindings: Vec<ObjectBindingRegions>,
     /// The statement each declaration the lowering places at a source
     /// statement comes from, by the declaration's binding.
-    pub(crate) declarations: Vec<(crate::kernel::BindingName, u32)>,
+    pub declarations: Vec<(crate::kernel::BindingName, u32)>,
 }
 
 /// The source layout's regions for a coercion of one written call argument.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ObjectBindingRegions {
-    pub(crate) argument: Option<usize>,
-    pub(crate) binding: crate::kernel::RustBindingContract,
-    pub(crate) call: usize,
-    pub(crate) acquire: usize,
-    pub(crate) release: usize,
+pub struct ObjectBindingRegions {
+    pub argument: Option<usize>,
+    pub binding: crate::kernel::RustBindingContract,
+    pub call: usize,
+    pub acquire: usize,
+    pub release: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -419,7 +419,7 @@ impl CallbackParameter {
         self.pointee_constant
     }
 
-    pub(crate) fn new(
+    pub fn new(
         interface_type: InterfaceType,
         struct_name: Option<String>,
         pointee_constant: bool,
@@ -441,7 +441,7 @@ impl CallbackParameter {
 }
 
 impl CallbackInterface {
-    pub(crate) fn new(
+    pub fn new(
         return_type: InterfaceType,
         return_struct_name: Option<String>,
         parameters: Vec<CallbackParameter>,
@@ -593,12 +593,12 @@ impl InterfaceType {
         }
     }
 
-    pub(crate) fn abi_size_bytes(self) -> u32 {
+    pub fn abi_size_bytes(self) -> u32 {
         CAbi::SUPPORTED.size_and_alignment(self).0
     }
 
     /// The type's alignment in the supported ABI.
-    pub(crate) fn abi_alignment_bytes(self) -> u32 {
+    pub fn abi_alignment_bytes(self) -> u32 {
         CAbi::SUPPORTED.size_and_alignment(self).1
     }
 
@@ -733,11 +733,11 @@ pub(super) struct StorageAggregates<'a> {
 /// The global and static objects a function sees, with the types its front
 /// end declared for them. Shared, so a copy costs nothing.
 #[derive(Clone)]
-pub(crate) struct GlobalDeclarations(std::sync::Arc<StorageTypes>);
+pub struct GlobalDeclarations(std::sync::Arc<StorageTypes>);
 
 impl GlobalDeclarations {
     /// The declared type of the global or static scalar `name`.
-    pub(crate) fn object_type(
+    pub fn object_type(
         &self,
         name: &crate::kernel::BindingName,
     ) -> Option<crate::kernel::ProgramType> {
@@ -745,7 +745,7 @@ impl GlobalDeclarations {
     }
 
     /// The declared element type of the global or static array `name`.
-    pub(crate) fn array_element_type(
+    pub fn array_element_type(
         &self,
         name: &crate::kernel::BindingName,
     ) -> Option<crate::kernel::ProgramType> {
@@ -754,13 +754,13 @@ impl GlobalDeclarations {
 
     /// Whether `name` is a global or static aggregate: a struct, or an
     /// array whose elements are structs or arrays.
-    pub(crate) fn is_aggregate(&self, name: &crate::kernel::BindingName) -> bool {
+    pub fn is_aggregate(&self, name: &crate::kernel::BindingName) -> bool {
         self.0.aggregates.contains(name)
     }
 
     /// Whether `name` is a global or static object of any type: a scalar,
     /// an array, a struct, or an array of structs.
-    pub(crate) fn declares(&self, name: &crate::kernel::BindingName) -> bool {
+    pub fn declares(&self, name: &crate::kernel::BindingName) -> bool {
         self.0.objects.contains_key(name)
             || self.0.array_elements.contains_key(name)
             || self.0.aggregates.contains(name)
@@ -770,13 +770,13 @@ impl GlobalDeclarations {
 /// The globals with external linkage a program's definitions declare, which
 /// have one type throughout the program.
 #[derive(Clone, Default)]
-pub(crate) struct LinkedGlobals {
+pub struct LinkedGlobals {
     globals: DeclarationMap<CGlobal>,
     arrays: DeclarationMap<CGlobalArray>,
 }
 
 impl LinkedGlobals {
-    pub(crate) fn of<'a>(definitions: impl IntoIterator<Item = &'a ImportedFunction>) -> Self {
+    pub fn of<'a>(definitions: impl IntoIterator<Item = &'a ImportedFunction>) -> Self {
         let mut linked = Self::default();
         for definition in definitions {
             for (name, global) in &definition.globals {
@@ -795,15 +795,49 @@ impl LinkedGlobals {
 }
 
 impl ImportedFunction {
+    pub fn program_entry_state(&self) -> Option<&crate::kernel::ExecutionState> {
+        self.program_entry_state.as_deref()
+    }
+
+    /// Install only the state computed by the kernel from the linked definitions.
+    pub fn initialize_program_storage(
+        &mut self,
+        functions: Vec<crate::kernel::ProgramFunction>,
+    ) -> Option<()> {
+        let state = crate::kernel::initialize_program_program_storage(functions)?;
+        self.program_entry_state = Some(std::sync::Arc::new(state));
+        Some(())
+    }
+
+    pub fn set_callee_static_storage(&mut self, storage: Vec<crate::kernel::ProgramFunction>) {
+        self.callee_static_storage = storage;
+    }
+
+    pub fn opaque_exception_constructor(&self) -> Option<&'static str> {
+        self.opaque_exception_constructor
+    }
+
+    pub fn is_interface_only(&self) -> bool {
+        self.interface_only
+    }
+
+    pub fn rust_destructor(&self) -> Option<&super::rust::names::RustDestructor> {
+        self.rust_destructor.as_ref()
+    }
+
+    pub fn cpp_source_signature(&self) -> Option<&str> {
+        self.cpp_source_signature.as_deref()
+    }
+
     /// The global and static objects this function sees, as declared.
-    pub(crate) fn global_declarations(&self) -> GlobalDeclarations {
+    pub fn global_declarations(&self) -> GlobalDeclarations {
         GlobalDeclarations(self.storage_types.clone())
     }
 
     /// This function seeing `globals`, the program's globals with external
     /// linkage ([`LinkedGlobals::of`]): the objects a bodiless function's
     /// contract can name.
-    pub(crate) fn with_linked_globals(mut self, globals: &LinkedGlobals) -> Self {
+    pub fn with_linked_globals(mut self, globals: &LinkedGlobals) -> Self {
         self.globals = globals.globals.clone();
         self.global_arrays = globals.arrays.clone();
         self.index_storage_types()
@@ -829,7 +863,7 @@ impl ImportedFunction {
 
 impl ImportedFunction {
     /// Retain field names for proof synthesis on nominal pointer parameters.
-    pub(crate) fn with_parameter_pointee_layouts(
+    pub fn with_parameter_pointee_layouts(
         mut self,
         layouts: &BTreeMap<String, RecordLayout>,
     ) -> Self {
@@ -847,27 +881,27 @@ impl ImportedFunction {
     }
 
     /// An explicitly declared one-call proof, represented with ordinary C AST nodes.
-    pub(crate) fn with_proof_body(mut self, body: CStatement) -> Self {
+    pub fn with_proof_body(mut self, body: CStatement) -> Self {
         self.body = body;
         self
     }
 
     /// This function with `storage` as its callees' static storage, for a
     /// function synthesized after import.
-    pub(crate) fn with_callee_static_storage(
+    pub fn with_callee_static_storage(
         mut self,
         storage: Vec<crate::kernel::ProgramFunction>,
     ) -> Self {
-        self.callee_static_storage = storage;
+        self.set_callee_static_storage(storage);
         self
     }
 
-    pub(crate) fn with_return_pointee_constant(mut self, constant: bool) -> Self {
+    pub fn with_return_pointee_constant(mut self, constant: bool) -> Self {
         self.return_pointee_constant = constant;
         self
     }
 
-    pub(crate) fn with_return_reference(mut self, reference: bool) -> Self {
+    pub fn with_return_reference(mut self, reference: bool) -> Self {
         self.return_reference = reference;
         self
     }
@@ -877,7 +911,7 @@ impl ImportedFunction {
         self
     }
 
-    pub(crate) fn requires_nonthrowing_contract(&self) -> bool {
+    pub fn requires_nonthrowing_contract(&self) -> bool {
         self.requires_nonthrowing_contract
     }
 
@@ -900,7 +934,7 @@ impl ImportedFunction {
 
     /// The interface function this function implements, when it is a crate
     /// trait method's implementation.
-    pub(crate) fn trait_interface(&self) -> Option<&str> {
+    pub fn trait_interface(&self) -> Option<&str> {
         self.trait_interface.as_deref()
     }
 
@@ -911,7 +945,7 @@ impl ImportedFunction {
     }
 
     /// The generic function this declaration is an instance of.
-    pub(crate) fn generic_instance(&self) -> Option<&str> {
+    pub fn generic_instance(&self) -> Option<&str> {
         self.generic_instance.as_deref()
     }
 
@@ -924,13 +958,13 @@ impl ImportedFunction {
 
     /// Its calls of methods on receivers that may be objects of derived
     /// classes.
-    pub(crate) fn receiver_calls(&self) -> &[CppReceiverCall] {
+    pub fn receiver_calls(&self) -> &[CppReceiverCall] {
         &self.receiver_calls
     }
 
     /// The method's source path, when its execution name encodes a path
     /// or a particular overload.
-    pub(crate) fn cpp_call_path(&self, callee: &str) -> Option<String> {
+    pub fn cpp_call_path(&self, callee: &str) -> Option<String> {
         use crate::languages::cpp::names::cpp_display_name;
         let paths = self.cpp_overload_paths.as_ref()?;
         match paths.get(callee) {
@@ -939,11 +973,11 @@ impl ImportedFunction {
         }
     }
 
-    pub(crate) fn has_cpp_call_paths(&self) -> bool {
+    pub fn has_cpp_call_paths(&self) -> bool {
         self.cpp_overload_paths.is_some()
     }
 
-    pub(crate) fn has_cpp_virtual_call(&self) -> bool {
+    pub fn has_cpp_virtual_call(&self) -> bool {
         self.cpp_virtual
     }
 
@@ -960,11 +994,11 @@ impl ImportedFunction {
 
     /// The parameters that are a closure's captures; empty for any other
     /// function.
-    pub(crate) fn closure_captures(&self) -> &[ImportedParameter] {
+    pub fn closure_captures(&self) -> &[ImportedParameter] {
         &self.parameters[..self.closure_captures.min(self.parameters.len())]
     }
 
-    pub(crate) fn has_positional_parameters(&self) -> bool {
+    pub fn has_positional_parameters(&self) -> bool {
         self.positional_parameters
     }
 
@@ -972,7 +1006,7 @@ impl ImportedFunction {
     /// head names them, or `None` when its parameters have their own names
     /// or the head has a different arity. Types stay the declaration's, so
     /// the head is still checked against them.
-    pub(crate) fn named_by_head<'n>(
+    pub fn named_by_head<'n>(
         &self,
         names: impl ExactSizeIterator<Item = (&'n str, crate::kernel::BindingName)>,
     ) -> Option<Self> {
@@ -991,7 +1025,7 @@ impl ImportedFunction {
         Some(named)
     }
 
-    pub(crate) fn requires_read_only_contract(&self) -> bool {
+    pub fn requires_read_only_contract(&self) -> bool {
         self.requires_read_only_contract
     }
 
@@ -1005,7 +1039,7 @@ impl ImportedFunction {
 
     /// Preserve the compiler's signature and ABI, but expose no executable
     /// statements or call edges past a local interface boundary.
-    pub(crate) fn assume_interface(&mut self) {
+    pub fn assume_interface(&mut self) {
         self.body = CStatement::Skip;
         self.inline_body = false;
         self.receiver_calls.clear();
@@ -1017,7 +1051,7 @@ impl ImportedFunction {
     }
 
     /// A bodiless declaration of the method, used to lower its virtual interface.
-    pub(crate) fn cpp_virtual_declaration(&self) -> Self {
+    pub fn cpp_virtual_declaration(&self) -> Self {
         let mut alias =
             Self::external(self.return_type, self.name.clone(), self.parameters.clone());
         alias.return_pointee_constant = self.return_pointee_constant;
@@ -1029,7 +1063,7 @@ impl ImportedFunction {
         alias
     }
 
-    pub(crate) fn external(
+    pub fn external(
         return_type: InterfaceType,
         name: String,
         parameters: Vec<ImportedParameter>,
@@ -1098,7 +1132,7 @@ impl ImportedFunction {
         &self.name
     }
 
-    pub(crate) fn callback_statement_sources(
+    pub fn callback_statement_sources(
         &self,
     ) -> &std::sync::Arc<BTreeMap<crate::kernel::BindingName, CExpression>> {
         &self.callback_statement_sources
@@ -1116,7 +1150,7 @@ impl ImportedFunction {
     /// parameters, so a contract that reads them lowers as it lowers the C
     /// parameters. The lowered function moves them back out of its C
     /// parameters ([`crate::kernel::ProgramFunction::with_trailing_value_parameters`]).
-    pub(crate) fn with_trailing_value_parameters(
+    pub fn with_trailing_value_parameters(
         &self,
         parameters: impl IntoIterator<Item = ImportedParameter>,
     ) -> Self {
@@ -1165,7 +1199,7 @@ impl ImportedFunction {
         self
     }
 
-    pub(crate) fn prelowered_kernel_function(&self) -> Option<&crate::kernel::ProgramFunction> {
+    pub fn prelowered_kernel_function(&self) -> Option<&crate::kernel::ProgramFunction> {
         self.prelowered_kernel_function.as_ref()
     }
 
@@ -1211,13 +1245,13 @@ impl ImportedFunction {
 
     /// The name and construction-return mode of the kernel function
     /// [`Self::to_kernel_function`] builds, without lowering its body.
-    pub(crate) fn kernel_name(&self) -> &str {
+    pub fn kernel_name(&self) -> &str {
         self.prelowered_kernel_function
             .as_ref()
             .map_or(&self.name, |function| function.name())
     }
 
-    pub(crate) fn returns_by_construction(&self) -> bool {
+    pub fn returns_by_construction(&self) -> bool {
         match &self.prelowered_kernel_function {
             Some(function) => {
                 function.contract_interface().aggregate_return_mode()
@@ -1233,13 +1267,11 @@ impl ImportedFunction {
 
     /// The nominal layouts a native frontend prepared, shared across its
     /// functions, by record name.
-    pub(crate) fn prepared_record_layouts(
-        &self,
-    ) -> &std::sync::Arc<BTreeMap<String, RecordLayout>> {
+    pub fn prepared_record_layouts(&self) -> &std::sync::Arc<BTreeMap<String, RecordLayout>> {
         &self.prepared_record_layouts
     }
 
-    pub(crate) fn record_layout(&self, name: &str) -> Option<&RecordLayout> {
+    pub fn record_layout(&self, name: &str) -> Option<&RecordLayout> {
         crate::instrumentation::record_deterministic_work(1);
         self.prepared_record_layouts
             .get(name)
@@ -1344,7 +1376,7 @@ impl ImportedFunction {
     }
 
     /// The statements as written each region of the lowered body comes from.
-    pub(crate) fn source_sites(&self) -> Option<&SourceSites> {
+    pub fn source_sites(&self) -> Option<&SourceSites> {
         self.source_sites.as_deref()
     }
 
@@ -1363,21 +1395,19 @@ impl ImportedFunction {
 
     /// The declared type of each local bound by its spelling alone; see the
     /// field.
-    pub(crate) fn spelled_local_types(
-        &self,
-    ) -> Option<&BTreeMap<String, crate::kernel::ProgramType>> {
+    pub fn spelled_local_types(&self) -> Option<&BTreeMap<String, crate::kernel::ProgramType>> {
         self.spelled_local_types.as_deref()
     }
 
     /// The declarations visible at the end of a C function's body; see the
     /// field.
-    pub(crate) fn body_end_scope(&self) -> Option<&crate::languages::c::syntax::CSourceBindings> {
+    pub fn body_end_scope(&self) -> Option<&crate::languages::c::syntax::CSourceBindings> {
         self.body_end_scope.as_ref()
     }
 
     /// The declarations visible before a C function's body opens; see the
     /// field.
-    pub(crate) fn parameter_scope(&self) -> Option<&crate::languages::c::syntax::CSourceBindings> {
+    pub fn parameter_scope(&self) -> Option<&crate::languages::c::syntax::CSourceBindings> {
         self.parameter_scope.as_ref()
     }
 
@@ -1408,20 +1438,17 @@ impl ImportedFunction {
         &self.string_literals
     }
 
-    pub(crate) fn with_globals(mut self, globals: DeclarationMap<CGlobal>) -> Self {
+    pub fn with_globals(mut self, globals: DeclarationMap<CGlobal>) -> Self {
         self.globals = globals;
         self.index_storage_types()
     }
 
-    pub(crate) fn with_global_arrays(
-        mut self,
-        global_arrays: DeclarationMap<CGlobalArray>,
-    ) -> Self {
+    pub fn with_global_arrays(mut self, global_arrays: DeclarationMap<CGlobalArray>) -> Self {
         self.global_arrays = global_arrays;
         self.index_storage_types()
     }
 
-    pub(crate) fn with_global_aggregates(
+    pub fn with_global_aggregates(
         mut self,
         global_aggregates: DeclarationMap<CGlobalAggregate>,
     ) -> Self {
@@ -1429,7 +1456,7 @@ impl ImportedFunction {
         self
     }
 
-    pub(crate) fn with_global_aggregate_arrays(
+    pub fn with_global_aggregate_arrays(
         mut self,
         global_aggregate_arrays: DeclarationMap<CGlobalAggregateArray>,
     ) -> Self {
@@ -1442,9 +1469,7 @@ impl ImportedFunction {
             .to_kernel_statement_with_control_targets(&self.control_targets)
     }
 
-    pub(crate) fn control_targets(
-        &self,
-    ) -> &BTreeMap<String, (crate::kernel::ControlTargetId, usize)> {
+    pub fn control_targets(&self) -> &BTreeMap<String, (crate::kernel::ControlTargetId, usize)> {
         &self.control_targets
     }
 }
@@ -1467,7 +1492,7 @@ impl RecordLayout {
         embedded
     }
 
-    pub(crate) fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
+    pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
         crate::instrumentation::record_deterministic_work(1);
         self.embedded_structs
             .get(&(offset, target.to_string()))
@@ -1476,7 +1501,7 @@ impl RecordLayout {
 
     /// The struct's class for the strict-aliasing check, when it has one
     /// (`design/effective-types.md`).
-    pub(crate) fn class(&self) -> Option<&crate::kernel::effective_type::CStructClass> {
+    pub fn class(&self) -> Option<&crate::kernel::effective_type::CStructClass> {
         self.class.as_ref()
     }
 
@@ -1896,7 +1921,7 @@ impl RecordLayout {
         self.alignment_bytes
     }
 
-    pub(crate) fn to_kernel_aggregate_layout(&self) -> crate::kernel::AggregateLayout {
+    pub fn to_kernel_aggregate_layout(&self) -> crate::kernel::AggregateLayout {
         crate::kernel::AggregateLayout::with_unions(
             self.size,
             self.alignment_bytes,
@@ -1946,7 +1971,7 @@ impl RecordLayout {
 
     /// The leaf scalar or pointer field at concrete byte offset `offset_bytes`,
     /// including fields nested inside embedded structs (e.g. `_M_extent._M_extent_value`).
-    pub(crate) fn scalar_field_at_byte_offset(
+    pub fn scalar_field_at_byte_offset(
         &self,
         offset_bytes: u32,
     ) -> Option<(&str, crate::kernel::LayoutOffset, &InterfaceType, bool)> {
@@ -1964,7 +1989,7 @@ impl RecordLayout {
     /// The byte runs that hold values: each scalar leaf at its offset, and
     /// each union's storage whole. The rest of the struct is padding, or the
     /// implicit vtable pointer of a C++ polymorphic class.
-    pub(crate) fn value_byte_runs(&self) -> Vec<(u32, u32)> {
+    pub fn value_byte_runs(&self) -> Vec<(u32, u32)> {
         self.aggregate_fields
             .iter()
             .map(|field| {
@@ -1982,7 +2007,7 @@ impl RecordLayout {
     }
 
     /// Scalar leaves with their declared types, including embedded fields.
-    pub(crate) fn typed_leaf_fields(&self) -> impl Iterator<Item = (&str, u32, InterfaceType)> {
+    pub fn typed_leaf_fields(&self) -> impl Iterator<Item = (&str, u32, InterfaceType)> {
         self.aggregate_fields.iter().map(|field| {
             (
                 field.name.as_str(),
@@ -1994,7 +2019,7 @@ impl RecordLayout {
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct
     /// fields flattened to qualified paths such as `inner.count`.
-    pub(crate) fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
+    pub fn leaf_field_offsets(&self) -> impl Iterator<Item = (&str, u32)> {
         self.aggregate_fields
             .iter()
             .map(|field| (field.name.as_str(), field.offset_bytes()))
@@ -2070,14 +2095,14 @@ impl RecordField {
 
 impl ImportedParameter {
     /// Retain a declared pointer's nominal pointee for source presentation.
-    pub(crate) fn with_pointee_struct_layout(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_pointee_struct_layout(mut self, name: String, layout: RecordLayout) -> Self {
         assert!(self.interface_type.is_pointer());
         self.struct_name = Some(name);
         self.pointee_struct_layout = Some(layout);
         self
     }
 
-    pub(crate) fn with_fixed_reference_bounds(
+    pub fn with_fixed_reference_bounds(
         mut self,
         bytes: impl Into<crate::kernel::LayoutSize>,
     ) -> Self {
@@ -2085,7 +2110,7 @@ impl ImportedParameter {
         self
     }
 
-    pub(crate) fn with_struct_value(mut self, name: String, layout: RecordLayout) -> Self {
+    pub fn with_struct_value(mut self, name: String, layout: RecordLayout) -> Self {
         self.interface_type = record_value_type(&layout);
         self.struct_name = Some(name);
         self.struct_layout = Some(layout);
@@ -2102,7 +2127,7 @@ impl ImportedParameter {
         parameter
     }
 
-    pub(crate) fn from_binding(
+    pub fn from_binding(
         interface_type: InterfaceType,
         name: impl Into<crate::kernel::BindingName>,
         struct_name: Option<String>,
@@ -2126,11 +2151,7 @@ impl ImportedParameter {
         }
     }
 
-    pub(crate) fn new(
-        interface_type: InterfaceType,
-        name: String,
-        struct_name: Option<String>,
-    ) -> Self {
+    pub fn new(interface_type: InterfaceType, name: String, struct_name: Option<String>) -> Self {
         Self::from_binding(interface_type, name, struct_name)
     }
 
@@ -2142,7 +2163,7 @@ impl ImportedParameter {
     }
     /// A contract's unresolved source name refers to this parameter; an
     /// explicit declaration reference must match its exact identity.
-    pub(crate) fn matches_binding(&self, binding: &crate::kernel::BindingName) -> bool {
+    pub fn matches_binding(&self, binding: &crate::kernel::BindingName) -> bool {
         binding == self.binding_name()
             || match (
                 self.binding_name().reference_referent(),
@@ -2174,12 +2195,12 @@ impl ImportedParameter {
         self.pointee_constant
     }
 
-    pub(crate) fn with_constant(mut self, constant: bool) -> Self {
+    pub fn with_constant(mut self, constant: bool) -> Self {
         self.constant = constant;
         self
     }
 
-    pub(crate) fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
+    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
         self.pointee_constant = pointee_constant;
         self
     }
@@ -2188,7 +2209,7 @@ impl ImportedParameter {
         self.reference
     }
 
-    pub(crate) fn with_reference(mut self, reference: bool) -> Self {
+    pub fn with_reference(mut self, reference: bool) -> Self {
         self.reference = reference;
         self
     }
@@ -2229,7 +2250,7 @@ impl ImportedParameter {
 }
 
 impl InterfaceType {
-    pub(crate) fn is_non_pointer_array(self) -> bool {
+    pub fn is_non_pointer_array(self) -> bool {
         !matches!(self, Self::PointerArray(..)) && self.array_length().is_some()
     }
 
@@ -2255,7 +2276,7 @@ impl InterfaceType {
     }
 
     /// Field representations shared by the C and Click struct-by-value rules.
-    pub(crate) fn is_common_by_value_field(self) -> bool {
+    pub fn is_common_by_value_field(self) -> bool {
         super::c::syntax::is_non_bool_integer_type(self)
             || matches!(
                 self,
@@ -2313,18 +2334,18 @@ impl InterfaceType {
     }
 
     /// A Click integer or character type, or a single pointer to one.
-    pub(crate) fn is_click_pointer_element(self) -> bool {
+    pub fn is_click_pointer_element(self) -> bool {
         self.is_click_pointer_base()
             || (self.is_pointer() && self.pointee_type().is_some_and(Self::is_click_pointer_base))
     }
 
     /// Integer types used by C and Click arithmetic conversions, including
     /// bool and plain char. These conversions exclude 128-bit integers.
-    pub(crate) fn is_c_integer(self) -> bool {
+    pub fn is_c_integer(self) -> bool {
         self == Self::Bool || super::c::syntax::is_non_bool_integer_type(self)
     }
 
-    pub(crate) fn is_c_arithmetic(self) -> bool {
+    pub fn is_c_arithmetic(self) -> bool {
         self.is_c_integer() || matches!(self, Self::Float32 | Self::Float64)
     }
 
@@ -2411,7 +2432,7 @@ impl InterfaceType {
         }
     }
 
-    pub(crate) fn pointer_type(self) -> Option<Self> {
+    pub fn pointer_type(self) -> Option<Self> {
         Some(match self {
             Self::Parameter(parameter) => Self::ParameterPointer(parameter),
             Self::ParameterPointer(_) => return None,
@@ -2595,7 +2616,7 @@ pub(super) fn pointer_array_element_type(
     }
 }
 
-pub(crate) fn record_value_type(layout: &RecordLayout) -> InterfaceType {
+pub fn record_value_type(layout: &RecordLayout) -> InterfaceType {
     match layout.size {
         crate::kernel::LayoutSize::Bytes(bytes) => InterfaceType::UInt8Array(bytes),
         // A symbolic struct's value is an object of its `sizeof`.
@@ -2632,37 +2653,37 @@ pub(super) fn declared_pointer_locals(
 /// what it iterates.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct RustLoopIterator {
-    pub(crate) chunk_fields: Option<ChunkIteratorFields>,
-    pub(crate) slice_fields: Option<SliceIteratorFields>,
+    pub chunk_fields: Option<ChunkIteratorFields>,
+    pub slice_fields: Option<SliceIteratorFields>,
     pub kind: RustIteratorKind,
-    pub(crate) count_binding: Option<crate::kernel::BindingName>,
-    pub(crate) range_bounds: Option<[crate::kernel::BindingName; 2]>,
+    pub count_binding: Option<crate::kernel::BindingName>,
+    pub range_bounds: Option<[crate::kernel::BindingName; 2]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct ChunkIteratorFields {
+pub struct ChunkIteratorFields {
     /// `v`, the chunks still to come, one wide slice value
     /// (`design/rust-slice-values.md`, step 4c): `iter.v`, whose data
     /// pointer is `iter.v.as_ptr()` and count `iter.v.len()`.
-    pub(crate) remaining: crate::kernel::BindingName,
+    pub remaining: crate::kernel::BindingName,
     /// `rem`, the elements the chunks leave over, one wide slice value:
     /// `iter.rem`, `iter.rem.as_ptr()` and `iter.rem.len()`.
-    pub(crate) remainder: crate::kernel::BindingName,
-    pub(crate) size: crate::kernel::BindingName,
+    pub remainder: crate::kernel::BindingName,
+    pub size: crate::kernel::BindingName,
 }
 
 impl ChunkIteratorFields {
-    pub(crate) fn bindings(&self) -> [&crate::kernel::BindingName; 3] {
+    pub fn bindings(&self) -> [&crate::kernel::BindingName; 3] {
         [&self.remaining, &self.remainder, &self.size]
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct SliceIteratorFields {
+pub struct SliceIteratorFields {
     /// The slice the iterator still covers, one wide value
     /// (`design/rust-slice-values.md`, step 4b): `iter.as_slice()`, whose
     /// data pointer is `iter.as_slice().as_ptr()` and count `iter.len()`.
-    pub(crate) slice: crate::kernel::BindingName,
+    pub slice: crate::kernel::BindingName,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]

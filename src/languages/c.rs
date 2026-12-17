@@ -1,9 +1,9 @@
 //! The C program-language frontend and source model.
 
-pub(crate) mod address_taken;
+pub mod address_taken;
 pub mod compiler_import;
-pub(crate) mod function_names;
-pub(crate) mod integer_specifiers;
+pub mod function_names;
+pub mod integer_specifiers;
 pub(crate) mod option_profile;
 pub(crate) mod projection;
 pub mod source;
@@ -12,7 +12,7 @@ pub mod syntax;
 pub(crate) mod system_headers;
 pub mod target;
 pub mod thread_runtime;
-pub(crate) mod variadic;
+pub mod variadic;
 
 #[cfg(test)]
 mod linux_rbtree_tests;

@@ -15,7 +15,7 @@ pub(crate) fn installed_frontend(home: &Path) -> PathBuf {
 }
 
 /// The exporter to run, by the documented resolution order.
-pub(crate) fn resolve_exporter() -> Result<PathBuf, String> {
+pub fn resolve_exporter() -> Result<PathBuf, String> {
     resolve_exporter_from(
         std::env::var_os("CLICK_CPP_EXPORTER").filter(|value| !value.is_empty()),
         click_home(),
