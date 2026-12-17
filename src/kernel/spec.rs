@@ -9216,19 +9216,20 @@ fn apply_held_resource_domain_policy(
     }
 }
 
-fn evaluate_spec_scalar_binary_paths_in(
-    expression: &SpecExpression,
+fn evaluate_spec_binary_paths_in(
     scope: SpecScope<'_>,
     left: &SpecExpression,
     right: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-    apply: impl Fn(
-        ProgramValue,
-        ProgramValue,
+    emit: impl Fn(
+        &SpecValue,
+        SpecValue,
         ExecutionFacts,
         Vec<ProofObligation>,
-    ) -> Vec<ExpressionPath>,
+        &mut SpecEvaluation<'_>,
+        &mut Vec<SpecExpressionPath>,
+    ) -> ExecutionResult<()>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut paths = Vec::new();
     for left_path in
@@ -9252,18 +9253,48 @@ fn evaluate_spec_scalar_binary_paths_in(
             ) else {
                 continue;
             };
-            if left_path.value.program_type() == ProgramType::Bool
-                || right_path.value.program_type() == ProgramType::Bool
+            emit(
+                &left_path.value,
+                right_path.value,
+                facts,
+                obligations,
+                budget,
+                &mut paths,
+            )?;
+        }
+    }
+    Ok(paths)
+}
+
+fn evaluate_spec_scalar_binary_paths_in(
+    expression: &SpecExpression,
+    scope: SpecScope<'_>,
+    left: &SpecExpression,
+    right: &SpecExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    apply: impl Fn(
+        ProgramValue,
+        ProgramValue,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+    ) -> Vec<ExpressionPath>,
+) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    evaluate_spec_binary_paths_in(
+        scope,
+        left,
+        right,
+        assumptions,
+        budget,
+        |left, right, facts, obligations, budget, paths| {
+            if left.program_type() == ProgramType::Bool || right.program_type() == ProgramType::Bool
             {
                 // Decision D2: a `Bool` is not a number.
                 return Err(ExecutionLimit::BoolArithmetic);
             }
-            if let Some(mut result) = shared_machine::apply_expression_values(
-                expression,
-                &left_path.value,
-                &right_path.value,
-                budget,
-            ) {
+            if let Some(mut result) =
+                shared_machine::apply_expression_values(expression, left, &right, budget)
+            {
                 apply_held_resource_domain_policy(&mut result.obligations, assumptions);
                 let mut obligations = obligations;
                 obligations.extend(result.obligations);
@@ -9277,20 +9308,20 @@ fn evaluate_spec_scalar_binary_paths_in(
                     value: result.value.into(),
                     obligations,
                 });
-                continue;
+                return Ok(());
             }
             paths.extend(spec_value_paths_in(
                 apply(
-                    left_path.value.clone().into_native(),
-                    right_path.value.into_native(),
+                    left.clone().into_native(),
+                    right.into_native(),
                     facts,
                     obligations,
                 ),
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 fn evaluate_spec_scalar_unary_paths_in(
@@ -9468,50 +9499,32 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
-    let mut paths = Vec::new();
-    for data_path in
-        evaluate_spec_expression_paths_with_algebraic_bindings_in(scope, data, assumptions, budget)?
-    {
-        let count_assumptions =
-            assumptions_with_path_context(assumptions, &data_path.facts, &data_path.obligations);
-        for count_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            count,
-            &count_assumptions,
-            budget,
-        )? {
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &data_path.facts,
-                &data_path.obligations,
-                &count_path.facts,
-                &count_path.obligations,
-                assumptions,
-                &count_assumptions,
-            ) else {
-                continue;
-            };
-            let data_type = data_path.value.program_type();
+    evaluate_spec_binary_paths_in(
+        scope,
+        data,
+        count,
+        assumptions,
+        budget,
+        |data, count, facts, obligations, budget, paths| {
+            let data_type = data.program_type();
             let outcome = if data_type.is_slice_pointer() {
                 ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
                     operation: "`slice::from_raw_parts`",
                 })
             } else if SliceElement::of_thin_pointer_type(data_type).is_none()
-                || count_path.value.program_type() != ProgramType::UInt64
+                || count.program_type() != ProgramType::UInt64
             {
                 ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
             } else if !budget.machine_result_production_disabled
-                && let Some(count) = count_path.value.shared()
-                && let Some(data) = data_path.value.shared_pointer()
+                && let Some(count) = count.shared()
+                && let Some(data) = data.shared_pointer()
             {
                 ExpressionOutcome::Value(
                     KernelTerm::shared_pointer_value(data.with_element_count(count.clone())).into(),
                 )
             } else {
-                slice_from_raw_parts_outcome(
-                    data_path.value.clone().into_native(),
-                    count_path.value.into_native(),
-                )
-                .map_value(SpecValue::Native)
+                slice_from_raw_parts_outcome(data.clone().into_native(), count.into_native())
+                    .map_value(SpecValue::Native)
             };
             paths.extend(spec_execution_value_paths_in(
                 [ExpressionPath {
@@ -9521,9 +9534,9 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
                 }],
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 fn evaluate_spec_pointer_with_address_paths_in(
@@ -9533,39 +9546,16 @@ fn evaluate_spec_pointer_with_address_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
-    let mut paths = Vec::new();
-    for pointer_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
+    evaluate_spec_binary_paths_in(
         scope,
         pointer,
+        address,
         assumptions,
         budget,
-    )? {
-        let address_assumptions = assumptions_with_path_context(
-            assumptions,
-            &pointer_path.facts,
-            &pointer_path.obligations,
-        );
-        for address_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            address,
-            &address_assumptions,
-            budget,
-        )? {
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &pointer_path.facts,
-                &pointer_path.obligations,
-                &address_path.facts,
-                &address_path.obligations,
-                assumptions,
-                &address_assumptions,
-            ) else {
-                continue;
-            };
-            let outcome = pointer_with_address_outcome(
-                pointer_path.value.clone().into_native(),
-                address_path.value.into_native(),
-            )
-            .map_value(SpecValue::Native);
+        |pointer, address, facts, obligations, budget, paths| {
+            let outcome =
+                pointer_with_address_outcome(pointer.clone().into_native(), address.into_native())
+                    .map_value(SpecValue::Native);
             paths.extend(spec_execution_value_paths_in(
                 [ExpressionPath {
                     outcome,
@@ -9574,9 +9564,9 @@ fn evaluate_spec_pointer_with_address_paths_in(
                 }],
                 budget,
             ));
-        }
-    }
-    Ok(paths)
+            Ok(())
+        },
+    )
 }
 
 /// `with_address(pointer, address)` of evaluated operands: the pointer at
