@@ -651,3 +651,32 @@ fn live_dispatch_preserves_the_survivor_in_both_scopes() {
         assert_eq!(visits, 1, "{script}");
     }
 }
+
+/// Returning inside the scope on the surviving path must not restart the
+/// scope to reconstruct the two exits.
+#[test]
+fn scoped_private_exit_checks_each_assertion_once() {
+    let source = r#"verifying "id.c";
+        resource slot(p: int32*) {
+            field model: int32;
+            owns p[0..1];
+        }
+        int32 id(int32* p, int32 x) {
+            owns r: slot(p);
+            ensures result == x;
+        } by {
+            with(r) {
+                if x == 0 { finish(); have x == 0 by close(); step(); } else {}
+                have x != 0 by close();
+                step();
+            }
+        }"#;
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(source, &[("id.c", "int id(int *p, int x) { return x; }")])
+    });
+    result.unwrap_or_else(|error| panic!("{}", error.report()));
+    let visits = events.iter().filter(|event| {
+        matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+    }).count();
+    assert_eq!(visits, 2);
+}

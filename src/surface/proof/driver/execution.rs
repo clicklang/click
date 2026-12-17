@@ -2005,11 +2005,12 @@ enum ExecutionNext<'n> {
 /// Most nodes fall through to their sibling. A split may consume the suffix
 /// or transfer control to a remaining arm at this same stack depth. Replacing
 /// the iterator discards the old suffix, so it cannot be scheduled twice.
-fn interpret_execution_sequence<'a, 'n>(
-    proof: Proof<'a>,
+fn interpret_execution_sequence<'n, E>(
+    proof: E,
     region: &'n InternalProofNode,
-    mut advance: impl FnMut(Proof<'a>, &'n InternalProofNode) -> Driven<(Proof<'a>, ExecutionNext<'n>)>,
-) -> Driven<Proof<'a>> {
+    refuted: impl Fn(&E) -> bool,
+    mut advance: impl FnMut(E, &'n InternalProofNode) -> Driven<(E, ExecutionNext<'n>)>,
+) -> Driven<E> {
     let result = try_interpret_sequence(
         region_nodes(region),
         proof,
@@ -2024,7 +2025,7 @@ fn interpret_execution_sequence<'a, 'n>(
                 nodes = region_nodes(arm);
             }
             let checked = ArmResult::continuing(nodes, proof);
-            Ok(if checked.evidence.ends_with_frontier_close() {
+            Ok(if refuted(&checked.evidence) {
                 checked.refute()
             } else if matches!(next, ExecutionNext::Complete) {
                 checked.finish()
@@ -4745,31 +4746,20 @@ fn advance_live_region<'a, 'n>(
                 let scope = opened.begin_open(resource.clone(), *source_index)?;
                 // A bounded C arm must return to its own join. A logical
                 // arm at the function frontier can finish the contract.
-                let split = if enclosing_record.is_some() {
-                    None
-                } else {
-                    driven!(advance_named_open_split(
-                        &scope,
-                        body,
-                        continuation,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
-                    ))
-                };
-                let scope = match split {
-                    Some(ScopedSplitAdvance::Terminal(terminal)) => {
+                let outside = enclosing_record.is_none().then_some(continuation.as_ref());
+                let scope = match driven!(advance_open_region(
+                    scope,
+                    body,
+                    outside,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                )) {
+                    ScopedSplitAdvance::Terminal(terminal) => {
                         return Ok(Ok((restore(terminal, &owner)?, ExecutionNext::Complete)));
                     }
-                    Some(ScopedSplitAdvance::Scope(scope)) => scope,
-                    None => driven!(advance_checked_open_scope(
-                        scope,
-                        body,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index
-                    )),
+                    ScopedSplitAdvance::Scope(scope) => scope,
                 };
                 proof = restore(scope.driver().complete_scope()?, &owner)?;
                 branch_continuation = None;
@@ -5081,7 +5071,12 @@ fn advance_live_region<'a, 'n>(
         }
         Ok(Ok((proof, ExecutionNext::Sibling)))
     };
-    let proof = driven!(interpret_execution_sequence(proof, region, advance));
+    let proof = driven!(interpret_execution_sequence(
+        proof,
+        region,
+        Proof::ends_with_frontier_close,
+        advance
+    ));
     resolve_completed_siblings(proof, siblings)
 }
 
@@ -6042,53 +6037,13 @@ enum ScopedSplitAdvance<'a> {
 #[allow(clippy::too_many_arguments)]
 fn advance_named_open_split<'a>(
     scope: &ProofScope<'a>,
-    body: &InternalProofNode,
+    split_node: &InternalProofNode,
     outside: &InternalProofNode,
-    expansion_capture: Option<&mut ExpansionCapture>,
+    mut capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-) -> Driven<Option<ScopedSplitAdvance<'a>>> {
-    if !scope.has_named_restoration() {
-        return Ok(Ok(None));
-    }
-    let (prefix, split_node) = match body {
-        InternalProofNode::Linear {
-            tactics,
-            continuation,
-        } => (tactics.as_slice(), continuation.as_ref()),
-        _ => (&[][..], body),
-    };
-    if let InternalProofNode::CallOutcomes { continuation, .. } = split_node {
-        let mut capture = expansion_capture;
-        let scope = driven!(advance_linear_open_scope(
-            scope.clone(),
-            prefix,
-            capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-        ));
-        let (scope, terminal) = driven!(advance_open_call_outcomes(
-            scope,
-            split_node,
-            Some(outside),
-            capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            depth,
-        ));
-        if let Some(terminal) = terminal {
-            return Ok(Ok(Some(ScopedSplitAdvance::Terminal(terminal))));
-        }
-        let scope = driven!(advance_checked_open_scope(
-            scope,
-            continuation,
-            capture,
-            proof_site,
-            owning_source_index,
-        ));
-        return Ok(Ok(Some(ScopedSplitAdvance::Scope(scope))));
-    }
+) -> Driven<Option<Proof<'a>>> {
     let (index, condition, ensuring, then_branch, else_branch, continuation) = match split_node {
         InternalProofNode::If {
             index,
@@ -6138,17 +6093,6 @@ fn advance_named_open_split<'a>(
         [false, true] => false,
         _ => return Ok(Ok(None)),
     };
-    let mut capture = expansion_capture.as_deref().cloned();
-    let scope = driven!(advance_linear_open_scope(
-        scope.clone(),
-        prefix,
-        capture.as_mut(),
-        proof_site,
-        owning_source_index,
-    ));
-    if scope.is_at_function_exit() {
-        return Ok(Ok(None));
-    }
     let scope = scope.with_execution_tactic_index(*index)?;
     let disjunction = matches!(split_node, InternalProofNode::Cases { .. });
     let scope = if ensuring.is_some() || disjunction {
@@ -6189,7 +6133,7 @@ fn advance_named_open_split<'a>(
         record.focus(&split, finishing_then)?,
         branch,
         arms[usize::from(!finishing_then)],
-        capture.as_mut(),
+        capture.as_deref_mut(),
         proof_site,
         owning_source_index,
         depth + 1,
@@ -6202,7 +6146,7 @@ fn advance_named_open_split<'a>(
         record.focus(&private, !finishing_then)?,
         branch,
         arms[usize::from(finishing_then)],
-        capture.as_mut(),
+        capture.as_deref_mut(),
         proof_site,
         owning_source_index,
         depth + 1,
@@ -6212,32 +6156,42 @@ fn advance_named_open_split<'a>(
     } else {
         continuing
     };
-    if continuing.is_at_function_exit() {
-        return Ok(Ok(None));
-    }
-    let continuing = if let Some(branch) = branch {
-        continuing.continue_arm_into_parent_frontier(branch)?
-    } else {
+    // Both checked paths are retained even if the second one returns
+    // inside the scope. Never fall back to checking those arms again.
+    let continuing = if continuing.is_at_function_exit() {
+        if !ends_after_split(continuation) {
+            return Err(continuing.no_split_continuation(if disjunction {
+                "cases"
+            } else if branch.is_some() {
+                "branch"
+            } else {
+                "if"
+            }));
+        }
         continuing
+    } else {
+        let continuing = if let Some(branch) = branch {
+            continuing.continue_arm_into_parent_frontier(branch)?
+        } else {
+            continuing
+        };
+        driven!(advance_focused_execution_region(
+            continuing,
+            None,
+            continuation,
+            capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            depth + 1,
+        ))
     };
-    let continuing = driven!(advance_focused_execution_region(
-        continuing,
-        None,
-        continuation,
-        capture.as_mut(),
-        proof_site,
-        owning_source_index,
-        depth + 1,
-    ));
-    if continuing.is_at_function_exit() {
-        return Ok(Ok(None));
-    }
-    let continuing = scope.restore_open_split_arm(continuing, true)?;
+    let emit_fold = !continuing.is_at_function_exit();
+    let continuing = scope.restore_open_split_arm(continuing, emit_fold)?;
     let continuing = driven!(advance_focused_execution_region(
         continuing,
         None,
         outside,
-        capture.as_mut(),
+        capture,
         proof_site,
         owning_source_index,
         depth + 1,
@@ -6251,62 +6205,7 @@ fn advance_named_open_split<'a>(
             scope.finish_open_execution_split(&record, terminal)?
         }
     };
-    if let (Some(destination), Some(capture)) = (expansion_capture, capture) {
-        *destination = capture;
-    }
-    Ok(Ok(Some(ScopedSplitAdvance::Terminal(closed))))
-}
-
-/// Run the continuing arm's tail in the same resource scope, then let
-/// the ordinary scope close restore the resource on every returned path.
-#[allow(clippy::too_many_arguments)]
-fn advance_scoped_finishing_cases<'a>(
-    scope: ProofScope<'a>,
-    condition: &SyntaxProposition,
-    disjunction: bool,
-    ensuring: Option<&[ProofAssertion]>,
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-    continuation: &InternalProofNode,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-) -> Driven<ProofScope<'a>> {
-    let mut consumed = false;
-    let scope = driven!(scope.try_execution_case_join(disjunction, |proof| {
-        let (split, record) = if disjunction {
-            prove_execution_disjunction(&proof, condition)?
-                .split_focused_execution_disjunction(condition.clone())?
-        } else {
-            proof.split_focused_execution_if(condition.clone())?
-        };
-        let (joined, took_continuation) = driven!(advance_case_split_arms(
-            split,
-            &record,
-            ensuring,
-            then_branch,
-            else_branch,
-            false,
-            Some(continuation),
-            None,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            0,
-        ));
-        consumed = took_continuation;
-        Ok(Ok(joined))
-    }));
-    if consumed {
-        return Ok(Ok(scope));
-    }
-    advance_checked_open_scope(
-        scope,
-        continuation,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-    )
+    Ok(Ok(Some(closed)))
 }
 
 /// Check a resource scope's call arms once. Mixed outcomes use the same
@@ -6402,63 +6301,120 @@ fn advance_open_call_outcomes<'a>(
 fn advance_checked_open_scope<'a>(
     scope: ProofScope<'a>,
     body: &InternalProofNode,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
+    expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
 ) -> Driven<ProofScope<'a>> {
+    match driven!(advance_open_region(
+        scope,
+        body,
+        None,
+        expansion_capture,
+        proof_site,
+        owning_source_index,
+        0
+    )) {
+        ScopedSplitAdvance::Scope(scope) => Ok(Ok(scope)),
+        ScopedSplitAdvance::Terminal(_) => unreachable!("no outside continuation"),
+    }
+}
+
+/// Check each sibling once. Only a named scope at a function frontier can
+/// hand an outside suffix to a surviving arm after restoring the resource.
+fn advance_open_region<'a>(
+    scope: ProofScope<'a>,
+    body: &InternalProofNode,
+    outside: Option<&InternalProofNode>,
+    mut expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
+) -> Driven<ScopedSplitAdvance<'a>> {
+    let outside = outside.filter(|_| scope.has_named_restoration());
+    interpret_execution_sequence(
+        ScopedSplitAdvance::Scope(scope),
+        body,
+        |state| matches!(state,ScopedSplitAdvance::Scope(scope) if scope.body().ends_with_frontier_close()),
+        |state, node| {
+            let ScopedSplitAdvance::Scope(scope) = state else {
+                unreachable!("completed scope has no successor")
+            };
+            let (checked, consumed) = driven!(advance_open_node(
+                scope,
+                node,
+                outside,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                depth
+            ));
+            Ok(Ok((
+                checked,
+                if consumed {
+                    ExecutionNext::Complete
+                } else {
+                    ExecutionNext::Sibling
+                },
+            )))
+        },
+    )
+}
+
+fn advance_open_node<'a>(
+    scope: ProofScope<'a>,
+    body: &InternalProofNode,
+    outside: Option<&InternalProofNode>,
+    mut expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
+) -> Driven<(ScopedSplitAdvance<'a>, bool)> {
+    let resume = |scope| Ok(Ok((ScopedSplitAdvance::Scope(scope), false)));
+    let terminal = |proof| Ok(Ok((ScopedSplitAdvance::Terminal(proof), true)));
     if scope.body().ends_with_frontier_close() || matches!(body, InternalProofNode::Done) {
-        return Ok(Ok(scope));
+        return Ok(Ok((ScopedSplitAdvance::Scope(scope), true)));
     }
-    if let Some(tactics) = linear_execution_tactics(body) {
-        return advance_linear_open_scope(
+    if let InternalProofNode::Linear { tactics, .. } = body {
+        return resume(driven!(advance_linear_open_scope(
             scope,
             tactics,
             expansion_capture,
             proof_site,
-            owning_source_index,
-        );
-    }
-    if let InternalProofNode::Linear {
-        tactics,
-        continuation,
-    } = body
-    {
-        let scope = driven!(advance_linear_open_scope(
-            scope,
-            tactics,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-        ));
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+            owning_source_index
+        )));
     }
     let can_finish_function = !scope.is_at_function_exit()
         && scope.body().execution().is_some_and(|execution| {
             execution.core.frontier.region == crate::kernel::proof::ExecutionRegionKind::Function
         });
-    if let InternalProofNode::CallOutcomes { continuation, .. } = body {
-        let (scope, _) = driven!(advance_open_call_outcomes(
-            scope,
+    if let Some(outside) = outside
+        && can_finish_function
+        && let Some(closed) = driven!(advance_named_open_split(
+            &scope,
             body,
-            None,
+            outside,
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
-            0,
-        ));
-        return advance_checked_open_scope(
+            depth
+        ))
+    {
+        return terminal(closed);
+    }
+    if matches!(body, InternalProofNode::CallOutcomes { .. }) {
+        let (scope, closed) = driven!(advance_open_call_outcomes(
             scope,
-            continuation,
+            body,
+            outside,
             expansion_capture,
             proof_site,
             owning_source_index,
-        );
+            depth
+        ));
+        return match closed {
+            Some(closed) => terminal(closed),
+            None => resume(scope),
+        };
     }
     if let InternalProofNode::SwitchBranch {
         index,
@@ -6479,20 +6435,14 @@ fn advance_checked_open_scope<'a>(
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
-                0,
+                depth,
             ));
             if consumed && !ends_after_split(continuation) {
                 return Err(owner.no_split_continuation("branch"));
             }
             Ok(Ok(advanced.restore_execution_tactic_attribution(&owner)?))
         }));
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return resume(scope);
     }
     if let InternalProofNode::Match {
         index,
@@ -6517,21 +6467,12 @@ fn advance_checked_open_scope<'a>(
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
-                0,
+                depth,
             ));
             consumed = took_continuation;
             Ok(Ok(proof))
         }));
-        if consumed {
-            return Ok(Ok(scope));
-        }
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return Ok(Ok((ScopedSplitAdvance::Scope(scope), consumed)));
     }
     if let InternalProofNode::Cases {
         index,
@@ -6540,81 +6481,33 @@ fn advance_checked_open_scope<'a>(
         ensuring,
         then_branch,
         else_branch,
-        continuation,
+        ..
     } = body
+        && scope.is_at_function_exit()
     {
-        if can_finish_function
-            && [then_branch.as_ref(), else_branch.as_ref()]
-                .into_iter()
-                .any(|arm| arm.effect().direct)
-        {
-            return advance_scoped_finishing_cases(
-                scope
-                    .with_execution_tactic_index(*index)?
-                    .prepare_entry_interface()?,
-                disjunction,
-                true,
-                ensuring.as_deref(),
-                then_branch,
-                else_branch,
-                continuation,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-            );
-        }
-        let scope = if scope.is_at_function_exit() {
-            let assertions = ensuring.as_deref().unwrap_or_default();
-            let join =
-                return_cases_fact_join(disjunction, ensuring.as_deref(), then_branch, else_branch)
-                    .ok_or_else(cases_ensuring_after_exit_error)?;
-            let scope = scope.defer_post_execution_source_tactic(
-                *index,
-                *source_index,
-                join,
-                expansion_capture.as_deref_mut(),
-            )?;
-            if let Some(check) = return_interface_resource_check(assertions) {
-                scope.defer_post_execution_source_tactic(*index, usize::MAX, check, None)?
-            } else {
-                scope
-            }
+        let assertions = ensuring.as_deref().unwrap_or_default();
+        let join =
+            return_cases_fact_join(disjunction, ensuring.as_deref(), then_branch, else_branch)
+                .ok_or_else(cases_ensuring_after_exit_error)?;
+        let scope = scope.defer_post_execution_source_tactic(
+            *index,
+            *source_index,
+            join,
+            expansion_capture.as_deref_mut(),
+        )?;
+        let scope = if let Some(check) = return_interface_resource_check(assertions) {
+            scope.defer_post_execution_source_tactic(*index, usize::MAX, check, None)?
         } else {
-            let alone = InternalProofNode::Cases {
-                index: *index,
-                source_index: *source_index,
-                disjunction: disjunction.clone(),
-                ensuring: ensuring.clone(),
-                then_branch: then_branch.clone(),
-                else_branch: else_branch.clone(),
-                continuation: ProofContinuation::end(),
-            };
-            driven!(scope.try_execution_case_join(true, |proof| {
-                advance_focused_execution_region(
-                    proof,
-                    None,
-                    &alone,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    0,
-                )
-            }))
+            scope
         };
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return resume(scope);
     }
     if let InternalProofNode::Open {
         index,
         source_index,
         resource,
         body: nested_body,
-        continuation,
+        ..
     } = body
     {
         if scope.is_at_function_exit() {
@@ -6626,13 +6519,7 @@ fn advance_checked_open_scope<'a>(
                 open,
                 expansion_capture.as_deref_mut(),
             )?;
-            return advance_checked_open_scope(
-                scope,
-                continuation,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-            );
+            return resume(scope);
         }
         let scope = scope.with_execution_tactic_index(*index)?;
         let nested = scope.begin_open(resource.clone(), *source_index)?;
@@ -6644,20 +6531,13 @@ fn advance_checked_open_scope<'a>(
             owning_source_index,
         ));
         let scope = scope.driver().complete_nested_scope(nested)?;
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return resume(scope);
     }
     if let InternalProofNode::If {
         condition,
         ensuring: None,
         then_branch,
         else_branch,
-        continuation,
         ..
     } = body
         && let Some((then_steps, else_steps)) =
@@ -6671,13 +6551,7 @@ fn advance_checked_open_scope<'a>(
             scope
                 .driver()
                 .apply_expanded_execution_if(condition, &then_steps, &else_steps)?;
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return resume(scope);
     }
     if let InternalProofNode::If {
         index,
@@ -6687,68 +6561,61 @@ fn advance_checked_open_scope<'a>(
         else_branch,
         continuation,
         ..
+    }
+    | InternalProofNode::Cases {
+        index,
+        disjunction: condition,
+        ensuring,
+        then_branch,
+        else_branch,
+        continuation,
+        ..
     } = body
     {
+        let cases = matches!(body, InternalProofNode::Cases { .. });
         let mut scope = scope.with_execution_tactic_index(*index)?;
-        if ensuring.is_some() {
+        if cases || ensuring.is_some() {
             scope = scope.prepare_entry_interface()?;
         }
-        if can_finish_function
-            && [then_branch.as_ref(), else_branch.as_ref()]
-                .into_iter()
-                .any(|arm| arm.effect().direct)
-        {
-            return advance_scoped_finishing_cases(
-                scope,
-                condition,
-                false,
-                ensuring.as_deref(),
-                then_branch,
-                else_branch,
-                continuation,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-            );
-        }
-        let (split, record) = scope.split_execution_if(condition.clone())?;
-        let mut advanced = split;
-        let mut first_arm = None;
-        for (take_then, branch) in [(true, then_branch.as_ref()), (false, else_branch.as_ref())] {
-            let focused = advanced.focus_execution_if_arm(&record, take_then)?;
-            let next = driven!(advance_focused_execution_region(
-                focused,
-                None,
-                branch,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                1,
-            ));
-            if take_then {
-                first_arm = Some(next.clone());
-            }
-            advanced = next;
-        }
-        let first_arm = first_arm.expect("a scoped split checks its first arm");
-        let both_return = first_arm.is_at_function_exit() && advanced.is_at_function_exit();
-        if both_return && !ends_after_split(continuation) {
-            return Err(scope.body().no_split_continuation("if"));
-        }
-        if !both_return && !same_live_execution_point(&first_arm, &advanced) {
-            return Err(scope.body().step_error(
-                "the arms of this proof `if` end at different program points, so they cannot rejoin",
-            ));
-        }
-        let interface = (!both_return).then(|| ensuring.clone().unwrap_or_default());
-        let scope = scope.join_execution_if(&advanced, &record, interface)?;
-        return advance_checked_open_scope(
-            scope,
-            continuation,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        let mut consumed = false;
+        let scope = driven!(scope.try_execution_case_join(cases, |proof| {
+            let tail = can_finish_function.then_some(continuation.as_ref());
+            let (joined, took_tail) = if cases {
+                let entry = prove_execution_disjunction(&proof, condition)?;
+                driven!(advance_execution_cases(
+                    entry,
+                    condition,
+                    ensuring.as_deref(),
+                    then_branch,
+                    else_branch,
+                    tail,
+                    None,
+                    expansion_capture,
+                    proof_site,
+                    owning_source_index,
+                    depth
+                ))
+            } else {
+                let (split, record) = proof.split_focused_execution_if(condition.clone())?;
+                driven!(advance_case_split_arms(
+                    split,
+                    &record,
+                    ensuring.as_deref(),
+                    then_branch,
+                    else_branch,
+                    false,
+                    tail,
+                    None,
+                    expansion_capture,
+                    proof_site,
+                    owning_source_index,
+                    depth
+                ))
+            };
+            consumed = took_tail;
+            Ok(Ok(joined))
+        }));
+        return Ok(Ok((ScopedSplitAdvance::Scope(scope), consumed)));
     }
     let InternalProofNode::Branch {
         ensuring,
@@ -6772,22 +6639,15 @@ fn advance_checked_open_scope<'a>(
         expansion_capture.as_deref_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth,
     ));
     let scope =
         scope.join_execution_split(&arms.advanced, &record, arms.empty, arms.join_interface)?;
     scope.note_trace_join_continuation_arm(arms.continuation_arm);
-    advance_checked_open_scope(
-        scope,
-        if arms.consumed_continuation {
-            &DONE_PROOF
-        } else {
-            continuation
-        },
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-    )
+    Ok(Ok((
+        ScopedSplitAdvance::Scope(scope),
+        arms.consumed_continuation,
+    )))
 }
 
 pub(in crate::surface::proof) enum CaseAssumptionResult {

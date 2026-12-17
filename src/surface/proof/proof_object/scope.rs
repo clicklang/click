@@ -531,40 +531,6 @@ impl<'a> ProofScope<'a> {
         Ok(Ok(next))
     }
 
-    /// Joins the two cases of an in-`Proof` case split as the next
-    /// direct structural node of this scope, with the same lineage check
-    /// as `join_execution_split`.
-    pub(in crate::surface::proof) fn join_execution_if(
-        &self,
-        advanced: &Proof<'a>,
-        record: &ExecutionProofCaseSplit<'a>,
-        ensuring: Option<Vec<ProofAssertion>>,
-    ) -> Result<Self, ClickError> {
-        let body = if let Some(assertions) = ensuring {
-            advanced.join_focused_execution_if_interface(record, assertions)?
-        } else {
-            advanced.join_focused_execution_if_terminal(record)?
-        };
-        let Some(parent) = body.node.parent.as_ref() else {
-            return Err(self
-                .root
-                .step_error("case split join produced a root without lineage"));
-        };
-        if !Arc::ptr_eq(parent, &self.body.node) {
-            return Err(self
-                .root
-                .step_error("case split join did not produce one direct checked successor"));
-        }
-        let mut next = self.clone();
-        for fact in body.added_facts() {
-            if !next.introduced_facts.contains(fact) {
-                next.introduced_facts.push(fact.clone());
-            }
-        }
-        next.body = body;
-        Ok(next)
-    }
-
     /// Joins an advanced in-`Proof` execution split as the next direct
     /// structural node of this scope. The split's marker identity prevents
     /// a region searched from a sibling scope from being spliced here, and
