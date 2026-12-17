@@ -4,14 +4,14 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum KernelFoldIndex {
+pub enum KernelFoldIndex {
     Int32,
     UInt64,
     Integer,
 }
 
 impl KernelFoldIndex {
-    pub(crate) fn ty(self) -> KernelType {
+    pub fn ty(self) -> KernelType {
         match self {
             Self::Int32 => KernelType::Program(MachineIntegerType::Int32.program_type()),
             Self::UInt64 => KernelType::Program(MachineIntegerType::UInt64.program_type()),
@@ -24,14 +24,14 @@ impl KernelFoldIndex {
 /// expression trees. Exact binder identities remain distinct from alpha keys.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelFold {
-    pub(crate) index: KernelFoldIndex,
-    pub(crate) accumulator: Variable,
-    pub(crate) item: Variable,
+    pub index: KernelFoldIndex,
+    pub accumulator: Variable,
+    pub item: Variable,
     /// Start, end, initial value, body, in that order.
-    pub(crate) arguments: [KernelTerm; 4],
+    pub arguments: [KernelTerm; 4],
     /// The accumulator's and item's written names, kept from the fold's
     /// lowering for raising. They take no part in identity or interning.
-    pub(crate) names: FoldBinderNames,
+    pub names: FoldBinderNames,
 }
 
 enum Int32FoldBody {
@@ -41,7 +41,7 @@ enum Int32FoldBody {
 }
 
 impl KernelFold {
-    pub(crate) fn new(
+    pub fn new(
         index: KernelFoldIndex,
         accumulator: Variable,
         item: Variable,
@@ -70,7 +70,7 @@ impl KernelFold {
     }
 
     /// This fold with the accumulator and item spelled as written.
-    pub(crate) fn with_names(mut self, names: FoldBinderNames) -> Self {
+    pub fn with_names(mut self, names: FoldBinderNames) -> Self {
         self.names = names;
         self
     }
@@ -169,7 +169,7 @@ impl KernelFold {
 
     /// Existing machine fold evaluation, used only by checking. Construction
     /// and lowering keep a symbolic fold unchanged.
-    pub(crate) fn simplify_machine(&self) -> Option<KernelTerm> {
+    pub fn simplify_machine(&self) -> Option<KernelTerm> {
         if let Some(result) = self.trivial_int32_result() {
             return Some(result);
         }
@@ -213,11 +213,11 @@ impl KernelFold {
         Some(value)
     }
 
-    pub(crate) fn into_term(self) -> KernelTerm {
+    pub fn into_term(self) -> KernelTerm {
         KernelTerm::intern(self.result_type().clone(), KernelTermNode::Fold(self))
     }
 
-    pub(crate) fn result_type(&self) -> &KernelType {
+    pub fn result_type(&self) -> &KernelType {
         self.arguments[2].ty()
     }
 

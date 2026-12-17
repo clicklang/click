@@ -13,7 +13,7 @@ mod pointer_comparison;
 
 /// Borrow a Boolean root. Its typed readers keep the producer's operand order.
 #[derive(Clone, Copy)]
-pub(crate) enum BooleanOperandView<'a> {
+pub enum BooleanOperandView<'a> {
     Shared(&'a KernelTerm),
 }
 
@@ -210,7 +210,7 @@ impl<'a> BooleanOperandView<'a> {
 
     /// Exact native Boolean identity, without exporting connective trees or
     /// primitive comparison operands. Load authority is never consulted here.
-    pub(crate) fn syntax_equal(self, other: Self) -> bool {
+    pub fn syntax_equal(self, other: Self) -> bool {
         self.syntax_equal_by(other, |a, b| {
             crate::kernel::machine_operand_syntax_cmp(a, b).is_eq()
         })
@@ -396,7 +396,7 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
-    pub(crate) fn stored_field(self) -> StoredConditionTerm {
+    pub fn stored_field(self) -> StoredConditionTerm {
         match self {
             Self::Shared(root) => {
                 StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
@@ -404,7 +404,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn truth_claim(mut self, mut value: bool) -> Proposition {
+    pub fn truth_claim(mut self, mut value: bool) -> Proposition {
         while let Some([guard, yes, no]) = self.conditional() {
             if yes.constant() != Some(false) || no.constant() != Some(true) {
                 break;
@@ -415,7 +415,7 @@ impl<'a> BooleanOperandView<'a> {
         Proposition::condition_is(self.stored_field(), value)
     }
 
-    pub(crate) fn call_name(self) -> Option<&'a str> {
+    pub fn call_name(self) -> Option<&'a str> {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => match root.node() {
                 KernelTermNode::Call { name, .. } => Some(name),
@@ -426,7 +426,7 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     /// Exact argument descriptors of this call as it occurs in its enclosing field.
-    pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
+    pub fn written_call(self) -> Option<SharedPureApplication> {
         match self {
             Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
         }
@@ -449,7 +449,7 @@ impl<'a> BooleanOperandView<'a> {
             KernelTermNode::FloatIdentity { .. } | KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
     }
 
-    pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
+    pub fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AlgebraicEqual { arguments } = root.node()
         {
@@ -460,7 +460,7 @@ impl<'a> BooleanOperandView<'a> {
 
     /// Borrow the written operands for keys that compare algebraic term syntax.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
+    pub fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
         let Self::Shared(root) = self;
         let KernelTermNode::AlgebraicEqual {
             arguments: [left, right],
@@ -483,19 +483,19 @@ impl<'a> BooleanOperandView<'a> {
         Some([&arguments[0], &arguments[1]])
     }
 
-    pub(crate) fn root(self) -> &'a KernelTerm {
+    pub fn root(self) -> &'a KernelTerm {
         let Self::Shared(root) = self;
         root
     }
 
-    pub(crate) fn pointer_term_operands(self) -> Option<&'a [KernelTerm; 2]> {
+    pub fn pointer_term_operands(self) -> Option<&'a [KernelTerm; 2]> {
         match self.root().node() {
             KernelTermNode::PointerTermEqual { arguments } => Some(arguments),
             _ => None,
         }
     }
 
-    pub(crate) fn pointer_equality(self) -> Option<PointerEquality<'a>> {
+    pub fn pointer_equality(self) -> Option<PointerEquality<'a>> {
         match self.root().node() {
             KernelTermNode::AddressEqual { arguments, .. } => {
                 Some(PointerEquality::Address(arguments))
@@ -508,33 +508,33 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn pointer_values(self) -> Option<[SharedPointer; 2]> {
+    pub fn pointer_values(self) -> Option<[SharedPointer; 2]> {
         let PointerEquality::Pointer(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn written_pointer_values(self) -> Option<[Pointer; 2]> {
+    pub fn written_pointer_values(self) -> Option<[Pointer; 2]> {
         let [left, right] = self.pointer_values()?;
         Some([left.export().ok()?, right.export().ok()?])
     }
 
-    pub(crate) fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
+    pub fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
         let PointerEquality::Address(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn written_address_operands(self) -> Option<[&'a Address; 2]> {
+    pub fn written_address_operands(self) -> Option<[&'a Address; 2]> {
         let PointerEquality::Address([a, b]) = self.pointer_equality()? else {
             return None;
         };
         Some([a.written().ok()?, b.written().ok()?])
     }
 
-    pub(crate) fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
+    pub fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
         let PointerEquality::Offset([a, b]) = self.pointer_equality()? else {
             return None;
         };
@@ -544,14 +544,14 @@ impl<'a> BooleanOperandView<'a> {
         ])
     }
 
-    pub(crate) fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
+    pub fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
         let PointerEquality::Offset(pair) = self.pointer_equality()? else {
             return None;
         };
         Some(pair.clone())
     }
 
-    pub(crate) fn constant(self) -> Option<bool> {
+    pub fn constant(self) -> Option<bool> {
         let Self::Shared(root) = self;
         match root.node() {
             KernelTermNode::BoolLiteral(value) => Some(*value),
@@ -559,7 +559,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn variable(self) -> Option<&'a Variable> {
+    pub fn variable(self) -> Option<&'a Variable> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Variable(variable) => Some(variable),
@@ -568,7 +568,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn conditional(self) -> Option<[Self; 3]> {
+    pub fn conditional(self) -> Option<[Self; 3]> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::If { arguments } => Some(arguments.each_ref().map(Self::Shared)),
@@ -577,7 +577,7 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn equality(self) -> Option<[Self; 2]> {
+    pub fn equality(self) -> Option<[Self; 2]> {
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::BoolEqual { arguments } => {
@@ -597,25 +597,23 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn is_integer_comparison(self) -> bool {
+    pub fn is_integer_comparison(self) -> bool {
         self.integer_comparison_operator().is_some()
     }
 
-    pub(crate) fn is_bool_value_form(self) -> bool {
+    pub fn is_bool_value_form(self) -> bool {
         matches!(self, Self::Shared(root) if root.ty() == &KernelType::Bool && matches!(
             root.node(), KernelTermNode::Variable(_) | KernelTermNode::Call { .. }
             | KernelTermNode::BoolEqual { .. } | KernelTermNode::If { .. }
         ))
     }
 
-    pub(crate) fn machine_arguments(
-        self,
-    ) -> Option<(MachineIntegerType, [MachineOperandView<'a>; 2])> {
+    pub fn machine_arguments(self) -> Option<(MachineIntegerType, [MachineOperandView<'a>; 2])> {
         self.machine_predicate()
             .map(|(operator, operands)| (operator.format(), operands))
     }
 
-    pub(crate) fn machine_predicate(
+    pub fn machine_predicate(
         self,
     ) -> Option<(
         crate::kernel::BitvectorComparisonOp,
@@ -633,7 +631,7 @@ impl<'a> BooleanOperandView<'a> {
             })
     }
 
-    pub(crate) fn overflow(
+    pub fn overflow(
         self,
     ) -> Option<(
         MachineIntegerType,
@@ -658,9 +656,7 @@ impl<'a> BooleanOperandView<'a> {
 
     /// Inspect just the left operand. A consumer selecting this field need not
     /// open the right operand's written expression.
-    pub(crate) fn written_comparison_left(
-        self,
-    ) -> Option<(CompareRelation, MachineOperandView<'a>)> {
+    pub fn written_comparison_left(self) -> Option<(CompareRelation, MachineOperandView<'a>)> {
         let Self::Shared(root) = self;
         let KernelTermNode::BoolCompare {
             relation,
@@ -690,7 +686,7 @@ impl<'a> BooleanOperandView<'a> {
         Some((*format, *relation, arguments.each_ref()))
     }
 
-    pub(crate) fn comparison(
+    pub fn comparison(
         self,
     ) -> Option<(
         MachineIntegerType,
@@ -730,7 +726,7 @@ impl KernelTerm {
 }
 
 impl KernelTerm {
-    pub(crate) fn integer_comparison(
+    pub fn integer_comparison(
         operator: IntegerComparisonOperator,
         arguments: [Self; 2],
     ) -> Result<Self, &'static str> {
@@ -749,11 +745,11 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn boolean_if_raw(arguments: [Self; 3]) -> Self {
+    pub fn boolean_if_raw(arguments: [Self; 3]) -> Self {
         Self::conditional_raw(KernelType::Bool, arguments)
     }
 
-    pub(crate) fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
+    pub fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
         Self::intern(KernelType::Bool, KernelTermNode::BoolEqual { arguments })
     }
 

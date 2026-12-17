@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// Clone-on-write storage for proof-state collections.
 #[derive(Clone)]
-pub(crate) struct SharedVec<T>(Arc<Vec<T>>);
+pub struct SharedVec<T>(Arc<Vec<T>>);
 
 impl<T> Default for SharedVec<T> {
     fn default() -> Self {
@@ -54,8 +54,8 @@ impl<T: Clone> SharedVec<T> {
     /// storage is recognized without a scan; otherwise the prefix is
     /// compared element-wise in every build profile, because the suffix is
     /// what a join publishes as the exact arm delta.
-    #[cfg(test)]
-    pub(crate) fn suffix_since(&self, ancestor: &Self) -> Option<&[T]>
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn suffix_since(&self, ancestor: &Self) -> Option<&[T]>
     where
         T: PartialEq,
     {
@@ -72,7 +72,7 @@ impl<T: Clone> SharedVec<T> {
 /// Immutable vector roots. Balanced concatenation shares child nodes; edits
 /// copy only the selected tree path and a bounded underlying vector chunk.
 #[derive(Clone)]
-pub(crate) struct PersistentVector<T: Clone>(Arc<PersistentVectorData<T>>);
+pub struct PersistentVector<T: Clone>(Arc<PersistentVectorData<T>>);
 struct PersistentVectorData<T: Clone> {
     entries: Arc<PersistentVectorNode<T>>,
     flat: std::sync::OnceLock<Vec<T>>,
@@ -225,16 +225,16 @@ impl<T: Clone> Default for PersistentVector<T> {
     }
 }
 impl<T: Clone> PersistentVector<T> {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.0.entries.len()
     }
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub(crate) fn get(&self, index: usize) -> Option<&T> {
+    pub fn get(&self, index: usize) -> Option<&T> {
         self.0.entries.get(index)
     }
-    pub(crate) fn iter(&self) -> PersistentVectorIter<'_, T> {
+    pub fn iter(&self) -> PersistentVectorIter<'_, T> {
         PersistentVectorIter {
             entries: &self.0.entries,
             front: 0,
@@ -259,9 +259,7 @@ impl<T: Clone> PersistentVector<T> {
         let sibling: Self = vec![value].into();
         self.append_shared(&sibling);
     }
-    pub(crate) fn iter_mut(
-        &mut self,
-    ) -> imbl::vector::IterMut<'_, T, imbl::shared_ptr::DefaultSharedPtr> {
+    pub fn iter_mut(&mut self) -> imbl::vector::IterMut<'_, T, imbl::shared_ptr::DefaultSharedPtr> {
         // This operation explicitly edits every trace/evidence record.
         // Materialize that output-sized set once; indexed edits stay local.
         if matches!(self.0.entries.as_ref(), PersistentVectorNode::Branch { .. }) {
@@ -273,7 +271,7 @@ impl<T: Clone> PersistentVector<T> {
         };
         entries.iter_mut()
     }
-    pub(crate) fn append_shared(&mut self, other: &Self) {
+    pub fn append_shared(&mut self, other: &Self) {
         let entries = PersistentVectorNode::join(self.0.entries.clone(), other.0.entries.clone());
         *self = Self(Arc::new(PersistentVectorData {
             entries,
@@ -285,7 +283,7 @@ impl<T: Clone> PersistentVector<T> {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
-pub(crate) struct PersistentVectorIter<'a, T: Clone> {
+pub struct PersistentVectorIter<'a, T: Clone> {
     entries: &'a PersistentVectorNode<T>,
     front: usize,
     back: usize,
@@ -379,7 +377,7 @@ impl<T: Clone + std::fmt::Debug> std::fmt::Debug for PersistentVector<T> {
 
 /// Clone-on-write storage for one proof-state value.
 #[derive(Clone)]
-pub(crate) struct SharedValue<T>(Arc<T>);
+pub struct SharedValue<T>(Arc<T>);
 
 impl<T: Default> Default for SharedValue<T> {
     fn default() -> Self {
@@ -408,20 +406,20 @@ impl<T> From<T> for SharedValue<T> {
 }
 
 impl<T: Clone> SharedValue<T> {
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SEQUENCE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Runs `op` and returns how many entries `PersistentSequence::to_vec`
 /// copied on this thread while it ran.
-#[cfg(test)]
-pub(crate) fn measure_sequence_copies<R>(op: impl FnOnce() -> R) -> (R, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn measure_sequence_copies<R>(op: impl FnOnce() -> R) -> (R, usize) {
     let before = SEQUENCE_COPIES.with(std::cell::Cell::get);
     let result = op();
     let after = SEQUENCE_COPIES.with(std::cell::Cell::get);
@@ -430,7 +428,7 @@ pub(crate) fn measure_sequence_copies<R>(op: impl FnOnce() -> R) -> (R, usize) {
 
 /// An append-only sequence whose forks share their complete history.
 #[derive(Clone)]
-pub(crate) struct PersistentSequence<T> {
+pub struct PersistentSequence<T> {
     tail: Option<Arc<PersistentSequenceNode<T>>>,
     len: usize,
 }
@@ -464,7 +462,7 @@ impl<T> Drop for PersistentSequence<T> {
 }
 
 impl<T> PersistentSequence<T> {
-    pub(crate) fn push(&mut self, value: T) {
+    pub fn push(&mut self, value: T) {
         self.tail = Some(Arc::new(PersistentSequenceNode {
             parent: self.tail.clone(),
             value,
@@ -472,24 +470,24 @@ impl<T> PersistentSequence<T> {
         self.len += 1;
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.tail = None;
         self.len = 0;
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.tail.is_none()
     }
 
-    pub(crate) fn last(&self) -> Option<&T> {
+    pub fn last(&self) -> Option<&T> {
         self.tail.as_deref().map(|node| &node.value)
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.len
     }
 
-    pub(crate) fn iter(&self) -> PersistentSequenceIter<'_, T> {
+    pub fn iter(&self) -> PersistentSequenceIter<'_, T> {
         let mut nodes = Vec::with_capacity(self.len);
         let mut current = self.tail.as_deref();
         while let Some(node) = current {
@@ -505,7 +503,7 @@ impl<T> PersistentSequence<T> {
     /// Return at most `limit` newest entries without materializing the full
     /// insertion ordered sequence. Persistent proof diagnostics use this
     /// tail view so report cost depends only on the displayed context.
-    pub(crate) fn recent(&self, limit: usize) -> Vec<&T> {
+    pub fn recent(&self, limit: usize) -> Vec<&T> {
         let mut entries = Vec::with_capacity(limit.min(self.len));
         let mut current = self.tail.as_deref();
         while entries.len() < limit {
@@ -516,11 +514,11 @@ impl<T> PersistentSequence<T> {
         entries
     }
 
-    pub(crate) fn to_vec(&self) -> Vec<T>
+    pub fn to_vec(&self) -> Vec<T>
     where
         T: Clone,
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         SEQUENCE_COPIES.with(|copies| copies.set(copies.get() + self.len));
         self.iter().cloned().collect()
     }
@@ -528,7 +526,7 @@ impl<T> PersistentSequence<T> {
     /// The entries of this sequence after the newest node it shares with
     /// `other`, oldest first. Visits only the nodes after that shared node in
     /// either sequence, so a fork or a restored prefix costs its own delta.
-    pub(crate) fn suffix_after_shared(&self, other: &Self) -> Vec<T>
+    pub fn suffix_after_shared(&self, other: &Self) -> Vec<T>
     where
         T: Clone,
     {
@@ -565,7 +563,7 @@ impl<T> PersistentSequence<T> {
     /// Returns `None` when `ancestor` is not a prefix of this sequence by
     /// identity and visits only the appended suffix: a prefix lies exactly
     /// `self.len - ancestor.len` entries back, so the walk stops there.
-    pub(crate) fn suffix_since(&self, ancestor: &Self) -> Option<Vec<T>>
+    pub fn suffix_since(&self, ancestor: &Self) -> Option<Vec<T>>
     where
         T: Clone,
     {
@@ -612,7 +610,7 @@ impl<T> PersistentSequence<T> {
         (suffix, PersistentSequenceRevIter { current })
     }
 
-    pub(crate) fn shares_tail_with(&self, other: &Self) -> bool {
+    pub fn shares_tail_with(&self, other: &Self) -> bool {
         match (&self.tail, &other.tail) {
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),
             (None, None) => true,
@@ -620,13 +618,13 @@ impl<T> PersistentSequence<T> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn tail_strong_count(&self) -> Option<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tail_strong_count(&self) -> Option<usize> {
         self.tail.as_ref().map(Arc::strong_count)
     }
 
-    #[cfg(test)]
-    pub(crate) fn tail_parent_is(&self, ancestor: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tail_parent_is(&self, ancestor: &Self) -> bool {
         match (&self.tail, &ancestor.tail) {
             (Some(tail), Some(ancestor_tail)) => tail
                 .parent
@@ -639,7 +637,7 @@ impl<T> PersistentSequence<T> {
 
 impl<T: Clone> PersistentSequence<T> {
     /// Removes the newest entry while preserving any shared ancestor prefix.
-    pub(crate) fn pop(&mut self) -> Option<T> {
+    pub fn pop(&mut self) -> Option<T> {
         let tail = self.tail.take()?;
         let value = tail.value.clone();
         self.tail = tail.parent.clone();
@@ -664,7 +662,7 @@ impl<'a, T> Iterator for PersistentSequenceRevIter<'a, T> {
     }
 }
 
-pub(crate) struct PersistentSequenceIter<'a, T> {
+pub struct PersistentSequenceIter<'a, T> {
     entries: std::vec::IntoIter<&'a T>,
 }
 
@@ -699,7 +697,7 @@ impl<'a, T> IntoIterator for &'a PersistentSequence<T> {
 
 /// A deterministic insertion-ordered set with persistent exact membership.
 #[derive(Clone)]
-pub(crate) struct PersistentOrderedSet<T> {
+pub struct PersistentOrderedSet<T> {
     ordered: PersistentSequence<T>,
     exact: PersistentSet<T>,
 }
@@ -714,11 +712,11 @@ impl<T> Default for PersistentOrderedSet<T> {
 }
 
 impl<T: Clone + Ord> PersistentOrderedSet<T> {
-    pub(crate) fn introduced_since(&self, ancestor: &Self) -> Option<Vec<T>> {
+    pub fn introduced_since(&self, ancestor: &Self) -> Option<Vec<T>> {
         self.ordered.suffix_since(&ancestor.ordered)
     }
 
-    pub(crate) fn insert(&mut self, value: T) -> bool {
+    pub fn insert(&mut self, value: T) -> bool {
         if self.exact.contains(&value) {
             return false;
         }
@@ -727,20 +725,24 @@ impl<T: Clone + Ord> PersistentOrderedSet<T> {
         true
     }
 
-    pub(crate) fn contains(&self, value: &T) -> bool {
+    pub fn contains(&self, value: &T) -> bool {
         self.exact.contains(value)
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.ordered.len()
     }
 
-    pub(crate) fn iter(&self) -> PersistentSequenceIter<'_, T> {
+    pub fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+
+    pub fn iter(&self) -> PersistentSequenceIter<'_, T> {
         self.ordered.iter()
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         self.ordered.shares_tail_with(&other.ordered) && self.exact.shares_root_with(&other.exact)
     }
 }

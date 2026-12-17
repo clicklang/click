@@ -15,7 +15,7 @@ impl RetainedBool {
 
     /// A C Boolean byte named directly by a machine variable. The carrier
     /// differs from a byte cast of a logical Boolean variable.
-    pub(crate) fn byte_variable(variable: Variable) -> Self {
+    pub fn byte_variable(variable: Variable) -> Self {
         Self::from_root(KernelTerm::variable(
             KernelType::Program(ProgramType::UInt8),
             variable,
@@ -24,7 +24,7 @@ impl RetainedBool {
 
     /// Retain the exact integer destination of a Boolean conversion, including
     /// a raw cast whose operand already has a known truth value.
-    pub(crate) fn cast(to: MachineIntegerType, condition: &StoredConditionTerm) -> Self {
+    pub fn cast(to: MachineIntegerType, condition: &StoredConditionTerm) -> Self {
         Self::from_root(
             KernelTerm::bool_cast(to, condition.kernel_operand()).expect("Boolean operand"),
         )
@@ -55,7 +55,7 @@ impl RetainedBool {
 
     /// A Boolean carrier of `root` exactly as given, malformed or not, for
     /// tests of how evaluation treats carriers it did not build.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn from_test_root(root: KernelTerm) -> Self {
         Self::from_root(root)
     }
@@ -91,7 +91,7 @@ impl RetainedBool {
         Self::cast(MachineIntegerType::UInt8, condition)
     }
 
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub fn operand_view(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(&self.root)
     }
 
@@ -113,18 +113,18 @@ impl RetainedBool {
         Some((format, bits))
     }
 
-    pub(crate) fn bool_constant_value(&self) -> Option<bool> {
+    pub fn bool_constant_value(&self) -> Option<bool> {
         let (MachineIntegerType::UInt8, bits @ 0..=1) = self.written_literal_bits()? else {
             return None;
         };
         Some(bits != 0)
     }
 
-    pub(crate) fn written_variable(&self) -> Option<&Variable> {
+    pub fn written_variable(&self) -> Option<&Variable> {
         self.operand_view().variable()
     }
 
-    pub(crate) fn truth(&self) -> KernelTerm {
+    pub fn truth(&self) -> KernelTerm {
         if let Some((_, condition)) = self.cast_operand() {
             return condition.clone();
         }
@@ -364,7 +364,7 @@ impl<'a> BooleanOperandView<'a> {
 }
 
 impl KernelTerm {
-    pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
+    pub fn old_boolean_value(&self) -> Option<&ProgramValue> {
         let crate::kernel::program_argument!(value) = self.old_boolean_argument()? else {
             unreachable!("Boolean storage descriptor")
         };

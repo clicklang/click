@@ -68,7 +68,7 @@ impl super::StoredConditionTerm {
 }
 
 impl super::StoredConditionTerm {
-    pub(crate) fn negated(self) -> Self {
+    pub fn negated(self) -> Self {
         let view = self.producer_view();
         if let Some([guard, yes, no]) = view.conditional()
             && yes.constant() == Some(false)
@@ -149,18 +149,18 @@ impl super::StoredConditionTerm {
 
 impl crate::kernel::ProgramValue {
     /// A Boolean program binder is the byte-sized cast of its logical variable.
-    pub(crate) fn bool_variable(variable: super::Variable) -> Self {
+    pub fn bool_variable(variable: super::Variable) -> Self {
         Self::Bool(super::RetainedBool::from_truth(
             &super::StoredConditionTerm::variable(variable),
         ))
     }
 
-    pub(crate) fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
+    pub fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
         Self::Bool(super::RetainedBool::from_truth(&value))
     }
 
     /// The C `bool` constant `value`: the `uint8` constant 1 or 0 (rule C1).
-    pub(crate) fn bool_constant(value: bool) -> Self {
+    pub fn bool_constant(value: bool) -> Self {
         Self::Bool(super::RetainedBool::literal(value))
     }
 }

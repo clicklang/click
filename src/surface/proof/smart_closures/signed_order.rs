@@ -184,7 +184,7 @@ fn retain_bounds<'a>(
     Some(proof)
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn retain_signed_order_bounds(
         frontier: &Proof<'a>,
         goal: &SyntaxProposition,

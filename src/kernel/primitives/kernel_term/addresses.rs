@@ -210,7 +210,7 @@ impl BlockIdentity {
 
 /// A block handle for kernel rewrites: the producer's atom and its identity.
 #[derive(Clone)]
-pub(crate) struct SharedAddressBase {
+pub struct SharedAddressBase {
     atom: AddressBase,
     identity: BlockIdentity,
 }
@@ -424,7 +424,7 @@ impl SharedAddress {
         }
     }
 
-    pub(crate) fn integer_address_root(&self) -> Option<&KernelTerm> {
+    pub fn integer_address_root(&self) -> Option<&KernelTerm> {
         self.undisplaced_application()?.integer_address_root()
     }
 
@@ -442,7 +442,7 @@ impl SharedAddress {
     }
 
     /// A kernel-built address. It charges its one allocation.
-    pub(crate) fn new(base: SharedAddressBase, offset: SharedAddressOffset) -> Self {
+    pub fn new(base: SharedAddressBase, offset: SharedAddressOffset) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         Self::from_parts(
             base.identity,
@@ -457,17 +457,17 @@ impl SharedAddress {
     }
 
     /// The producer's block atom.
-    pub(crate) fn atom(&self) -> &AddressBase {
+    pub fn atom(&self) -> &AddressBase {
         &self.0.parts.base
     }
 
     /// The exact displacement handle.
-    pub(crate) fn offset(&self) -> &SharedAddressOffset {
+    pub fn offset(&self) -> &SharedAddressOffset {
         self.0.parts.offset.shared()
     }
 
     /// The block handle, for rebuilding this block at another displacement.
-    pub(crate) fn block(&self) -> SharedAddressBase {
+    pub fn block(&self) -> SharedAddressBase {
         SharedAddressBase {
             atom: self.0.parts.base.clone(),
             identity: self.0.identity.clone(),
@@ -488,7 +488,7 @@ impl SharedAddress {
             .exact_equal(&other.0.identity, self.atom(), other.atom())
     }
 
-    pub(crate) fn syntax_equal(&self, other: &Self) -> bool {
+    pub fn syntax_equal(&self, other: &Self) -> bool {
         self.0
             .identity
             .logical_equal(&other.0.identity, self.atom(), other.atom())
@@ -497,7 +497,7 @@ impl SharedAddress {
 
     /// The written view of this handle, or why one of its offset's indices
     /// has no explicit output.
-    pub(crate) fn written(&self) -> Result<&Address, &'static str> {
+    pub fn written(&self) -> Result<&Address, &'static str> {
         AddressOffset::check_written(self.offset())?;
         // SAFETY: `Address` is a `repr(transparent)` wrapper of
         // `SharedAddress`, and its offset was just checked to be written.
@@ -541,7 +541,7 @@ impl SharedAddress {
     /// The written view as an owned handle ([`Self::written`]), whose block
     /// has a written address's identity: an observation key's inline call
     /// block is interned again.
-    pub(crate) fn export(&self) -> Result<Address, &'static str> {
+    pub fn export(&self) -> Result<Address, &'static str> {
         let written = self.written()?;
         Ok(if self.export_keeps_handle() {
             written.clone()
@@ -615,7 +615,7 @@ impl Address {
     }
 
     /// The kernel handle: the same allocation, compared exactly.
-    pub(crate) fn shared(&self) -> &SharedAddress {
+    pub fn shared(&self) -> &SharedAddress {
         &self.0
     }
 

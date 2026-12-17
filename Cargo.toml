@@ -15,10 +15,10 @@ default-run = "click"
 autobins = false
 
 [features]
-# One test-only verifier build for the budgeted gate; production targets run nightly.
-fast-gate = []
+# Both library test targets omit nightly-only tests together.
+fast-gate = ["click-kernel/fast-gate"]
 # Count conversions from kernel terms to native carriers (`scripts/omt-census.sh`).
-omt-census = []
+omt-census = ["click-kernel/omt-census"]
 
 [lib]
 name = "click"
@@ -33,12 +33,11 @@ name = "cargo-click"
 path = "src/bin/cargo-click.rs"
 
 [dependencies]
+click-kernel = { path = "kernel" }
 charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
 flate2 = "1"
-hashbrown = { version = "0.17", default-features = false }
 imbl = "7"
 libc = "0.2"
-mimalloc = { version = "0.1", default-features = false }
 num-bigint = "0.4"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -53,19 +52,20 @@ tar = "0.4.45"
 tempfile = "3"
 toml = "0.8"
 
-# No debug information: every test executable links all of Click, and line
-# tables alone made each one about 60% larger. Panic and assertion messages
-# still name their file and line, and backtraces name every function; for
+# Line tables alone made test executables about 60% larger before the
+# workspace split. Panic and assertion messages still name their file and
+# line, and backtraces name every function. For
 # file/line in backtraces, rebuild with CARGO_PROFILE_DEV_DEBUG=line-tables-only
 # and CARGO_PROFILE_TEST_DEBUG=line-tables-only. The test profile inherits this.
 [profile.dev]
 debug = false
 
 # Dependencies are compiled once and cached, so optimizing them leaves Click's
-# rebuild after an edit about as fast and makes the gate's tests 12-15% faster. Click itself
-# stays at `opt-level = 0`: at `opt-level = 1` real PR changes rebuilt about
-# twice as slowly, which cancelled the faster tests in CI
-# (`docs/internals/testing.md`, "Speeding up the gate: what has been tried").
+# rebuild after an edit about as fast and makes the gate's tests 12-15% faster.
+# Click defaults to opt-level 0. At level 1 real PR changes rebuilt about
+# twice as slowly, which cancelled the faster tests in CI. Only the low-memory
+# gate overrides this for its non-incremental test build (see
+# `docs/internals/testing.md`, "Memory and disk in cloud sessions").
 [profile.dev.package."*"]
 opt-level = 2
 
@@ -90,6 +90,8 @@ inherits = "release"
 lto = "thin"
 
 [workspace]
+members = ["kernel"]
+default-members = [".", "kernel"]
 resolver = "3"
 
 # Config for 'dist'
@@ -135,5 +137,6 @@ syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"
 
 [dev-dependencies]
+click-kernel = { path = "kernel", features = ["test-support"] }
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = "1"

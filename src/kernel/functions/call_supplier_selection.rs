@@ -29,7 +29,7 @@ fn with_selection<T>(mode: Selection, operation: impl FnOnce() -> T) -> (T, Sele
     (result, selected)
 }
 
-pub(crate) fn capture<T>(operation: impl FnOnce() -> T) -> (T, Vec<ResourceFact>) {
+pub fn capture<T>(operation: impl FnOnce() -> T) -> (T, Vec<ResourceFact>) {
     if !search_enabled() {
         return (operation(), Vec::new());
     }
@@ -41,7 +41,7 @@ pub(crate) fn capture<T>(operation: impl FnOnce() -> T) -> (T, Vec<ResourceFact>
     (result, selected)
 }
 
-pub(crate) fn without_search<T>(operation: impl FnOnce() -> T) -> T {
+pub fn without_search<T>(operation: impl FnOnce() -> T) -> T {
     with_selection(Selection::Disabled, operation).0
 }
 

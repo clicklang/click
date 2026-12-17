@@ -112,7 +112,7 @@ fn root_parameter(expression: &ProgramExpression) -> Option<&BindingName> {
 
 /// Whether every byte of `range` that holds a value is initialized in
 /// `memory`; see the module comment.
-pub(crate) fn memory_range_is_initialized(
+pub fn memory_range_is_initialized(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,

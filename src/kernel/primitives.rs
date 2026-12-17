@@ -14,7 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 mod bindings;
-pub(crate) use bindings::GeneratedBinderSpellingScope;
+pub use bindings::GeneratedBinderSpellingScope;
 pub use bindings::{
     BindingDeclaration, BindingName, GeneratedBinderId, LocalBindingId, LocalFunctionId,
     LocalStorageInstance, StaticBindingId, StaticBindingMetadata, StaticBindingOwner,
@@ -24,6 +24,17 @@ pub use bindings::{
 /// not the numeric C representation and carries no completion authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ThreadHandleId(pub(crate) u64);
+
+impl ThreadHandleId {
+    pub fn index(self) -> u64 {
+        self.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(index: u64) -> Self {
+        Self(index)
+    }
+}
 
 /// A root-backed machine leaf in a written program value or an unmigrated
 /// parent's operand slot. Written order follows the payload across observation
@@ -176,19 +187,19 @@ impl Hash for RetainedMachineVariable {
     }
 }
 
-pub(crate) const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
+pub const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
-pub(crate) const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
+pub const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
 /// The prefix of the fact that opaque subobject bounds cover a range of
 /// `element_width`-byte elements: `{prefix}{element_width}(start, from, to)`
 /// (`design/pointer-subobject-bounds.md`, Phase C).
-pub(crate) const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
+pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
 /// user predicate. `None` marks verifier bookkeeping under the reserved
 /// `__click_` prefix, which no Click proposition lowers to.
-pub(crate) fn predicate_source_name(name: &str) -> Option<&str> {
+pub fn predicate_source_name(name: &str) -> Option<&str> {
     match name {
         SAME_ALLOCATION_PREDICATE_NAME => Some("same_allocation"),
         LITTLE_ENDIAN_PREDICATE_NAME => Some("little_endian"),
@@ -203,7 +214,7 @@ impl KernelProposition {
     /// predicate with no Click spelling. The
     /// kernel holds and checks it like any fact; no surface view presents or
     /// cites it (`docs/internals/raise-lower-principle.md`).
-    pub(crate) fn is_kernel_authority(&self) -> bool {
+    pub fn is_kernel_authority(&self) -> bool {
         match self {
             Self::ResourceComposition(_) | Self::VolatileAccess(_) => true,
             Self::Predicate { name, .. } => predicate_source_name(name).is_none(),
@@ -217,9 +228,8 @@ mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
-pub(crate) use contracts::{
-    InterfaceDifference, InterfacePart, MarkedEnsure, PopulationEnsureMarks,
-};
+pub use contracts::{InterfaceDifference, InterfacePart};
+pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -230,8 +240,8 @@ mod load;
 mod memory_construction_tests;
 #[cfg(test)]
 pub(crate) use load::allow_cross_arena_loads;
-#[cfg(test)]
-pub(crate) use load::interned_load_contents;
+#[cfg(any(test, feature = "test-support"))]
+pub use load::interned_load_contents;
 #[cfg(any(test, debug_assertions))]
 pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
@@ -241,26 +251,28 @@ pub(crate) use load::{
 pub(crate) use load::{
     existing_read_operands, exported_read_operands, pointer_word_read, read_operands,
 };
-pub(crate) mod program_point;
+pub mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
 #[cfg(test)]
 pub(in crate::kernel) use contracts::memory_range_byte_count_guard_views;
 pub(crate) use contracts::{
-    MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
-    memory_range_element_count_limit, memory_range_span_guard_spellings, memory_range_span_guards,
-    range_element_address, scaled_span_element_width, stated_loadable_span_guard_spellings,
-    stated_loadable_span_guards, wide_loadable_element_count,
+    MemoryRangeSpan, is_unnamed_footprint_base, memory_range_element_count_limit,
+    memory_range_span_guards, scaled_span_element_width, wide_loadable_element_count,
+};
+pub use contracts::{
+    admitted_memory_range_span_facts, memory_range_span_guard_spellings, range_element_address,
+    stated_loadable_span_guard_spellings, stated_loadable_span_guards,
 };
 pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
     memory_range_element_count_view,
 };
 mod integer;
-pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
+pub use integer::{ApplicationArgumentView, clear_machine_observation_memo};
 pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
 mod integer_node;
-pub(crate) use integer_node::{IntegerFoldNode, IntegerNode};
+pub use integer_node::{IntegerFoldNode, IntegerNode};
 mod kernel_term;
 
 /// The first piece, length and net 32-bit offset of the trailing literals
@@ -302,14 +314,17 @@ impl TrailingLiterals {
 
 #[cfg(test)]
 pub(in crate::kernel) use kernel_term::StoredBinaryOperand;
-pub(crate) use kernel_term::{
-    BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
-    KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
+pub use kernel_term::{
+    BooleanOperandView, FloatOperandView, KernelFoldIndex, KernelTermExport, KernelTermImport,
 };
+pub(crate) use kernel_term::{ErasedRoot, KernelConstructor};
 pub(in crate::kernel) use kernel_term::{
     IntegerReadForm, PredicateWord, WrittenWordSlot, wrap_machine_root,
 };
+pub use kernel_term::{KernelFold, KernelMatch};
 // Prepared rewrite interface for the following scoped consumers.
+pub use kernel_term::KernelMatchArm;
+pub(crate) use kernel_term::PointerMetadataKey;
 pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
@@ -318,18 +333,18 @@ pub use kernel_term::{
 };
 #[allow(unused_imports)]
 pub(crate) use kernel_term::{
-    AddressBlock, KernelMemoryRead, PointerRewrite, PointerRewriteError, SharedAddressBase,
+    AddressBlock, PointerRewrite, PointerRewriteError, SharedAddressBase,
 };
 pub(in crate::kernel) use kernel_term::{ArrayObject, PointerMetadata};
-pub(crate) use kernel_term::{
-    KernelAddressOffset, KernelArrayObject, KernelMatchArm, OffsetTree, OffsetView,
-    PointerMetadataKey, SharedAddress, SharedAddressOffset, SharedPointer,
-};
+pub use kernel_term::{KernelAddressOffset, KernelArrayObject, OffsetTree, OffsetView};
+pub use kernel_term::{KernelMemoryRead, SharedAddress, SharedAddressOffset, SharedPointer};
 mod machine_integer;
+pub use machine_integer::WrittenMachineRead;
+pub use machine_integer::is_narrow_widening32;
+pub(crate) use machine_integer::is_sign_cast32;
 pub use machine_integer::{
     MachineIntegerConstant, MachineIntegerDivisionError, MachineIntegerFormat, MachineIntegerWidth,
 };
-pub(crate) use machine_integer::{WrittenMachineRead, is_narrow_widening32, is_sign_cast32};
 mod remainder_rules;
 mod wide_order_guards;
 pub use integer::{
@@ -337,14 +352,16 @@ pub use integer::{
     SharedIntegerApplication, SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedPureApplication,
     SpecIntegerTerm,
 };
+pub use integer::{
+    MachineCallWords, MachineOperandView, WrittenMachineLeaf, machine_operand_syntax_cmp,
+};
+pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 pub(crate) use integer::{
-    MachineCallWords, MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
-    clear_shared_machine_variable_cache, machine_operand_syntax_cmp,
+    PureApplicationIdentity, clear_shared_machine_variable_cache,
     shared_condition_operand_leaf_pairs, shared_machine_conversion_leaves,
     shared_machine_read_leaves, shared_machine_read_uses, shared_machine_syntax_equal,
     shared_machine_syntax_variables, shared_operand_leaf_pairs, shared_state_read_pairs,
 };
-pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
 mod cell_store;
@@ -352,11 +369,12 @@ mod resource_cells;
 #[cfg(debug_assertions)]
 pub(crate) use cell_store::CHECKED_RUN_SLOTS;
 pub use cell_store::CellRun;
+pub use cell_store::RunValueMode;
 pub(crate) use cell_store::{
-    CellStore, DroppedRunSlots, IndexIntervals, RuleAnswer, RunValueMode, SlotSet, cell_run_value,
+    CellStore, DroppedRunSlots, IndexIntervals, RuleAnswer, SlotSet, cell_run_value,
     offset_stem_and_constant,
 };
-pub(crate) use resource_cells::ResourceCellLayout;
+pub use resource_cells::ResourceCellLayout;
 pub(in crate::kernel) use resource_cells::resource_body_cells;
 mod cell_version_intervals;
 mod derivations;
@@ -371,14 +389,14 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
-pub(crate) use memory_state::RecordedInteger;
+pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
+pub(crate) use memory_state::held_read_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
-pub(crate) use memory_state::{
-    held_operand_fingerprint, held_operand_read_identity, held_read_fingerprint,
-    recorded_integer_of, value_holds_operand,
+pub use memory_state::{
+    held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
@@ -386,9 +404,11 @@ pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
     BlockRegistriesState, block_is_never_address_taken_local, capture_block_registries,
     clear_block_alignment_registry, clear_never_address_taken_locals,
-    never_address_taken_locals_key, register_aggregate_argument_source, register_block_alignment,
-    registered_aggregate_argument_source, registered_block_alignment,
-    registered_block_alignment_charged, restore_block_registries, set_never_address_taken_locals,
+    never_address_taken_locals_key, register_aggregate_argument_source, registered_block_alignment,
+    registered_block_alignment_charged, restore_block_registries,
+};
+pub use memory_state::{
+    register_block_alignment, registered_aggregate_argument_source, set_never_address_taken_locals,
     withdraw_never_address_taken_locals,
 };
 pub(crate) use persistent_map::{HashedOrdMap, HashedOrdMapChange, HashedOrdSet};
@@ -404,7 +424,7 @@ mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
     ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
 };
-pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
+pub use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt64, RetainedInt128, RetainedUInt8,
     RetainedUInt16, RetainedUInt32, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
@@ -412,12 +432,13 @@ pub use descriptor_values::{
     StoredProgramValue,
 };
 mod resource_fields;
-pub(crate) use resource_fields::{ResourceFieldRoot, StoredResourceField};
+pub(crate) use resource_fields::ResourceFieldRoot;
+pub use resource_fields::StoredResourceField;
 pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
 mod resource_algebra;
-pub(crate) use resource_algebra::coalesce_written_resource_descriptions;
-#[cfg(test)]
-pub(crate) use resource_algebra::take_whole_normalization_facts;
+pub use resource_algebra::coalesce_written_resource_descriptions;
+#[cfg(any(test, feature = "test-support"))]
+pub use resource_algebra::take_whole_normalization_facts;
 mod arithmetic_domains;
 mod term_operations;
 pub(in crate::kernel) use term_operations::{integer_root_pointer_alignment, observed_word_view};
@@ -426,23 +447,25 @@ mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
 pub(super) use resource_algebra::*;
-pub(crate) use term_operations::{
-    PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
-    mirrored_equality, proposition_holds_without_facts, single_variable_of_program_value,
-};
+pub(crate) use term_operations::{PointerEqualityKind, first_unavailable_connective_side};
 pub(in crate::kernel) use term_operations::{float_binary_bits_at, round_right_to_even};
 pub(in crate::kernel) use term_operations::{
     int64_add_interval_fits, int64_signed_order_by_width_views, int64_subtract_interval_fits,
     word64_alignment,
 };
+pub use term_operations::{
+    listed_premise_holds, mirrored_equality, proposition_holds_without_facts,
+    single_variable_of_program_value,
+};
 pub(in crate::kernel) use term_operations::{scaled_index_offset, written_uint64_constant};
-pub(crate) use term_shape::{BitvectorBinaryOp, BitvectorComparisonOp, BitvectorUnaryOp};
-pub(crate) use term_width::*;
+pub(crate) use term_shape::BitvectorUnaryOp;
+pub use term_shape::{BitvectorBinaryOp, BitvectorComparisonOp};
+pub use term_width::*;
 
 pub(super) const C_POINTER_BYTE_WIDTH: u32 = 8;
 /// The bytes a value of an abstract type parameter takes in memory, as a
 /// generic struct's field: a model width, since no program reads its bytes.
-pub(crate) const ABSTRACT_VALUE_WIDTH: u32 = 8;
+pub const ABSTRACT_VALUE_WIDTH: u32 = 8;
 
 /// The allocator alignment guaranteed by the LP64 heap model.  Keep this
 /// beside the pointer primitives so all proof routes use the same profile
@@ -523,7 +546,7 @@ enum VariableOrigin {
 /// producers never share a variable, whatever their numbers, so a producer
 /// numbers from zero by whatever rule suits it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum Producer {
+pub enum Producer {
     /// A parameter of the function whose recursive call a termination check
     /// compares, by parameter index.
     TerminationParameter,
@@ -649,7 +672,7 @@ impl Variable {
     };
 
     /// Whether this is an ordinary numbered variable, `Variable(n)`.
-    pub(crate) fn is_ordinary(&self) -> bool {
+    pub fn is_ordinary(&self) -> bool {
         !self.element_count && self.origin == VariableOrigin::Ordinary
     }
 
@@ -683,7 +706,7 @@ impl Variable {
     }
 
     /// The `number`th variable `producer` minted.
-    pub(crate) const fn produced(producer: Producer, number: u64) -> Self {
+    pub const fn produced(producer: Producer, number: u64) -> Self {
         Self {
             element_count: false,
             number: (number,),
@@ -692,7 +715,7 @@ impl Variable {
     }
 
     /// The producer that minted this variable, if a named one did.
-    pub(crate) fn producer(&self) -> Option<Producer> {
+    pub fn producer(&self) -> Option<Producer> {
         match self.origin {
             VariableOrigin::Produced(producer) if !self.element_count => Some(producer),
             _ => None,
@@ -700,7 +723,7 @@ impl Variable {
     }
 
     /// The Surface binder index of an algebraic binder variable.
-    pub(crate) fn algebraic_binder_index(&self) -> Option<u64> {
+    pub fn algebraic_binder_index(&self) -> Option<u64> {
         (!self.element_count && self.origin == VariableOrigin::Produced(Producer::AlgebraicBinder))
             .then_some(self.number.0)
     }
@@ -746,7 +769,7 @@ impl Variable {
     /// the slice. It is no binder, witness or producer's variable of its own,
     /// and orders after every variable that is not a count. A count has no
     /// count of its own.
-    pub(crate) const fn element_count(self) -> Self {
+    pub const fn element_count(self) -> Self {
         assert!(
             !self.element_count,
             "internal error: an element count names no slice"
@@ -759,7 +782,7 @@ impl Variable {
 
     /// The variable whose slice this is the element count of, or `None` for
     /// a variable that is not a count.
-    pub(crate) fn counted_slice(&self) -> Option<Self> {
+    pub fn counted_slice(&self) -> Option<Self> {
         self.element_count.then_some(Self {
             element_count: false,
             ..*self
@@ -797,7 +820,7 @@ pub(super) struct ExecutionEnvironmentVariableIndex {
     /// would hold, when an owner bounds its variables without collecting
     /// them (`LazyReservedVariables`).
     execution_bound: Arc<OnceLock<Option<Variable>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     builds: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -808,7 +831,7 @@ impl ExecutionEnvironmentVariableIndex {
     ) -> Arc<BTreeSet<Variable>> {
         self.values
             .get_or_init(|| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 self.builds
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 Arc::new(initialize())
@@ -875,7 +898,7 @@ impl ReservedVariableSets {
     }
 
     /// Every reserved variable; this collects every lazy part.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Variable> {
         self.sets
             .iter()
@@ -935,14 +958,14 @@ impl std::fmt::Debug for LazyReservedVariables {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Lazy reservation sets collected on this thread, for scaling tests.
     static LAZY_RESERVATION_COLLECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(crate) fn lazy_reservation_collections() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn lazy_reservation_collections() -> usize {
     LAZY_RESERVATION_COLLECTIONS.with(std::cell::Cell::get)
 }
 
@@ -962,7 +985,7 @@ impl LazyReservedVariables {
 
     fn collected(&self) -> &BTreeSet<Variable> {
         self.collected.get_or_init(|| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             LAZY_RESERVATION_COLLECTIONS.with(|count| count.set(count.get() + 1));
             (self.collect)()
         })
@@ -1004,7 +1027,7 @@ pub enum Sort {
 }
 
 impl Sort {
-    pub(crate) fn pointer_type(&self) -> Option<ProgramType> {
+    pub fn pointer_type(&self) -> Option<ProgramType> {
         match self {
             Self::ProgramPointer(ty) | Self::ProgramObjectPointer(ty, _) => Some(*ty),
             _ => None,
@@ -1020,7 +1043,7 @@ impl Sort {
         }
     }
 
-    pub(crate) fn symbolic_pointer_value(&self, variable: Variable) -> Option<ProgramValue> {
+    pub fn symbolic_pointer_value(&self, variable: Variable) -> Option<ProgramValue> {
         let ty = self.pointer_type()?;
         // A slice sort's binder names a wide pointer, thin part and count
         // (`design/rust-slice-values.md`, step 2b-iii-b-i).
@@ -1113,7 +1136,7 @@ pub enum LoadKind {
 
 impl LoadKind {
     /// The representative program type used to spell this scalar load.
-    pub(crate) fn scalar_read_type(self) -> Option<ProgramType> {
+    pub fn scalar_read_type(self) -> Option<ProgramType> {
         Some(match self {
             Self::Int8 => ProgramType::Int8,
             Self::UInt8 => ProgramType::UInt8,
@@ -1280,7 +1303,7 @@ impl LoadKind {
 
     /// The algebraic type a read of this kind decodes at, for the stand-in
     /// of an algebraic read; `None` for a C scalar read.
-    pub(crate) fn algebraic_type(self) -> Option<TypeParameterName> {
+    pub fn algebraic_type(self) -> Option<TypeParameterName> {
         match self {
             Self::Algebraic(parameter) => Some(parameter),
             _ => None,
@@ -1301,7 +1324,7 @@ pub struct AddressObjectClass(Option<crate::kernel::effective_type::CAccessClass
 impl AddressObjectClass {
     pub const NONE: Self = Self(None);
 
-    pub(crate) fn new(class: Option<crate::kernel::effective_type::CAccessClass>) -> Self {
+    pub fn new(class: Option<crate::kernel::effective_type::CAccessClass>) -> Self {
         Self(class)
     }
 
@@ -1342,7 +1365,7 @@ impl Ord for AddressObjectClass {
 pub struct DeclaredResultType(Option<crate::kernel::KernelType>);
 
 impl DeclaredResultType {
-    pub(crate) fn declared(ty: crate::kernel::KernelType) -> Self {
+    pub fn declared(ty: crate::kernel::KernelType) -> Self {
         Self(Some(ty))
     }
 
@@ -1352,14 +1375,14 @@ impl DeclaredResultType {
     }
 
     /// A test fixture's call of a function declared at `int32`.
-    #[cfg(test)]
-    pub(crate) fn int32() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn int32() -> Self {
         Self::declared(crate::kernel::KernelType::Program(
             crate::kernel::ProgramType::Int32,
         ))
     }
 
-    pub(crate) fn get(&self) -> Option<&crate::kernel::KernelType> {
+    pub fn get(&self) -> Option<&crate::kernel::KernelType> {
         self.0.as_ref()
     }
 }
@@ -1577,7 +1600,7 @@ impl<'a> ConditionIdentity<'a> {
         let word = PredicateOperand;
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let (format, sides) = fact_operand_identity_with(
                     format,
@@ -1691,7 +1714,7 @@ impl Hash for PredicateOperand<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Number of comparison identities read when ordering two stored predicates.
     static COMPARISON_IDENTITY_VISITS: std::cell::Cell<usize> = const {
@@ -1701,7 +1724,7 @@ thread_local! {
 
 impl CompareRelation {
     /// A 32-bit equality compares the word bits at either signedness.
-    pub(crate) fn fact_format(self, format: MachineIntegerType) -> MachineIntegerType {
+    pub fn fact_format(self, format: MachineIntegerType) -> MachineIntegerType {
         if self == Self::Equal && format == MachineIntegerType::UInt32 {
             MachineIntegerType::Int32
         } else {
@@ -1711,17 +1734,17 @@ impl CompareRelation {
 }
 
 /// The low 32 bits of a written word.
-pub(crate) const fn constant_u32(bits: u128) -> u32 {
+pub const fn constant_u32(bits: u128) -> u32 {
     bits as u32
 }
 
 /// The low 64 bits interpreted as a signed word.
-pub(crate) const fn constant_i64(bits: u128) -> i64 {
+pub const fn constant_i64(bits: u128) -> i64 {
     bits as u64 as i64
 }
 
 /// The low 64 bits interpreted as an unsigned word.
-pub(crate) const fn constant_u64(bits: u128) -> u64 {
+pub const fn constant_u64(bits: u128) -> u64 {
     bits as u64
 }
 
@@ -1850,6 +1873,7 @@ macro_rules! integer64_c_value {
 pub(crate) use integer64_c_value;
 
 /// Matches every integer [`ProgramValue`], binding its operand to `$term`.
+#[macro_export]
 macro_rules! integer_c_value {
     ($term:pat) => {
         $crate::kernel::ProgramValue::Int8($term)
@@ -1864,7 +1888,7 @@ macro_rules! integer_c_value {
             | $crate::kernel::ProgramValue::UInt128($term)
     };
 }
-pub(crate) use integer_c_value;
+pub use integer_c_value;
 
 /// Borrow the original value in either non-machine argument form.
 macro_rules! program_argument {
@@ -1899,7 +1923,7 @@ pub enum MachineCastSpelling {
 impl MachineCastSpelling {
     /// The source and destination formats a legacy spelling fixes, `None`
     /// for [`Self::Generic`].
-    pub(crate) const fn legacy_formats(self) -> Option<(MachineIntegerType, MachineIntegerType)> {
+    pub const fn legacy_formats(self) -> Option<(MachineIntegerType, MachineIntegerType)> {
         use MachineIntegerType as T;
         Some(match self {
             Self::Generic => return None,
@@ -1913,7 +1937,7 @@ impl MachineCastSpelling {
     }
 
     /// The name of the variant this spelling replaced, for `Debug`.
-    pub(crate) const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Generic => "MachineIntegerCast",
             Self::Int64From32 => "Int64From32",
@@ -1946,7 +1970,7 @@ pub(crate) use cast_op;
 /// load has no object domain, and a store of one answers no object-pointer
 /// load, nor the reverse.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum PointerLoadCategory {
+pub enum PointerLoadCategory {
     Object,
     Function,
 }
@@ -1954,7 +1978,7 @@ pub(crate) enum PointerLoadCategory {
 impl PointerLoadCategory {
     /// The category of an eight-byte pointer decoded at `value_type`, or
     /// `None` for a type that is no single pointer cell.
-    pub(crate) fn of_type(value_type: ProgramType) -> Option<Self> {
+    pub fn of_type(value_type: ProgramType) -> Option<Self> {
         match value_type {
             ProgramType::FunctionPointer(_) => Some(Self::Function),
             // An array of pointers is an aggregate, not one pointer cell.
@@ -1973,13 +1997,13 @@ impl PointerLoadCategory {
     dead_code,
     reason = "the graph query names loads without decoding them in live consumers yet"
 )]
-pub(crate) struct LoadedPointerView {
+pub struct LoadedPointerView {
     /// The load itself. It has no category or pointee type: both belong
     /// to the `Pointer` term that decodes it (`design/loads.md`).
-    pub(crate) identity: Load,
-    pub(crate) point: ProgramPoint,
-    pub(crate) defining_address: Address,
-    pub(crate) displacement: AddressOffset,
+    pub identity: Load,
+    pub point: ProgramPoint,
+    pub defining_address: Address,
+    pub displacement: AddressOffset,
 }
 
 pub(crate) type ObjectTypeRequirements =
@@ -2121,7 +2145,7 @@ impl SubobjectBounds {
     }
 
     /// The `width` bytes at `start`: a member's bounds.
-    pub(crate) fn constant(start: Address, width: u32) -> Self {
+    pub fn constant(start: Address, width: u32) -> Self {
         Self::new(
             start,
             &KernelTerm::written_machine_literal(MachineIntegerType::Int32, width.into()),
@@ -2129,13 +2153,13 @@ impl SubobjectBounds {
     }
 
     /// The width in bytes when it is a constant.
-    pub(crate) fn constant_width(&self) -> Option<u32> {
+    pub fn constant_width(&self) -> Option<u32> {
         MachineOperandView::Shared(self.width()).word32_constant()
     }
 }
 
 impl Pointer {
-    pub(crate) fn new(pointer: Address, program_type: ProgramType) -> Self {
+    pub fn new(pointer: Address, program_type: ProgramType) -> Self {
         assert!(
             !program_type.is_slice_pointer(),
             "internal error: a slice pointer is built with its element count \
@@ -2280,7 +2304,7 @@ impl Pointer {
     }
 
     /// The cell read that supplied an opaque pointer's provenance and bounds.
-    pub(crate) fn complete_word_read_origin(&self) -> Option<LoadedPointerView> {
+    pub fn complete_word_read_origin(&self) -> Option<LoadedPointerView> {
         if self.bounds_are_known() || self.bounds_owner() != Some(self.provenance()) {
             return None;
         }
@@ -2325,11 +2349,11 @@ impl Pointer {
         self.shared().retained_nonaddress_metadata()
     }
 
-    pub(crate) fn bounds(&self) -> Option<&SubobjectBounds> {
+    pub fn bounds(&self) -> Option<&SubobjectBounds> {
         self.array_object().bounds()
     }
 
-    pub(crate) fn bounds_are_known(&self) -> bool {
+    pub fn bounds_are_known(&self) -> bool {
         self.array_object().is_known()
     }
 
@@ -2338,7 +2362,7 @@ impl Pointer {
         self.with_array_object(ArrayObject::allocation())
     }
 
-    pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
+    pub fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
         self.retained_nonaddress_metadata().object_class().cloned()
     }
 
@@ -2361,7 +2385,7 @@ impl Pointer {
     }
 
     /// A cast never replaces evidence for the object originally designated.
-    pub(crate) fn with_object_class(
+    pub fn with_object_class(
         self,
         class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
@@ -2385,7 +2409,7 @@ impl Pointer {
         self
     }
 
-    pub(crate) fn with_declared_object_class(
+    pub fn with_declared_object_class(
         mut self,
         class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
@@ -2395,7 +2419,7 @@ impl Pointer {
         self
     }
 
-    pub(crate) fn with_bounds(self, bounds: Option<SubobjectBounds>) -> Self {
+    pub fn with_bounds(self, bounds: Option<SubobjectBounds>) -> Self {
         if bounds.is_none() && self.bounds().is_none() {
             return self;
         }
@@ -2529,7 +2553,7 @@ impl Pointer {
             .chain(self.bounds().map(SubobjectBounds::start))
     }
 
-    pub(crate) fn is_null(&self) -> bool {
+    pub fn is_null(&self) -> bool {
         self.address().shared().is_null()
     }
 }
@@ -2573,7 +2597,7 @@ impl StringLiteralId {
         self.0.ordinal
     }
 
-    pub(crate) fn payload_bytes(&self) -> usize {
+    pub fn payload_bytes(&self) -> usize {
         self.0.function.len() + self.0.source.as_ref().map_or(0, String::len) + 4
     }
 }
@@ -2758,23 +2782,23 @@ pub(crate) const CALL_HAVOC_BLOCK_PREFIX: &str = "call-havoc:";
 
 impl AddressBase {
     /// Whether a concrete block name records automatic storage.
-    pub(crate) fn is_local_name(name: &str) -> bool {
+    pub fn is_local_name(name: &str) -> bool {
         name.starts_with(LOCAL_BLOCK_PREFIX)
     }
 
     /// Whether a concrete block name records a file-scope object with
     /// external linkage.
-    pub(crate) fn is_global_name(name: &str) -> bool {
+    pub fn is_global_name(name: &str) -> bool {
         name.starts_with(GLOBAL_BLOCK_PREFIX)
     }
 
     /// Whether a concrete block name records a `static` object.
-    pub(crate) fn is_static_name(name: &str) -> bool {
+    pub fn is_static_name(name: &str) -> bool {
         name.starts_with(STATIC_BLOCK_PREFIX)
     }
 
     /// A frontend-created C++ parameter object, allocated in its caller.
-    pub(crate) fn prepared_argument_binding(&self) -> Option<&LocalBindingId> {
+    pub fn prepared_argument_binding(&self) -> Option<&LocalBindingId> {
         match self {
             Self::AutomaticLocal { binding, .. } if binding.is_prepared_argument() => Some(binding),
             _ => None,
@@ -2782,12 +2806,12 @@ impl AddressBase {
     }
 
     /// Automatic storage: a local, parameter, frame or lifetime object.
-    pub(crate) fn is_local_block(&self) -> bool {
+    pub fn is_local_block(&self) -> bool {
         self.starts_with(LOCAL_BLOCK_PREFIX)
     }
 
     /// A file-scope object with external linkage.
-    pub(crate) fn is_global_block(&self) -> bool {
+    pub fn is_global_block(&self) -> bool {
         matches!(self, Self::StaticObject { binding } if binding.function().is_none())
             || self.starts_with(GLOBAL_BLOCK_PREFIX)
     }
@@ -2799,7 +2823,7 @@ impl AddressBase {
     }
 
     /// Static storage of either linkage.
-    pub(crate) fn is_static_storage_block(&self) -> bool {
+    pub fn is_static_storage_block(&self) -> bool {
         self.is_global_block() || self.is_static_block()
     }
 
@@ -2813,7 +2837,7 @@ impl AddressBase {
         self.starts_with(CALL_HAVOC_BLOCK_PREFIX)
     }
 
-    pub(crate) fn is_function(&self) -> bool {
+    pub fn is_function(&self) -> bool {
         matches!(self, Self::Function(_) | Self::FunctionSymbolic(_))
     }
 
@@ -3197,7 +3221,7 @@ impl PointerIntegerValue {
     /// Whether this is a complete word that was passed in or loaded, whose
     /// identity is independent of its numeric value, rather than an address
     /// (`address(p)`) or a tag on one (`address(p) + 1`) computed from it.
-    pub(crate) fn is_opaque_word(&self) -> bool {
+    pub fn is_opaque_word(&self) -> bool {
         matches!(self.kind, PointerIntegerKind::Word { .. })
     }
 }
@@ -3514,7 +3538,7 @@ pub struct CallbackSignature([u8; 10]);
 impl CallbackSignature {
     pub const UNSPECIFIED: Self = Self([0; 10]);
 
-    pub(crate) fn from_encoded(encoded: u128) -> Self {
+    pub fn from_encoded(encoded: u128) -> Self {
         assert!(
             encoded < (1u128 << 80),
             "callback signature capacity exceeded"
@@ -3543,7 +3567,7 @@ impl std::fmt::Debug for CallbackSignature {
 /// the scalar channel and the pinned opaque standard exception class; source
 /// execution cannot silently invent another payload type.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum ExceptionalSignature {
+pub enum ExceptionalSignature {
     #[default]
     None,
     Int32,
@@ -3551,7 +3575,7 @@ pub(crate) enum ExceptionalSignature {
 }
 
 impl ExceptionalSignature {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self == Self::None
     }
 
@@ -3798,16 +3822,16 @@ pub enum ProgramExpression {
 #[derive(Clone, Debug, Default)]
 pub struct ExpressionLoadSource {
     load: Option<Arc<LoadSourceId>>,
-    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
+    pub member_cast: Option<Arc<MemberCastSpelling>>,
 }
 
 /// The record layout selected by a written member base cast through bytes.
 /// This supplies a field name to raising and proves no access authority.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct MemberCastSpelling {
-    pub(crate) tag: Arc<str>,
-    pub(crate) size: Option<u32>,
-    pub(crate) character_view: ProgramType,
+pub struct MemberCastSpelling {
+    pub tag: Arc<str>,
+    pub size: Option<u32>,
+    pub character_view: ProgramType,
 }
 
 impl ExpressionLoadSource {
@@ -3815,14 +3839,14 @@ impl ExpressionLoadSource {
         Self::default()
     }
 
-    pub(crate) fn new(source: LoadSourceId) -> Self {
+    pub fn new(source: LoadSourceId) -> Self {
         Self {
             load: Some(Arc::new(source)),
             member_cast: None,
         }
     }
 
-    pub(crate) fn as_ref(&self) -> Option<&LoadSourceId> {
+    pub fn as_ref(&self) -> Option<&LoadSourceId> {
         self.load.as_deref()
     }
 }
@@ -3970,8 +3994,8 @@ pub enum SpecPoint {
 /// value, never from the parameter's declared type or a destination cast.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct PurePointerResult {
-    pub(crate) classes: BTreeSet<crate::kernel::effective_type::CAccessClass>,
-    pub(crate) arguments: BTreeSet<usize>,
+    pub classes: BTreeSet<crate::kernel::effective_type::CAccessClass>,
+    pub arguments: BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -4190,13 +4214,13 @@ impl SpecExpression {
         }
     }
 
-    pub(crate) fn int32_literal(bits: u32) -> Self {
+    pub fn int32_literal(bits: u32) -> Self {
         Self::value(crate::kernel::ExecutionValue::Shared(
             KernelTerm::int32_literal(bits),
         ))
     }
 
-    pub(crate) fn uint64_literal(value: u64) -> Self {
+    pub fn uint64_literal(value: u64) -> Self {
         Self::value(crate::kernel::ExecutionValue::Shared(
             KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value)),
         ))
@@ -4381,7 +4405,7 @@ pub struct ResourceFieldProjection {
 }
 
 impl ResourceFieldProjection {
-    pub(crate) const WITNESS: usize = usize::MAX;
+    pub const WITNESS: usize = usize::MAX;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -4495,7 +4519,7 @@ impl AlgebraicValueType {
         }
     }
 
-    pub(crate) fn accepts_program_value(&self, value: &ProgramValue) -> bool {
+    pub fn accepts_program_value(&self, value: &ProgramValue) -> bool {
         match self {
             Self::Program(ty) => *ty == value.program_type(),
             Self::ObjectPointer(ty, class) => {
@@ -4595,13 +4619,13 @@ pub struct AlgebraicSchemas {
 
 /// The declared object class of each field of each constructor of one
 /// algebraic type, by constructor name; a field without one is `None`.
-pub(crate) type AlgebraicFieldObjectClasses = std::collections::BTreeMap<
+pub type AlgebraicFieldObjectClasses = std::collections::BTreeMap<
     String,
     std::sync::Arc<[Option<crate::kernel::effective_type::CAccessClass>]>,
 >;
 
 impl AlgebraicSchemas {
-    pub(crate) fn new(
+    pub fn new(
         variants: std::collections::BTreeMap<
             AlgebraicValueType,
             std::sync::Arc<[AlgebraicVariantType]>,
@@ -4637,7 +4661,7 @@ impl AlgebraicSchemas {
     /// These schemas with the declared object classes of pointer fields.
     /// Entries for types or constructors without a classed field may be
     /// omitted.
-    pub(crate) fn with_object_classes(
+    pub fn with_object_classes(
         mut self,
         object_classes: std::collections::BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
     ) -> Self {
@@ -4645,7 +4669,7 @@ impl AlgebraicSchemas {
         self
     }
 
-    pub(crate) fn get(
+    pub fn get(
         &self,
         value_type: &AlgebraicValueType,
     ) -> Option<&std::sync::Arc<[AlgebraicVariantType]>> {
@@ -4720,7 +4744,7 @@ impl AlgebraicTermNode {
     /// Load comparisons and machine visitors need the selected cell, read
     /// point and algebraic decoding.
     /// The carrier width never changes the load kind or the access width.
-    pub(crate) fn memory_load_carrier(
+    pub fn memory_load_carrier(
         point: &ProgramPoint,
         pointer: &Address,
         algebraic_type: &AlgebraicType,
@@ -4866,6 +4890,43 @@ pub enum PureFunctionArgument {
         pointer: ProgramValue,
         element_type: ProgramType,
     },
+}
+
+/// Borrow the written argument without giving callers mutable access to
+/// the value in a sealed descriptor, expression or machine argument.
+#[derive(Clone, Copy)]
+pub enum PureFunctionArgumentView<'a> {
+    Program(&'a ProgramValue),
+    Machine(&'a SharedMachineIntegerTerm),
+    Integer(&'a SharedIntegerTerm),
+    Algebraic(&'a AlgebraicArgument),
+    ArrayRef {
+        point: &'a Option<ProgramPoint>,
+        pointer: &'a ProgramValue,
+        element_type: &'a ProgramType,
+    },
+}
+
+impl PureFunctionArgument {
+    pub fn view(&self) -> PureFunctionArgumentView<'_> {
+        match self {
+            program_argument!(value) => PureFunctionArgumentView::Program(value),
+            Self::SharedMachine(MachineCallArgument(value)) => {
+                PureFunctionArgumentView::Machine(value)
+            }
+            Self::Integer(value) => PureFunctionArgumentView::Integer(value),
+            Self::Algebraic(value) => PureFunctionArgumentView::Algebraic(value),
+            Self::ArrayRef {
+                point,
+                pointer,
+                element_type,
+            } => PureFunctionArgumentView::ArrayRef {
+                point,
+                pointer,
+                element_type,
+            },
+        }
+    }
 }
 
 /// An algebraic call argument. It is immutable and shared by its clones, so
@@ -5312,7 +5373,7 @@ impl AlgebraicTerm {
 }
 
 impl AlgebraicType {
-    pub(crate) fn parameter(name: String) -> Self {
+    pub fn parameter(name: String) -> Self {
         Self {
             rigid: true,
             name,
@@ -5322,7 +5383,7 @@ impl AlgebraicType {
         }
     }
 
-    pub(crate) fn value_type(&self) -> AlgebraicValueType {
+    pub fn value_type(&self) -> AlgebraicValueType {
         if self.rigid {
             return AlgebraicValueType::Parameter(self.name.clone());
         }
@@ -5918,20 +5979,20 @@ pub enum SpecResource {
 
 /// A mutex resource description used as the subject of a proof proposition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum SpecMutexResourceKind {
+pub enum SpecMutexResourceKind {
     Guard,
     Live,
 }
 
 impl SpecMutexResourceKind {
-    pub(crate) fn subject(self, mutex: Box<SpecExpression>, at_entry: bool) -> SpecResource {
+    pub fn subject(self, mutex: Box<SpecExpression>, at_entry: bool) -> SpecResource {
         match self {
             Self::Guard => SpecResource::MutexGuard { mutex, at_entry },
             Self::Live => SpecResource::MutexLive { mutex, at_entry },
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Guard => "mutex_guard",
             Self::Live => "mutex_live",
@@ -5939,11 +6000,7 @@ impl SpecMutexResourceKind {
     }
 
     /// Read the identity named by this state without granting ownership.
-    pub(crate) fn resource_at(
-        self,
-        state: &ExecutionState,
-        mutex: &Address,
-    ) -> Option<ResourceFact> {
+    pub fn resource_at(self, state: &ExecutionState, mutex: &Address) -> Option<ResourceFact> {
         match self {
             Self::Guard => super::mutexes::guard_resource(state, mutex, false),
             Self::Live => super::mutexes::live_resource(state, mutex, false),
@@ -5953,8 +6010,8 @@ impl SpecMutexResourceKind {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct IteratedProjection {
-    pub(crate) spec: IteratedSpec,
-    pub(crate) parameters: Vec<BindingName>,
+    pub spec: IteratedSpec,
+    pub parameters: Vec<BindingName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -5967,13 +6024,13 @@ pub struct SwitchCase {
 
 /// Stable identity of one source control-flow target inside a function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct ControlTargetId(pub(crate) u32);
+pub struct ControlTargetId(pub u32);
 
 /// The exact executable frontier named by a control-flow target.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct ControlTarget {
-    pub(crate) statement_index: usize,
-    pub(crate) remaining: std::sync::Arc<ProgramStatement>,
+pub struct ControlTarget {
+    pub statement_index: usize,
+    pub remaining: std::sync::Arc<ProgramStatement>,
 }
 
 /// Allocation and initialization policy for an automatic aggregate object.
@@ -6672,7 +6729,7 @@ impl ArrayContents {
     }
 
     /// Every element's value in index order, one per element.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn dense_values(&self) -> Vec<ProgramValue> {
         (0..self.length)
             .map(|index| self.value_at(index).clone())
@@ -6762,7 +6819,7 @@ impl ZeroFill {
             .map(|(_, expression)| expression)
     }
 
-    pub(crate) fn with_written_elements(mut self, written: Vec<(u32, ProgramExpression)>) -> Self {
+    pub fn with_written_elements(mut self, written: Vec<(u32, ProgramExpression)>) -> Self {
         self.written_elements = written.into();
         self
     }
@@ -6980,7 +7037,7 @@ impl AggregateInitializer {
 
 /// Sorted record-relative offsets and masks of the bytes occupied by named
 /// C bit-fields. A padding-only byte has no entry.
-pub(crate) type BitFieldBytes = Arc<[(u32, std::num::NonZeroU8)]>;
+pub type BitFieldBytes = Arc<[(u32, std::num::NonZeroU8)]>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct AggregateLayout {
@@ -7015,7 +7072,7 @@ impl AggregateLayout {
         }
     }
 
-    pub(crate) fn with_bit_field_bytes(mut self, field_bytes: Option<BitFieldBytes>) -> Self {
+    pub fn with_bit_field_bytes(mut self, field_bytes: Option<BitFieldBytes>) -> Self {
         self.bit_field_bytes = field_bytes;
         self
     }
@@ -7576,15 +7633,15 @@ pub enum FunctionContractClaimTarget {
 }
 
 /// The contract return value is independent of every program/proof identifier.
-pub(crate) const CONTRACT_RESULT: BindingName = BindingName::ContractResult;
+pub const CONTRACT_RESULT: BindingName = BindingName::ContractResult;
 
 /// Preserve typed identities when raising a program binding to Surface.
-pub(crate) fn program_local_source_name(name: impl Into<BindingName>) -> BindingName {
+pub fn program_local_source_name(name: impl Into<BindingName>) -> BindingName {
     name.into()
 }
 
 /// The thrown payload is independent of every program/proof identifier.
-pub(crate) const CONTRACT_EXCEPTION: BindingName = BindingName::ContractException;
+pub const CONTRACT_EXCEPTION: BindingName = BindingName::ContractException;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionSpecification {
@@ -7597,7 +7654,7 @@ pub struct FunctionSpecification {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum CallBinderTarget {
+pub enum CallBinderTarget {
     Function(Arc<str>),
     ReferenceBinding(ReferenceBindingContract),
 }
@@ -7614,13 +7671,13 @@ impl std::fmt::Display for CallBinderTarget {
 /// One checked binder transport selected at a call or reference binding.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallBinderTransport {
-    pub(crate) target: CallBinderTarget,
+    pub target: CallBinderTarget,
     /// How many arguments the step wrote, checked against the call it selects.
-    pub(crate) arity: usize,
+    pub arity: usize,
     /// Every instance binder of that callee, mapped to the caller instance
     /// that supplies it. A `produces` binder maps to the fresh identity the
     /// caller's `let` introduced.
-    pub(crate) bindings: std::sync::Arc<ResourceBindings>,
+    pub bindings: std::sync::Arc<ResourceBindings>,
     /// Runtime binders that name a resource type, evaluated at the call.
     pub(crate) type_arguments: std::sync::Arc<BTreeMap<Variable, super::ResourceDescription>>,
 }
@@ -7628,7 +7685,7 @@ pub struct CallBinderTransport {
 impl CallBinderTransport {
     /// The surface has already resolved the written callee against the
     /// call at the frontier. Transport is valid only for that exact target.
-    pub(crate) fn names_call_to(&self, function_name: &str) -> bool {
+    pub fn names_call_to(&self, function_name: &str) -> bool {
         matches!(&self.target, CallBinderTarget::Function(name)
             if function_name == name.as_ref())
     }
@@ -7754,12 +7811,12 @@ impl VerifiedLoopRules {
 #[derive(Clone, Default)]
 pub struct ExecutionEnvironment {
     // A proof-local rule choice. This is not installed in the project environment.
-    pub(crate) selected_call_contract: Option<std::sync::Arc<str>>,
+    pub selected_call_contract: Option<std::sync::Arc<str>>,
     pub(crate) selected_call_resource_arguments: Option<std::sync::Arc<[InstanceId]>>,
     /// A proof-local binder map for one ordinary C call: the callee named by
     /// the step, and one caller instance per instance binder the callee
     /// declares. Binding is a lookup per entry; nothing is searched for.
-    pub(crate) selected_call_binders: Option<std::sync::Arc<CallBinderTransport>>,
+    pub selected_call_binders: Option<std::sync::Arc<CallBinderTransport>>,
     /// A proof-local choice of values for one ordinary C call's contract
     /// value parameters: the callee, and the values the proof's call map
     /// gives, each with the parameter it names. A parameter the map leaves
@@ -8096,7 +8153,7 @@ impl ExternalFunctionRule {
     }
     /// Attaches the checked representation-copy effect to this rule. The
     /// caller must have matched an exact declaration, not a bare name.
-    pub(crate) fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
+    pub fn with_representation_copy(mut self, effect: RepresentationCopyEffect) -> Self {
         self.representation_copy = Some(effect);
         self
     }
@@ -8384,7 +8441,7 @@ impl RecursionAnchor {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TerminationErrorKind {
+pub enum TerminationErrorKind {
     InvalidMeasure,
     Internal,
 }
@@ -8402,7 +8459,7 @@ pub struct TerminationError {
 /// one exact function outcome. Contract finalization finds this evidence by
 /// the claim it closed and matches it to the path it was completed on.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CheckedFunctionProposition {
+pub struct CheckedFunctionProposition {
     /// Exact checked execution path that produced this completion.
     pub(super) path_origin: Option<Theorem>,
     pub(super) function: ProgramFunction,
@@ -8490,7 +8547,7 @@ pub enum UndefinedBehavior {
 impl UndefinedBehavior {
     /// The requirement lost by a refused access. This is diagnostic evidence,
     /// not a new execution obligation or a license to continue the path.
-    pub(crate) fn required_goal(&self) -> Option<&Proposition> {
+    pub fn required_goal(&self) -> Option<&Proposition> {
         match self {
             Self::SubobjectAccess { required } => Some(required),
             _ => None,
@@ -9063,7 +9120,7 @@ impl std::fmt::Display for RuntimeError {
 impl RuntimeError {
     /// The exact view requested by a load while evaluating a resource clause.
     /// A comparison between held and required resources carries both operands.
-    pub(crate) fn missing_contract_read(&self) -> Option<&MemoryRange> {
+    pub fn missing_contract_read(&self) -> Option<&MemoryRange> {
         match self {
             Self::ContractResourceDiagnostic {
                 held: None,
@@ -9076,7 +9133,7 @@ impl RuntimeError {
 
     /// Whether evaluating or admitting the declared entry resources identified a
     /// violation of a contract rule.
-    pub(crate) fn is_contract_entry_resource_error(&self) -> bool {
+    pub fn is_contract_entry_resource_error(&self) -> bool {
         self.missing_contract_read().is_some()
             || matches!(
                 self,
@@ -9338,7 +9395,7 @@ pub enum StatementOutcome {
 
 impl StatementOutcome {
     /// The state this outcome continues from, when it has one.
-    pub(crate) fn state(&self) -> Option<&ExecutionState> {
+    pub fn state(&self) -> Option<&ExecutionState> {
         match self {
             Self::Normal(state)
             | Self::Break(state)
@@ -9352,7 +9409,7 @@ impl StatementOutcome {
     }
 
     /// The state this outcome continues from, when it has one.
-    pub(crate) fn state_mut(&mut self) -> Option<&mut ExecutionState> {
+    pub fn state_mut(&mut self) -> Option<&mut ExecutionState> {
         match self {
             Self::Normal(state)
             | Self::Break(state)
@@ -9387,7 +9444,7 @@ pub enum FunctionOutcome {
 impl FunctionOutcome {
     /// Equality that identifies end states differing only in creation
     /// ledgers that record nothing (`ExecutionState::equal_up_to_unused_creation_ledgers`).
-    pub(crate) fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
+    pub fn equal_up_to_unused_creation_ledgers(&self, other: &Self) -> bool {
         match (self, other) {
             (
                 Self::Return { value, state },
@@ -9625,7 +9682,7 @@ impl std::fmt::Debug for MemoryConstruction {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum MemoryConstructionKind {
+pub enum MemoryConstructionKind {
     Transition(Arc<MemoryDerivation>),
     Transform {
         operation: &'static str,
@@ -9644,14 +9701,14 @@ impl SymbolicMemory {
         roots
     }
 
-    pub(crate) fn diagnostic_construction(&self) -> Option<&MemoryConstructionKind> {
+    pub fn diagnostic_construction(&self) -> Option<&MemoryConstructionKind> {
         self.construction
             .as_ref()
             .filter(|origin| origin.roots.same_storage_roots(self))
             .map(|origin| &origin.kind)
     }
 
-    pub(crate) fn is_initial_diagnostic_memory(&self) -> bool {
+    pub fn is_initial_diagnostic_memory(&self) -> bool {
         self.blocks.is_empty()
             && self.cells.len() == 0
             && self.union_cells.is_empty()
@@ -9695,7 +9752,7 @@ impl SymbolicMemory {
     /// O(1) diagnostic identity for a state without interning or walking
     /// its contents. This is intentionally only an identity label; equal
     /// labels imply shared storage roots, not semantic inequality otherwise.
-    pub(crate) fn diagnostic_identity(&self) -> (usize, usize, usize, usize, usize) {
+    pub fn diagnostic_identity(&self) -> (usize, usize, usize, usize, usize) {
         self.storage_root_identity()
     }
 
@@ -9789,8 +9846,8 @@ impl SymbolicMemory {
     /// the stored state by [`Self::same_storage_roots`]. Tests use it to
     /// stand for an equal state reached without going through a
     /// derivation, which would hand back the arena's canonical instance.
-    #[cfg(test)]
-    pub(crate) fn with_fresh_storage_roots(&self) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_fresh_storage_roots(&self) -> Self {
         let mut result = Self {
             construction: None,
             pending_steps: None,
@@ -9809,7 +9866,7 @@ impl SymbolicMemory {
     /// roots alone. This is the O(1) half of a diagnostic label's identity:
     /// a report that must show "same memory" compares contents when this
     /// says nothing, and never the other way round.
-    pub(crate) fn same_storage_roots(&self, other: &Self) -> bool {
+    pub fn same_storage_roots(&self, other: &Self) -> bool {
         self.diagnostic_identity() == other.diagnostic_identity()
     }
 }
@@ -9858,7 +9915,7 @@ impl Ord for ReadRegionIdentity {
 impl SymbolicMemory {
     /// Names the parts in which two memories differ, for a refusal that
     /// would otherwise only say that they do.
-    pub(crate) fn differing_parts(&self, other: &Self) -> Vec<&'static str> {
+    pub fn differing_parts(&self, other: &Self) -> Vec<&'static str> {
         let mut parts = Vec::new();
         if self.blocks != other.blocks {
             parts.push("allocated blocks");
@@ -10110,7 +10167,7 @@ impl AllocationSize {
         self.bytes.operand_root()
     }
 
-    pub(crate) fn byte_operand(&self) -> MachineOperandView<'_> {
+    pub fn byte_operand(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(self.byte_root())
     }
 
@@ -10539,7 +10596,7 @@ impl SharedMemory {
     /// states built by paths that record no edge, and for handles that
     /// crossed a thread. Consumers fall back rather than conclude anything
     /// from the absence.
-    pub(crate) fn derivation(&self) -> Option<std::sync::Arc<MemoryDerivation>> {
+    pub fn derivation(&self) -> Option<std::sync::Arc<MemoryDerivation>> {
         C_MEMORY_ARENA.with(|arena| {
             let arena = arena.borrow();
             if arena.0 != self.arena {
@@ -10552,14 +10609,14 @@ impl SharedMemory {
     /// The arena id naming this state, valid only against ids from the
     /// same arena. Strictly decreasing along `derivation().base()`, which is
     /// what makes DAG walks terminate.
-    pub(crate) fn arena_id(&self) -> (u32, u32) {
+    pub fn arena_id(&self) -> (u32, u32) {
         (self.arena, self.id)
     }
 
     /// Producer-recorded identity of unchanged program bytes, for graph load
     /// congruence only. This is trusted-kernel metadata, not state equality
     /// or access authority. It is fixed at first interning and looked up in O(1).
-    pub(crate) fn read_identity(&self) -> (u32, u32) {
+    pub fn read_identity(&self) -> (u32, u32) {
         C_MEMORY_ARENA.with(|arena| {
             let arena = arena.borrow();
             if arena.0 != self.arena {
@@ -10692,7 +10749,7 @@ impl SharedMemory {
         })
     }
 
-    pub(crate) fn memory(&self) -> &SymbolicMemory {
+    pub fn memory(&self) -> &SymbolicMemory {
         &self.memory
     }
 }
@@ -10741,18 +10798,18 @@ impl std::fmt::Debug for SharedMemory {
 /// This only records the persistent-node pointers already held by `SymbolicMemory`;
 /// it does not intern, clone, or scan the state.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct MemoryStateIdentity {
+pub struct MemoryStateIdentity {
     shallow: MemoryShallowIdentity,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CALL_REQUIREMENT_SITE_CONSTRUCTION_COUNT: std::cell::Cell<u64> =
         const { std::cell::Cell::new(0) };
 }
 
 impl MemoryStateIdentity {
-    pub(crate) fn of(memory: &SymbolicMemory) -> Self {
+    pub fn of(memory: &SymbolicMemory) -> Self {
         Self {
             shallow: MemoryShallowIdentity::of(memory),
         }
@@ -10764,31 +10821,31 @@ impl MemoryStateIdentity {
 /// source argument expressions, and the call's source state identity; it
 /// does not retain a C state or an ambient fact set.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CallRequirementSite {
-    pub(crate) callee: String,
-    pub(crate) reference_binding: Option<ReferenceBindingContract>,
+pub struct CallRequirementSite {
+    pub callee: String,
+    pub reference_binding: Option<ReferenceBindingContract>,
     /// Original indirect invocation, distinct from the selected concrete target.
-    pub(crate) source_callee: Option<std::sync::Arc<str>>,
-    pub(crate) value_arguments: std::sync::Arc<[(String, StoredProgramValue)]>,
-    pub(crate) resource_arguments: std::sync::Arc<[(String, ResourceBinder, ResourceBinder)]>,
-    pub(crate) interface: std::sync::Arc<str>,
-    pub(crate) candidate_ordinal: usize,
-    pub(crate) source_arguments: std::sync::Arc<Vec<ProgramExpression>>,
+    pub source_callee: Option<std::sync::Arc<str>>,
+    pub value_arguments: std::sync::Arc<[(String, StoredProgramValue)]>,
+    pub resource_arguments: std::sync::Arc<[(String, ResourceBinder, ResourceBinder)]>,
+    pub interface: std::sync::Arc<str>,
+    pub candidate_ordinal: usize,
+    pub source_arguments: std::sync::Arc<Vec<ProgramExpression>>,
     /// Enclosing runtime invocation when this requirement belongs to its
     /// worker. `source_arguments` still names the worker's actual arguments.
-    pub(crate) source_invocation_arguments: Option<std::sync::Arc<Vec<ProgramExpression>>>,
-    pub(crate) source_memory_state: MemoryStateIdentity,
+    pub source_invocation_arguments: Option<std::sync::Arc<Vec<ProgramExpression>>>,
+    pub source_memory_state: MemoryStateIdentity,
 }
 
 impl CallRequirementSite {
-    pub(crate) fn for_requirement(
+    pub fn for_requirement(
         callee: impl Into<String>,
         interface: &str,
         candidate_ordinal: usize,
         source_arguments: &[ProgramExpression],
         source_memory: &SymbolicMemory,
     ) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         CALL_REQUIREMENT_SITE_CONSTRUCTION_COUNT.with(|count| {
             count.set(count.get().saturating_add(1));
         });
@@ -10832,27 +10889,27 @@ impl CallRequirementSite {
 /// source registry entry; ordinary callee source resolution is a later
 /// planner concern.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CallRequirementSource {
-    pub(crate) site: std::sync::Arc<CallRequirementSite>,
-    pub(crate) requirement_ordinal: usize,
-    pub(crate) source_requirement_ordinal: Option<usize>,
+pub struct CallRequirementSource {
+    pub site: std::sync::Arc<CallRequirementSite>,
+    pub requirement_ordinal: usize,
+    pub source_requirement_ordinal: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.
-    pub(crate) initialization_clause: Option<usize>,
+    pub initialization_clause: Option<usize>,
     /// Exact state identity of the source-side load carrier, when this
     /// requirement is stateful and its lowering registered one.  This is
     /// separate from `site.source_memory_state`, which identifies the caller's
     /// frontier and must remain stable for source lookup.
-    pub(crate) source_load_state: Option<MemoryStateIdentity>,
+    pub source_load_state: Option<MemoryStateIdentity>,
     /// Whether the complete selected source requirement is state independent.
     /// This is a capability of the top-level requirement, not of any one
     /// lowered leaf, so every obligation emitted from the requirement shares
     /// the same answer.
-    pub(crate) source_requirement_is_state_independent: bool,
+    pub source_requirement_is_state_independent: bool,
 }
 
 impl CallRequirementSource {
-    pub(crate) fn new(
+    pub fn new(
         site: std::sync::Arc<CallRequirementSite>,
         requirement_ordinal: usize,
         source_requirement_ordinal: Option<usize>,
@@ -11134,7 +11191,7 @@ impl MemoryDerivation {
 
     /// The edge kind's name, for census rows that must stay readable
     /// without carrying a state.
-    pub(crate) fn kind_name(&self) -> &'static str {
+    pub fn kind_name(&self) -> &'static str {
         match self {
             Self::CellsSeeded { .. } => "CellsSeeded",
             Self::Store { .. } => "Store",
@@ -11521,7 +11578,7 @@ pub(super) struct MemoryArenaState {
 }
 
 /// How many entries the arena holds: interned states and pinned roots.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn memory_arena_entry_count() -> usize {
     C_MEMORY_ARENA.with(|arena| {
         let arena = arena.borrow();
@@ -11556,7 +11613,7 @@ fn memory_arena_token() -> u32 {
 /// continues the count it shares.
 /// How many program points the current arena has numbered.
 #[cfg(any(test, debug_assertions))]
-pub(crate) fn program_point_sequence_count() -> u32 {
+pub fn program_point_sequence_count() -> u32 {
     C_MEMORY_ARENA.with(|arena| {
         arena
             .borrow()
@@ -11887,7 +11944,7 @@ pub fn intern_memory(memory: SymbolicMemory) -> SharedMemory {
 /// a state a derivation produced carries its interned storage forward
 /// ([`record_memory_derivation`]), so a live state's memory is found here
 /// in O(1), and any other memory is left to the caller.
-pub(crate) fn interned_storage_of(memory: &SymbolicMemory) -> Option<SharedMemory> {
+pub fn interned_storage_of(memory: &SymbolicMemory) -> Option<SharedMemory> {
     C_MEMORY_ARENA.with(|arena| {
         let arena = arena.borrow();
         let (token, arena) = &*arena;
@@ -12122,11 +12179,11 @@ pub struct ExecutionState {
     /// call step sets one, the rest of the statement reads it, and the
     /// statement's end drops what it read. `None` is the canonical state at
     /// every statement boundary.
-    pub(crate) step_results: Option<Arc<StepResults>>,
+    pub step_results: Option<Arc<StepResults>>,
     /// Anonymous aggregate storage created by expression steps, keyed by producer.
-    pub(crate) aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
+    pub aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
     /// Literal values of this frame. Objects themselves have static storage duration.
-    pub(crate) literal_values: Arc<PersistentMap<StringLiteralId, StoredExecutionValue>>,
+    pub literal_values: Arc<PersistentMap<StringLiteralId, StoredExecutionValue>>,
     /// The mints this path has made, in the order it made them
     /// (`crate::kernel::model_fields::MintId`). Provenance only.
     pub(crate) mint_log: MintLog,
@@ -12239,7 +12296,7 @@ impl Hash for ExecutionState {
 /// path's mints are not in it. Provenance only: two states compare, hash and
 /// order alike whatever their logs.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct MintLog {
+pub struct MintLog {
     mints: imbl::Vector<crate::kernel::model_fields::MintId>,
     origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
     held_algebraic_fields: Option<
@@ -12260,18 +12317,22 @@ struct HeldAlgebraicField {
 }
 
 impl MintLog {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.mints.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mints.is_empty()
     }
 
     /// The one instance `mint` drew its fields for, if it drew any for
     /// exactly one: one lookup.
-    pub(crate) fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
+    pub fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
         self.instances.get(&mint).copied()
     }
 
     /// What a model-field variable this path minted stands for: one lookup.
-    pub(crate) fn origin(
+    pub fn origin(
         &self,
         variable: Variable,
     ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
@@ -12279,8 +12340,8 @@ impl MintLog {
     }
 
     /// The comparisons one origin lookup makes, for scaling regressions.
-    #[cfg(test)]
-    pub(crate) fn origin_lookup_comparisons(&self, variable: Variable) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn origin_lookup_comparisons(&self, variable: Variable) -> usize {
         self.origins.lookup_comparisons(&variable)
     }
 
@@ -12304,7 +12365,7 @@ impl MintLog {
     }
 
     /// The mints made at positions `range` of this log.
-    pub(crate) fn made_in(
+    pub fn made_in(
         &self,
         range: std::ops::Range<usize>,
     ) -> impl Iterator<Item = &crate::kernel::model_fields::MintId> {
@@ -12313,7 +12374,7 @@ impl MintLog {
 
     /// Whether this log continues `earlier`: it has at least its entries and
     /// agrees on its last one. A constant-cost check of the shared prefix.
-    pub(crate) fn continues(&self, earlier: &Self) -> bool {
+    pub fn continues(&self, earlier: &Self) -> bool {
         let Some(last) = earlier.len().checked_sub(1) else {
             return true;
         };
@@ -12360,7 +12421,7 @@ pub struct CppObjectConversion {
 }
 
 impl CppObjectConversion {
-    pub(crate) fn new(derived: &str, base: &str) -> Self {
+    pub fn new(derived: &str, base: &str) -> Self {
         Self {
             derived: derived.into(),
             base: base.into(),
@@ -12369,7 +12430,7 @@ impl CppObjectConversion {
 
     /// The private composite family used by the shared resource checker.
     /// This spelling cannot be a declared source identifier.
-    pub(crate) fn loan_family(&self) -> String {
+    pub fn loan_family(&self) -> String {
         format!("C++ reference loan ({:?}, {:?})", self.derived, self.base)
     }
 }
@@ -12385,14 +12446,14 @@ pub enum ReferenceBindingKind {
 }
 
 impl ReferenceBindingKind {
-    pub(crate) const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self::AcquireMutable,
         Self::ReleaseMutable,
         Self::AcquireShared,
         Self::ReleaseShared,
     ];
 
-    pub(crate) fn acquire(shared: bool) -> Self {
+    pub fn acquire(shared: bool) -> Self {
         if shared {
             Self::AcquireShared
         } else {
@@ -12404,7 +12465,7 @@ impl ReferenceBindingKind {
         matches!(self, Self::ReleaseMutable | Self::ReleaseShared)
     }
 
-    pub(crate) fn release(self) -> Self {
+    pub fn release(self) -> Self {
         match self {
             Self::AcquireMutable | Self::ReleaseMutable => Self::ReleaseMutable,
             Self::AcquireShared | Self::ReleaseShared => Self::ReleaseShared,
@@ -12428,7 +12489,7 @@ pub struct CppBindingContract {
 }
 
 impl CppBindingContract {
-    pub(crate) fn release(&self) -> Self {
+    pub fn release(&self) -> Self {
         Self {
             conversion: self.conversion.clone(),
             kind: self.kind.release(),
@@ -12459,7 +12520,7 @@ pub struct RustObjectConversion {
 impl RustObjectConversion {
     // A private composite family for the memory lent by a shared binding.
     // A source declaration cannot spell this key.
-    pub(crate) fn loan_family(&self) -> String {
+    pub fn loan_family(&self) -> String {
         format!(
             "Rust shared reference loan ({:?}, {:?})",
             self.record, self.trait_name
@@ -12489,7 +12550,7 @@ impl ReferenceBindingContract {
         }
     }
 
-    pub(crate) fn release(&self) -> Self {
+    pub fn release(&self) -> Self {
         match self {
             Self::Cpp(contract) => Self::Cpp(contract.release()),
             Self::Rust(contract) => Self::Rust(RustBindingContract {
@@ -12546,8 +12607,8 @@ pub struct Callee {
     Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
 pub struct ClosureSite {
-    pub(crate) statements: Vec<u32>,
-    pub(crate) expression: ClosureExpression,
+    pub statements: Vec<u32>,
+    pub expression: ClosureExpression,
 }
 
 #[derive(
@@ -12591,17 +12652,14 @@ impl ProgramExpression {
         Self::Value(value.into())
     }
 
-    pub(crate) fn machine_word(
-        &self,
-        format: MachineIntegerType,
-    ) -> Option<MachineOperandView<'_>> {
+    pub fn machine_word(&self, format: MachineIntegerType) -> Option<MachineOperandView<'_>> {
         let Self::Value(value) = self else {
             return None;
         };
         value.machine_word(format)
     }
 
-    pub(crate) fn pointer_literal(&self) -> Option<&Pointer> {
+    pub fn pointer_literal(&self) -> Option<&Pointer> {
         let Self::Value(value) = self else {
             return None;
         };
@@ -12624,7 +12682,7 @@ impl ProgramExpression {
 impl ExecutionState {
     /// Logs a mint this path just made, with the origins of the field
     /// variables it drew: the only way a log's mints grow.
-    pub(crate) fn record_mint(
+    pub fn record_mint(
         &mut self,
         mint: Option<crate::kernel::model_fields::MintId>,
         origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
@@ -12646,7 +12704,7 @@ impl ExecutionState {
     /// Stand for a path that went on to `path`: a function-exit frontier
     /// keeps its entry frame as its state, but the returned path made the
     /// mints the returning statement's facts are stated over.
-    pub(crate) fn carry_mints_of(&mut self, path: &ExecutionState) {
+    pub fn carry_mints_of(&mut self, path: &ExecutionState) {
         self.mint_log = path.mint_log.clone();
     }
 
@@ -12654,7 +12712,7 @@ impl ExecutionState {
     /// path now holds, such as a created worker's contract: what that step
     /// minted is this path's. Only a log that continues this one is
     /// adopted; the check is constant work.
-    pub(crate) fn carry_mint_log(&mut self, log: &MintLog) {
+    pub fn carry_mint_log(&mut self, log: &MintLog) {
         if log.continues(&self.mint_log) {
             self.mint_log = log.clone();
         }
@@ -12663,7 +12721,7 @@ impl ExecutionState {
     /// [`Self::carry_mints_of`] for several returned paths of one statement:
     /// only when every path made the same mints, so their facts are stated
     /// over one log. Work is one comparison per path's mints.
-    pub(crate) fn carry_mints_shared_by(&mut self, paths: &[&ExecutionState]) {
+    pub fn carry_mints_shared_by(&mut self, paths: &[&ExecutionState]) {
         let Some((first, rest)) = paths.split_first() else {
             return;
         };
@@ -12677,7 +12735,7 @@ impl ExecutionState {
 
     /// Records the origins of field variables a mint outside execution drew
     /// for this path: a contract's entry model, or a join interface's.
-    pub(crate) fn record_model_field_origins(
+    pub fn record_model_field_origins(
         &mut self,
         origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
     ) {
@@ -12685,7 +12743,7 @@ impl ExecutionState {
     }
 
     /// What a model-field variable this path minted stands for.
-    pub(crate) fn model_field_origin(
+    pub fn model_field_origin(
         &self,
         variable: Variable,
     ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
@@ -12695,7 +12753,7 @@ impl ExecutionState {
     /// Records that a fold or loop rebind placed a named field variable in another
     /// instance's field. The value keeps its mint's reason; its spelling now
     /// names the instance that holds it. One lookup and one insert.
-    pub(crate) fn record_moved_model_field(
+    pub fn record_moved_model_field(
         &mut self,
         variable: Variable,
         holder: crate::kernel::model_fields::ModelFieldHolder,
@@ -12719,7 +12777,7 @@ impl ExecutionState {
 
     /// Records the field a resource binding placed in scope, including
     /// fields a fold built or a loop binder rebound. This is spelling data.
-    pub(crate) fn record_held_algebraic_field(
+    pub fn record_held_algebraic_field(
         &mut self,
         instance: &ResourceInstance,
         field_index: usize,
@@ -12749,7 +12807,7 @@ impl ExecutionState {
 
     /// The recorded field if its instance still holds this exact value,
     /// even if the instance acquired new storage for its other fields.
-    pub(crate) fn held_algebraic_field(
+    pub fn held_algebraic_field(
         &self,
         value: &KernelTerm,
     ) -> Option<(
@@ -12773,7 +12831,7 @@ impl ExecutionState {
         .then_some((holder, instance))
     }
 
-    pub(crate) fn mint_log(&self) -> &MintLog {
+    pub fn mint_log(&self) -> &MintLog {
         &self.mint_log
     }
 
@@ -12796,19 +12854,15 @@ impl ExecutionState {
     }
 
     /// This state with `value` as the running statement's call `call` result.
-    #[cfg(test)]
-    pub(crate) fn with_step_result(
-        mut self,
-        call: u32,
-        value: crate::kernel::ExecutionValue,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_step_result(mut self, call: u32, value: crate::kernel::ExecutionValue) -> Self {
         self.set_retained_step_result(call, value);
         self
     }
 
     /// The term call `call` of the running statement returned, once its call
     /// step has run.
-    pub(crate) fn step_result(&self, call: u32) -> Option<&StoredExecutionValue> {
+    pub fn step_result(&self, call: u32) -> Option<&StoredExecutionValue> {
         self.step_results.as_ref()?.get(&call)
     }
 
@@ -12867,7 +12921,7 @@ type ResourceOccurrenceIds = PersistentSet<ResourceOccurrenceId>;
 /// Identity of an owned resource occurrence, distinct from local entry IDs.
 /// Occurrences are never recycled by replacement or normalization.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct ResourceOccurrenceId {
+pub struct ResourceOccurrenceId {
     arena: u64,
     ordinal: u64,
 }
@@ -12967,10 +13021,7 @@ impl Clone for ResourceContext {
 
 impl ResourceContext {
     /// This metadata never grants ownership or supplies a fact.
-    pub(crate) fn instance_consumption(
-        &self,
-        identity: InstanceId,
-    ) -> Option<&InstanceConsumption> {
+    pub fn instance_consumption(&self, identity: InstanceId) -> Option<&InstanceConsumption> {
         self.instance_consumptions
             .as_ref()?
             .instances
@@ -12979,7 +13030,7 @@ impl ResourceContext {
 
     /// The fields of open resources capturing this exact symbolic witness.
     /// The lookup only supplies names and grants no ownership.
-    pub(crate) fn open_witness_fields(
+    pub fn open_witness_fields(
         &self,
         address: &Address,
     ) -> impl Iterator<Item = (InstanceId, &str)> {
@@ -13082,7 +13133,7 @@ impl ResourceContext {
     /// Return a live dependency for an exact occurrence.  The occurrence
     /// lookup is checked against this context so stale sidecar entries can
     /// never authorize a rewritten or removed resource.
-    pub(crate) fn borrow_dependency(
+    pub fn borrow_dependency(
         &self,
         occurrence: ResourceOccurrenceId,
     ) -> Option<&crate::kernel::borrows::BorrowBinding> {
@@ -13275,7 +13326,7 @@ pub(super) struct ResourceContextStorage {
 }
 
 #[derive(Clone)]
-pub(crate) enum InstanceConsumption {
+pub enum InstanceConsumption {
     Opened {
         instance: std::sync::Arc<ResourceInstance>,
         /// The guarded ownership clause exposed by this opening, before any slots are taken.
@@ -13891,14 +13942,14 @@ pub enum PublicationSide {
 }
 
 impl PublicationSide {
-    pub(crate) fn for_keyword(keyword: &str) -> Option<Self> {
+    pub fn for_keyword(keyword: &str) -> Option<Self> {
         match keyword {
             "publisher" => Some(Self::Publisher),
             "subscriber" => Some(Self::Subscriber),
             _ => None,
         }
     }
-    pub(crate) const fn keyword(self) -> &'static str {
+    pub const fn keyword(self) -> &'static str {
         match self {
             Self::Publisher => "publisher",
             Self::Subscriber => "subscriber",
@@ -13921,11 +13972,7 @@ pub struct PublicationRight {
 }
 
 impl PublicationRight {
-    pub(crate) fn new(
-        side: PublicationSide,
-        flag: Address,
-        payload: super::ResourceDescription,
-    ) -> Self {
+    pub fn new(side: PublicationSide, flag: Address, payload: super::ResourceDescription) -> Self {
         Self {
             side,
             flag,
@@ -13933,16 +13980,16 @@ impl PublicationRight {
             observed: None,
         }
     }
-    pub(crate) fn observed(&self) -> Option<&ProgramValue> {
+    pub fn observed(&self) -> Option<&ProgramValue> {
         self.observed.as_ref().map(StoredProgramValue::old_form)
     }
-    pub(crate) fn side(&self) -> PublicationSide {
+    pub fn side(&self) -> PublicationSide {
         self.side
     }
-    pub(crate) fn flag(&self) -> &Address {
+    pub fn flag(&self) -> &Address {
         &self.flag
     }
-    pub(crate) fn payload(&self) -> &super::ResourceDescription {
+    pub fn payload(&self) -> &super::ResourceDescription {
         &self.payload
     }
 }
@@ -13971,10 +14018,10 @@ pub struct ConditionalMutexGuard {
 }
 
 impl ConditionalMutexGuard {
-    pub(crate) fn mutex(&self) -> &Address {
+    pub fn mutex(&self) -> &Address {
         self.guard.mutex()
     }
-    pub(crate) fn condition(&self) -> &StoredConditionTerm {
+    pub fn condition(&self) -> &StoredConditionTerm {
         &self.held
     }
 }
@@ -13991,22 +14038,22 @@ pub struct MutexUseIdentity {
 }
 
 impl MutexUseIdentity {
-    pub(crate) fn protected_type(&self) -> Option<&super::ResourceDescription> {
+    pub fn protected_type(&self) -> Option<&super::ResourceDescription> {
         self.protected.as_ref()
     }
-    pub(crate) fn mutex(&self) -> &Address {
+    pub fn mutex(&self) -> &Address {
         &self.mutex
     }
 }
 
 impl MutexIdentity {
-    pub(crate) fn mutex(&self) -> &Address {
+    pub fn mutex(&self) -> &Address {
         &self.mutex
     }
 }
 
 impl Resource {
-    pub(crate) fn star(left: Self, right: Self) -> Self {
+    pub fn star(left: Self, right: Self) -> Self {
         Self::Star(super::resource_conjunction::intern(left, right))
     }
 
@@ -14070,7 +14117,7 @@ impl Resource {
 
     /// One iterated guarded-ownership fact. The fact is shared, so cloning a
     /// resource context never copies its terms.
-    pub(crate) fn iterated(iterated: IteratedMemory) -> Self {
+    pub fn iterated(iterated: IteratedMemory) -> Self {
         Self::Iterated(Arc::new(iterated))
     }
 }
@@ -14174,7 +14221,7 @@ pub enum ResourceBinder {
 /// declarations have their own producer so loading them never renumbers
 /// source binders, even if the file selects its runtime after other items.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ResourceBinderIds {
+pub struct ResourceBinderIds {
     next: u64,
     producer: Option<Producer>,
 }
@@ -14196,11 +14243,11 @@ impl ResourceBinderIds {
         }
     }
 
-    pub(crate) fn instance(&mut self) -> InstanceId {
+    pub fn instance(&mut self) -> InstanceId {
         InstanceId::from_variable(self.allocate())
     }
 
-    pub(crate) fn authority(&mut self) -> MutexAuthorityId {
+    pub fn authority(&mut self) -> MutexAuthorityId {
         MutexAuthorityId::from_variable(self.allocate())
     }
 }
@@ -14386,23 +14433,23 @@ pub struct ResourceInstance {
 /// Provenance only: two instances compare, hash and order alike whatever
 /// their introductions.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct InstanceIntroduction {
+pub struct InstanceIntroduction {
     at: Option<Arc<IntroducedAt>>,
     source_name: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntroducedAt {
+pub struct IntroducedAt {
     /// The point the mint starts from: a call's entry for a call mint, the
     /// loop head for a loop-head mint. Its meaning for the instance's
     /// spelling depends on `minted_by`.
-    pub(crate) point: crate::kernel::program_point::ProgramPointId,
-    pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+    pub point: crate::kernel::program_point::ProgramPointId,
+    pub minted_by: crate::kernel::model_fields::ModelMint,
     /// The mint itself, which the path that made it logs.
-    pub(crate) mint_id: Option<crate::kernel::model_fields::MintId>,
+    pub mint_id: Option<crate::kernel::model_fields::MintId>,
     /// What a reference binding's transition retained about the caller's
     /// held instances, when a binding made this instance.
-    pub(crate) binding: Option<BindingProvenance>,
+    pub binding: Option<BindingProvenance>,
 }
 
 /// What a reference binding retains about the held instances it moves: the
@@ -14411,7 +14458,7 @@ pub(crate) struct IntroducedAt {
 /// instance it produces, the one that binder consumed at the acquisition,
 /// which owned the instance the release restores.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum BindingProvenance {
+pub enum BindingProvenance {
     /// Each held binder the acquisition consumed, by its declared name, with
     /// the caller instance bound to it.
     Holds(Arc<[(Arc<str>, InstanceId)]>),
@@ -14420,7 +14467,7 @@ pub(crate) enum BindingProvenance {
 }
 
 impl InstanceIntroduction {
-    pub(crate) fn at(
+    pub fn at(
         point: Option<crate::kernel::program_point::ProgramPointId>,
         minted_by: &crate::kernel::model_fields::ModelMint,
         mint_id: Option<crate::kernel::model_fields::MintId>,
@@ -14536,7 +14583,7 @@ impl ResourceInstance {
     /// it, stay with the identity when the new introduction has none of its
     /// own: a call that returns the instance mints its fields again, but it
     /// is the instance the binding acquired, which its release reads.
-    pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+    pub fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
         let source_name = self.introduction.source_name.take();
         let binding = self
             .introduction
@@ -14558,14 +14605,14 @@ impl ResourceInstance {
     }
 
     /// The source binder that first named this instance, if one has.
-    pub(crate) fn source_name(&self) -> Option<&str> {
+    pub fn source_name(&self) -> Option<&str> {
         self.introduction.source_name.as_deref()
     }
 
     /// This instance named `name` by its source binder, unless a binder
     /// already named it: the first name an instance is given is the one it
     /// keeps.
-    pub(crate) fn with_source_name(mut self, name: &str) -> Self {
+    pub fn with_source_name(mut self, name: &str) -> Self {
         if self.introduction.source_name.is_none() {
             self.introduction.source_name = Some(Arc::from(name));
         }
@@ -14584,7 +14631,7 @@ impl ResourceInstance {
     /// This instance holding `fields` instead: the same identity, resource,
     /// introduction and source name. `None` when `fields` do not match its
     /// schema.
-    pub(crate) fn with_fields(mut self, fields: ResourceFieldValues) -> Option<Self> {
+    pub fn with_fields(mut self, fields: ResourceFieldValues) -> Option<Self> {
         if self.schema.fields().len() != fields.len() || !fields.matches_schema(&self.schema) {
             return None;
         }
@@ -14592,7 +14639,7 @@ impl ResourceInstance {
         Some(self)
     }
 
-    pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
+    pub fn introduction(&self) -> Option<&IntroducedAt> {
         self.introduction.get()
     }
 
@@ -14603,7 +14650,7 @@ impl ResourceInstance {
     /// identity with the same argument, field and reference storage. Constant
     /// time: a remade instance builds new storage even where its values
     /// compare equal, and is not this one.
-    pub(crate) fn is_same_value(&self, other: &Self) -> bool {
+    pub fn is_same_value(&self, other: &Self) -> bool {
         self.identity == other.identity
             && self.arguments.shares_storage_with(&other.arguments)
             && self.fields.shares_storage_with(&other.fields)
@@ -14967,19 +15014,19 @@ pub enum ResourceTerm {
 /// fixed by validation.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct IteratedSpec {
-    pub(crate) owner: String,
+    pub owner: String,
     /// `element.base[element.start..element.end]` is the index range
     /// `lo..hi` read against the element base; the element width is the
     /// base's.
-    pub(crate) element: MemorySegment,
-    pub(crate) stride: u32,
-    pub(crate) start_offset: i32,
-    pub(crate) end_offset: i32,
-    pub(crate) guard_base: ProgramExpression,
-    pub(crate) guard_cell_type: ProgramType,
-    pub(crate) guard_cell_width: u32,
-    pub(crate) holds_when_equal: bool,
-    pub(crate) guard_value: ProgramExpression,
+    pub element: MemorySegment,
+    pub stride: u32,
+    pub start_offset: i32,
+    pub end_offset: i32,
+    pub guard_base: ProgramExpression,
+    pub guard_cell_type: ProgramType,
+    pub guard_cell_width: u32,
+    pub holds_when_equal: bool,
+    pub guard_value: ProgramExpression,
 }
 
 /// Quantity is explicit in the normalized form.  `One` is the ordinary unit
@@ -15015,8 +15062,8 @@ pub enum ResourceStateSource {
 
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
-    pub(crate) view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
-    pub(crate) cell_layout: Option<Arc<ResourceCellLayout>>,
+    pub view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
+    pub cell_layout: Option<Arc<ResourceCellLayout>>,
     /// Actual resource-reference binders, separate from C-valued arguments.
     /// Naming a binder here grants no ownership of its occurrence.
     resource_arguments: Arc<[InstanceId]>,
@@ -15277,7 +15324,7 @@ impl ResourceSpec {
         )
     }
 
-    pub(crate) fn declared_with_spec_arguments(
+    pub fn declared_with_spec_arguments(
         family: ResourceFamily,
         access: ResourceAccessMode,
         name: String,
@@ -15507,7 +15554,7 @@ impl ResourceSpec {
         self.guard.as_ref()
     }
 
-    pub(crate) fn with_view_source(mut self, source: usize) -> Self {
+    pub fn with_view_source(mut self, source: usize) -> Self {
         self.view_source = Some(source);
         self
     }
@@ -15546,7 +15593,7 @@ impl ResourceSpec {
     /// lexical bindings in scope at the loop head, so a shadowed local (such
     /// as a Rust slice split binding) refers to that local rather than an
     /// outer parameter of the same spelling.
-    pub(crate) fn with_resolved_bindings(
+    pub fn with_resolved_bindings(
         mut self,
         resolve: &impl Fn(&str) -> Option<BindingName>,
     ) -> Self {
@@ -15607,7 +15654,7 @@ impl ResourceSpec {
 
     /// Capture entry-bound scalar parameters before loop cursor havoc or rebinding.
     /// Current arguments remain state-dependent; source spellings remain intact.
-    pub(crate) fn with_captured_entry_parameters(
+    pub fn with_captured_entry_parameters(
         mut self,
         entry_values: &impl NamedBindingMap<ProgramValue>,
     ) -> Self {
@@ -16303,6 +16350,17 @@ impl Hash for BinderName {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct VolatileEventId(pub(crate) u64);
 
+impl VolatileEventId {
+    pub fn index(self) -> u64 {
+        self.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(index: u64) -> Self {
+        Self(index)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum VolatileAccessKind {
     Read,
@@ -16314,11 +16372,11 @@ pub enum VolatileAccessKind {
 /// through `read_event(i).result`, independently of this nominal identity.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct VolatileAccess {
-    pub(crate) id: VolatileEventId,
-    pub(crate) kind: VolatileAccessKind,
-    pub(crate) pointer: Address,
-    pub(crate) value_type: ProgramType,
-    pub(crate) value: StoredProgramValue,
+    pub id: VolatileEventId,
+    pub kind: VolatileAccessKind,
+    pub pointer: Address,
+    pub value_type: ProgramType,
+    pub value: StoredProgramValue,
 }
 
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -16477,7 +16535,7 @@ impl KernelProposition {
 
     /// The written Boolean literal and its asserted polarity. Compound
     /// conditions keep their spelling even when their value is known.
-    pub(crate) fn written_address_equality(&self) -> Option<([&Address; 2], bool)> {
+    pub fn written_address_equality(&self) -> Option<([&Address; 2], bool)> {
         let Self::ConditionIs(field, truth) = self else {
             return None;
         };
@@ -16491,28 +16549,26 @@ impl KernelProposition {
         Some((field.operand_view().written_offset_operands()?, *truth))
     }
 
-    pub(crate) fn written_pointer_equality(&self) -> Option<([Pointer; 2], bool)> {
+    pub fn written_pointer_equality(&self) -> Option<([Pointer; 2], bool)> {
         let Self::ConditionIs(field, truth) = self else {
             return None;
         };
         Some((field.operand_view().written_pointer_values()?, *truth))
     }
 
-    pub(crate) fn literal_condition(&self) -> Option<(bool, bool)> {
+    pub fn literal_condition(&self) -> Option<(bool, bool)> {
         let Self::ConditionIs(condition, polarity) = self else {
             return None;
         };
         Some((condition.operand_view().constant()?, *polarity))
     }
 
-    pub(crate) fn machine_comparison_kind(
-        &self,
-    ) -> Option<(MachineIntegerType, CompareRelation, bool)> {
+    pub fn machine_comparison_kind(&self) -> Option<(MachineIntegerType, CompareRelation, bool)> {
         let (format, relation, _, truth) = self.machine_comparison_operands()?;
         Some((format, relation, truth))
     }
 
-    pub(crate) fn machine_comparison_operands(
+    pub fn machine_comparison_operands(
         &self,
     ) -> Option<(
         MachineIntegerType,
@@ -16527,7 +16583,7 @@ impl KernelProposition {
         Some((format, relation, operands, *truth))
     }
 
-    pub(crate) fn written_algebraic_sides(&self) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
+    pub fn written_algebraic_sides(&self) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
         match self {
             Self::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
                 Some((a.old_form(), b.old_form()))
@@ -16538,7 +16594,7 @@ impl KernelProposition {
     }
 
     /// The written operator, ordered operands and asserted polarity of an Integer comparison.
-    pub(crate) fn written_integer_comparison(
+    pub fn written_integer_comparison(
         &self,
     ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2], bool)> {
         let Self::ConditionIs(condition, truth) = self else {
@@ -16795,7 +16851,7 @@ pub(crate) fn count_proposition_clone_nodes<T>(body: impl FnOnce() -> T) -> (T, 
 /// Clones the logical tree without recursing through a long connective chain.
 /// This is also `Proposition::clone`, so callers cannot accidentally restore
 /// recursive cloning by using the trait method on a deep implication.
-pub(crate) fn clone_proposition_iteratively(proposition: &Proposition) -> Proposition {
+pub fn clone_proposition_iteratively(proposition: &Proposition) -> Proposition {
     enum Frame<'a> {
         Visit(&'a Proposition),
         BuildAnd,
@@ -18222,7 +18278,7 @@ impl PartialOrd for GeneratedLoadSourceEvents {
 /// [`GeneratedLoadBinding::Ambiguous`] when one path observes incompatible
 /// bindings for the same variable.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum GeneratedLoadBinding {
+pub enum GeneratedLoadBinding {
     Exact {
         variable: Variable,
         retained_state: MemoryStateIdentity,
@@ -18246,25 +18302,25 @@ pub(crate) enum GeneratedLoadBinding {
 /// frontend lowering may assign an owner and an occurrence number, while proof
 /// presentation only compares the opaque identity it receives.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct LoadSourceId {
-    pub(crate) owner: LoadSourceOwnerId,
-    pub(crate) occurrence: u32,
-    pub(crate) reference_access: Option<Arc<super::ReferenceAccessSourceId>>,
+pub struct LoadSourceId {
+    pub owner: LoadSourceOwnerId,
+    pub occurrence: u32,
+    pub reference_access: Option<Arc<super::ReferenceAccessSourceId>>,
 }
 
 /// Stable owner identity for source load occurrences.  The source unit and
 /// function names are diagnostic/source-plan data, not part of any kernel
 /// proposition or semantic expression identity.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct LoadSourceOwnerId {
-    pub(crate) source_unit: Arc<str>,
-    pub(crate) function: Arc<str>,
+pub struct LoadSourceOwnerId {
+    pub source_unit: Arc<str>,
+    pub function: Arc<str>,
 }
 
 /// One producer observation pairing a source occurrence with the exact
 /// source-neutral binding minted by the kernel.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct GeneratedLoadSourceEvent {
+pub struct GeneratedLoadSourceEvent {
     source: LoadSourceId,
     binding: GeneratedLoadBinding,
 }
@@ -18273,7 +18329,7 @@ impl GeneratedLoadSourceEvent {
     /// Construct an event from one exact producer observation. Ambiguity is a
     /// property of the persistent resolution store, never an operation that
     /// execution can claim to have observed at one source occurrence.
-    pub(crate) fn new(source: LoadSourceId, binding: GeneratedLoadBinding) -> Option<Self> {
+    pub fn new(source: LoadSourceId, binding: GeneratedLoadBinding) -> Option<Self> {
         matches!(binding, GeneratedLoadBinding::Exact { .. }).then_some(Self { source, binding })
     }
     #[cfg(test)]
@@ -18281,11 +18337,11 @@ impl GeneratedLoadSourceEvent {
         &self.source
     }
 
-    pub(crate) fn binding(&self) -> &GeneratedLoadBinding {
+    pub fn binding(&self) -> &GeneratedLoadBinding {
         &self.binding
     }
 
-    pub(crate) fn variable(&self) -> Variable {
+    pub fn variable(&self) -> Variable {
         match &self.binding {
             GeneratedLoadBinding::Exact { variable, .. } => *variable,
             GeneratedLoadBinding::Ambiguous { .. } => {
@@ -18299,7 +18355,7 @@ impl GeneratedLoadSourceEvent {
 /// A conflicting observation is a permanent tombstone: later consumers must
 /// not guess which source occurrence was intended.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum GeneratedLoadSourceResolution {
+pub enum GeneratedLoadSourceResolution {
     Unique(GeneratedLoadSourceEvent),
     Ambiguous { variable: Variable },
 }
@@ -18451,7 +18507,7 @@ impl CheckedFunctionExecution {
         self.execution.paths()
     }
 
-    pub(crate) fn function(&self) -> &ProgramFunction {
+    pub fn function(&self) -> &ProgramFunction {
         self.boundary_transfer
             .as_deref()
             .map_or(&self.function, |transfer| transfer.checked_function())
@@ -19085,7 +19141,7 @@ impl TypeParameterName {
 
     /// The name this type's layout terms carry: its name, or a symbolic
     /// layout's keyed name `Cell<T>@k`.
-    pub(crate) fn term_name(self) -> &'static str {
+    pub fn term_name(self) -> &'static str {
         let names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
         names
             .term_names
@@ -19146,7 +19202,7 @@ impl TypeParameterName {
     /// language states for every type, and an instance reads it as its own
     /// type's size.
     /// Return the abstract type named by a `sizeof(T)` operand.
-    pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+    pub fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         let parameter = Self::of_term_name(Self::size_operand_name(operand)?)?;
         parameter.has_abstract_size().then_some(parameter)
     }
@@ -19171,7 +19227,7 @@ impl TypeParameterName {
 
     fn size_operand_name(operand: MachineOperandView<'_>) -> Option<&str> {
         let (name, words) = operand.word_call()?;
-        if words.len() != 0 {
+        if !words.is_empty() {
             return None;
         }
         name.strip_prefix("sizeof<")?.strip_suffix('>')
@@ -19181,7 +19237,7 @@ impl TypeParameterName {
         format!("sizeof<{}>", self.term_name())
     }
 
-    pub(crate) fn size_expression(self) -> ProgramExpression {
+    pub fn size_expression(self) -> ProgramExpression {
         ProgramExpression::value(crate::kernel::ExecutionValue::Shared(self.size_term()))
     }
 
@@ -19193,7 +19249,7 @@ impl TypeParameterName {
         format!("alignof<{}>", self.term_name())
     }
 
-    pub(crate) fn alignment_expression(self) -> ProgramExpression {
+    pub fn alignment_expression(self) -> ProgramExpression {
         ProgramExpression::value(crate::kernel::ExecutionValue::Shared(
             super::program_expression::layout_query_root(self.alignment_call_name()),
         ))
@@ -19248,4 +19304,4 @@ mod scaling_tests {
     include!("../scaling_tests/kernel/primitives.rs");
 }
 
-pub(crate) use bindings::NamedBindingMap;
+pub use bindings::NamedBindingMap;

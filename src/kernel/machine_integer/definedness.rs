@@ -14,7 +14,7 @@ use crate::kernel::{
 /// The formats whose definedness facts the kernel files, narrowest first:
 /// those where C arithmetic's overflow is undefined behavior
 /// (`representation::files_definedness`).
-pub(crate) fn defined_formats() -> impl Iterator<Item = MachineIntegerType> {
+pub fn defined_formats() -> impl Iterator<Item = MachineIntegerType> {
     FORMATS
         .into_iter()
         .filter(|ty| representation::files_definedness(*ty))
@@ -27,7 +27,7 @@ pub(crate) fn defined_formats() -> impl Iterator<Item = MachineIntegerType> {
 /// and `*` and for every format with an overflow test. A refutation may
 /// read the definedness fact as these bounds
 /// ([`definedness_of_integer_bound`] checks a listed one).
-pub(crate) fn integer_bounds_of_definedness(proposition: &Proposition) -> Vec<Proposition> {
+pub fn integer_bounds_of_definedness(proposition: &Proposition) -> Vec<Proposition> {
     nonoverflow_operands(proposition)
         .and_then(|(format, op, operands)| bounds_for_operation(format, op, operands))
         .into_iter()
@@ -76,7 +76,7 @@ pub(crate) fn ordinary_bounds(
 /// format whose definedness facts are filed ([`defined_formats`]). The
 /// candidate is recomputed through the forward map, so only an exact
 /// reading is accepted.
-pub(crate) fn definedness_of_integer_bound(bound: &Proposition) -> Option<Proposition> {
+pub fn definedness_of_integer_bound(bound: &Proposition) -> Option<Proposition> {
     overflow_fact_of_integer_bound(bound, defined_formats())
 }
 
@@ -94,10 +94,10 @@ pub(crate) fn overflow_fact_of_integer_bound(
 /// Private query over the original operand handles. Ordinary bounds remain
 /// the facts; materializing a legacy condition is a compatibility output only.
 #[derive(Clone)]
-pub(crate) struct OverflowQueryView {
-    pub(crate) format: MachineIntegerType,
+pub struct OverflowQueryView {
+    pub format: MachineIntegerType,
     pub(crate) operation: Operation,
-    pub(crate) operands: [ComparisonOperand; 2],
+    pub operands: [ComparisonOperand; 2],
     exact: SharedIntegerTerm,
 }
 
@@ -128,11 +128,11 @@ impl OverflowQueryView {
             exact,
         })
     }
-    pub(crate) fn operation_kind(&self) -> crate::kernel::OverflowOperation {
+    pub fn operation_kind(&self) -> crate::kernel::OverflowOperation {
         self.operation.overflow_kind()
     }
 
-    pub(crate) fn bounds(&self) -> [Proposition; 2] {
+    pub fn bounds(&self) -> [Proposition; 2] {
         ordinary_bounds(self.format, self.exact.clone())
     }
 
@@ -238,13 +238,11 @@ fn same_integer_bound(left: &Proposition, right: &Proposition) -> bool {
 /// Read one explicitly supplied ordinary range conjunction as an arithmetic
 /// query. This is a structural adapter for existing interval certificates;
 /// it neither adds an overflow fact nor searches the context for bounds.
-pub(crate) fn ordinary_arithmetic_guard(proposition: &Proposition) -> Option<StoredConditionTerm> {
+pub fn ordinary_arithmetic_guard(proposition: &Proposition) -> Option<StoredConditionTerm> {
     Some(ordinary_arithmetic_guard_view(proposition)?.stored_condition())
 }
 
-pub(crate) fn ordinary_arithmetic_guard_view(
-    proposition: &Proposition,
-) -> Option<OverflowQueryView> {
+pub fn ordinary_arithmetic_guard_view(proposition: &Proposition) -> Option<OverflowQueryView> {
     let Proposition::And(first, second) = proposition else {
         return None;
     };
@@ -257,7 +255,7 @@ pub(crate) fn ordinary_arithmetic_guard_view(
 
 /// Read a complete ordinary range domain or an explicitly written
 /// nonoverflow condition, retaining the operand handles in either case.
-pub(crate) fn range_domain_query(proposition: &Proposition) -> Option<OverflowQueryView> {
+pub fn range_domain_query(proposition: &Proposition) -> Option<OverflowQueryView> {
     ordinary_arithmetic_guard_view(proposition).or_else(|| {
         let (format, operation, operands) = nonoverflow_operands(proposition)?;
         OverflowQueryView::from_operands(format, operation, operands)
@@ -273,7 +271,7 @@ pub(in crate::kernel) fn nonoverflow_operands(
     representation::overflow_operation(condition.producer_view())
 }
 
-pub(crate) fn interval_query_form(proposition: &Proposition) -> Option<Proposition> {
+pub fn interval_query_form(proposition: &Proposition) -> Option<Proposition> {
     if let Some(condition) = ordinary_arithmetic_guard(proposition) {
         return Some(Proposition::condition_is(condition, false));
     }

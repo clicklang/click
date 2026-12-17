@@ -14,11 +14,27 @@ thread_local! {
 }
 
 /// Whether the kernel may close a goal as admitted via `sorry`.
-pub(crate) fn sorry_is_allowed() -> bool {
+pub fn sorry_is_allowed() -> bool {
     ALLOW_SORRY.with(Cell::get)
 }
 
 /// Sets the flag, returning the previous value for scoped restore.
-pub(crate) fn set_sorry_allowed(value: bool) -> bool {
+fn set_sorry_allowed(value: bool) -> bool {
     ALLOW_SORRY.with(|allowed| allowed.replace(value))
+}
+
+/// Runs `verify` with the dev-only `sorry` proof hole enabled.
+///
+/// Off by default. The flag scopes the calling thread and restores the
+/// previous setting when `verify` returns or unwinds. Never enable this in
+/// `click audit`, `click expand`, test harnesses, or `scripts/check.sh`.
+pub fn with_allow_sorry<T>(verify: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_sorry_allowed(self.0);
+        }
+    }
+    let _restore = Restore(set_sorry_allowed(true));
+    verify()
 }

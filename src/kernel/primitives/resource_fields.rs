@@ -32,7 +32,7 @@ impl<'a> ResourceFieldValue<'a> {
             _ => None,
         }
     }
-    pub(crate) fn into_native(self) -> AlgebraicValue {
+    pub fn into_native(self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.clone()),
             Self::Integer(value) => AlgebraicValue::Integer(value.clone()),
@@ -59,7 +59,7 @@ impl FieldKey {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum StoredResourceField {
+pub enum StoredResourceField {
     Input(AlgebraicValue),
     Program(RetainedProgramValue),
     Integer(KernelTerm),
@@ -69,10 +69,10 @@ impl StoredResourceField {
     /// A captured Integer kept as a native field input, so its field key and
     /// identity stay the native ones until shared inputs carry their own.
     // TODO (B): store the shared root once native-keyed inputs are gone.
-    pub(crate) fn integer_input(value: &SharedIntegerTerm) -> Self {
+    pub fn integer_input(value: &SharedIntegerTerm) -> Self {
         Self::Input(AlgebraicValue::Integer(value.as_ref().clone()))
     }
-    pub(crate) fn from_minted(value: AlgebraicValue) -> Self {
+    pub fn from_minted(value: AlgebraicValue) -> Self {
         match value {
             AlgebraicValue::Program(value) => {
                 let root = KernelTermImport::default().program_value(&value);
@@ -86,7 +86,7 @@ impl StoredResourceField {
             }
         }
     }
-    pub(crate) fn from_program(value: ExecutionValue) -> Self {
+    pub fn from_program(value: ExecutionValue) -> Self {
         match StoredExecutionValue::from(value).into_value() {
             ExecutionValue::Native(value) => Self::Input(AlgebraicValue::Program(value)),
             value => Self::Program(value.into()),
@@ -120,7 +120,7 @@ impl StoredResourceField {
 /// One field as it is stored: a native input as written, or the root its
 /// producer retained. Reading it builds no native form.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ResourceFieldRoot<'a> {
+pub enum ResourceFieldRoot<'a> {
     Input(ResourceFieldValue<'a>),
     Program(&'a RetainedProgramValue),
     Integer(&'a KernelTerm),
@@ -231,10 +231,10 @@ impl ResourceFieldValues {
         }
     }
     /// Every field as it is stored, in order.
-    pub(crate) fn roots(&self) -> impl ExactSizeIterator<Item = ResourceFieldRoot<'_>> {
+    pub fn roots(&self) -> impl ExactSizeIterator<Item = ResourceFieldRoot<'_>> {
         (0..self.len()).map(|index| self.root(index).expect("field index in range"))
     }
-    pub(crate) fn program_value(&self, index: usize) -> Option<ExecutionValue> {
+    pub fn program_value(&self, index: usize) -> Option<ExecutionValue> {
         match &self.0.values {
             FieldStorage::Retained(values) => match values.get(index)? {
                 StoredResourceField::Program(value) => Some(value.clone().into_value()),
@@ -249,7 +249,7 @@ impl ResourceFieldValues {
             },
         }
     }
-    pub(crate) fn stored_field(&self, index: usize) -> Option<StoredResourceField> {
+    pub fn stored_field(&self, index: usize) -> Option<StoredResourceField> {
         match &self.0.values {
             FieldStorage::Input(values) => {
                 values.get(index).cloned().map(StoredResourceField::Input)
@@ -257,7 +257,7 @@ impl ResourceFieldValues {
             FieldStorage::Retained(values) => values.get(index).cloned(),
         }
     }
-    pub(crate) fn from_stored(values: impl IntoIterator<Item = StoredResourceField>) -> Self {
+    pub fn from_stored(values: impl IntoIterator<Item = StoredResourceField>) -> Self {
         Self::new(FieldStorage::Retained(values.into_iter().collect()))
     }
     /// Values minted by the existing typed field producers. Native public
@@ -265,14 +265,14 @@ impl ResourceFieldValues {
     pub(crate) fn from_minted(values: Vec<AlgebraicValue>) -> Self {
         Self::from_stored(values.into_iter().map(StoredResourceField::from_minted))
     }
-    pub(crate) fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
+    pub fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
         self.retained_program_slot(index)
             .map(RetainedProgramValue::value)
     }
     /// The pointer in program field `index`, borrowed: a native pointer, or a
     /// retained handle that is its own written pointer. Only a retained
     /// pointer whose export builds a new handle reads the compatibility output.
-    pub(crate) fn pointer(&self, index: usize) -> Option<&Pointer> {
+    pub fn pointer(&self, index: usize) -> Option<&Pointer> {
         let value = match &self.0.values {
             FieldStorage::Input(values) => values.get(index)?,
             FieldStorage::Retained(values) => match values.get(index)? {
@@ -291,10 +291,10 @@ impl ResourceFieldValues {
         (0..self.len()).filter_map(|index| self.pointer(index))
     }
     /// The pointer of a one-field list.
-    pub(crate) fn only_pointer(&self) -> Option<&Pointer> {
+    pub fn only_pointer(&self) -> Option<&Pointer> {
         (self.len() == 1).then(|| self.pointer(0)).flatten()
     }
-    pub(crate) fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
+    pub fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
         match &self.0.values {
             FieldStorage::Retained(values) => match values.get(index)? {
                 StoredResourceField::Program(value) => Some(value),
@@ -380,7 +380,7 @@ impl ResourceFieldValues {
     }
     /// Whole-list native APIs pay only for their explicitly selected output.
     /// There is no parallel cached native list beside the retained fields.
-    pub(crate) fn native_values(&self) -> Cow<'_, [AlgebraicValue]> {
+    pub fn native_values(&self) -> Cow<'_, [AlgebraicValue]> {
         match &self.0.values {
             FieldStorage::Input(values) => Cow::Borrowed(values),
             FieldStorage::Retained(_) => Cow::Owned(self.to_vec()),
@@ -423,7 +423,7 @@ impl ResourceFieldValues {
         })
     }
 
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }

@@ -1,13 +1,11 @@
 use super::prelude::*;
 
 pub(crate) mod order_reasoning;
-pub(crate) mod path_facts;
+pub mod path_facts;
 mod substitution;
-#[cfg(test)]
-pub(in crate::kernel) use substitution::IntegerPureSubstitutionError;
 pub(in crate::kernel) use substitution::clear_memory_lacks_variable;
 pub(in crate::kernel) use substitution::instantiate_integer_range_fold_step;
-pub(crate) use substitution::resolve_load_variables_from_registry;
+pub use substitution::resolve_load_variables_from_registry;
 #[cfg(test)]
 pub(in crate::kernel) use substitution::substitute_bitvector_variable_in_memory;
 pub(in crate::kernel) mod memory_resolution;
@@ -40,6 +38,6 @@ pub(super) use path_facts::{
     wide_index_bound_conditions, wrap_path_context, wrap_path_context_with_introductions,
     wrap_proof_facts,
 };
-pub(crate) use substitution::*;
+pub use substitution::*;
 pub(crate) use variable_collection::resource_context_has_read;
-pub(crate) use variable_collection::*;
+pub use variable_collection::*;

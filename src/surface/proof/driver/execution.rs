@@ -1322,7 +1322,7 @@ fn apply_frontier_source_tactic<'a>(
             }
         }
     } else if matches!(indexed.tactic, ProofTactic::SmartExecute) {
-        match crate::kernel::search::ProofSearch::try_execute_to_exit(&(proof))? {
+        match crate::surface::proof::ProofSearch::try_execute_to_exit(&(proof))? {
             Some(executed) => executed,
             None => {
                 // Terminal arms can succeed above. A continuing arm cannot
@@ -2364,7 +2364,7 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
 ) -> Result<Proof<'a>, ClickError> {
     let _origin = crate::surface::proof_trace::TraceOrigin::enter_implicit("loop preservation");
     let mut retried_requirements = std::collections::BTreeSet::new();
-    match crate::kernel::search::ProofSearch::try_smart_statement_step(
+    match crate::surface::proof::ProofSearch::try_smart_statement_step(
         proof,
         ProofStep::Step,
         &mut retried_requirements,

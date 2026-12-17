@@ -158,7 +158,7 @@ use std::collections::VecDeque;
 thread_local! {
     static RESOURCE_DEPENDENCY_CAPTURE: std::cell::RefCell<Option<Vec<ResourceFact>>> =
         const { std::cell::RefCell::new(None) };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     static RESOURCE_CLAUSE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -204,7 +204,7 @@ pub(crate) fn measure_resource_clause_attempts<T>(operation: impl FnOnce() -> T)
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_resource_clause_attempt() {
     RESOURCE_CLAUSE_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
 }
@@ -1286,7 +1286,7 @@ fn recover_candidate_stable_view_resources(
 /// Check the coverage of the named input at a function's own return. The
 /// output expression has already been lowered and the input index is fixed by
 /// the contract. The check never consults other candidate view resources.
-pub(crate) fn check_produced_view_source(
+pub fn check_produced_view_source(
     function: &ProgramFunction,
     key: &FunctionContractClaimKey,
     entry: &ExecutionState,
@@ -1489,7 +1489,7 @@ fn install_returned_view_hold(
 /// an owned fact can be borrowed at the contract boundary, and an instance
 /// can retain entry identity while its fields are checked at post state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CheckedResourceFact {
+pub struct CheckedResourceFact {
     pub(crate) fact: ResourceFact,
     pub(crate) role: ResourceTransferRole,
     pub(crate) state_source: ResourceStateSource,
@@ -1502,6 +1502,17 @@ pub(crate) struct CheckedResourceFact {
     pub(crate) selected_mutex_source: Option<std::sync::Arc<(MutexAuthorityId, ResourceFact)>>,
     /// Byte extent formed from the evaluated mutex pointer at clause entry.
     pub(crate) mutex_storage: Option<Arc<MemoryRange>>,
+}
+
+impl CheckedResourceFact {
+    /// Associate a checked memory clause with its source without allowing
+    /// callers to replace the fact or change its position in the section.
+    pub fn memory_section(&self) -> Option<(usize, &MemoryRange)> {
+        let Resource::Memory(range) = self.fact.resource() else {
+            return None;
+        };
+        Some((self.section_index?, range))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2017,7 +2028,7 @@ fn refresh_returned_local_bindings_from_stores(
 }
 
 /// `ProgramFunctionVerifies` for `function` applied to `arguments`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn execute_program_function_verification_paths(
     state: &ExecutionState,
     function: &ProgramFunction,
@@ -7140,7 +7151,7 @@ fn prepare_verified_function_call<'a>(
     // Reuse an existing caller partition only for exact entry borrows.
     // Exposed callee pieces do not trigger another ownership inference here.
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast =
             crate::kernel::search::FastOperationScope::enter("call entry composition retention");
         let _timing = crate::instrumentation::OperationTiming::new(
@@ -8819,13 +8830,13 @@ fn function_contract_requirement_is_proven(
 }
 
 mod named_contract_refinement;
-pub(crate) use named_contract_refinement::*;
+pub use named_contract_refinement::*;
 
 /// One write to file-scope or static storage that no owned range covers: a
 /// store of `bytes` at `pointer`, or a summarized range a callee may write.
 /// The surface spells it in source terms.
 #[derive(Clone, Debug)]
-pub(crate) enum StorageWriteOutsideFootprint {
+pub enum StorageWriteOutsideFootprint {
     Write { pointer: Address, bytes: u32 },
     Range(MemoryRange),
 }
@@ -10328,7 +10339,7 @@ pub(crate) fn project_contract_memory_effects_with_guard_policy(
 /// The source segments remain attached for diagnostics, but loop execution
 /// consumes these fixed ranges thereafter. In particular, a pointer field
 /// changed by the body cannot retarget an inherited frame on a back edge.
-pub(crate) fn establish_resource_derived_loop_frames(
+pub fn establish_resource_derived_loop_frames(
     function: ProgramFunction,
     entry: &ExecutionState,
     assumptions: &PureFactContext,
@@ -10554,14 +10565,14 @@ fn evaluate_decided_contract_mutable_ranges_for_interface(
 }
 
 mod contract_refinement;
-pub(crate) use contract_refinement::ContractRefinementPreparationError;
+pub use contract_refinement::ContractRefinementPreparationError;
 use contract_refinement::*;
 
 #[cfg(test)]
 mod guarded_mutable_refinement_tests;
 
 mod refinement_side_conditions;
-pub(crate) use refinement_side_conditions::*;
+pub use refinement_side_conditions::*;
 
 #[cfg(test)]
 fn add_verified_function_ensure_facts(
@@ -11395,7 +11406,7 @@ struct VerifiedAllocationDelta {
 }
 
 mod call_arguments;
-pub(crate) use call_arguments::*;
+pub use call_arguments::*;
 
 /// Installs the stable global and static-local bindings needed by a function's
 /// entry and contract states. Existing memory is preserved so nested calls
@@ -11405,7 +11416,7 @@ pub(crate) use call_arguments::*;
 /// startup-only storage constructor passes `true` to materialize initializers.
 /// Static locals use a function-qualified block identity and are therefore
 /// initialized once for the whole symbolic execution, not once per call frame.
-pub(crate) fn initialize_program_function_globals(
+pub fn initialize_program_function_globals(
     state: &ExecutionState,
     function: &ProgramFunction,
 ) -> ExecutionState {
@@ -11419,7 +11430,7 @@ pub(crate) fn initialize_program_function_globals(
 /// whether those seeded cells alias it. Function entry leaves static storage
 /// without contents, so nothing else caches the read. Other names, and a cell
 /// already held, leave `memory` unchanged.
-pub(crate) fn with_static_pointer_read_cached(
+pub fn with_static_pointer_read_cached(
     state: &ExecutionState,
     memory: SymbolicMemory,
     name: impl Into<BindingName>,
@@ -11450,7 +11461,7 @@ pub(crate) fn with_static_pointer_read_cached(
 /// its per-object, per-element, and per-range loops is a cooperative
 /// checkpoint. `None` means a run limit stopped construction; the partial
 /// state is dropped and the caller reports the limit.
-pub(crate) fn initialize_program_program_storage(
+pub fn initialize_program_program_storage(
     functions: impl IntoIterator<Item = ProgramFunction>,
 ) -> Option<ExecutionState> {
     let mut state = ExecutionState::new();
@@ -11797,7 +11808,7 @@ fn prepare_function_resource_transfer(
     )
 }
 
-pub(crate) mod call_supplier_selection;
+pub mod call_supplier_selection;
 
 /// Unfolds exactly the folded composite owners a call's own requirements
 /// need, and nothing else.
@@ -12719,9 +12730,7 @@ pub(crate) fn preserves_mutex_protocols(interface: &FunctionContractInterface) -
         .any(|spec| spec_contains_mutex_authority(interface, spec))
 }
 
-pub(crate) fn guard_contract_refusal(
-    interface: &FunctionContractInterface,
-) -> Option<&'static str> {
+pub fn guard_contract_refusal(interface: &FunctionContractInterface) -> Option<&'static str> {
     match super::mutexes::helper_contracts::classify(interface) {
         Ok(Some(_)) => return None,
         Err(message) => return Some(message),
@@ -15729,7 +15738,7 @@ impl ResourceRewriteRefusal {
         self.describe_for("fold")
     }
 
-    pub(crate) fn describe_for(&self, operation: &str) -> String {
+    pub fn describe_for(&self, operation: &str) -> String {
         match self {
             ResourceRewriteRefusal::Message(message) => (*message).to_string(),
             ResourceRewriteRefusal::OwnedMessage(message) => message.clone(),
@@ -15824,29 +15833,29 @@ impl From<ResourceRewriteRefusal> for &'static str {
 /// a fact-store delta: a clause remains here when its proposition was already
 /// known, so presentation can retain its exact binder and source ordinal.
 #[derive(Clone, Debug)]
-pub(crate) struct ResourceBodyClauseRecord {
-    pub(crate) arm: Option<String>,
-    pub(crate) ordinal: usize,
-    pub(crate) proposition: Proposition,
-    pub(crate) introductions: LoweringIntroductions,
+pub struct ResourceBodyClauseRecord {
+    pub arm: Option<String>,
+    pub ordinal: usize,
+    pub proposition: Proposition,
+    pub introductions: LoweringIntroductions,
 }
 
 impl ResourceBodyClauseRecord {
-    pub(crate) fn obligation(&self) -> ProofObligation {
+    pub fn obligation(&self) -> ProofObligation {
         ProofObligation::verification_condition(self.proposition.clone())
             .with_introductions(self.introductions.clone())
     }
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ResourceInstanceRewriteResult {
-    pub(crate) state: ExecutionState,
+pub struct ResourceInstanceRewriteResult {
+    pub state: ExecutionState,
     /// Justified consequences to admit; either rewrite may return facts the caller
     /// already holds. Ordinary fact insertion handles those duplicates.
-    pub(crate) semantic_facts: Vec<Proposition>,
-    pub(crate) body_clauses: Vec<ResourceBodyClauseRecord>,
+    pub semantic_facts: Vec<Proposition>,
+    pub body_clauses: Vec<ResourceBodyClauseRecord>,
     /// The active body's witness values, in definition order.
-    pub(crate) witness_values: Vec<ProgramValue>,
+    pub witness_values: Vec<ProgramValue>,
 }
 
 /// Whether an undischarged proposition only says that an arithmetic
@@ -16041,7 +16050,7 @@ fn composite_view_body_fact_is_established(
     established: &PureFactContext,
     proposition: &Proposition,
 ) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast = crate::kernel::search::FastOperationScope::enter("composite view body fact");
     established.settles_exactly(proposition)
         || required_obligation_is_exactly_discharged(established, proposition)
@@ -16249,7 +16258,7 @@ pub(in crate::kernel) fn child_composite_definition<'a>(
 /// its fresh binding equal to this payload. Only variables representable by
 /// Surface's algebraic binder encoding are returned. This reads one field,
 /// never follows model children or searches the premise context.
-pub(crate) fn arm_algebraic_payload_spelling<'a>(
+pub fn arm_algebraic_payload_spelling<'a>(
     scrutinee: &'a AlgebraicTerm,
     variant: &str,
     field_index: usize,
@@ -16449,7 +16458,7 @@ enum InstanceBodyOperation {
 }
 
 /// Unfold at a live frontier, naming the cells later C reads can select.
-pub(crate) fn unfold_resource_instance_naming_cells(
+pub fn unfold_resource_instance_naming_cells(
     state: &ExecutionState,
     instance: &ResourceInstance,
     definition: &CompositeResourceDefinition,
@@ -17673,7 +17682,7 @@ pub(super) fn expand_composite_resource_fact(
 /// The expansion runs over the head alone, so the admissible children come
 /// from the definition and the current memory, never from the caller's
 /// ambient resource context or its own list of exposed facts (D2 law 10).
-pub(crate) fn checked_composite_projection_evidence(
+pub fn checked_composite_projection_evidence(
     viewed: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     at: &ProgramPoint,
@@ -18115,7 +18124,7 @@ pub(super) fn evaluate_guarded_contract_condition(
     evaluate_guarded_contract_condition_with_loop_entry(condition, state, None, assumptions, budget)
 }
 
-pub(crate) fn evaluate_guarded_contract_condition_with_loop_entry(
+pub fn evaluate_guarded_contract_condition_with_loop_entry(
     condition: &SpecProposition,
     state: &ExecutionState,
     loop_entry_state: Option<&ExecutionState>,
@@ -18466,7 +18475,7 @@ pub(super) fn expose_composite_resource_fact(
 }
 
 mod composite_expansion;
-pub(crate) use composite_expansion::*;
+pub use composite_expansion::*;
 
 /// The facts-independent argument bindings used by the return resource check.
 pub(crate) struct ReturnResourceEntry {
@@ -19173,13 +19182,13 @@ pub(crate) fn evaluate_function_resource_context(
 }
 
 mod entry_partition;
-pub(crate) use entry_partition::admit_declared_entry_resources;
+pub use entry_partition::admit_declared_entry_resources;
 
 /// Evaluate a resource section once and retain the source metadata alongside
 /// each checked fact.  The ordinary context API below is a compatibility view
 /// for callers that only need algebraic containment; transition/effect code
 /// must use this metadata-bearing result.
-pub(crate) fn evaluate_function_resource_context_with_metadata(
+pub fn evaluate_function_resource_context_with_metadata(
     state: &ExecutionState,
     resources: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
@@ -19375,9 +19384,7 @@ fn evaluate_function_resource_context_with_entry_and_normalization(
 /// lands in has to walk (`memory_range_covers`,
 /// `memory_ranges_proven_overlapping`), so recording an answer those queries
 /// reach anyway buys nothing and is paid for on every query.
-pub(crate) fn contract_entry_partition_facts(
-    entry_clauses: &[CheckedResourceFact],
-) -> Vec<Proposition> {
+pub fn contract_entry_partition_facts(entry_clauses: &[CheckedResourceFact]) -> Vec<Proposition> {
     let transferred = entry_clauses
         .iter()
         .filter_map(|clause| clause.fact.memory_own_range())
@@ -19835,7 +19842,7 @@ fn evaluate_resource_clause_with_dependencies(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(Result<ResourceFact, RuntimeError>, Vec<ResourceFact>)> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_resource_clause_attempt();
     let (result, dependencies) = capture_resource_dependencies(|| {
         evaluate_function_resource_spec_with_entry_and_selected_loads(
@@ -19953,7 +19960,7 @@ pub(in crate::kernel) fn resource_clause_section_supply(
 /// decided arm owns, or the cells every surviving arm agrees on. `arm_facts`
 /// are the decided arm's own facts that name no constructor binding.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ArmPublication {
+pub struct ArmPublication {
     pub model_facts: Vec<Proposition>,
     pub views: Vec<ResourceFact>,
     pub arm_facts: Vec<Proposition>,
@@ -19979,7 +19986,7 @@ pub(crate) struct ArmPublication {
 /// Bounded exactly as its parts are: one pass over the instances this context
 /// holds, and per instance one evaluation of its own body and one of each of
 /// its own arms. Nothing project-wide or path-wide is scanned.
-pub(crate) fn publish_instance_arms(
+pub fn publish_instance_arms(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -20158,7 +20165,7 @@ pub(super) fn instance_arm_read_authority(
 /// instance's own memory clauses, with no composite definitions in scope, so
 /// a body never re-enters this publication and nothing outside the instance
 /// is visited.
-pub(crate) fn unmatched_instance_body_views(
+pub fn unmatched_instance_body_views(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -20869,14 +20876,14 @@ fn resource_clause_supply_with_fact(
 /// authority over, and this evaluator refuses a clause whose base it cannot
 /// read at all. They are one defect, so they identify the clause with one
 /// wording, formatted here and in [`resource_clause_stall_note`].
-pub(crate) fn resource_clause_position_note(index: usize, total: usize) -> String {
+pub fn resource_clause_position_note(index: usize, total: usize) -> String {
     format!("resource clause {} of {total}", index + 1)
 }
 
 /// Names two clauses that no order addresses. Clause order does not decide a
 /// section, so reporting only the first position would send the user to a
 /// clause that is fine on its own.
-pub(crate) fn resource_clause_stall_note(index: usize, other: usize) -> String {
+pub fn resource_clause_stall_note(index: usize, other: usize) -> String {
     format!(
         "resource clauses {} and {} cannot be evaluated in any order: each needs a cell no \
          clause evaluated before it supplies",
@@ -21879,7 +21886,7 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
 /// requirements. A function may assume these at its own entry just as it may
 /// assume its ordinary `requires`; call sites still use
 /// `evaluate_function_resource_spec` and must prove every condition.
-pub(crate) fn quantified_resource_requirement_assumptions(
+pub fn quantified_resource_requirement_assumptions(
     state: &ExecutionState,
     resources: &[ResourceSpec],
     definitions: &[CompositeResourceDefinition],
@@ -24431,7 +24438,7 @@ mod reference_binding_holds_tests;
 mod call_initialization;
 #[cfg(test)]
 mod verified_call_initialization_tests;
-pub(crate) use call_initialization::memory_range_is_initialized;
+pub use call_initialization::memory_range_is_initialized;
 
 #[cfg(test)]
 mod integer_parameter_read_tests;

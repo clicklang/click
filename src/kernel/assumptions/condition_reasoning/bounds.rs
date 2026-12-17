@@ -69,7 +69,7 @@ impl Drop for NestedBoundSearch {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     // Order facts the lower-bound search has compared with its term, so a
     // regression can pin that unrelated facts are never visited.
@@ -521,7 +521,7 @@ impl PureFactContext {
         for entries in index.search_bounds(term) {
             for (_, other, strict, own_is_lower) in entries.operand_keys() {
                 crate::instrumentation::record_deterministic_work(1);
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if !upper {
                     LOWER_BOUND_CANDIDATE_VISITS.with(|visits| visits.set(visits.get() + 1));
                 }

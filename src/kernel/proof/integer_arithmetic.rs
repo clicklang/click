@@ -1,7 +1,7 @@
 //! Affine Integer claims and internal arithmetic search plans.
 //! Plans are expanded into ordinary proof steps; they are not proof objects.
 use super::fact_keys::retained_integer_fold_alpha_key;
-pub(crate) use super::integer_affine_atoms::IntegerAffineAtom;
+pub use super::integer_affine_atoms::IntegerAffineAtom;
 use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_key};
 
 use crate::kernel::{
@@ -15,21 +15,21 @@ use std::sync::Arc;
 
 /// The normalized relation `sum(coeff * variable) + constant REL 0`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerAffineRelation {
+pub enum IntegerAffineRelation {
     LessEqual,
     Equal,
 }
 
 /// A normalized affine result used while selecting an ordinary derivation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegerAffineClaim {
-    pub(crate) relation: IntegerAffineRelation,
-    pub(crate) terms: BTreeMap<IntegerAffineAtom, BigInt>,
-    pub(crate) constant: BigInt,
+pub struct IntegerAffineClaim {
+    pub relation: IntegerAffineRelation,
+    pub terms: BTreeMap<IntegerAffineAtom, BigInt>,
+    pub constant: BigInt,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerArithmeticNode {
+pub enum IntegerArithmeticNode {
     Premise {
         index: usize,
         result: IntegerAffineClaim,
@@ -104,9 +104,9 @@ pub(crate) enum IntegerArithmeticNode {
 
 /// A flat Integer arithmetic search plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IntegerArithmeticPlan {
-    pub(crate) nodes: Vec<IntegerArithmeticNode>,
-    pub(crate) conclusion: usize,
+pub struct IntegerArithmeticPlan {
+    pub nodes: Vec<IntegerArithmeticNode>,
+    pub conclusion: usize,
 }
 
 fn charge_integer_product(left: &BigInt, right: &BigInt) -> bool {
@@ -117,10 +117,7 @@ fn charge_integer_product(left: &BigInt, right: &BigInt) -> bool {
     true
 }
 
-pub(crate) fn scale_claim(
-    claim: &IntegerAffineClaim,
-    coefficient: &BigInt,
-) -> Option<IntegerAffineClaim> {
+pub fn scale_claim(claim: &IntegerAffineClaim, coefficient: &BigInt) -> Option<IntegerAffineClaim> {
     let mut terms = Vec::with_capacity(claim.terms.len());
     for (term, value) in &claim.terms {
         if !charge_integer_product(value, coefficient) {
@@ -141,10 +138,7 @@ pub(crate) fn scale_claim(
     })
 }
 
-pub(crate) fn add_claim(
-    left: &IntegerAffineClaim,
-    right: &IntegerAffineClaim,
-) -> IntegerAffineClaim {
+pub fn add_claim(left: &IntegerAffineClaim, right: &IntegerAffineClaim) -> IntegerAffineClaim {
     let mut terms = left.terms.clone();
     for (term, coefficient) in &right.terms {
         let value = terms.get(term).cloned().unwrap_or_else(BigInt::zero) + coefficient;
@@ -161,7 +155,7 @@ pub(crate) fn add_claim(
     }
 }
 
-pub(crate) fn negate_claim(
+pub fn negate_claim(
     claim: &IntegerAffineClaim,
     relation: IntegerAffineRelation,
 ) -> IntegerAffineClaim {
@@ -243,7 +237,7 @@ fn written_integer_disequality(claim: &Proposition) -> Option<[SharedIntegerTerm
 /// [`integer_affine_claims`]). Empty when the proposition is no
 /// disequality, or one whose difference has no atom: a disequality of
 /// constants is already a claim. `StrictFromDisequal` reads it.
-pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
+pub fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
     let Some((condition, value)) = affine_condition(proposition) else {
         return Vec::new();
     };
@@ -296,7 +290,7 @@ pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<Integ
 /// The bound a disequality with a machine type's endpoint gives:
 /// `v != MIN` is `MIN + 1 <= v`, and `v != MAX` is `v <= MAX - 1`. A
 /// disequality with any other constant is no bound.
-pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> {
+pub fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> {
     let (value, constant) = integer_disequality(premise)?;
     let (min, max) = value.ty().format().bounds();
     let observed = IntegerTerm::Machine(value);
@@ -312,7 +306,7 @@ pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> 
     Some(Proposition::condition_is(condition, true))
 }
 
-pub(crate) fn machine_type_range_claim(
+pub fn machine_type_range_claim(
     value: &crate::kernel::SharedMachineIntegerTerm,
     upper: bool,
 ) -> Option<IntegerAffineClaim> {
@@ -323,7 +317,7 @@ pub(crate) fn machine_type_range_claim(
 
 /// The machine values that are atoms of `proposition`'s affine claim, each
 /// once, in first-occurrence order.
-pub(crate) fn integer_affine_machine_values(
+pub fn integer_affine_machine_values(
     proposition: &Proposition,
 ) -> Vec<crate::kernel::SharedMachineIntegerTerm> {
     let (condition, value) = match proposition {
@@ -414,7 +408,7 @@ struct IntegerAffineCollectionContext {
 /// has at most one. A promoted `int32` comparison of widenings (C's
 /// comparison of an 8- or 16-bit value) is the Integer comparison of its
 /// sides' values. The kernel accepts a premise or goal as any of them.
-pub(crate) fn integer_affine_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
+pub fn integer_affine_claims(proposition: &Proposition) -> Vec<IntegerAffineClaim> {
     let mut context = IntegerAffineCollectionContext::default();
     integer_affine_claims_with_context(proposition, &mut context)
 }
@@ -452,7 +446,7 @@ fn integer_affine_claims_with_context(
 /// Whether `proposition` is an Integer affine claim as written, rather than
 /// a native comparison read as one. Diagnostics name the fragment a goal is
 /// written in.
-pub(crate) fn written_integer_affine_claim(proposition: &Proposition) -> bool {
+pub fn written_integer_affine_claim(proposition: &Proposition) -> bool {
     let native = match proposition {
         Proposition::Not(inner) => match inner.as_ref() {
             Proposition::ConditionIs(condition, value)
@@ -478,7 +472,7 @@ pub(crate) fn written_integer_affine_claim(proposition: &Proposition) -> bool {
     !native && integer_affine_claim(proposition).is_some()
 }
 
-pub(crate) fn integer_affine_claim(proposition: &Proposition) -> Option<IntegerAffineClaim> {
+pub fn integer_affine_claim(proposition: &Proposition) -> Option<IntegerAffineClaim> {
     let mut context = IntegerAffineCollectionContext::default();
     integer_affine_claim_with_context(proposition, &mut context)
 }
@@ -822,7 +816,7 @@ pub(crate) fn literal_integer_value(term: &crate::kernel::SharedIntegerTerm) -> 
 
 /// Literal arithmetic is builtin proof checking, not a lowering rewrite.
 /// Cached shape flags refuse symbolic operands in constant time.
-pub(crate) fn literal_integer_comparison_value(
+pub fn literal_integer_comparison_value(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<bool> {
     let (operator, [left, right]) =

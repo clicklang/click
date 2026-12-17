@@ -7,7 +7,7 @@ use crate::kernel::primitives::{FunctionContractInterface, PopulationEffects};
 /// The contract's own entry view, evaluated clauses and derived resource
 /// facts. Execution and its proof forks share this input; closing never binds
 /// the arguments or reevaluates these clauses against a later proof state.
-pub(crate) struct RetainedClosingEntry {
+pub struct RetainedClosingEntry {
     pub(super) caller: ExecutionState,
     pub(super) arguments: Vec<ProgramExpression>,
     pub(super) state: ExecutionState,

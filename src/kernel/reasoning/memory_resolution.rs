@@ -482,7 +482,7 @@ impl Drop for ClosureFailureMemoScope {
 /// salted attempt id, so candidates tried as separate search attempts share
 /// it; nothing outlives the closure. [`closure_memoized_fact_check`] uses the
 /// same scope for whole fact-transport questions.
-pub(crate) fn with_closure_failure_memo<T>(body: impl FnOnce() -> T) -> T {
+pub fn with_closure_failure_memo<T>(body: impl FnOnce() -> T) -> T {
     let outermost = CLOSURE_DISTINCTNESS_FAILURES.with(|failures| {
         let mut failures = failures.borrow_mut();
         if failures.is_some() {

@@ -433,18 +433,14 @@ impl PendingThreadCreate {
 }
 
 impl ExecutionState {
-    pub(crate) fn pending_pthread_create_call(&self) -> Option<u32> {
+    pub fn pending_pthread_create_call(&self) -> Option<u32> {
         self.pending_thread_create.as_ref()?.storage.call
     }
 
     /// The successful branch can name the worker's exact observation view
     /// with the caller's locals and the create's checked parent partition.
     /// The worker's completion facts and outputs remain behind its join right.
-    pub(crate) fn resolved_pthread_create_effect(
-        &self,
-        resolved: &Self,
-        entry: &Self,
-    ) -> Option<Self> {
+    pub fn resolved_pthread_create_effect(&self, resolved: &Self, entry: &Self) -> Option<Self> {
         if resolved.pending_thread_create.is_some() {
             return None;
         }

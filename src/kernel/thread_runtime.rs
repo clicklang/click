@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 /// The storage a modeled mutex object occupies. A binding's mutex type must
 /// have this size and alignment; the front end checks its declaration.
-pub(crate) const MUTEX_STORAGE_BYTES: u32 = 40;
-pub(crate) const MUTEX_STORAGE_ALIGNMENT: u32 = 8;
+pub const MUTEX_STORAGE_BYTES: u32 = 40;
+pub const MUTEX_STORAGE_ALIGNMENT: u32 = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MutexOperation {
@@ -29,7 +29,7 @@ impl MutexOperation {
     /// The named authority part of the runtime contract. Storage, return
     /// values and synchronization are still handled by the trusted transition.
     /// Never apply this partial interface as a standalone extern assumption.
-    pub(crate) fn interface(self) -> &'static FunctionContractInterface {
+    pub fn interface(self) -> &'static FunctionContractInterface {
         &RUNTIME_CONTRACTS.mutexes[self as usize]
     }
 
@@ -106,7 +106,7 @@ impl MutexOperation {
     }
 
     /// A borrowed ensure returns the input, without declaring another binder.
-    pub(crate) fn authorities(self) -> impl Iterator<Item = &'static ResourceSpec> {
+    pub fn authorities(self) -> impl Iterator<Item = &'static ResourceSpec> {
         let interface = self.interface();
         interface.resource_requires().iter().chain(
             interface
@@ -119,7 +119,7 @@ impl MutexOperation {
     /// The protected resource has no concrete schema until the caller
     /// supplies it. Keep its binder separate until contracts can quantify
     /// over resource types.
-    pub(crate) fn state_binding(self) -> Option<(InstanceId, ResourceTransferRole)> {
+    pub fn state_binding(self) -> Option<(InstanceId, ResourceTransferRole)> {
         RUNTIME_CONTRACTS.states[self as usize]
     }
 }
@@ -154,7 +154,7 @@ impl RuntimeContracts {
 }
 
 /// The binder of the resource a publication's initialization names.
-pub(crate) fn publication_payload() -> InstanceId {
+pub fn publication_payload() -> InstanceId {
     RUNTIME_CONTRACTS.publication_payload
 }
 
@@ -163,6 +163,14 @@ pub enum ThreadOperation {
     Create,
     Join,
     Mutex(MutexOperation),
+}
+
+impl ThreadOperation {
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Create, Self::Join]
+            .into_iter()
+            .chain(MutexOperation::ALL.map(Self::Mutex))
+    }
 }
 
 /// The one-shot publication subset: initialize a flag, release-store it,
@@ -212,21 +220,21 @@ impl ThreadRuntimeBinding {
     }
 
     /// The operation a call to `name` performs, if this binding names it.
-    pub(crate) fn operation(&self, name: &str) -> Option<RuntimeOperation> {
+    pub fn operation(&self, name: &str) -> Option<RuntimeOperation> {
         self.names
             .iter()
             .find(|(bound, _)| bound == name)
             .map(|(_, operation)| *operation)
     }
 
-    pub(crate) fn thread_operation(&self, name: &str) -> Option<ThreadOperation> {
+    pub fn thread_operation(&self, name: &str) -> Option<ThreadOperation> {
         match self.operation(name)? {
             RuntimeOperation::Thread(operation) => Some(operation),
             RuntimeOperation::Publication(_) => None,
         }
     }
 
-    pub(crate) fn publication_operation(&self, name: &str) -> Option<PublicationOperation> {
+    pub fn publication_operation(&self, name: &str) -> Option<PublicationOperation> {
         match self.operation(name)? {
             RuntimeOperation::Publication(operation) => Some(operation),
             RuntimeOperation::Thread(_) => None,
@@ -236,6 +244,36 @@ impl ThreadRuntimeBinding {
     pub fn identity(&self) -> &str {
         &self.identity
     }
+}
+
+/// Kernel fixtures exercise the modeled thread operations, without depending
+/// on a C target, headers, or a particular frontend's binding identity.
+#[cfg(test)]
+pub(super) fn test_thread_runtime() -> ThreadRuntimeBinding {
+    ThreadRuntimeBinding::new(
+        [
+            ("pthread_create", ThreadOperation::Create),
+            ("pthread_join", ThreadOperation::Join),
+            (
+                "pthread_mutex_init",
+                ThreadOperation::Mutex(MutexOperation::Init),
+            ),
+            (
+                "pthread_mutex_lock",
+                ThreadOperation::Mutex(MutexOperation::Lock),
+            ),
+            (
+                "pthread_mutex_unlock",
+                ThreadOperation::Mutex(MutexOperation::Unlock),
+            ),
+            (
+                "pthread_mutex_destroy",
+                ThreadOperation::Mutex(MutexOperation::Destroy),
+            ),
+        ]
+        .map(|(name, operation)| (name.to_owned(), RuntimeOperation::Thread(operation))),
+        "test-pthread".to_owned(),
+    )
 }
 
 #[cfg(test)]

@@ -146,6 +146,28 @@ exit "$CHECK_TEST_AUDIT_STATUS"
         assert int(seconds) >= 0
         count_file = report / "counts.tsv"
         assert (count_file.read_text() if count_file.exists() else "") == counts
+
+    # Both nextest modes must reuse the first test build's profile and then
+    # select the entire workspace. Only nextest may write to stdout.
+    executable(binaries / "cargo", """
+printf '%s %s %s %s %s %s\\n' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" \\
+    "$CARGO_PROFILE_TEST_OPT_LEVEL" "$CARGO_PROFILE_TEST_LTO" "$CARGO_PROFILE_TEST_CODEGEN_UNITS" "$*"
+""")
+    targets = "--workspace --lib --features fast-gate"
+    for arguments, jobs, limit, command in [
+        ([], "5", "2", f"list {targets} --list-type binaries-only --message-format json"),
+        (["--archive", "gate.tar.zst"], "1", "1", f"archive {targets} --archive-file gate.tar.zst"),
+    ]:
+        build = subprocess.run(
+            ["bash", str(Path(__file__).with_name("fast-gate-build.sh")), *arguments],
+            env=dict(env, CLICK_LOW_MEMORY="1", CARGO_BUILD_JOBS=jobs, CARGO_INCREMENTAL="1"),
+            check=True, capture_output=True, text=True,
+        )
+        profile = f"{limit} 0 1 off 128"
+        first_stage = f"{profile} test -p clicklang --lib --features fast-gate --no-run"
+        assert build.stderr.strip() == first_stage, build.stderr
+        assert build.stdout.strip() == f"{profile} nextest {command}", build.stdout
+
 print("nightly driver: failure aggregation, phase recording and shard selection passed")
 print("local gate: Charon selection checks passed")
 print("audit driver: exit status and counts recorded independently")

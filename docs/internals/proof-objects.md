@@ -7,9 +7,10 @@ and smart search share one checked-transition boundary while keeping semantic
 authority separate from the record used to explain or expand the result.
 
 The [proof operations/search split](https://github.com/clicklang/click/blob/master/design/proof-operations-and-search.md)
-separates explicit operations from the `kernel::search::ProofSearch` discovery
-interface over the same persistent state. A frozen reference inventory records
-remaining operation-to-search calls; this is not yet a complete efficiency boundary.
+separates explicit operations from discovery over the same persistent state.
+`kernel::search::ProofSearch` handles kernel queries. The local
+`surface::proof::ProofSearch` handles strategies that take Surface proofs.
+The same reference inventory and test-time discovery guard cover both.
 
 ## Persistent proof state
 

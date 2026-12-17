@@ -8,7 +8,7 @@ fn is_int32_literal(operand: MachineOperandView<'_>, value: i32) -> bool {
     operand.written_literal_bits() == Some((MachineIntegerType::Int32, u128::from(value as u32)))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SIGNED_INTERVAL_FALLBACK_FACT_VISITS: Cell<usize> = const { Cell::new(0) };
 }
@@ -734,7 +734,7 @@ impl PureFactContext {
         }
     }
 
-    pub(crate) fn widened_unsigned_sum_bound_premises(
+    pub fn widened_unsigned_sum_bound_premises(
         &self,
         condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<Vec<Proposition>> {
@@ -764,7 +764,7 @@ impl PureFactContext {
         Some(premises)
     }
 
-    pub(crate) fn decide_widened_sum_bound(
+    pub fn decide_widened_sum_bound(
         &self,
         condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<bool> {
@@ -820,7 +820,7 @@ impl PureFactContext {
     /// `term` only; each indexed bound costs a bounded number of exact fact
     /// lookups. `int32` and `int64` share this selection and differ only in
     /// the order index read and the comparison constructors.
-    pub(crate) fn signed_constant_bound_facts<'a>(
+    pub fn signed_constant_bound_facts<'a>(
         &self,
         width: SignedDefinedWidth,
         term: impl Into<MachineOperandView<'a>>,

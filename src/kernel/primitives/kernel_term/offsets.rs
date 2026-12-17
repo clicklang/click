@@ -6,7 +6,7 @@ mod written;
 pub use written::AddressOffset;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum KernelAddressOffset {
+pub enum KernelAddressOffset {
     Constant(i64),
     Variable(Variable),
     Add([SharedAddressOffset; 2]),
@@ -187,7 +187,7 @@ impl PartialOrd for SharedAddressOffset {
 /// One node of an offset tree, read the same way from either view of a
 /// handle ([`AddressOffset`] or [`SharedAddressOffset`]). Children are the
 /// same view as the parent, and a scaled index is its retained machine index.
-pub(crate) enum OffsetView<'a, T> {
+pub enum OffsetView<'a, T> {
     Constant(i64),
     Variable(Variable),
     Add(&'a T, &'a T),
@@ -208,7 +208,7 @@ pub(crate) enum OffsetView<'a, T> {
 /// these constructors as an [`AddressOffset`] wraps the handle built through
 /// them as a [`SharedAddressOffset`]. The folding sum is each view's own
 /// `add`, which fold alike.
-pub(crate) trait OffsetTree: Sized {
+pub trait OffsetTree: Sized {
     fn view(&self) -> OffsetView<'_, Self>;
     /// A constant byte displacement. It equals only a constant node of the
     /// same value, never a sum or scaled index that folds to that value.
@@ -314,7 +314,7 @@ impl SharedAddressOffset {
         self.0.mentions_binder
     }
 
-    pub(crate) fn node(&self) -> &KernelAddressOffset {
+    pub fn node(&self) -> &KernelAddressOffset {
         &self.0.node
     }
     /// The handle of `node`. A scaled node keeps `index`, the carrier it is
@@ -392,7 +392,7 @@ impl KernelAddressOffset {
         }
     }
 
-    pub(crate) fn into_shared(self) -> Result<SharedAddressOffset, &'static str> {
+    pub fn into_shared(self) -> Result<SharedAddressOffset, &'static str> {
         self.into_shared_with_index(None, true)
     }
 

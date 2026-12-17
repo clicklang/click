@@ -138,7 +138,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// ([`ranking_descent_surface`]), as a function's exit closes each
     /// `ensures` as written.
     fn close_bundle_member_by_solve(&self) -> Result<Option<Proof<'a>>, ClickError> {
-        crate::kernel::search::ProofSearch::try_solve_closure(
+        crate::surface::proof::ProofSearch::try_solve_closure(
             &(self.proof.with_synthesized_bundle_member_surface()),
         )
     }
@@ -496,7 +496,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if let [head] = suppliers.as_slice()
             && probe.is_ok()
             && recorded.recorded.is_empty()
-            && let Some(unfold) = crate::kernel::search::ProofSearch::selected_call_supplier_unfold(
+            && let Some(unfold) = crate::surface::proof::ProofSearch::selected_call_supplier_unfold(
                 driver_proof,
                 head,
             )
@@ -561,7 +561,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     continue;
                 }
                 if let Some(next) =
-                    crate::kernel::search::ProofSearch::retain_computed_shift_divisor_bound(
+                    crate::surface::proof::ProofSearch::retain_computed_shift_divisor_bound(
                         &frontier,
                         &requirement.proposition,
                     )?
@@ -580,7 +580,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 );
                 for leaf in &leaves {
                     if let Some(next) =
-                        crate::kernel::search::ProofSearch::retain_signed_order_bounds(
+                        crate::surface::proof::ProofSearch::retain_signed_order_bounds(
                             &frontier, leaf, 3,
                         )
                     {
@@ -1546,7 +1546,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 "explicit invariant evidence does not align with the invariant bundle",
             ));
         }
-        let proof = if execution.core.checked_invariant_lowerings.is_some() {
+        let proof = if execution.core.checked_invariant_lowerings().is_some() {
             driver_proof.clone()
         } else {
             // Expanded maintain scripts can establish the invariant bundle

@@ -16,7 +16,7 @@ use crate::persistent::{PersistentMap, PersistentSet};
 mod touches;
 
 use super::cell_version_intervals::CellVersionIntervals;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::intern_memory;
 use super::{
     Address, AddressBase, AddressOffset, LoadKind, MemoryDerivation, MemoryRange, ProgramType,
@@ -831,7 +831,7 @@ pub(in crate::kernel) mod session_nodes {
     /// The node `id` names in this session: one indexed lookup. `None` for an
     /// id this session did not build, or built after a restored capture.
     pub(in crate::kernel::primitives) fn node(id: ProgramPointId) -> Option<Arc<PointNode>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         NODES.with(|nodes| {
             let nodes = nodes.borrow();
@@ -860,12 +860,12 @@ pub(in crate::kernel) mod session_nodes {
         drop(released);
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn len() -> usize {
         NODES.with(|nodes| nodes.borrow().0.len())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     thread_local! {
         static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
@@ -1005,7 +1005,7 @@ impl PathLink {
     /// The points before this one on its path, newest first, back to the
     /// first for which `named` holds, which is left out; a branch join ends
     /// the walk after it, as does the path's start. Costs the points walked.
-    pub(crate) fn points_back_to_named(
+    pub fn points_back_to_named(
         &self,
         named: impl Fn(ProgramPointId) -> bool,
     ) -> Vec<ProgramPointId> {
@@ -1537,7 +1537,7 @@ impl PathLink {
             .unwrap_or_default()
     }
 
-    pub(crate) fn id(&self) -> Option<ProgramPointId> {
+    pub fn id(&self) -> Option<ProgramPointId> {
         self.0
     }
 
@@ -2232,7 +2232,7 @@ impl ProgramPoint {
     }
 
     /// A test point for a bare memory with no place on a path.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn detached(memory: &SharedMemory) -> Self {
         Self {
             memory: PointMemory::Snapshot(memory.clone()),
@@ -2243,7 +2243,7 @@ impl ProgramPoint {
 
     /// A test point for a bare memory, placed at the first point that held
     /// it, or nowhere when no point did. Production points come from states.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn unplaced(memory: &SharedMemory) -> Self {
         let point = match memory.occurrence() {
             Some(node) => Self {
@@ -2258,13 +2258,13 @@ impl ProgramPoint {
     }
 
     /// [`Self::unplaced`], for tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn at(memory: &SharedMemory) -> Self {
         Self::unplaced(memory)
     }
 
     /// The first point whose state `memory` is, or of which it is a view.
-    pub(crate) fn memory_occurrence_id(memory: &SharedMemory) -> Option<ProgramPointId> {
+    pub fn memory_occurrence_id(memory: &SharedMemory) -> Option<ProgramPointId> {
         memory.occurrence().map(|node| node.id)
     }
 
@@ -2280,15 +2280,15 @@ impl ProgramPoint {
 
     /// The point on a path a read through this point was made at: the
     /// point's own path. `None` for a point with no path.
-    pub(crate) fn read_site(&self) -> Option<PathLink> {
+    pub fn read_site(&self) -> Option<PathLink> {
         self.path.id().is_some().then(|| self.path.clone())
     }
 
     /// A memory-only point for a bare `SymbolicMemory` value. Only tests
     /// still build one; they move to real points or are deleted, and then
     /// this goes.
-    #[cfg(test)]
-    pub(crate) fn of_memory(memory: &SymbolicMemory) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_memory(memory: &SymbolicMemory) -> Self {
         Self::at(&intern_memory(memory.clone()))
     }
 
@@ -2296,7 +2296,7 @@ impl ProgramPoint {
     /// point leads to, such as the memory a pure theorem quantifies over. Unlike
     /// [`ProgramPoint::of_memory`], the point has a place on a path, so reads
     /// there can be followed back along it.
-    pub(crate) fn starting_at(memory: &SymbolicMemory) -> Self {
+    pub fn starting_at(memory: &SymbolicMemory) -> Self {
         let shared = intern_memory_ref(memory);
         let path = PathLink::default().after(shared.clone(), memory.pending_steps.clone());
         Self {
@@ -2343,7 +2343,7 @@ impl ProgramPoint {
     /// point need not hold it. Every use of a point's or a read's memory goes
     /// through here (`design/point-named-reads.md`, plan step 2); its callers
     /// are the work list for moving reads off their memory.
-    pub(crate) fn seen_memory(&self) -> SharedMemory {
+    pub fn seen_memory(&self) -> SharedMemory {
         match &self.memory {
             PointMemory::Snapshot(memory) => memory.clone(),
             PointMemory::OfPoint(_) => self
@@ -2396,7 +2396,7 @@ impl ProgramPoint {
     }
 
     /// Where on its path this point is.
-    pub(crate) fn path_link(&self) -> &PathLink {
+    pub fn path_link(&self) -> &PathLink {
         &self.path
     }
 
@@ -2412,12 +2412,12 @@ impl ProgramPoint {
     /// This point's identity on its path, or none for a point built from a
     /// bare memory state.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn id(&self) -> Option<ProgramPointId> {
+    pub fn id(&self) -> Option<ProgramPointId> {
         self.path.id()
     }
 
     /// The point in a read's key, whether selected exactly or as a version.
-    pub(crate) fn read_version_id(&self) -> Option<ProgramPointId> {
+    pub fn read_version_id(&self) -> Option<ProgramPointId> {
         if !matches!(self.read, ReadSelection::Unselected) {
             self.id()
         } else {
@@ -2482,7 +2482,7 @@ impl ProgramPoint {
 
     /// The read can be identified by the point alone, including through a
     /// view that only materialized names for bytes the point already held.
-    pub(crate) fn has_certified_read_view(&self) -> bool {
+    pub fn has_certified_read_view(&self) -> bool {
         matches!(self.observation_key(), ReadKey::Point(_))
     }
 
@@ -2499,7 +2499,7 @@ impl ProgramPoint {
     /// the version the index selects for the cell at the node where this
     /// point's memory is known to hold, as a C read there is named, else
     /// [`Self::unchanged_since`].
-    pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
+    pub fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
         let node = self.path.node()?;
         let at = Self {
             memory: PointMemory::OfPoint(node.memory.arena_id()),
@@ -2512,7 +2512,7 @@ impl ProgramPoint {
     }
 
     /// The version of the complete pointer cell, including its upper bytes.
-    pub(crate) fn pointer_read_point(&self, pointer: &Address) -> Self {
+    pub fn pointer_read_point(&self, pointer: &Address) -> Self {
         self.unchanged_since(pointer, crate::kernel::C_POINTER_BYTE_WIDTH)
             .unwrap_or_else(|| self.clone().for_exact_read())
     }
@@ -2564,7 +2564,7 @@ impl ProgramPoint {
     /// on the path could have changed those bytes. A walked snapshot can
     /// precede a store on the way to its read site. Only a node where the
     /// snapshot is known to hold can supply the cell's version.
-    pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
+    pub fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let node = self.memory_node()?;
         let stored = Self::stored_cell(pointer);
         let version = node
@@ -2635,7 +2635,7 @@ impl ProgramPoint {
         }
     }
 
-    pub(crate) fn names_exact_read(&self, read: &Self) -> bool {
+    pub fn names_exact_read(&self, read: &Self) -> bool {
         self.id()
             .is_some_and(|id| self.read_key_at(id) == read.read_key())
     }
@@ -2643,7 +2643,7 @@ impl ProgramPoint {
     /// Whether this recorded view can name the supplied read. A selected
     /// version admits another certified view of the same point. An
     /// unselected read still has a memory identity in its kernel term.
-    pub(crate) fn names_read_view(&self, read: &Self) -> bool {
+    pub fn names_read_view(&self, read: &Self) -> bool {
         if read.read_version_id().is_some() {
             self.names_exact_read(read)
         } else {
@@ -2655,7 +2655,7 @@ impl ProgramPoint {
 
     /// An exact read keeps the selected point even if another point has equal
     /// memory or supplies the cell's ordinary version.
-    pub(crate) fn for_exact_read(mut self) -> Self {
+    pub fn for_exact_read(mut self) -> Self {
         // Only a test's detached point has no path, and so no point to keep.
         if self.id().is_none() {
             return self;
@@ -2667,22 +2667,22 @@ impl ProgramPoint {
     /// This point selected as an indexed cell read, as an unwritten static
     /// cell's entry version is: for tests that build one cell's load from
     /// two selection kinds of one point.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn for_indexed_cell_read(mut self) -> Self {
         self.read = ReadSelection::IndexedCell;
         self
     }
 
-    pub(crate) fn is_exact_read(&self) -> bool {
+    pub fn is_exact_read(&self) -> bool {
         matches!(self.read, ReadSelection::Exact | ReadSelection::CellVersion)
             && self.id().is_some()
     }
 
-    pub(crate) fn is_cell_version(&self) -> bool {
+    pub fn is_cell_version(&self) -> bool {
         matches!(self.read, ReadSelection::CellVersion)
     }
 
-    pub(crate) fn is_cell_version_at_function_entry(&self) -> bool {
+    pub fn is_cell_version_at_function_entry(&self) -> bool {
         self.is_cell_version() && self.path.node().is_some_and(|node| node.function_entry)
     }
 
@@ -2719,7 +2719,7 @@ impl ProgramPoint {
     }
 
     /// A recorded version for an array in automatic, static, heap, or caller storage.
-    pub(crate) fn indexed_array_version(&self, block: &AddressBase) -> Option<Self> {
+    pub fn indexed_array_version(&self, block: &AddressBase) -> Option<Self> {
         if indexed_array_object(block) {
             return self.indexed_block_array_version(block);
         }
@@ -2756,7 +2756,7 @@ impl ProgramPoint {
     /// A scalar supplied by the caller can have a version even when no
     /// store supplies a value. Use the recorded disjoint suffix only when
     /// it reaches a verified function-entry view.
-    pub(crate) fn entry_integer_version(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
+    pub fn entry_integer_version(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
         if !kind.is_word32()
             && !matches!(
                 kind,
@@ -2838,7 +2838,7 @@ impl ProgramPoint {
         Some(Self::of_node(&node, ReadSelection::Entry))
     }
 
-    pub(crate) fn is_entry_read(&self) -> bool {
+    pub fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
             && self.path.matches_indexed_view(&self.seen_memory())
     }
@@ -2859,11 +2859,7 @@ impl ProgramPoint {
 
     /// The original entry version that a logical read or a materialized
     /// observation can name even when entry setup attached a proof view.
-    pub(crate) fn entry_cell_version(
-        &self,
-        pointer: &Address,
-        value_type: ProgramType,
-    ) -> Option<Self> {
+    pub fn entry_cell_version(&self, pointer: &Address, value_type: ProgramType) -> Option<Self> {
         match value_type {
             ty if MachineIntegerType::from_program_type(ty).is_some() => self
                 .external_entry_read(pointer, Some(value_type.byte_width()), true)
@@ -2964,7 +2960,7 @@ impl ProgramPoint {
     /// one question, asked after a value the memory holds for the cell
     /// (`design/point-named-reads.md`, P1), so that two producers of one cell
     /// at one point name it alike. Logical integer reads ask it.
-    pub(crate) fn read_version(&self, pointer: &Address, value_type: ProgramType) -> Option<Self> {
+    pub fn read_version(&self, pointer: &Address, value_type: ProgramType) -> Option<Self> {
         if MachineIntegerType::from_program_type(value_type).is_none() && !value_type.is_pointer() {
             return None;
         }
@@ -2992,7 +2988,7 @@ impl ProgramPoint {
     /// indexes), never facts, so lowering stays fact-stable. Pointer places
     /// only: integer reads still ask [`Self::read_version`] and
     /// [`Self::point_for_read`] (`design/point-named-reads.md`).
-    pub(crate) fn place_read_version(&self, cell: &Address, ty: ProgramType) -> Option<Self> {
+    pub fn place_read_version(&self, cell: &Address, ty: ProgramType) -> Option<Self> {
         if !ty.is_pointer() && !ty.is_slice_pointer() {
             return None;
         }
@@ -3031,7 +3027,7 @@ impl ProgramPoint {
         (registered == *cell).then_some(point)
     }
 
-    pub(crate) fn ordinary_typed_version(
+    pub fn ordinary_typed_version(
         &self,
         pointer: &Address,
         value_type: ProgramType,
@@ -3115,17 +3111,13 @@ impl ProgramPoint {
 
     /// A direct integer cell's version, if this path has a recorded direct write
     /// and the transitions after it preserve the object by construction.
-    pub(crate) fn indexed_integer_version(
-        &self,
-        pointer: &Address,
-        kind: LoadKind,
-    ) -> Option<Self> {
+    pub fn indexed_integer_version(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
         self.indexed_version(pointer, kind.byte_width(), |store| {
             integer_store_kind(store) == Some(kind)
         })
     }
 
-    pub(crate) fn indexed_typed_version(
+    pub fn indexed_typed_version(
         &self,
         pointer: &Address,
         value_type: ProgramType,

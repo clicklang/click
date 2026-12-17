@@ -101,7 +101,7 @@ impl std::fmt::Display for WidthMismatch {
 
 type WidthResult = Result<Option<CarrierWidth>, WidthMismatch>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The nodes [`term_width`] and [`root_width`] have read on this thread,
     /// so a scaling test can bound the width reads of a hot path.
@@ -110,7 +110,7 @@ thread_local! {
 
 /// Counts one node read by a width reader (tests only).
 fn note_width_read() {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WIDTH_NODE_READS.with(|reads| reads.set(reads.get() + 1));
 }
 
@@ -296,7 +296,7 @@ fn machine_operator_width(
 /// Whether an 8- or 16-bit format has a native node for `op`: the sign-free
 /// operators `+ - * & | ^ <<` (decision G4). Division, remainder and right
 /// shifts read a sign and stay promoted for now.
-pub(crate) fn is_native_narrow_operator(op: MachineBinaryOp) -> bool {
+pub fn is_native_narrow_operator(op: MachineBinaryOp) -> bool {
     matches!(
         op,
         MachineBinaryOp::Add

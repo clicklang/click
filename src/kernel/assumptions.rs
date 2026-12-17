@@ -76,7 +76,7 @@ impl PartialOrd for NumericWordKey {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Facts whose whole execution-variable ceiling was taken.
     static WHOLE_CEILING_FACTS: Cell<usize> = const { Cell::new(0) };
@@ -93,7 +93,7 @@ thread_local! {
 /// symbolic pointer-equality hop), for the scaling regressions.
 #[inline]
 pub(in crate::kernel) fn count_condition_fact_visit() {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CONDITION_FACT_VISITS.with(|visits| visits.set(visits.get() + 1));
 }
 use std::cell::{Cell, RefCell};
@@ -129,8 +129,8 @@ mod memory_reasoning;
 pub(in crate::kernel) use memory_reasoning::RangeBound;
 #[cfg(test)]
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
-pub(crate) use memory_reasoning::arm_frame_composite_definitions;
-pub(crate) use memory_reasoning::entry_loadability_read_range;
+pub use memory_reasoning::arm_frame_composite_definitions;
+pub use memory_reasoning::entry_loadability_read_range;
 pub(in crate::kernel) use memory_reasoning::parameter_alias_bucket;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_root;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_variable;
@@ -144,7 +144,7 @@ pub(in crate::kernel) use memory_reasoning::{
 };
 pub(crate) mod proposition_reasoning;
 
-pub(crate) use proposition_reasoning::finite_forall_goal_instances;
+pub use proposition_reasoning::finite_forall_goal_instances;
 
 /// An equation records its producer's Boolean operand for partner lookup.
 #[derive(Clone, Debug)]
@@ -716,7 +716,7 @@ fn load_atoms_equal_ignoring_memories(
 /// Structural pointer equality that treats two loads of one location as
 /// equal regardless of which memory state each form carries. Cheap:
 /// no proving, no canonicalization.
-pub(crate) fn pointers_equal_ignoring_memories(left: &Address, right: &Address) -> bool {
+pub fn pointers_equal_ignoring_memories(left: &Address, right: &Address) -> bool {
     pointers_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
 }
 
@@ -1184,7 +1184,7 @@ impl Drop for ConsultedPremisesRecordingGuard {
 /// Collects the exact premises consumed by successful reasoning
 /// during `body`. This is certificate-planning metadata only: it does not
 /// enter execution paths, theorems, obligations, or fresh-name budgets.
-pub(crate) fn collect_consulted_premises<T>(body: impl FnOnce() -> T) -> (T, Vec<Proposition>) {
+pub fn collect_consulted_premises<T>(body: impl FnOnce() -> T) -> (T, Vec<Proposition>) {
     let guard = ConsultedPremisesCollectionGuard::start();
     let result = body();
     let premises = guard.finish();
@@ -1255,7 +1255,7 @@ pub(crate) fn record_consulted_premises(assumptions: &PureFactContext, propositi
     });
 }
 
-pub(crate) fn capture_implicit_consulted_premises<T>(body: impl FnOnce() -> T) -> T {
+pub fn capture_implicit_consulted_premises<T>(body: impl FnOnce() -> T) -> T {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -1345,7 +1345,7 @@ impl StatedPropositionIndex {
         }))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn shares_storage_with(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Built(left), Self::Built(right)) => left.shares_root_with(right),
@@ -1574,7 +1574,7 @@ mod planning_index_memo_lifetime_tests {
 /// The content-derived memo id of a fact set, never salted by a search
 /// attempt: the identity [`crate::kernel::reasoning::with_closure_failure_memo`]
 /// keys its negative answers by, so one closure's candidates share them.
-pub(crate) fn unsalted_assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
+pub fn unsalted_assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
     memo_id_with_logical_reads(assumptions_memo_id(assumptions), assumptions)
 }
 
@@ -1623,13 +1623,13 @@ thread_local! {
 /// live borrow further up the stack: while such a borrow is alive its object
 /// cannot be dropped, so an equal address is the same object with the same
 /// contents.
-pub(crate) struct PureFactContextIdScope {
+pub struct PureFactContextIdScope {
     id: u64,
     pushed: bool,
 }
 
 impl PureFactContextIdScope {
-    pub(crate) fn enter(assumptions: &PureFactContext) -> Self {
+    pub fn enter(assumptions: &PureFactContext) -> Self {
         if let Some(id) = ambient_assumptions_memo_id(assumptions) {
             return Self { id, pushed: false };
         }
@@ -1710,7 +1710,7 @@ pub(super) fn reads_as_written() -> bool {
 /// ambient warmth and leave none behind, kept or discarded); `keep` exists
 /// so callers state intent, and a kept attempt's semantic products are its
 /// returned certificates, never its cache side effects.
-pub(crate) fn with_search_attempt_rollback<T>(body: impl FnOnce() -> (T, bool)) -> T {
+pub fn with_search_attempt_rollback<T>(body: impl FnOnce() -> (T, bool)) -> T {
     let salt = NEXT_ATTEMPT_SALT.with(|next| {
         let salt = next.get();
         next.set(salt + 1);
@@ -2884,7 +2884,7 @@ fn collect_float_read_load_keys(pointer: &Address, keys: &mut BTreeSet<(AddressB
 /// Collect every current-state load nested in a lowered term.  This is the
 /// boundary used by dynamic resource checking, so an unrecognised carrier is
 /// an error rather than an invitation to silently forget a memory dependency.
-pub(crate) fn current_memory_loads_in_term(
+pub fn current_memory_loads_in_term(
     term: &Term,
     current_memory: &SymbolicMemory,
 ) -> Result<Vec<(Address, u32)>, String> {
@@ -2897,7 +2897,7 @@ pub(crate) fn current_memory_loads_in_term(
 
 /// Check a stored byte-count expression under the same width rules as a
 /// standalone word. Its nominal type does not prove the width of a raw read.
-pub(crate) fn current_memory_loads_in_count(
+pub fn current_memory_loads_in_count(
     count: &StoredMachineTerm,
     current_memory: &SymbolicMemory,
 ) -> Result<Vec<(Address, u32)>, String> {
@@ -4152,11 +4152,11 @@ impl PureFactContext {
     }
 
     /// Diagnostic-only access to already admitted read equalities.
-    pub(crate) fn read_equality_checkpoint(&self) -> crate::kernel::ReadEqualityCheckpoint {
+    pub fn read_equality_checkpoint(&self) -> crate::kernel::ReadEqualityCheckpoint {
         self.equality_graph.read_equality_checkpoint()
     }
 
-    pub(crate) fn read_equalities_since(
+    pub fn read_equalities_since(
         &self,
         checkpoint: &crate::kernel::ReadEqualityCheckpoint,
     ) -> crate::kernel::ReadEqualityDelta {
@@ -4591,10 +4591,7 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
-    pub(crate) fn exact_pointer_aliases(
-        &self,
-        pointer: &Address,
-    ) -> impl Iterator<Item = &Address> {
+    pub fn exact_pointer_aliases(&self, pointer: &Address) -> impl Iterator<Item = &Address> {
         self.equality_graph.exact_pointer_aliases(pointer)
     }
 
@@ -5391,8 +5388,8 @@ impl PureFactContext {
     /// would. Tests that measure the query itself call it so the one-time
     /// keying of the facts assumed since the last query is not counted
     /// against the lookup.
-    #[cfg(test)]
-    pub(crate) fn build_stated_proposition_index(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn build_stated_proposition_index(&self) {
         let _ = self.stated_proposition_index();
     }
 
@@ -5780,7 +5777,7 @@ impl PureFactContext {
     }
 
     /// Whether these facts give `value` a constructor.
-    pub(crate) fn knows_algebraic_constructor(&self, value: &AlgebraicTerm) -> bool {
+    pub fn knows_algebraic_constructor(&self, value: &AlgebraicTerm) -> bool {
         self.known_algebraic_constructor(value).is_some()
     }
 
@@ -5800,14 +5797,11 @@ impl PureFactContext {
     }
 
     /// Whether a fact equates some algebraic variable to a constructor.
-    pub(crate) fn has_algebraic_constructor_facts(&self) -> bool {
+    pub fn has_algebraic_constructor_facts(&self) -> bool {
         !self.algebraic_variable_constructors.is_empty()
     }
 
-    pub(crate) fn known_algebraic_constructor(
-        &self,
-        value: &AlgebraicTerm,
-    ) -> Option<AlgebraicTerm> {
+    pub fn known_algebraic_constructor(&self, value: &AlgebraicTerm) -> Option<AlgebraicTerm> {
         match &value.node {
             AlgebraicTermNode::Constructor { .. } => value.is_well_formed().then(|| value.clone()),
             // A constructor stated for the variable itself comes first. On an
@@ -5869,7 +5863,7 @@ impl PureFactContext {
     /// Return at most one fact per structural or indexed address shape.
     /// Ambiguous buckets and other alias spellings require premise search.
     /// A singleton selected source may be checked across block spellings.
-    pub(crate) fn memory_loadable_candidates_for_base(
+    pub fn memory_loadable_candidates_for_base(
         &self,
         base: &Address,
     ) -> impl Iterator<Item = &Proposition> {
@@ -6057,7 +6051,7 @@ impl PureFactContext {
     /// ranges: those stated between their blocks, and the residue with a
     /// non-memory side. `None` for any other query shape, which the prover
     /// answers by scanning.
-    pub(crate) fn resource_separation_candidates(
+    pub fn resource_separation_candidates(
         &self,
         left: &Resource,
         right: &Resource,
@@ -6330,25 +6324,17 @@ impl PureFactContext {
         }
     }
 
-    pub(crate) fn has_nonmemory_separations(&self) -> bool {
+    pub fn has_nonmemory_separations(&self) -> bool {
         !self.nonmemory_separation_facts.is_empty()
     }
 
-    pub(crate) fn separated_access(
-        &self,
-        footprint: &Resource,
-        address: Address,
-    ) -> Option<&Resource> {
+    pub fn separated_access(&self, footprint: &Resource, address: Address) -> Option<&Resource> {
         self.separated_accesses
             .get(&(footprint.clone(), address))
             .map(|(_, resource)| resource)
     }
 
-    pub(crate) fn separated_view(
-        &self,
-        footprint: &Resource,
-        goal: &Proposition,
-    ) -> Option<&Resource> {
+    pub fn separated_view(&self, footprint: &Resource, goal: &Proposition) -> Option<&Resource> {
         let Proposition::MemoryLoadable {
             base, bytes, wide, ..
         } = goal
@@ -6360,7 +6346,7 @@ impl PureFactContext {
     }
 
     /// Both orientations are filed under the exact recorded footprint.
-    pub(crate) fn footprint_separations(
+    pub fn footprint_separations(
         &self,
         footprint: &Resource,
     ) -> impl Iterator<Item = &Proposition> {
@@ -6578,7 +6564,7 @@ impl PureFactContext {
 
     fn insert_shared_proposition_fact(&mut self, shared: std::sync::Arc<Proposition>) {
         let proposition = shared.as_ref();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::load_variable_fact_census::observe(proposition);
         self.execution_variable_ceiling.file_proposition(&shared);
         if let Proposition::ResourceComposition(resources) = proposition {
@@ -6640,8 +6626,8 @@ impl PureFactContext {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn disjunction_fact_count(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn disjunction_fact_count(&self) -> usize {
         self.disjunction_facts.len()
     }
 
@@ -6697,8 +6683,8 @@ impl PureFactContext {
             && self.prop_facts.ptr_eq(&other.prop_facts)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_fact_storage_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_fact_storage_with(&self, other: &Self) -> bool {
         self.condition_facts
             .shares_root_with(&other.condition_facts)
             && self
@@ -6816,12 +6802,12 @@ impl PureFactContext {
     /// Return required verification conditions even when the input already
     /// proves them. Statement preparation leaves their proofs to its driver;
     /// this policy changes obligations, never the terms being evaluated.
-    pub(crate) fn retaining_required_obligations(self) -> Self {
+    pub fn retaining_required_obligations(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::RETAIN_REQUIRED_OBLIGATIONS)
     }
 
     /// Surface is preparing an explicit proof of this statement's domains.
-    pub(crate) fn retaining_written_statement_domains(self) -> Self {
+    pub fn retaining_written_statement_domains(self) -> Self {
         self.retaining_required_obligations()
             .with_reasoning_policy(ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS)
     }
@@ -6843,7 +6829,7 @@ impl PureFactContext {
     /// Argument capture retains its domains for explicit theorem evidence.
     /// This is separate from statement obligation presentation: Integer path
     /// guards must not become extra wrappers on unrelated statement goals.
-    pub(crate) fn retaining_argument_obligations(self) -> Self {
+    pub fn retaining_argument_obligations(self) -> Self {
         self.retaining_required_obligations()
             .with_reasoning_policy(ReasoningPolicy::RETAIN_ARGUMENT_DOMAINS)
     }
@@ -6864,7 +6850,7 @@ impl PureFactContext {
     ///
     /// Condition reasoning is unchanged: this flag only controls the
     /// obligation boundary used by the evaluator.
-    pub(crate) fn defer_non_exact_loadability_obligations(self) -> Self {
+    pub fn defer_non_exact_loadability_obligations(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS)
     }
 
@@ -6876,11 +6862,11 @@ impl PureFactContext {
     /// Surface-certificate synthesis uses this only to structurally lower a
     /// candidate form before comparing it with an already-certified
     /// kernel proposition. Ordinary proof checking must not enable it.
-    pub(crate) fn allow_symbolic_contract_loads(self) -> Self {
+    pub fn allow_symbolic_contract_loads(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ALLOW_SYMBOLIC_CONTRACT_LOADS)
     }
 
-    pub(crate) fn should_allow_symbolic_contract_loads(&self) -> bool {
+    pub fn should_allow_symbolic_contract_loads(&self) -> bool {
         self.reasoning_policy
             .contains(ReasoningPolicy::ALLOW_SYMBOLIC_CONTRACT_LOADS)
     }
@@ -6888,7 +6874,7 @@ impl PureFactContext {
     /// Evaluate a contract entry's own resource clauses. Each states what the
     /// opaque bounds of its pointer covers, so it is assumed, not checked;
     /// the entry builder then records the coverage it states.
-    pub(crate) fn assume_entry_clause_spans(self) -> Self {
+    pub fn assume_entry_clause_spans(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_ENTRY_CLAUSE_SPANS)
     }
 
@@ -6899,7 +6885,7 @@ impl PureFactContext {
 
     /// Project a held resource's body using the domains its fold established.
     /// Ordinary entry requirements and new folds keep their domain obligations.
-    pub(crate) fn assume_held_resource_domains(self) -> Self {
+    pub fn assume_held_resource_domains(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
@@ -6956,7 +6942,7 @@ impl PureFactContext {
             .contains(ReasoningPolicy::TRANSPORT_MEMORY_LOAD_CONDITION_FACTS)
     }
 
-    pub(crate) fn defer_non_exact_condition_reasoning(self) -> Self {
+    pub fn defer_non_exact_condition_reasoning(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::DEFER_NON_EXACT_CONDITION_REASONING)
     }
 
@@ -6967,7 +6953,7 @@ impl PureFactContext {
 
     /// The pure function definitions the kernel evaluates constant
     /// applications by. A context carries one table.
-    pub(crate) fn prefer_symbolic_external_loads(self) -> Self {
+    pub fn prefer_symbolic_external_loads(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::PREFER_SYMBOLIC_EXTERNAL_LOADS)
     }
 
@@ -6986,7 +6972,7 @@ impl PureFactContext {
             .contains(ReasoningPolicy::FORCE_SYMBOLIC_EXTERNAL_LOADS)
     }
 
-    pub(crate) fn keep_spec_loads_symbolic(self) -> Self {
+    pub fn keep_spec_loads_symbolic(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::KEEP_SPEC_LOADS_SYMBOLIC)
     }
 
@@ -7213,7 +7199,7 @@ impl PureFactContext {
             .or_else(|| aliased_overflow_operands(graph, format, operation, operands))
     }
 
-    pub(crate) fn proves_exact(&self, proposition: &Proposition) -> bool {
+    pub fn proves_exact(&self, proposition: &Proposition) -> bool {
         if solve_builtin_prop(proposition) {
             return true;
         }
@@ -7318,7 +7304,7 @@ impl PureFactContext {
     /// Exact membership in the explicitly assumed fact set, without builtin
     /// solving or consulted-premise side effects. This is the indexed analogue
     /// of searching an ambient proposition slice for an atomic conjunct.
-    pub(crate) fn contains_assumed_exact(&self, proposition: &Proposition) -> bool {
+    pub fn contains_assumed_exact(&self, proposition: &Proposition) -> bool {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
                 self.condition_facts.stored_value(condition) == Some(*value)
@@ -7345,7 +7331,7 @@ impl PureFactContext {
     /// Exact membership remains separate for
     /// consulted premises and admission.
     /// This performs no unfolding, implication search, or state transport.
-    pub(crate) fn contains_known(&self, proposition: &Proposition) -> bool {
+    pub fn contains_known(&self, proposition: &Proposition) -> bool {
         // An indexed conflict among checked scalar equalities makes this
         // scoped context impossible. Its semantic consequences need no new
         // search or materialized negation; exact membership stays unchanged.
@@ -7492,7 +7478,7 @@ impl PureFactContext {
         self.states_memory_separation_with_upkeep(proposition, true)
     }
 
-    pub(crate) fn states_prepared_memory_separation(&self, proposition: &Proposition) -> bool {
+    pub fn states_prepared_memory_separation(&self, proposition: &Proposition) -> bool {
         self.states_memory_separation_with_upkeep(proposition, false)
     }
 
@@ -7768,7 +7754,7 @@ impl PureFactContext {
         };
         if !self.restates_known_condition(known, value) {
             crate::kernel::eval::check_canonical_at_creation(stored.producer_view(), value);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if crate::kernel::load_variable_fact_census::active() {
                 crate::kernel::load_variable_fact_census::observe(&source);
             }
@@ -7827,7 +7813,7 @@ impl PureFactContext {
         let reduced = self.reduce_by_decided_conditions(&source);
         if !self.restates_known_condition(known, value) {
             crate::kernel::eval::check_canonical_at_creation(view, value);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if crate::kernel::load_variable_fact_census::active() {
                 crate::kernel::load_variable_fact_census::observe(&source);
             }
@@ -7920,7 +7906,7 @@ impl PureFactContext {
             if call.is_none() {
                 crate::kernel::eval::check_canonical_at_creation(view, value);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if crate::kernel::load_variable_fact_census::active() {
                 crate::kernel::load_variable_fact_census::observe(&source);
             }
@@ -8257,7 +8243,7 @@ impl PureFactContext {
         let proposition = source.unwrap_or_else(|| {
             std::sync::Arc::new(condition_source(condition.stored_field(), value))
         });
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::kernel::load_variable_fact_census::active() {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
@@ -9047,7 +9033,7 @@ impl PureFactContext {
     }
 
     /// Constant-time cardinalities for a selection drawn from these fact sets.
-    pub(crate) fn fact_counts(&self) -> (usize, usize) {
+    pub fn fact_counts(&self) -> (usize, usize) {
         (self.condition_facts.len(), self.prop_facts.len())
     }
 
@@ -9079,7 +9065,7 @@ impl PureFactContext {
 
     /// Positive 32-bit word equations reachable through the variable, including
     /// state dependencies. Each premise retains its admitted producer.
-    pub(crate) fn word32_equality_premises_mentioning_variable(
+    pub fn word32_equality_premises_mentioning_variable(
         &self,
         variable: Variable,
     ) -> Option<impl Iterator<Item = Proposition>> {
@@ -9157,11 +9143,7 @@ impl PureFactContext {
     /// A bounded sample and the total cardinality, in condition-then-proposition
     /// index order. At most 32 facts are visited or cloned, regardless of the
     /// requested sizes. Entries shared by the prefix and suffix appear once.
-    pub(crate) fn diagnostic_fact_sample(
-        &self,
-        first: usize,
-        last: usize,
-    ) -> (Vec<Proposition>, usize) {
+    pub fn diagnostic_fact_sample(&self, first: usize, last: usize) -> (Vec<Proposition>, usize) {
         let facts = crate::kernel::fact_collections::diagnostic_sample(
             self.execution_fact_projection.values(),
             first,
@@ -9177,7 +9159,7 @@ impl PureFactContext {
     /// Accepts explicit facts, conjunctions of them, and implications whose
     /// consequent is already stated. This query never selects a disjunction arm, instantiates a
     /// universal, or invents an existential witness.
-    pub(crate) fn states_required_goal(&self, goal: &Proposition) -> bool {
+    pub fn states_required_goal(&self, goal: &Proposition) -> bool {
         if let Proposition::And(left, right) = goal {
             return self.states_required_goal(left) && self.states_required_goal(right);
         }
@@ -10502,7 +10484,7 @@ pub(in crate::kernel) fn exact_signed_constant_view(
         .exact_literal_sources(term)?
         .iter()
         .next()?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     EXACT_CONSTANT_FACT_VISITS.with(|visits| visits.set(visits.get() + 1));
     Some(*constant)
 }
@@ -10952,7 +10934,7 @@ impl ProofObligation {
     /// The ordinary indexed check for an evaluation requirement. Scoped
     /// quantifiers are discharged by proof operations, never by searching
     /// ambient quantified premises here.
-    pub(crate) fn evaluation_requirement_is_established(
+    pub fn evaluation_requirement_is_established(
         assumptions: &PureFactContext,
         goal: &Proposition,
     ) -> bool {
@@ -11074,11 +11056,11 @@ impl ProofObligation {
         self
     }
 
-    pub(crate) fn is_invalid_mutex_held_observation(&self) -> bool {
+    pub fn is_invalid_mutex_held_observation(&self) -> bool {
         self.invalid_mutex_held_observation
     }
 
-    pub(crate) fn is_assertion_failure(&self) -> bool {
+    pub fn is_assertion_failure(&self) -> bool {
         self.assertion_failure
     }
 
@@ -11090,7 +11072,7 @@ impl ProofObligation {
         obligation
     }
 
-    pub(crate) fn is_signed_arithmetic_bound(&self) -> bool {
+    pub fn is_signed_arithmetic_bound(&self) -> bool {
         self.signed_arithmetic_bound
     }
 
@@ -11165,10 +11147,7 @@ impl ProofObligation {
         })
     }
 
-    pub(crate) fn known_undefined_behavior(
-        &self,
-        facts: &PureFactContext,
-    ) -> Option<UndefinedBehavior> {
+    pub fn known_undefined_behavior(&self, facts: &PureFactContext) -> Option<UndefinedBehavior> {
         if self.has_known_zero_divisor(facts) {
             return Some(UndefinedBehavior::DivisionByZero);
         }
@@ -11214,7 +11193,7 @@ impl ProofObligation {
         self
     }
 
-    pub(crate) fn requires_statement_entry(&self) -> bool {
+    pub fn requires_statement_entry(&self) -> bool {
         self.statement_entry_required || self.call_requirement_site.is_some()
     }
 
@@ -11252,13 +11231,13 @@ impl ProofObligation {
 
     /// The exact source-side identity for a required call precondition, when
     /// this obligation came from a selected callee contract.
-    pub(crate) fn call_requirement_site(&self) -> Option<&std::sync::Arc<CallRequirementSource>> {
+    pub fn call_requirement_site(&self) -> Option<&std::sync::Arc<CallRequirementSource>> {
         self.call_requirement_site.as_ref()
     }
 
     /// Attach source-side call identity without changing the checked
     /// proposition identity used by obligation indexes.
-    pub(crate) fn with_call_requirement_site(
+    pub fn with_call_requirement_site(
         mut self,
         site: std::sync::Arc<CallRequirementSource>,
     ) -> Self {
@@ -11303,7 +11282,7 @@ impl ProofObligation {
 
     /// For a write diagnostic, distinguish known concrete overlap from an
     /// unresolved separation. Only inspect the proposition's two exact ranges.
-    pub(crate) fn live_view_write_overlap(&self) -> Option<bool> {
+    pub fn live_view_write_overlap(&self) -> Option<bool> {
         let Proposition::ResourceSeparate { left, right } = &self.proposition else {
             return None;
         };
@@ -11349,7 +11328,7 @@ impl ExecutionPureFact {
         (event.kind == VolatileAccessKind::Read).then(|| event.value.old_form())
     }
 
-    pub(crate) fn volatile_read_retained_result(&self) -> Option<&crate::kernel::ExecutionValue> {
+    pub fn volatile_read_retained_result(&self) -> Option<&crate::kernel::ExecutionValue> {
         crate::instrumentation::record_deterministic_work(1);
         if !self.is_certified() {
             return None;
@@ -11453,8 +11432,8 @@ impl ExecutionPureFact {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn certified_for_tests(proposition: Proposition) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn certified_for_tests(proposition: Proposition) -> Self {
         Self::certified(proposition)
     }
 
@@ -11518,11 +11497,11 @@ impl ExecutionPureFact {
     }
 
     /// The two addresses an address case compared, when its producer kept them.
-    pub(crate) fn compared_addresses(&self) -> Option<&[Address; 2]> {
+    pub fn compared_addresses(&self) -> Option<&[Address; 2]> {
         self.compared_addresses.as_deref()
     }
 
-    pub(crate) fn has_checked_pointer_read(&self) -> bool {
+    pub fn has_checked_pointer_read(&self) -> bool {
         self.checked_pointer_read.is_some()
     }
 
@@ -11650,7 +11629,7 @@ impl ExecutionPureFact {
         self
     }
 
-    pub(crate) fn generated_load_source_events(&self) -> &[GeneratedLoadSourceEvent] {
+    pub fn generated_load_source_events(&self) -> &[GeneratedLoadSourceEvent] {
         self.generated_load_source_events.as_slice()
     }
 
@@ -11677,15 +11656,15 @@ impl ExecutionPureFact {
         }
     }
 
-    pub(crate) fn transport_source(&self) -> Option<&Proposition> {
+    pub fn transport_source(&self) -> Option<&Proposition> {
         self.transport.as_ref().map(|transport| &transport.source)
     }
 
-    pub(crate) fn transport_theorem(&self) -> Option<&Theorem> {
+    pub fn transport_theorem(&self) -> Option<&Theorem> {
         self.transport.as_ref().map(|transport| &transport.theorem)
     }
 
-    pub(crate) fn generated_load_binding(&self) -> Option<&GeneratedLoadBinding> {
+    pub fn generated_load_binding(&self) -> Option<&GeneratedLoadBinding> {
         self.generated_load_binding.as_deref()
     }
 
@@ -11711,15 +11690,15 @@ impl ExecutionPureFact {
         self.public
     }
 
-    pub(crate) fn is_certified(&self) -> bool {
+    pub fn is_certified(&self) -> bool {
         self.certified
     }
 
-    pub(crate) fn certified_store_equation(&self) -> Option<&std::sync::Arc<Proposition>> {
+    pub fn certified_store_equation(&self) -> Option<&std::sync::Arc<Proposition>> {
         self.certified_store_data()?.value_equation.as_ref()
     }
 
-    pub(crate) fn certified_store_source_address(&self) -> Option<&Address> {
+    pub fn certified_store_source_address(&self) -> Option<&Address> {
         self.certified_store_data()?.source_address.as_ref()
     }
 
@@ -11802,11 +11781,11 @@ impl SymbolicExecution {
 }
 
 impl SymbolicExecutionPath {
-    pub(crate) fn finishes_loop_guard(&self) -> bool {
+    pub fn finishes_loop_guard(&self) -> bool {
         self.finishes_loop_guard
     }
 
-    pub(crate) fn call_result(&self) -> Option<&StoredExecutionValue> {
+    pub fn call_result(&self) -> Option<&StoredExecutionValue> {
         self.call_result.as_ref()
     }
 
@@ -11830,9 +11809,7 @@ impl SymbolicExecutionPath {
         &self.obligations
     }
 
-    pub(crate) fn borrow_evidence(
-        &self,
-    ) -> &crate::kernel::borrows::CheckedBorrowCallEvidenceSequence {
+    pub fn borrow_evidence(&self) -> &crate::kernel::borrows::CheckedBorrowCallEvidenceSequence {
         &self.borrow_evidence
     }
 
@@ -11854,13 +11831,13 @@ impl FunctionExecutionCandidates {
         &self.data.arguments
     }
 
-    pub(crate) fn candidate_at(&self, index: usize) -> Option<&FunctionExecutionCandidate> {
+    pub fn candidate_at(&self, index: usize) -> Option<&FunctionExecutionCandidate> {
         self.data.paths.get(index)
     }
-    pub(crate) fn path_count(&self) -> usize {
+    pub fn path_count(&self) -> usize {
         self.data.paths.len()
     }
-    pub(crate) fn common_facts_contain(&self, fact: &ExecutionPureFact) -> bool {
+    pub fn common_facts_contain(&self, fact: &ExecutionPureFact) -> bool {
         self.data
             .common_facts
             .as_ref()
@@ -11869,7 +11846,7 @@ impl FunctionExecutionCandidates {
 
     pub fn paths(&self) -> &[FunctionExecutionCandidate] {
         self.data.paths.as_slice_with(|paths| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             ExecutionFacts::record_published_storage(
                 false,
                 paths.len(),
@@ -11877,31 +11854,31 @@ impl FunctionExecutionCandidates {
                     .iter()
                     .flat_map(|path| [path.facts(), path.effect_facts()]),
             );
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let _ = paths;
         })
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static MATERIALIZED_EXECUTION_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many facts [`FunctionExecutionCandidate::execution_facts`] has
 /// merged into fresh streams on this thread.
-#[cfg(test)]
-pub(crate) fn materialized_execution_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn materialized_execution_facts() -> usize {
     MATERIALIZED_EXECUTION_FACTS.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn count_materialized_execution_facts(count: usize) {
     MATERIALIZED_EXECUTION_FACTS.with(|counter| counter.set(counter.get() + count));
 }
 
 impl FunctionExecutionCandidate {
-    pub(crate) fn shares_record_with(&self, other: &Self) -> bool {
+    pub fn shares_record_with(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.data, &other.data)
     }
     pub fn outcome(&self) -> &FunctionOutcome {
@@ -11917,7 +11894,7 @@ impl FunctionExecutionCandidate {
     }
 
     pub fn execution_facts(&self) -> ExecutionFacts {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         count_materialized_execution_facts(self.data.facts.len() + self.data.effect_facts.len());
         let mut facts = self.data.facts.clone();
         let effects = self
@@ -12353,7 +12330,7 @@ fn aliased_overflow_operands(
 /// arithmetic prefixes. A comparison whose native form folds to a constant,
 /// such as a type-range bound, keeps its Integer form. The walk visits each
 /// connective once and never consults facts.
-pub(crate) fn canonical_observation_form(proposition: &Proposition) -> Proposition {
+pub fn canonical_observation_form(proposition: &Proposition) -> Proposition {
     observation_comparison_form(proposition)
 }
 
@@ -12414,7 +12391,7 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
 /// The native comparison fact that an Integer comparison fact of exact
 /// observations of one machine type holds exactly when it does
 /// (`native_comparison_from_integer_operands`), or `None` for any other fact.
-pub(crate) fn native_reading_of_integer_observation_fact(
+pub fn native_reading_of_integer_observation_fact(
     proposition: &Proposition,
 ) -> Option<Proposition> {
     let (operator, operands, value) = proposition.written_integer_comparison()?;
@@ -13884,7 +13861,7 @@ impl ExecutionVariableCeiling {
             self.pending
                 .iter()
                 .map(|fact| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     WHOLE_CEILING_FACTS.with(|count| count.set(count.get() + 1));
                     proposition_execution_variable_ceiling(fact)
                 })
@@ -14505,7 +14482,7 @@ fn with_adjusted_member<K: Ord + Clone, V: Ord + Clone>(
 }
 
 mod selected_facts;
-pub(crate) use selected_facts::SelectedFacts;
+pub use selected_facts::SelectedFacts;
 
 #[cfg(test)]
 mod diagnostic_sample_tests {

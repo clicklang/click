@@ -890,7 +890,7 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
     );
-    let closed = crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
+    let closed = crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
         &(root),
         &derivation,
         &pairs,
@@ -987,11 +987,11 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 &[],
             );
             let (_, stale_derivation, _) =
-                crate::kernel::search::ProofSearch::selected_solve_derivation(&(stale), false)
+                crate::surface::proof::ProofSearch::selected_solve_derivation(&(stale), false)
                     .expect("the old resource leaf should be selected from its conjunction");
             let selected_pairs = vec![(old_leaf.clone(), surface.clone())];
             assert!(
-                crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
+                crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
                     &(stale),
                     &stale_derivation,
                     &selected_pairs
@@ -1000,7 +1000,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 "extracting the current spelling must not count as producing the selected old leaf"
             );
             assert!(
-                crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
+                crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
                     &(stale),
                     &stale_derivation,
                     &selected_pairs
@@ -1014,7 +1014,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
             // checked extraction cites `old(*p) <= 9`: a single step, never a
             // recursive retry of the stale spelling.
             let anchored =
-                crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(&(stale))
+                crate::surface::proof::ProofSearch::try_typed_atomic_solve_closure(&(stale))
                     .expect("the entry-state spelling of the old leaf should extract it");
             assert!(anchored.is_complete());
             assert!(
@@ -1062,7 +1062,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
             );
             let sibling = exact.clone();
             let closed =
-                crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(&(exact))
+                crate::surface::proof::ProofSearch::try_typed_atomic_solve_closure(&(exact))
                     .expect("the exact selected leaf should extract and close the goal");
             assert!(closed.is_complete());
             // The raiser names the selected leaf's load from the current
@@ -1228,7 +1228,7 @@ fn invariant_bundle_budget_refusal_retains_selected_obligation() {
     );
     assert!(root.certificate().steps().is_empty());
     let direct = crate::instrumentation::with_run_work_limit(0, || {
-        crate::kernel::search::ProofSearch::try_direct_structural_closure_with_quantified(
+        crate::surface::proof::ProofSearch::try_direct_structural_closure_with_quantified(
             &(root),
             &mut |_| Ok(None),
         )
@@ -1544,7 +1544,7 @@ fn both_splits_across_an_inserted_guard_and_reverifies_cold() {
             .is_none(),
         "the guard child cannot be silently omitted"
     );
-    let smart = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+    let smart = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
         .expect("hidden-guard simplification should remain bounded")
         .expect("both normalized children should close");
     assert!(smart.is_complete());
@@ -1710,7 +1710,7 @@ fn attempt_reports_deadline_failure_instead_of_a_rejection() {
         "an exceeded deadline must abort the search, not read as a miss"
     );
     let aborted = crate::instrumentation::with_deadline(std::time::Duration::ZERO, || {
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(root))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(root))
     });
     assert!(
         aborted.is_err(),
@@ -4307,7 +4307,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
             .driver()
             .apply_step(ProofStep::Rewrite(equality.clone()))
             .expect("the exact equality should produce a checked rewrite successor");
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(rewritten))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(rewritten))
             .expect("smart search must not exceed its deadline")
             .expect("the rewritten Surface conjunction should retain both child proofs");
         let allocations = fact_node_allocations() - before;
@@ -4613,7 +4613,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 (kernel_quantified.clone(), quantified_surface.clone()),
                 (kernel_premise.clone(), premise.clone()),
             ];
-            let selected = crate::kernel::search::ProofSearch::try_selected_forall_instantiation(
+            let selected = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
                 &(root),
                 &kernel_goal,
                 &premise_pairs,
@@ -4683,7 +4683,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 (kernel_quantified.clone(), quantified_surface.clone()),
                 (kernel_premise.clone(), premise.clone()),
             ];
-            let planned = crate::kernel::search::ProofSearch::try_selected_forall_instantiation(
+            let planned = crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
                 &guarded,
                 &kernel_goal,
                 &pairs,
@@ -4709,7 +4709,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
             "unrelated facts must not enter the selected universal bucket"
         );
         let before = fact_node_allocations();
-        let selected = crate::kernel::search::ProofSearch::try_indexed_forall_instantiation(&root)
+        let selected = crate::surface::proof::ProofSearch::try_indexed_forall_instantiation(&root)
             .expect(
                 "the ordinary universal should be available to search without an unfold marker",
             );
@@ -5027,7 +5027,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
     let refusal = ClickError::new("injected unresolved requirement")
         .with_unresolved_requirement(&ProofObligation::verification_condition(requirement));
     let mut retried = BTreeSet::new();
-    let retried = crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+    let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
         ProofStep::Step,
         &mut retried,
@@ -5070,7 +5070,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
         &ProofObligation::verification_condition(unsupported.clone())
             .with_call_requirement_site(source.clone()),
     );
-    let error = match crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+    let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
         ProofStep::Step,
         &mut BTreeSet::new(),
@@ -5126,7 +5126,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
     let refusal = ClickError::new("injected supported source refusal").with_unresolved_requirement(
         &ProofObligation::verification_condition(supported).with_call_requirement_site(source),
     );
-    let error = match crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+    let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
         ProofStep::Step,
         &mut BTreeSet::new(),
@@ -5339,7 +5339,7 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
                 .with_call_requirement_site(source),
         );
         let before = at_call.certificate();
-        let error = match crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+        let error = match crate::surface::proof::ProofSearch::retry_statement_after_refusal(
             &(at_call),
             ProofStep::StepContract("Need".into()),
             &mut BTreeSet::new(),
@@ -5373,7 +5373,7 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
             .with_call_requirement_site(source),
     );
     let step = ProofStep::StepContract("Need".into());
-    let retried = crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+    let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(at_call),
         step,
         &mut BTreeSet::new(),
@@ -5475,7 +5475,7 @@ fn supported_source_refusal_on_branch_does_not_enter_planning() {
         .with_call_requirement_site(source),
     );
     let mut refusal = Some(refusal);
-    let result = crate::kernel::search::ProofSearch::try_statement_step_with_apply(&(root), |_| {
+    let result = crate::surface::proof::ProofSearch::try_statement_step_with_apply(&(root), |_| {
         Err(refusal
             .take()
             .expect("the branch selector should invoke the test operation once"))
@@ -5623,7 +5623,7 @@ fn assert_static_array_retry_uses_recorded_qualified_source(block: &str, name: &
     );
     let refusal = ClickError::new("injected static-array requirement")
         .with_unresolved_requirement(&ProofObligation::verification_condition(lowered));
-    let retried = crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+    let retried = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
         &(root),
         ProofStep::Step,
         &mut BTreeSet::new(),
@@ -6565,7 +6565,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         assert!(refined.state.shares_state_with(&retained_refined.state));
         if size == 16 {
             assert!(
-                crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+                crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                     &(refined),
                     &source,
                     &missing,
@@ -6576,7 +6576,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
             );
             assert!(
                 crate::instrumentation::with_deadline(std::time::Duration::ZERO, || {
-                    crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+                    crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                         &(refined),
                         &source,
                         &missing,
@@ -6586,7 +6586,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
                 .is_err(),
                 "an interrupted search must not become an ordinary miss"
             );
-            let searched = crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+            let searched = crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                 &(refined),
                 &source,
                 &source,
@@ -6709,7 +6709,7 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed path should build one checked Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -6854,7 +6854,7 @@ fn pure_equality_refinement_solve_applies_one_rewrite_with_logarithmic_local_upd
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("one selected equality should refine and close the Proof");
         let allocations = fact_node_allocations() - before;
@@ -6977,7 +6977,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
             comparisons <= 2 * logarithmic_height + 4,
             "size {size} equality lookup made {comparisons} key comparisons"
         );
-        let closed = crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             .expect("the selected equality should rewrite and normalize the goal");
         assert!(closed.is_complete());
         assert!(matches!(
@@ -7095,7 +7095,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
             );
         }
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             .expect("the two selected equalities should shrink and normalize the goal");
         let allocations = fact_node_allocations() - before;
         let allocation_bound = 128 * logarithmic_height + 512;
@@ -7202,7 +7202,7 @@ fn check_fixed_state_predecessor_solve(sizes: &[u32]) {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the predecessor search should retain one structured descendant");
         let allocations = fact_node_allocations() - before;
@@ -7299,7 +7299,7 @@ fn fixed_state_equality_solve_builds_its_recorded_path_with_logarithmic_local_up
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed equality path should build one checked Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -7394,7 +7394,7 @@ fn fixed_state_arithmetic_rewrite_paths_ignore_unrelated_facts() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the retained equality paths should close the arithmetic goal");
         let allocations = fact_node_allocations() - before;
@@ -7489,7 +7489,7 @@ fn fixed_state_order_solve_builds_its_theorem_path_with_logarithmic_local_update
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed order path should build one checked fixed-state Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -7838,7 +7838,7 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
             );
             let retained_root = root.clone();
             let before = fact_node_allocations();
-            let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+            let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
                 .expect("smart search must not exceed its deadline")
                 .unwrap_or_else(|| panic!("fixed-state solve should prove the {label} goal"));
             let allocations = fact_node_allocations() - before;
@@ -7890,12 +7890,12 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
             );
             let retained_pure_root = pure_root.clone();
             assert!(
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), &[]).is_none(),
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &[]).is_none(),
                 "omitting the named premise must reject the restricted candidate"
             );
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             let before_restricted = fact_node_allocations();
-            let pure_closed = crate::kernel::search::ProofSearch::try_deduce(
+            let pure_closed = crate::surface::proof::ProofSearch::try_deduce(
                 &(pure_root),
                 std::slice::from_ref(surface_premise),
             )
@@ -8011,7 +8011,7 @@ fn branch_exported_premise_uses_one_selected_anchor_with_logarithmic_work() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the selected anchor should retain the two-premise theorem step");
         let allocations = fact_node_allocations() - before;
@@ -8032,7 +8032,7 @@ fn branch_exported_premise_uses_one_selected_anchor_with_logarithmic_work() {
             closed.certificate().steps()
         );
         for omitted in [&expected_premises[..1], &expected_premises[1..]] {
-            assert!(crate::kernel::search::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -8160,7 +8160,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             );
             let retained_root = root.clone();
             let before = fact_node_allocations();
-            let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+            let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
                 .expect("smart search must not exceed its deadline")
                 .expect("the typed two-premise rule should build one checked Proof descendant");
             let allocations = fact_node_allocations() - before;
@@ -8218,14 +8218,14 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
                 std::slice::from_ref(&upper_premise),
             ] {
                 assert!(
-                    crate::kernel::search::ProofSearch::try_deduce(&(pure_root), omitted).is_none(),
+                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none(),
                     "omitting either theorem premise must reject the restricted candidate"
                 );
                 assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             }
             let before_restricted = fact_node_allocations();
             let pure_closed =
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), &selected_premises)
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &selected_premises)
                     .expect("deduce should retain the checked two-premise rule");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let allocation_bound = allocation_per_step
@@ -8288,7 +8288,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the strict-lower increment path should advance one Proof");
         let allocations = fact_node_allocations() - before;
@@ -8338,13 +8338,13 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             std::slice::from_ref(&upper_premise),
         ] {
             assert!(
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
             );
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
         }
         let before_restricted = fact_node_allocations();
         let pure_closed =
-            crate::kernel::search::ProofSearch::try_deduce(&(pure_root), &strict_selected_premises)
+            crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &strict_selected_premises)
                 .expect("restricted strict-lower solve should advance one Proof");
         let restricted_allocations = fact_node_allocations() - before_restricted;
         let allocation_bound = allocation_per_step
@@ -8441,7 +8441,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed equality rule should build one checked Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -8505,7 +8505,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             std::slice::from_ref(&not_less_than),
         ] {
             assert!(
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
             );
             assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
         }
@@ -8543,7 +8543,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
             .unwrap_or_else(|error| panic!("the named equality plan failed: {error:?}"))
             .expect("the named equality plan should close through checked Proof operations");
         assert!(planned_closed.is_complete());
-        let pure_closed = crate::kernel::search::ProofSearch::try_deduce(&(pure_root), &selected)
+        let pure_closed = crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &selected)
             .expect("deduce should retain the checked equality theorem");
         assert!(ordinary_arithmetic_work_size(pure_closed.certificate().steps()).is_some());
         assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
@@ -8627,7 +8627,7 @@ fn ge_and_not_gt_equality_solve_retains_one_indexed_theorem_application() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed >=/not-> rule should build one checked Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -8646,9 +8646,9 @@ fn ge_and_not_gt_equality_solve_retains_one_indexed_theorem_application() {
             "size {size} fixed-state >=/not-> equality solve retained unexpected steps: {:#?}",
             closed.certificate().steps()
         );
-        assert!(crate::kernel::search::ProofSearch::try_deduce(&root, &selected).is_some());
+        assert!(crate::surface::proof::ProofSearch::try_deduce(&root, &selected).is_some());
         for omitted in [&selected[..1], &selected[1..], &[]] {
-            assert!(crate::kernel::search::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -8730,7 +8730,7 @@ fn le_and_neq_strict_solve_retains_one_indexed_arithmetic_step() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the typed <=/!= rule should build one checked Proof descendant");
         let allocations = fact_node_allocations() - before;
@@ -8745,9 +8745,9 @@ fn le_and_neq_strict_solve_retains_one_indexed_arithmetic_step() {
         );
         assert!(closed.is_complete());
         assert!(ordinary_arithmetic_work_size(closed.certificate().steps()).is_some());
-        assert!(crate::kernel::search::ProofSearch::try_deduce(&root, &selected).is_some());
+        assert!(crate::surface::proof::ProofSearch::try_deduce(&root, &selected).is_some());
         for omitted in [&selected[..1], &selected[1..], &[]] {
-            assert!(crate::kernel::search::ProofSearch::try_deduce(&root, omitted).is_none());
+            assert!(crate::surface::proof::ProofSearch::try_deduce(&root, omitted).is_none());
         }
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -8904,7 +8904,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
             );
             let retained_root = root.clone();
             let before = fact_node_allocations();
-            let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+            let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
                 .expect("smart search must not exceed its deadline")
                 .expect(
                     "the typed symbolic arithmetic rule should build one checked Proof descendant",
@@ -8951,13 +8951,13 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
                 std::slice::from_ref(&selected[1]),
             ] {
                 assert!(
-                    crate::kernel::search::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
+                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), omitted).is_none()
                 );
                 assert!(pure_root.state.shares_state_with(&retained_pure_root.state));
             }
             let before_restricted = fact_node_allocations();
             let pure_closed =
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), selected)
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), selected)
                     .expect("deduce should retain the symbolic arithmetic theorem");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let restricted_bound = bound(label, true, logarithmic_height);
@@ -9054,7 +9054,7 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+        let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
             .expect("smart search must not exceed its deadline")
             .expect("the selected disjunction should close both checked Proof arms");
         let allocations = fact_node_allocations() - before;
@@ -9234,7 +9234,7 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
                 ));
             }
             let before = fact_node_allocations();
-            let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+            let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
                 .expect("smart search must not exceed its deadline")
                 .unwrap_or_else(|| panic!("the {label} should retain its recursive proof"));
             let allocations = fact_node_allocations() - before;
@@ -9446,7 +9446,7 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
             );
             let retained_root = root.clone();
             let before = fact_node_allocations();
-            let closed = crate::kernel::search::ProofSearch::try_solve_closure(&(root))
+            let closed = crate::surface::proof::ProofSearch::try_solve_closure(&(root))
                 .expect("smart search must not exceed its deadline")
                 .unwrap_or_else(|| {
                     panic!(
@@ -9503,7 +9503,7 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
                     .map(|(_, premise)| premise.clone())
                     .collect::<Vec<_>>();
                 assert!(
-                    crate::kernel::search::ProofSearch::try_deduce(&(pure_root), &omitted)
+                    crate::surface::proof::ProofSearch::try_deduce(&(pure_root), &omitted)
                         .is_none(),
                     "omitting a theorem premise must reject the restricted candidate"
                 );
@@ -9511,7 +9511,7 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
             }
             let before_restricted = fact_node_allocations();
             let pure_closed =
-                crate::kernel::search::ProofSearch::try_deduce(&(pure_root), selected)
+                crate::surface::proof::ProofSearch::try_deduce(&(pure_root), selected)
                     .expect("deduce should retain the checked predecessor rule");
             let restricted_allocations = fact_node_allocations() - before_restricted;
             let allocation_bound = allocation_per_step
@@ -10990,7 +10990,7 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
             .expect("the meaningful assignment should advance the execution Proof");
         if size == 16 {
             let retained = progressed.clone();
-            let rejected = crate::kernel::search::ProofSearch::try_fact_transport_from_candidates(
+            let rejected = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
                 &(progressed),
                 &source,
                 &missing,
@@ -11009,7 +11009,7 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
         }
 
         let before = fact_node_allocations();
-        let transported = crate::kernel::search::ProofSearch::try_fact_transport_from_candidates(
+        let transported = crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
             &(progressed),
             &source,
             &source,
@@ -11098,7 +11098,7 @@ fn statement_assignment_step_ignores_unrelated_proof_facts() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let stepped = crate::kernel::search::ProofSearch::try_statement_step(&(root))
+        let stepped = crate::surface::proof::ProofSearch::try_statement_step(&(root))
             .expect("the assignment step should remain available")
             .expect("unrelated facts should not force mutable planning");
         let allocations = fact_node_allocations() - before;
@@ -11220,7 +11220,7 @@ fn contextual_store_step_scales_with_unrelated_named_facts() {
         );
         let retained_root = root.clone();
         let before = fact_node_allocations();
-        let stepped = crate::kernel::search::ProofSearch::try_statement_step(&(root))
+        let stepped = crate::surface::proof::ProofSearch::try_statement_step(&(root))
             .expect("the contextual store step should remain available")
             .expect("the statement-local bounds and resource should prove the store");
         let allocations = fact_node_allocations() - before;
@@ -11316,7 +11316,7 @@ fn checked_statement_step_ignores_unrelated_proof_facts() {
         let retained_root = root.clone();
         // A bare step runs in the whole context: unrelated ambient facts
         // neither block it nor enter its certificate.
-        let stepped = crate::kernel::search::ProofSearch::try_statement_step(&(root))
+        let stepped = crate::surface::proof::ProofSearch::try_statement_step(&(root))
             .expect("the bare statement step should remain available")
             .expect("unrelated ambient facts must not block the bare step");
         assert!(matches!(stepped.certificate().steps(), [ProofStep::Step]));
@@ -11474,7 +11474,7 @@ fn close_invariants_is_a_transactional_constant_local_proof_step() {
         let retained =
             root.with_kernel_state(root.state.retain_invariant_body(scope, &completed).unwrap());
         let retained_core = &retained.execution().unwrap().core;
-        let evidence = retained_core.checked_invariant_lowerings.as_ref().unwrap();
+        let evidence = retained_core.checked_invariant_lowerings().unwrap();
         assert_eq!(evidence.checks(), checks);
         retained
             .state
@@ -11489,13 +11489,13 @@ fn close_invariants_is_a_transactional_constant_local_proof_step() {
             root.execution()
                 .unwrap()
                 .core
-                .checked_invariant_lowerings
+                .checked_invariant_lowerings()
                 .is_none()
         );
         let mut successor_core = retained_core.clone();
         assert!(Arc::ptr_eq(
             evidence,
-            successor_core.checked_invariant_lowerings.as_ref().unwrap()
+            successor_core.checked_invariant_lowerings().unwrap()
         ));
         successor_core.state = ExecutionState::new()
             .with_local("changed", int32_value(1))
@@ -13838,7 +13838,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
             .expect("the selecting fact should make exactly one arm feasible");
         assert_eq!(record.sole_feasible_arm(), Some(true));
         assert!(record.arm_id(false).is_none());
-        let advanced = crate::kernel::search::ProofSearch::try_statement_step(
+        let advanced = crate::surface::proof::ProofSearch::try_statement_step(
             &(split
                 .focus_split_arm(&record, true)
                 .expect("the sole sibling is open")),
@@ -13880,7 +13880,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
                 .all(|fact| !(0..size).any(|index| *fact == indexed_fact(index))),
             "the decided node delta must not copy unrelated ambient facts"
         );
-        let completed = crate::kernel::search::ProofSearch::try_statement_step(&(decided))
+        let completed = crate::surface::proof::ProofSearch::try_statement_step(&(decided))
             .expect("contextual return selection should remain bounded")
             .expect("the continuation return should check with retained branch facts");
         assert!(
@@ -13905,7 +13905,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
         .split_focused_execution_branch()
         .expect("the rejecting fact should retain only the else arm");
     assert_eq!(record.sole_feasible_arm(), Some(false));
-    let advanced = crate::kernel::search::ProofSearch::try_statement_step(
+    let advanced = crate::surface::proof::ProofSearch::try_statement_step(
         &(split
             .focus_split_arm(&record, false)
             .expect("the sole else sibling is open")),
@@ -13945,7 +13945,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
         .expect("the selecting fact should split to the sole then sibling");
     assert!(record.arm_branches[0].is_some() && record.arm_branches[1].is_none());
     assert_eq!(split_proof.branches().count(), 1);
-    let advanced = crate::kernel::search::ProofSearch::try_statement_step(&(split_proof))
+    let advanced = crate::surface::proof::ProofSearch::try_statement_step(&(split_proof))
         .expect("sole-sibling selection should remain bounded")
         .expect("the assignment should produce a checked simple successor");
     let decided = advanced
@@ -13973,7 +13973,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
             .len(),
         0
     );
-    let completed = crate::kernel::search::ProofSearch::try_statement_step(&(decided))
+    let completed = crate::surface::proof::ProofSearch::try_statement_step(&(decided))
         .expect("contextual return selection should remain bounded")
         .expect("the continuation return should check with retained branch facts");
     assert!(
@@ -13993,7 +13993,7 @@ fn decided_execution_branch_retains_one_checked_path_without_copying_context() {
     let (split_proof, record) = root
         .split_focused_execution_branch()
         .expect("the selecting fact should split to the sole then sibling");
-    let advanced = crate::kernel::search::ProofSearch::try_statement_step(&(split_proof))
+    let advanced = crate::surface::proof::ProofSearch::try_statement_step(&(split_proof))
         .expect("sole-sibling selection should remain bounded")
         .expect("the assignment should produce a checked simple successor");
     let decided = advanced
@@ -15408,7 +15408,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
     let mut recorded = SurfacePropositionMap::default();
     recorded.record_lowering(target, &target_kernel).unwrap();
     let (premise, premise_probe) = probe_open_obligations(|| {
-        crate::kernel::search::ProofSearch::available_surface_fact(&root, &recorded, &target_kernel)
+        crate::surface::proof::ProofSearch::available_surface_fact(&root, &recorded, &target_kernel)
     });
     // Raising names the kernel term recursively and never re-lowers it, so
     // it opens no domain obligations, even inside an outer probe.
@@ -15418,7 +15418,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
         "raising a premise records no obligations inside an outer probe"
     );
     let (candidate, outer) = probe_open_obligations(|| {
-        crate::kernel::search::ProofSearch::proposed_surface_goal(&root, &recorded, &target_kernel)
+        crate::surface::proof::ProofSearch::proposed_surface_goal(&root, &recorded, &target_kernel)
     });
     let candidate =
         candidate.expect("a proposed goal can spell its term before proving its domain");

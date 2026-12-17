@@ -2178,7 +2178,10 @@ impl Renderer<'_> {
                     crate::kernel::VolatileAccessKind::Read => "read",
                     crate::kernel::VolatileAccessKind::Write => "write",
                 };
-                self.fmt(format_args!("volatile-{operation}-event#{}(", event.id.0));
+                self.fmt(format_args!(
+                    "volatile-{operation}-event#{}(",
+                    event.id.index()
+                ));
                 self.pointer(&event.pointer);
                 self.push(", ");
                 self.stored_cvalue(event.value.retained());
@@ -2648,22 +2651,23 @@ impl Renderer<'_> {
             return;
         }
         self.depth += 1;
-        match argument {
-            crate::kernel::program_argument!(value) => self.cvalue(value),
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
+        use crate::kernel::PureFunctionArgumentView as Argument;
+        match argument.view() {
+            Argument::Program(value) => self.cvalue(value),
+            Argument::Machine(value) => {
                 self.fmt(format_args!("{}(", value.ty().name()));
                 self.bitvector_operand(value.operand_view());
                 self.push(")");
             }
-            PureFunctionArgument::Integer(value) => self.integer_shared(value),
-            PureFunctionArgument::Algebraic(value) => self.algebraic(value),
+            Argument::Integer(value) => self.integer_shared(value),
+            Argument::Algebraic(value) => self.algebraic(value),
             // The state identity is printed, not elided. A goal that
             // compares the same pure function at two states -- a loop
             // invariant about a sequence, or a ranking measure's pre and post
             // -- differs only in this argument's memory, so eliding it
             // rendered `count(a) < count(a)`: a reader could not tell the two
             // sides apart, and a true goal read as a false one.
-            PureFunctionArgument::ArrayRef {
+            Argument::ArrayRef {
                 point: memory,
                 pointer,
                 element_type,
@@ -3421,7 +3425,7 @@ impl Renderer<'_> {
                 }
             }
             WrittenMachineLeaf::ThreadHandle(id) => {
-                self.fmt(format_args!("thread-handle({})", id.0))
+                self.fmt(format_args!("thread-handle({})", id.index()))
             }
             WrittenMachineLeaf::Variable(variable) => {
                 if crate::kernel::is_load_variable(&variable)
@@ -4226,12 +4230,12 @@ mod tests {
             (ty, var, "uint128(input)".into()),
             (
                 MachineIntegerType::UInt64,
-                KernelTerm::thread_handle(ThreadHandleId(37)),
+                KernelTerm::thread_handle(ThreadHandleId::for_test(37)),
                 "uint64(thread-handle(37))".into(),
             ),
             (
                 MachineIntegerType::UInt64,
-                KernelTerm::thread_handle(ThreadHandleId(39)),
+                KernelTerm::thread_handle(ThreadHandleId::for_test(39)),
                 "uint64(thread-handle(39))".into(),
             ),
         ] {

@@ -51,7 +51,7 @@ impl SharedAddressOffset {
     }
 
     /// One offset node with the index carrier selected for written syntax.
-    pub(crate) fn written_offset_view(&self) -> OffsetView<'_, Self> {
+    pub fn written_offset_view(&self) -> OffsetView<'_, Self> {
         match self.node() {
             KernelAddressOffset::Int32Scaled { byte_width, .. } => OffsetView::Int32Scaled {
                 index: self.written_index().expect("written offset index").clone(),
@@ -264,7 +264,7 @@ impl AddressOffset {
         Self(root)
     }
 
-    pub(crate) fn shared(&self) -> &SharedAddressOffset {
+    pub fn shared(&self) -> &SharedAddressOffset {
         &self.0
     }
 
@@ -279,7 +279,7 @@ impl AddressOffset {
         )
     }
 
-    pub(crate) fn try_from_ref(root: &SharedAddressOffset) -> Result<&Self, &'static str> {
+    pub fn try_from_ref(root: &SharedAddressOffset) -> Result<&Self, &'static str> {
         Self::check_written(root)?;
         Ok(Self::from_ref(root))
     }
@@ -297,7 +297,7 @@ impl AddressOffset {
 
     /// A small address index can carry arbitrarily deep *retained* operands.
     /// Its offset structure itself must stay bounded for source publication.
-    pub(crate) fn is_shallow(&self) -> bool {
+    pub fn is_shallow(&self) -> bool {
         match self.view() {
             OffsetView::Add(left, right) => {
                 !matches!(left.view(), OffsetView::Add(..))
@@ -334,7 +334,7 @@ impl AddressOffset {
     }
 
     /// Borrow the indices of every scaled term in the offset.
-    pub(crate) fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
+    pub fn scaled_operands(&self) -> Vec<&SharedMachineIntegerTerm> {
         let mut values = Vec::new();
         let mut pending = vec![self];
         while let Some(offset) = pending.pop() {
@@ -428,7 +428,9 @@ impl AddressOffset {
 
     /// The folding sum: two constants fold, a zero addend drops, and a
     /// trailing constant joins a sum's trailing constant.
-    pub(crate) fn add(left: Self, right: Self) -> Self {
+    // This is a folding term constructor alongside the other named operations.
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(left: Self, right: Self) -> Self {
         if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
             return Self::constant(left + right);
         }

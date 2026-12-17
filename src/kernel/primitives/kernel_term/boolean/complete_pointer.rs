@@ -39,7 +39,7 @@ impl Hash for KernelPointerEquality {
     }
 }
 impl KernelPointerEquality {
-    pub(crate) fn arguments(&self) -> &[SharedPointer; 2] {
+    pub fn arguments(&self) -> &[SharedPointer; 2] {
         &self.arguments
     }
     pub(crate) fn observe(
@@ -206,7 +206,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn pointer_equal_raw(arguments: [SharedPointer; 2]) -> Self {
+    pub fn pointer_equal_raw(arguments: [SharedPointer; 2]) -> Self {
         Self::intern(
             KernelType::Bool,
             KernelTermNode::PointerEqual(KernelPointerEquality {

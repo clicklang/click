@@ -74,7 +74,7 @@ pub(crate) fn automatic_table_size(ranges: &[FiniteForAllRange]) -> Option<usize
     })
 }
 
-pub(crate) fn automatic_enumeration_fits(goal: &Proposition) -> bool {
+pub fn automatic_enumeration_fits(goal: &Proposition) -> bool {
     let mut variables = Vec::new();
     let body = collect_forall_chain(goal, &mut variables);
     !variables.is_empty()

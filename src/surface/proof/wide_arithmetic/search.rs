@@ -1,7 +1,7 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Closes a `uint64` or `int64` order goal from the listed premises
     /// through their Integer observations. `Err(None)` is any other goal,
     /// which is left to the certificate families; `Err(Some(reason))` is a
@@ -28,14 +28,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // A `uint32` order this route misses keeps the certificate
             // families' refusal, which names the listed premises.
             if carrier == Carrier::UInt32 {
-                return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+                return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                     search_input,
                     carrier,
                     surface_premises,
                 )
                 .map_err(|_| None);
             }
-            return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+            return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                 search_input,
                 carrier,
                 surface_premises,
@@ -73,13 +73,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .find_map(|premise| written(&premise.spelling))
             });
         if let Some(carrier) = stated {
-            return crate::kernel::search::ProofSearch::wide_arithmetic_with(
+            return crate::surface::proof::ProofSearch::wide_arithmetic_with(
                 search_input,
                 carrier,
                 surface_premises,
             );
         }
-        let unsigned = match crate::kernel::search::ProofSearch::wide_arithmetic_with(
+        let unsigned = match crate::surface::proof::ProofSearch::wide_arithmetic_with(
             search_input,
             Carrier::UInt64,
             surface_premises,
@@ -87,7 +87,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             Ok(proof) => return Ok(proof),
             Err(reason) => reason,
         };
-        let signed = match crate::kernel::search::ProofSearch::wide_arithmetic_with(
+        let signed = match crate::surface::proof::ProofSearch::wide_arithmetic_with(
             search_input,
             Carrier::Int64,
             surface_premises,
@@ -490,7 +490,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if applied.is_complete() || applied.goal() != search_input.goal() {
             return Ok(applied);
         }
-        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
             .ok()
             .flatten()
             .ok_or_else(|| Some("the bridged goal did not close".to_string()))

@@ -1066,7 +1066,7 @@ impl PureFactContext {
     /// of this context: one indexed class lookup, no search. Diagnostics use
     /// it to name two reads of one address that are spelled differently,
     /// such as the byte offset `(char *)q + i * 4` and the element `q[i]`.
-    pub(crate) fn addresses_known_equal(&self, left: &Address, right: &Address) -> bool {
+    pub fn addresses_known_equal(&self, left: &Address, right: &Address) -> bool {
         left == right || self.pointers_known_equal(left, right)
     }
 
@@ -1211,7 +1211,7 @@ impl PureFactContext {
                 .into_iter()
                 .rev()
                 .filter_map(|condition| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     EXACT_ORDER_EVIDENCE_VISITS.with(|visits| visits.set(visits.get() + 1));
                     let value = self.condition_facts.stored_value(condition)?;
                     let view = order_view_at_format(condition.producer_view(), value, format)?;
@@ -1872,7 +1872,7 @@ impl PureFactContext {
 
     /// The concrete address used by the alignment decision when the named
     /// pointer is an alias. The planner uses this same address for a rewrite.
-    pub(crate) fn alignment_storage_address(&self, pointer: &Address) -> Option<Address> {
+    pub fn alignment_storage_address(&self, pointer: &Address) -> Option<Address> {
         let storage = self.equality_graph.storage_address(pointer);
         (storage != *pointer).then_some(storage)
     }
@@ -2585,7 +2585,7 @@ impl PureFactContext {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static EXACT_ORDER_EVIDENCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

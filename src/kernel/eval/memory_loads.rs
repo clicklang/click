@@ -4244,7 +4244,7 @@ const LOAD_VARIABLE_RANGE_SIZE: u64 = 1 << 40;
 /// verifier failure, never a silent clear.
 const LOAD_VARIABLE_REGISTRY_CAPACITY: usize = 1_000_000;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static LOAD_VARIABLE_REGISTRY_CAPACITY_OVERRIDE: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
@@ -4263,14 +4263,14 @@ pub(crate) fn typed_pointer_read_variable(value: &Address) -> Option<Variable> {
 }
 
 fn load_variable_registry_capacity() -> usize {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(capacity) = LOAD_VARIABLE_REGISTRY_CAPACITY_OVERRIDE.with(|cell| cell.get()) {
         return capacity;
     }
     LOAD_VARIABLE_REGISTRY_CAPACITY
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static LOAD_VARIABLE_RANGE_OVERRIDE: std::cell::Cell<Option<u64>> =
         const { std::cell::Cell::new(None) };
@@ -4280,7 +4280,7 @@ thread_local! {
 /// `mint_load_variable_identity`. The real range dwarfs the capacity, so a
 /// collision is rare; a test narrows it to make every hash collide.
 fn load_variable_range() -> u64 {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(range) = LOAD_VARIABLE_RANGE_OVERRIDE.with(|cell| cell.get()) {
         return range;
     }
@@ -4288,11 +4288,8 @@ fn load_variable_range() -> u64 {
 }
 
 /// Runs `body` with the registry capacity lowered so a test can reach it.
-#[cfg(test)]
-pub(crate) fn with_load_variable_registry_capacity<T>(
-    capacity: usize,
-    body: impl FnOnce() -> T,
-) -> T {
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_load_variable_registry_capacity<T>(capacity: usize, body: impl FnOnce() -> T) -> T {
     let previous =
         LOAD_VARIABLE_REGISTRY_CAPACITY_OVERRIDE.with(|cell| cell.replace(Some(capacity)));
     let result = body();
@@ -4308,7 +4305,7 @@ pub(crate) fn load_variable_registry_len() -> usize {
 /// Whether a kernel variable id lies in the reserved load-variable id space.
 /// Structural: no registry consultation, so the answer is deterministic
 /// and thread-agnostic.
-pub(crate) fn is_load_variable(variable: &Variable) -> bool {
+pub fn is_load_variable(variable: &Variable) -> bool {
     variable.is_ordinary() && LOAD_VARIABLE_RANGE.contains(&variable.0)
 }
 
@@ -4345,7 +4342,7 @@ fn load_definition(proposition: &Proposition) -> Option<(&Variable, LoadDefiniti
 
 /// A reserved load name equated to itself or to a written read. This
 /// structural test does not consult the name registry.
-pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
+pub fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
     match load_definition(proposition) {
         Some((name, LoadDefinitionOperand::Name(other_name))) => name == other_name,
         Some((_, LoadDefinitionOperand::Read(..))) => true,
@@ -4355,7 +4352,7 @@ pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool 
 
 /// Only a registered name and its own read count as a certified definition.
 /// The read must match the registry's exact load identity and kind.
-pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
+pub fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
     let Some((name, operand)) = load_definition(proposition) else {
         return false;
     };
@@ -4470,7 +4467,7 @@ pub(crate) struct LoadRegistryState {
 }
 
 /// How many load and pointer-load names are registered.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn load_registry_entry_count() -> usize {
     LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().len())
         + crate::kernel::interned_load_count()
@@ -4776,7 +4773,7 @@ thread_local! {
 /// memo: the memo is session-wide and outlives each function, so the first
 /// use of an entry in a function charges its computation, and looking an
 /// entry up charges nothing (see [`ComparisonMemo`]).
-pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> {
+pub fn comparison_form(proposition: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, value) = proposition
         && let Some(decided) = crate::kernel::machine_integer::comparison::closed_condition_value(
             condition.operand_view(),
@@ -5132,7 +5129,7 @@ pub(crate) fn arithmetic_comparison_form(proposition: &Proposition) -> Option<Pr
 /// A cached value at a later state is not this evidence. Never follow a
 /// predecessor, alias, or another pointer read here. A read projection has
 /// one retained source endpoint; looking up that endpoint is not a history walk.
-pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Address> {
+pub fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Address> {
     crate::instrumentation::record_deterministic_work(1);
     let read = pointer.as_loaded_value()?;
     if !matches!(read.displacement.view(), OffsetView::Constant(0)) {
@@ -5519,14 +5516,14 @@ pub(in crate::kernel) fn with_memory_shown_cell<T>(
 /// Whether `proposition` holds by the read-over-write authority alone: its
 /// reads of stored cells, replaced by the values stored there, leave a
 /// constant truth. Such a fact states nothing beyond the memory it reads.
-pub(crate) fn holds_by_read_over_write(proposition: &Proposition) -> bool {
+pub fn holds_by_read_over_write(proposition: &Proposition) -> bool {
     comparison_form(proposition)
         .is_some_and(|resolved| crate::kernel::reasoning::path_facts::solve_builtin_prop(&resolved))
 }
 
 /// Resolve just a direct scalar read for the outcome report. Non-reads and
 /// unresolved reads keep their selected producer, including its written point.
-pub(crate) fn read_over_write_execution_value(value: ExecutionValue) -> ExecutionValue {
+pub fn read_over_write_execution_value(value: ExecutionValue) -> ExecutionValue {
     let Some((format, word)) = value.written_machine() else {
         return value;
     };
@@ -5608,7 +5605,7 @@ fn outcome_cell_word(
 /// Reasoning uses this to consult the state lazily: a load variable in
 /// an equality query is viewed as its load exactly where a load term would
 /// have triggered memory-history evidence.
-pub(crate) fn registered_load_for_variable(variable: &Variable) -> Option<(SharedMemory, Address)> {
+pub fn registered_load_for_variable(variable: &Variable) -> Option<(SharedMemory, Address)> {
     LOAD_VARIABLE_REGISTRY.with(|registry| {
         registry
             .borrow()
@@ -5619,9 +5616,7 @@ pub(crate) fn registered_load_for_variable(variable: &Variable) -> Option<(Share
 
 /// [`registered_load_for_variable`] with the registered read's point, so a
 /// read rebuilt from it is placed where the registered one was.
-pub(crate) fn registered_load_point_for_variable(
-    variable: &Variable,
-) -> Option<(ProgramPoint, Address)> {
+pub fn registered_load_point_for_variable(variable: &Variable) -> Option<(ProgramPoint, Address)> {
     LOAD_VARIABLE_REGISTRY.with(|registry| {
         registry
             .borrow()
@@ -5630,7 +5625,7 @@ pub(crate) fn registered_load_point_for_variable(
     })
 }
 
-pub(crate) fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
+pub fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
     if let Some((read, _)) = registered_written_load_for_variable(variable) {
         return Some(read);
     }
@@ -5696,7 +5691,7 @@ pub(crate) fn registered_scalar_read_term(
 }
 
 /// A selected read's observation data, distinct from its immutable value.
-pub(crate) struct ScalarReadObservation {
+pub struct ScalarReadObservation {
     pub point: ProgramPoint,
     pub pointer: Address,
     pub kind: LoadKind,
@@ -5710,7 +5705,7 @@ mod scalar_reads;
 
 use scalar_reads::{ScalarReadComparisonIdentity, ScalarReadDescriptor};
 
-pub(crate) fn scalar_read_observation(
+pub fn scalar_read_observation(
     operand: crate::kernel::MachineOperandView<'_>,
 ) -> Option<ScalarReadObservation> {
     read_observations::for_operand(operand)
@@ -5805,7 +5800,7 @@ pub(in crate::kernel) fn observed_scalar_read_width(
 }
 
 /// The kind of read a load variable names.
-pub(crate) fn registered_load_kind_for_variable(variable: &Variable) -> Option<LoadKind> {
+pub fn registered_load_kind_for_variable(variable: &Variable) -> Option<LoadKind> {
     LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().get(variable).map(|load| load.kind))
 }
 
@@ -5913,11 +5908,7 @@ pub(crate) fn read_access_width(
 /// for a framing walk: the width its producer recorded, never narrower than
 /// the read itself. A read no producer recorded takes the kind's
 /// conservative width: over-stating a width only shrinks what is separated.
-pub(crate) fn load_term_access_width_at(
-    point: &ProgramPoint,
-    pointer: &Address,
-    kind: LoadKind,
-) -> u32 {
+pub fn load_term_access_width_at(point: &ProgramPoint, pointer: &Address, kind: LoadKind) -> u32 {
     read_access_width(point, pointer, kind)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
@@ -5955,7 +5946,7 @@ pub(crate) fn registered_load_origin_for_variable(
 }
 
 /// [`registered_load_origin_for_variable`] with the origin's point.
-pub(crate) fn registered_load_origin_point_for_variable(
+pub fn registered_load_origin_point_for_variable(
     variable: &Variable,
 ) -> Option<(ProgramPoint, Address)> {
     let read = read_observations::for_variable(variable)?;
@@ -6045,7 +6036,7 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
 }
 
 /// Keep a held descriptor intact when a comparison receives a shared read.
-pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<WrittenMachineRead> {
+pub fn written_read_operand(operand: MachineOperandView<'_>) -> Option<WrittenMachineRead> {
     let operand = operand.written_producer();
     if let Some(variable) = operand.variable() {
         return registered_load_read_for_variable(variable);
@@ -6066,7 +6057,7 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
 /// Conservative read presence for transport planning: structural reads and
 /// reserved names count even when a name has not yet been registered. MemoryState
 /// variable summaries retain the existing single-load presence shortcut.
-pub(crate) fn proposition_mentions_load_variable(proposition: &Proposition) -> bool {
+pub fn proposition_mentions_load_variable(proposition: &Proposition) -> bool {
     if proposition_mentions_structural_read(proposition) {
         return true;
     }
@@ -6290,10 +6281,7 @@ pub(crate) fn canonicalized_offset_index(index: &KernelTerm) -> Option<SharedMac
 }
 
 /// Contract and specification bounds use the same signed displacement.
-pub(crate) fn canonical_int32_offset(
-    index: MachineOperandView<'_>,
-    byte_width: i64,
-) -> AddressOffset {
+pub fn canonical_int32_offset(index: MachineOperandView<'_>, byte_width: i64) -> AddressOffset {
     let root = KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, index);
     let selected = canonicalized_offset_index(&root).expect("an int32 index");
     match selected.operand_view().written_word32() {
@@ -6303,7 +6291,7 @@ pub(crate) fn canonical_int32_offset(
 }
 
 /// Select the read version for a fixture that starts with memory and no program point.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::kernel) fn canonical_read_of_load(
     memory: SharedMemory,
     pointer: &Address,
@@ -6318,7 +6306,7 @@ pub(in crate::kernel) fn canonical_read_of_load(
 }
 
 /// The scalar read named by the version of this cell at `site`.
-pub(crate) fn canonical_read_at(
+pub fn canonical_read_at(
     site: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
@@ -6536,8 +6524,8 @@ thread_local! {
 /// body's result and the number of condition facts that entered a
 /// `PureFactContext` in a non-canonical form. The standing regression for
 /// `docs/internals/canonicalization.md` asserts zero over fixture verification.
-#[cfg(test)]
-pub(crate) fn count_canonical_at_creation_violations<T>(body: impl FnOnce() -> T) -> (T, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn count_canonical_at_creation_violations<T>(body: impl FnOnce() -> T) -> (T, usize) {
     let previous = CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.replace(Some(0)));
     let result = body();
     let violations = CANONICAL_AT_CREATION_VIOLATIONS
@@ -6551,7 +6539,7 @@ pub(crate) fn count_canonical_at_creation_violations<T>(body: impl FnOnce() -> T
 /// exported from a certified store record and cited by certificates through
 /// `at(statement(n).exit, ...)`. Like defining facts, store facts are the
 /// base the invariant rests on and keep their load term.
-pub(crate) fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, value: bool) -> bool {
+pub fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, value: bool) -> bool {
     if !value {
         return false;
     }
@@ -6729,7 +6717,7 @@ pub(crate) fn canonical_condition(view: BooleanOperandView<'_>) -> StoredConditi
 
 /// The canonical form for a condition fact; non-condition propositions pass
 /// through unchanged.
-pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
+pub fn canonical_condition_fact(fact: &Proposition) -> Proposition {
     let Proposition::ConditionIs(condition, value) = fact else {
         return fact.clone();
     };
@@ -6798,10 +6786,7 @@ pub(in crate::kernel) fn same_canonical_int32(
 
 /// Whether two pointer offsets have the same canonical form; the offset
 /// analogue of [`same_canonical_int32`].
-pub(crate) fn offsets_have_same_canonical_form(
-    left: &AddressOffset,
-    right: &AddressOffset,
-) -> bool {
+pub fn offsets_have_same_canonical_form(left: &AddressOffset, right: &AddressOffset) -> bool {
     if left == right {
         return true;
     }
@@ -7088,7 +7073,7 @@ pub(crate) fn load_variable_for_exact_cell(
 /// `bytes` is the access width the version walk uses, and it decides how far
 /// back the walk may go: a store lands on this load exactly when it writes
 /// one of these bytes. It is never narrower than the read itself.
-pub(crate) fn load_variable_for_cell_with_origin(
+pub fn load_variable_for_cell_with_origin(
     at: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
@@ -7106,7 +7091,7 @@ pub(crate) fn load_variable_for_cell_with_origin(
         .unchanged_since(pointer, bytes)
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     duplicate_read_names::observe(&point.seen_memory(), pointer, kind);
     mint_load_variable_at(&point, pointer, kind, origin, bytes)
 }
@@ -7117,8 +7102,8 @@ pub(crate) fn load_variable_for_cell_with_origin(
 /// counts are the work list for removing load variables from facts
 /// (`docs/internals/canonicalization.md`, "Transitional load variables and
 /// shared reads").
-#[cfg(test)]
-pub(crate) mod load_variable_fact_census {
+#[cfg(any(test, feature = "test-support"))]
+pub mod load_variable_fact_census {
     use super::*;
 
     thread_local! {
@@ -7129,9 +7114,7 @@ pub(crate) mod load_variable_fact_census {
 
     /// Runs `run` and returns, per kind of fact, how many admitted facts held
     /// a load variable and one example.
-    pub(crate) fn capture(
-        run: impl FnOnce(),
-    ) -> std::collections::BTreeMap<String, (usize, String)> {
+    pub fn capture(run: impl FnOnce()) -> std::collections::BTreeMap<String, (usize, String)> {
         let previous = COUNTS.with(|counts| counts.replace(Some(Default::default())));
         run();
         COUNTS
@@ -7281,8 +7264,8 @@ pub(crate) mod load_variable_fact_census {
 /// `#[track_caller]` (the wrappers that build reads pass their callers on),
 /// which is the producer still to migrate. Two different points with equal memory are not
 /// reported: that is the precision the migration adds.
-#[cfg(test)]
-pub(crate) mod mixed_read_names {
+#[cfg(any(test, feature = "test-support"))]
+pub mod mixed_read_names {
     use super::*;
 
     type CellKey = ((u32, u32), Address, LoadKind);
@@ -7301,7 +7284,7 @@ pub(crate) mod mixed_read_names {
     }
 
     /// Runs `run` and returns one line per cell named both ways.
-    pub(crate) fn capture(run: impl FnOnce()) -> Vec<String> {
+    pub fn capture(run: impl FnOnce()) -> Vec<String> {
         let previous = CENSUS.with(|census| census.replace(Some(Census::default())));
         run();
         CENSUS
@@ -7370,8 +7353,8 @@ pub(crate) mod mixed_read_names {
 /// assumption-free load equality proves equal is reported. Two writes of one
 /// stored value are two versions, which the read-over-write authority
 /// relates, so they are not reported.
-#[cfg(test)]
-pub(crate) mod duplicate_read_names {
+#[cfg(any(test, feature = "test-support"))]
+pub mod duplicate_read_names {
     use super::*;
 
     #[derive(Default)]
@@ -7387,7 +7370,7 @@ pub(crate) mod duplicate_read_names {
 
     /// Runs `run` and returns one line per load that was given a second name
     /// for a version its cell was already named at.
-    pub(crate) fn capture(run: impl FnOnce()) -> Vec<String> {
+    pub fn capture(run: impl FnOnce()) -> Vec<String> {
         CENSUS.with(|census| census.replace(Some(Census::default())));
         run();
         CENSUS
@@ -7854,8 +7837,8 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
 /// stream, deduplicated by proposition. The equation is kernel-certified by
 /// construction: the load variable represents this load. It must not demand
 /// a checkable assumption derivation downstream.
-#[cfg(test)]
-pub(crate) fn record_load_variable_defining_fact(
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_load_variable_defining_fact(
     variable: Variable,
     load: WrittenMachineRead,
     facts: &mut ExecutionFacts,
@@ -7863,7 +7846,7 @@ pub(crate) fn record_load_variable_defining_fact(
     record_load_variable_defining_fact_with_source(variable, load, facts, None);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_load_variable_defining_fact_with_source(
     variable: Variable,
     load: WrittenMachineRead,
@@ -8090,8 +8073,8 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
 
 /// Whether the selected proposition contains a state-bearing scalar read,
 /// in structural form or through the transitional registered name.
-#[cfg(test)]
-pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub fn proposition_mentions_scalar_read(proposition: &Proposition) -> bool {
     if proposition_mentions_structural_read(proposition) {
         return true;
     }

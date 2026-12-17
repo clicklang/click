@@ -7,7 +7,7 @@ use crate::kernel::ContractBodyProof;
 use crate::kernel::proof::{BranchId, ProofBranch, ProofBranchState, ProofObject, PureFactStore};
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum ProgramContractGoal {
+pub enum ProgramContractGoal {
     Program,
     Returns(String),
     DivergencePolicy(String),
@@ -21,7 +21,7 @@ type ProgramProof = ProofObject<(), ProgramContractGoal, ()>;
 
 /// Opened from declarations, before any function body executes. All global
 /// requirements belong here, rather than being discovered after completion.
-pub(crate) struct ProgramContractProof {
+pub struct ProgramContractProof {
     bodies: ProgramContractBodies,
     requested: BTreeSet<String>,
     declared_diverging: BTreeSet<String>,
@@ -30,7 +30,7 @@ pub(crate) struct ProgramContractProof {
 /// Shared only with the actual function-proof session. Synthetic one-call
 /// proofs create fresh sessions without this program owner.
 #[derive(Clone)]
-pub(crate) struct ProgramContractBodies(Arc<std::sync::Mutex<Option<ProgramState>>>);
+pub struct ProgramContractBodies(Arc<std::sync::Mutex<Option<ProgramState>>>);
 
 impl std::fmt::Debug for ProgramContractBodies {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -139,7 +139,7 @@ impl ProgramState {
     }
 }
 
-pub(crate) struct ProgramTerminationInputs<'a> {
+pub struct ProgramTerminationInputs<'a> {
     pub independent: super::inputs::IndependentTerminationInputs<'a>,
     pub plans: &'a [FunctionTerminationPlan],
     pub assumed_terminating: &'a BTreeSet<String>,
@@ -148,7 +148,7 @@ pub(crate) struct ProgramTerminationInputs<'a> {
     pub has_unselected_functions: bool,
 }
 
-pub(crate) enum ProgramContractFailure {
+pub enum ProgramContractFailure {
     Analysis(TerminationError),
     UnfinishedBody(String),
     Obligation {
@@ -159,20 +159,20 @@ pub(crate) enum ProgramContractFailure {
 
 /// Full completion: ordinary body proofs and the program's closed termination
 /// root travel together. No caller supplies a verdict or completion receipt.
-pub(crate) struct CompletedProgramContracts {
+pub struct CompletedProgramContracts {
     _proof: ProgramProof,
     _bodies: Vec<Arc<ContractBodyProof>>,
     rules: Vec<VerifiedFunctionTerminationRule>,
 }
 
 impl CompletedProgramContracts {
-    pub(crate) fn into_termination_rules(self) -> Vec<VerifiedFunctionTerminationRule> {
+    pub fn into_termination_rules(self) -> Vec<VerifiedFunctionTerminationRule> {
         self.rules
     }
 }
 
 impl ProgramContractProof {
-    pub(crate) fn open_ordinary(
+    pub fn open_ordinary(
         requested: BTreeSet<String>,
         declared_diverging: BTreeSet<String>,
         bodyless_declarations: &BTreeSet<String>,
@@ -254,7 +254,7 @@ impl ProgramContractProof {
         }
     }
 
-    pub(crate) fn bodies(&self) -> ProgramContractBodies {
+    pub fn bodies(&self) -> ProgramContractBodies {
         self.bodies.clone()
     }
 
@@ -262,7 +262,7 @@ impl ProgramContractProof {
     /// the enclosing body proof starts. Preserve native authority for bodies
     /// already completed; explicit independent inputs can prove termination
     /// of other code, but cannot retire any declared body cell.
-    pub(crate) fn bootstrap_termination_rules(
+    pub fn bootstrap_termination_rules(
         &self,
         inputs: ProgramTerminationInputs<'_>,
     ) -> Result<TerminationVerdicts, TerminationError> {
@@ -305,7 +305,7 @@ impl ProgramContractProof {
 
     /// Seal body opening and generate termination requirements. No descent
     /// proof executes here, and this operation cannot complete the contract.
-    pub(crate) fn generate_termination(
+    pub fn generate_termination(
         self,
         inputs: ProgramTerminationInputs<'_>,
     ) -> Result<ProgramTerminationProof, ProgramContractFailure> {
@@ -364,7 +364,7 @@ impl ProgramContractProof {
 
 /// Open generated obligations, with all source inputs retained by their
 /// producer. Proof execution is a separate affine operation.
-pub(crate) struct ProgramTerminationProof {
+pub struct ProgramTerminationProof {
     state: ProgramState,
     obligations: super::obligations::TerminationObligations,
     requested: BTreeSet<String>,
@@ -372,14 +372,14 @@ pub(crate) struct ProgramTerminationProof {
 
 /// This token can only be constructed by proof execution after discharging
 /// every declared goal. Successful completion accepts no checking inputs.
-pub(crate) struct ProvedProgramContracts {
+pub struct ProvedProgramContracts {
     pub(super) proof: ProgramProof,
     pub(super) bodies: Vec<Arc<ContractBodyProof>>,
     pub(super) rules: Vec<VerifiedFunctionTerminationRule>,
 }
 
 impl ProvedProgramContracts {
-    pub(crate) fn complete(self) -> CompletedProgramContracts {
+    pub fn complete(self) -> CompletedProgramContracts {
         CompletedProgramContracts {
             _proof: self.proof,
             _bodies: self.bodies,
@@ -389,7 +389,7 @@ impl ProvedProgramContracts {
 }
 
 impl ProgramTerminationProof {
-    pub(crate) fn into_ordinary_scope(self) -> Arc<super::ordinary::OrdinaryTerminationScope> {
+    pub fn into_ordinary_scope(self) -> Arc<super::ordinary::OrdinaryTerminationScope> {
         super::ordinary::OrdinaryTerminationScope::new(self.state, self.obligations, self.requested)
     }
 

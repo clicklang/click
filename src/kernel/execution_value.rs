@@ -101,11 +101,11 @@ impl ProgramValue {
         }
     }
 
-    pub(crate) fn int64_literal(value: i64) -> Self {
+    pub fn int64_literal(value: i64) -> Self {
         Self::Int64(RetainedInt64::literal(value as u64))
     }
 
-    pub(crate) fn uint64_literal(bits: u64) -> Self {
+    pub fn uint64_literal(bits: u64) -> Self {
         Self::UInt64(RetainedUInt64::literal(bits))
     }
 
@@ -259,7 +259,7 @@ impl ExecutionValue {
                 let _conversion = crate::omt_census::enter_if(output.get().is_none(), "old_form");
                 output.get_or_init(|| {
                     let value = self.clone().into_native();
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     if matches!(value, ProgramValue::Float32(_) | ProgramValue::Float64(_)) {
                         crate::kernel::KernelTermExport::record_float_output();
                     } else if value.written_integer_root().is_some() {
@@ -279,7 +279,7 @@ impl ExecutionValue {
                 match root.program_value_output().expect("stored program value") {
                     std::borrow::Cow::Borrowed(value) => value,
                     std::borrow::Cow::Owned(value) => output.get_or_init(|| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if value.written_integer_root().is_some() {
                             root.record_boxed_machine_output();
                         }
@@ -310,7 +310,7 @@ impl ExecutionValue {
         }
     }
     /// The type of the pointer this value holds, read without exporting it.
-    pub(crate) fn pointer_type(&self) -> Option<ProgramType> {
+    pub fn pointer_type(&self) -> Option<ProgramType> {
         self.shared_pointer()
             .map(|pointer| pointer.node().program_type)
     }
@@ -323,9 +323,7 @@ impl ExecutionValue {
     }
 
     /// Read the pointer's class without exporting its address, bounds or count.
-    pub(crate) fn pointer_object_class(
-        &self,
-    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+    pub fn pointer_object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
         if let Some(pointer) = self.shared_pointer() {
             return pointer
                 .retained_nonaddress_metadata()
@@ -344,7 +342,7 @@ impl ExecutionValue {
     }
 
     /// The defining cell of an undisplaced pointer read at an outcome boundary.
-    pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
+    pub fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
         let pointer = self.shared_pointer()?;
         if pointer
             .element_count_root()
@@ -379,7 +377,7 @@ impl ExecutionValue {
 
     /// The word as the producing execution value presents it at a program
     /// boundary. Imported arguments can retain their own carrier and spelling.
-    pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    pub fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         if let Self::Shared(root) = self {
             if let Some(slot) = root.written_machine_slot()
                 && let Some(producer) = slot.root()
@@ -467,7 +465,7 @@ impl ExecutionValue {
         }
     }
 
-    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
+    pub fn resource_argument_at_type(self, expected: ProgramType) -> Self {
         let actual = self.program_type();
         if actual != expected && actual.is_pointer() && actual.pointer_types_compatible(expected) {
             self.with_pointer_binding(expected)
@@ -561,7 +559,7 @@ impl ExecutionValue {
         }
     }
 
-    pub(crate) fn float(&self) -> Option<FloatOperandView<'_>> {
+    pub fn float(&self) -> Option<FloatOperandView<'_>> {
         match self {
             Self::Shared(root) => FloatOperandView::from_shared(root),
             Self::Native(value) => FloatOperandView::from_value(value),
@@ -621,7 +619,7 @@ impl ExecutionValue {
     /// [`Self::into_native`], with the export's refusal for a shared term
     /// whose written word has no native carrier.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn try_into_native(self) -> Result<ProgramValue, &'static str> {
+    pub fn try_into_native(self) -> Result<ProgramValue, &'static str> {
         match self {
             Self::Native(value) => Ok(value),
             Self::Shared(term) => {
@@ -872,7 +870,7 @@ impl StoredMemoryValue {
     pub fn native(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }
-    pub(crate) fn value(&self) -> &ExecutionValue {
+    pub fn value(&self) -> &ExecutionValue {
         self.0.value.value()
     }
     pub(crate) fn with_native_value(&self, value: ProgramValue) -> Self {
@@ -944,7 +942,7 @@ impl StoredMemoryValue {
     pub(crate) fn into_native(self) -> ProgramValue {
         self.into_value().into_native()
     }
-    pub(crate) fn program_type(&self) -> ProgramType {
+    pub fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
     }
 
@@ -1322,7 +1320,7 @@ impl StoredExecutionValue {
         self.0.value.value().native_payload()
     }
 
-    pub(crate) fn same_retained_root(&self, other: &Self) -> bool {
+    pub fn same_retained_root(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
             || matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b)
     }
@@ -1339,7 +1337,7 @@ impl StoredExecutionValue {
     /// Preserve an exact native-payload comparison at a compatibility consumer.
     /// Storage equality can identify different machine spellings of one word;
     /// an outcome refresh must retain the earlier, stricter payload contract.
-    pub(crate) fn same_native_value(&self, other: &Self) -> bool {
+    pub fn same_native_value(&self, other: &Self) -> bool {
         self.same_retained_root(other)
             || self
                 .0
@@ -2071,7 +2069,7 @@ mod float_cell_key_tests {
 /// inputs; producer roots survive every clone and handoff without exporting.
 /// Equality follows native syntax, separately from execution observation keys.
 #[derive(Clone, Debug)]
-pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
+pub struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 
 #[derive(Debug)]
 struct RetainedProgramData {
@@ -2195,7 +2193,7 @@ impl RetainedProgramValue {
 /// The discriminants match the corresponding written machine constructors.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 #[repr(isize)]
-pub(crate) enum WrittenOperandLeaf {
+pub enum WrittenOperandLeaf {
     Literal(SharedMachineLeaf) = 0,
     Variable(super::RetainedMachineVariable) = 1,
     Shared(SharedMachineLeaf) = 18,
@@ -2487,13 +2485,13 @@ impl RetainedProgramValue {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
     }
 
-    pub(crate) fn value(&self) -> &ExecutionValue {
+    pub fn value(&self) -> &ExecutionValue {
         self.0.value.value()
     }
 
     /// Naming a pointer-sized integer uses its numeric word. Other values
     /// keep the producer selected by the declaration or recorded point.
-    pub(crate) fn numeric_value(&self) -> Self {
+    pub fn numeric_value(&self) -> Self {
         let value = match &self.0.value {
             StoredProgramPayload::Value(value) => value,
             StoredProgramPayload::PointerInteger { word, .. } => {
@@ -2513,11 +2511,11 @@ impl RetainedProgramValue {
         }
     }
 
-    pub(crate) fn program_type(&self) -> ProgramType {
+    pub fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
     }
 
-    pub(crate) fn pointer_address(&self) -> Option<Address> {
+    pub fn pointer_address(&self) -> Option<Address> {
         let StoredProgramPayload::Value(value) = &self.0.value else {
             return None;
         };
@@ -2536,16 +2534,14 @@ impl RetainedProgramValue {
         }
     }
 
-    pub(crate) fn pointer_object_class(
-        &self,
-    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+    pub fn pointer_object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.pointer_object_class(),
             StoredProgramPayload::PointerInteger { .. } => None,
         }
     }
 
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         self.0.value.root()
     }
 
@@ -2603,7 +2599,7 @@ impl RetainedProgramValue {
     }
 
     /// The thin pointer's written address and whether it is also its provenance.
-    pub(crate) fn written_thin_pointer_address(&self) -> Option<(Address, bool)> {
+    pub fn written_thin_pointer_address(&self) -> Option<(Address, bool)> {
         let StoredProgramPayload::Value(value) = &self.0.value else {
             return None;
         };
@@ -2628,7 +2624,7 @@ impl RetainedProgramValue {
 
     /// Recover a captured root or construct the exact descriptor the input names.
     /// A declared variable may name a read elsewhere and still denotes that variable here.
-    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+    pub fn producer_root(&self) -> Option<KernelTerm> {
         match &self.0.value {
             StoredProgramPayload::Value(_) => self.written_operand_root().cloned(),
             StoredProgramPayload::PointerInteger { .. } => None,
@@ -2705,8 +2701,8 @@ impl RetainedProgramValue {
         Some((&word.numeric, &word.pointer))
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_written_machine_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_written_machine_output(&self) -> bool {
         self.0
             .word_output
             .get()
@@ -2738,13 +2734,13 @@ impl RetainedProgramValue {
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn old_form(&self) -> &ProgramValue {
+    pub fn old_form(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }
-    pub(crate) fn into_native_compat(self) -> ProgramValue {
+    pub fn into_native_compat(self) -> ProgramValue {
         self.into_value().into_native()
     }
-    pub(crate) fn into_value(self) -> ExecutionValue {
+    pub fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
             Ok(data) => data.value.into_value(),
             Err(data) => data.value.value().clone(),

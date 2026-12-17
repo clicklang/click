@@ -7,7 +7,7 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Vec<MemoryRange> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("borrow_aliases");
         // Rebase through the indexed, directly stated equalities before scaling
         // element offsets. An equality such as w == p + 1 relates different pointer
@@ -34,7 +34,7 @@ impl crate::kernel::search::ProofSearch<BorrowLedger> {
         range: &MemoryRange,
         assumptions: &PureFactContext,
     ) -> Result<(), BorrowRefusal> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("borrow_access");
         // This barrier only restricts otherwise owner-authorized writes.
         // With no active memory borrows there is nothing to compare, regardless

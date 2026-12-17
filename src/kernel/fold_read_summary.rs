@@ -631,7 +631,9 @@ impl BodyChecker<'_> {
 
 #[cfg(test)]
 mod framing;
-#[cfg(test)]
-pub(crate) use framing::{
+#[cfg(any(test, feature = "test-support"))]
+mod registry;
+#[cfg(any(test, feature = "test-support"))]
+pub use registry::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };

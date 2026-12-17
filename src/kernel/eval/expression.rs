@@ -4533,10 +4533,7 @@ fn read_retained_lvalue_paths_without_ranges(
 /// specification read `at(point, &name)` names after the object has left
 /// scope. `None` unless the evaluation is one path to a pointer with no
 /// obligation.
-pub(crate) fn recorded_local_address(
-    state: &ExecutionState,
-    name: &BindingName,
-) -> Option<ProgramValue> {
+pub fn recorded_local_address(state: &ExecutionState, name: &BindingName) -> Option<ProgramValue> {
     if !state.locals().binds(name.clone()) {
         return None;
     }

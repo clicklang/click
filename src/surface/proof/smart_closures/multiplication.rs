@@ -2,7 +2,7 @@
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_multiply_order_using(
         input: &Proof<'a>,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],

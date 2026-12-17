@@ -1699,20 +1699,16 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
         StoredConditionTerm::address_equal(&alias.clone(), &global),
         true,
     );
-    let recorded = [
-        crate::kernel::RecordedWrites {
-            accesses: [(alias.clone(), crate::kernel::AccessExtent::from(4))].into(),
-            ..Default::default()
-        },
-        crate::kernel::RecordedWrites {
-            ranges: vec![(
-                crate::kernel::test_terms::int32_literal_range(alias, 0, 1),
-                crate::kernel::intern_memory(before),
-            )],
-            ..Default::default()
-        },
-    ];
-    for writes in &recorded {
+    let mut single = crate::kernel::RecordedWrites::default();
+    single
+        .accesses
+        .insert((alias.clone(), crate::kernel::AccessExtent::from(4)));
+    let mut range = crate::kernel::RecordedWrites::default();
+    range.ranges.push((
+        crate::kernel::test_terms::int32_literal_range(alias, 0, 1),
+        crate::kernel::intern_memory(before),
+    ));
+    for writes in [&single, &range] {
         crate::kernel::check_empty_contract_write_footprint(
             &pre_state,
             writes,

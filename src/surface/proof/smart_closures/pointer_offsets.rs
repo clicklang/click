@@ -337,7 +337,7 @@ fn is_pointer_equation(goal: &Proposition) -> bool {
         || view.pointer_offsets().is_some()
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Ambient discovery selects bounded connected premises; replay keeps the
     /// identical selected-source emitter used by deduce.
     pub(in crate::surface::proof) fn try_pointer_translation_closure(

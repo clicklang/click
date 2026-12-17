@@ -491,15 +491,6 @@ impl<'a> Proof<'a> {
                     "contract closing for `{label}` path {index}: unexpected returned resource claim {key:?}"
                 ));
             }
-            #[cfg(test)]
-            Refusal::Pending(kind) => {
-                return self
-                    .step_error(format!(
-                        "`{label}` path {index} still needs to prove {}",
-                        kind.description()
-                    ))
-                    .with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof);
-            }
             Refusal::Incomplete(reason) => {
                 return self
                     .step_error(format!(

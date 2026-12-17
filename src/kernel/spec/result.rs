@@ -341,7 +341,7 @@ impl SpecValue {
             observed => observed,
         })
     }
-    pub(crate) fn comparison(
+    pub fn comparison(
         &self,
         op: ComparisonOperator,
         right: &Self,
@@ -1020,7 +1020,7 @@ impl SpecCallArgument {
 impl crate::kernel::StoredProgramValue {
     /// Lower a captured program value into a mathematical function's argument
     /// with the same carrier used when that application is evaluated.
-    pub(crate) fn pure_call_argument(&self) -> PureFunctionArgument {
+    pub fn pure_call_argument(&self) -> PureFunctionArgument {
         if let Some(root) = self.root()
             && let Some(argument) = root.written_argument()
         {

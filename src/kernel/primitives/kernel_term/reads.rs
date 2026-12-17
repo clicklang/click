@@ -88,15 +88,15 @@ impl KernelMemoryRead {
             observation: None,
         }
     }
-    pub(crate) fn at(point: impl Into<ProgramPoint>, address: &Address) -> Self {
+    pub fn at(point: impl Into<ProgramPoint>, address: &Address) -> Self {
         Self::new(point.into(), address.shared().clone())
     }
 
-    pub(crate) fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
+    pub fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
         (&self.point, &self.address)
     }
     #[cfg_attr(test, track_caller)]
-    pub(crate) fn written_read(&self, kind: LoadKind) -> WrittenMachineRead {
+    pub fn written_read(&self, kind: LoadKind) -> WrittenMachineRead {
         WrittenMachineRead::named(
             self.point.clone(),
             Box::new(self.address.export().expect("written read address")),
@@ -118,7 +118,7 @@ impl KernelMemoryRead {
         self.scalar_operand(format, kind)
     }
 
-    pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
+    pub fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
         KernelTerm::shared_scalar_read_descriptor(format, &self.point, &self.address, kind)
     }
 
@@ -175,7 +175,7 @@ impl KernelTermImport {
 impl KernelTerm {
     /// Retain a pointer result only when its producer already retained a read
     /// definition. This reads term metadata, never hypotheses or stored values.
-    pub(crate) fn retained_pointer_read(value: &Pointer) -> Option<Self> {
+    pub fn retained_pointer_read(value: &Pointer) -> Option<Self> {
         // Later arithmetic and ordinary pointer values belong to their own
         // producer slices. Do not clone or hash a growing displacement merely
         // to ask whether it is an undisplaced read atom.
@@ -196,7 +196,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn shared_pointer_read(
+    pub fn shared_pointer_read(
         value: SharedPointer,
         point: ProgramPoint,
         address: SharedAddress,
@@ -323,7 +323,7 @@ impl KernelTerm {
 
     /// The selected read descriptor without populating its compatibility leaf.
     /// Compared reads can carry the producer's original spelling.
-    pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
+    pub fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -340,7 +340,7 @@ impl KernelTerm {
     }
 
     /// Borrow a cached producer's address or the address stored directly in the read.
-    pub(crate) fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    pub fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
         let IntegerReadForm::Descriptor {
             point,
             address,
@@ -448,19 +448,19 @@ impl KernelTerm {
         }))
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_cached_machine_leaf(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_machine_leaf(&self) -> bool {
         self.0.machine_leaf.0.get().is_some()
     }
 
     /// A boxed program argument is an output. A retained read or call
     /// descriptor can be present before an output is requested.
-    #[cfg(test)]
-    pub(crate) fn has_exported_machine_leaf(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_exported_machine_leaf(&self) -> bool {
         self.has_boxed_machine_output()
     }
 
-    pub(crate) fn scalar_read_descriptor(
+    pub fn scalar_read_descriptor(
         format: MachineIntegerType,
         point: &ProgramPoint,
         address: &Address,
@@ -479,7 +479,7 @@ impl KernelTerm {
 
     /// Retain the selected common address. This only constructs read syntax;
     /// memory selection, access evidence and value resolution stay with callers.
-    pub(crate) fn shared_scalar_read_descriptor(
+    pub fn shared_scalar_read_descriptor(
         format: MachineIntegerType,
         point: &ProgramPoint,
         address: &SharedAddress,

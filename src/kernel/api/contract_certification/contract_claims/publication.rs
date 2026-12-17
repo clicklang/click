@@ -6,7 +6,7 @@ use crate::kernel::proof::{OutcomeExecutionFacts, OutcomeIdentity, OutcomeProofC
 /// Created alongside the checked path, from the producer's own inputs. The
 /// specification and ordinary outcome goal retain the same generative binding.
 #[derive(Clone)]
-pub(crate) struct PublishedFunctionOutcome {
+pub struct PublishedFunctionOutcome {
     identity: OutcomeIdentity,
     version: Arc<()>,
     function: ProgramFunction,
@@ -154,10 +154,10 @@ impl PublishedFunctionOutcome {
         self.return_status.as_ref()
     }
 
-    pub(crate) fn specification(&self) -> &FunctionSpecification {
+    pub fn specification(&self) -> &FunctionSpecification {
         &self.specification
     }
-    pub(crate) fn theorem(&self) -> &Theorem {
+    pub fn theorem(&self) -> &Theorem {
         &self.theorem
     }
 

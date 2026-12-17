@@ -32,17 +32,17 @@ pub(super) fn checked_call_type_fact(
 /// The predicate name of the fact that the object `p` points to is of
 /// `class`: `object_type[T]` for the C type `T` of `class`, written
 /// `is_a<T>(p)` in Surface.
-pub(crate) fn object_type_predicate_name(class: &effective_type::CAccessClass) -> String {
+pub fn object_type_predicate_name(class: &effective_type::CAccessClass) -> String {
     format!("object_type[{}]", object_class_spelling(class))
 }
 
 /// Whether `name` is an [`object_type_predicate_name`].
-pub(crate) fn is_object_type_predicate_name(name: &str) -> bool {
+pub fn is_object_type_predicate_name(name: &str) -> bool {
     object_type_predicate_spelling(name).is_some()
 }
 
 /// The C type an [`object_type_predicate_name`] names.
-pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
+pub fn object_type_predicate_spelling(name: &str) -> Option<&str> {
     name.strip_prefix("object_type[")?.strip_suffix(']')
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
 /// one `is_a<T>(p)` can write: `struct S`, or a pointer to one, `struct
 /// S*`. The struct's identity is its tag, so the class is known without its
 /// layout.
-pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
+pub fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
     use effective_type::{CAccessClass, CPointeeBase, CStructClass};
     let spelling = object_type_predicate_spelling(name)?;
     let without_stars = spelling.trim_end_matches('*');
@@ -72,7 +72,7 @@ pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::
 
 /// The C type of an object class: `struct S`, or a pointer to one,
 /// `struct S*`. A class with no C spelling keeps the kernel's.
-pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
+pub fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
     use effective_type::{CAccessClass, CPointeeBase};
     match class {
         CAccessClass::Struct(class) => format!("struct {}", class.tag()),
@@ -85,7 +85,7 @@ pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> Str
 }
 
 /// Whether `fact` is a receipt made by [`checked_call_type_fact`].
-pub(crate) fn is_checked_call_type_fact(fact: &Proposition) -> bool {
+pub fn is_checked_call_type_fact(fact: &Proposition) -> bool {
     matches!(
         fact,
         Proposition::Predicate { name, arguments }

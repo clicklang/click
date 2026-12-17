@@ -7882,19 +7882,6 @@ fn finite_forall_pairs_keep_nearest_first_order_for_unequal_domains() {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.9s in the parallel gate"]
-fn false_quantified_frame_does_not_exhaust_a_small_load_registry() {
-    crate::kernel::eval::with_load_variable_registry_capacity(1000, || {
-        let source = "verifying \"probe.c\"; int32 untouched_element(int32* a) { owns a[0..1000000]; ensures result == old(a[2]); ensures (0..1000000).all(|k| { a[k] == old(a[k]) }); }";
-        let c = "int32 untouched_element(int32* a) { unsigned char* b; b = (unsigned char*)(void*) a; b[5] = 7; return a[2]; }";
-        let error = crate::surface::verify_c_sources(source, &[("probe.c", c)])
-            .expect_err("the whole range is changed");
-        assert!(error.message().contains(".all"), "{}", error.message());
-    });
-}
-
-#[test]
 fn lazy_finite_forall_certificates_require_exact_complete_instance_tables() {
     let k = Variable(92_113);
     let bits = int32_var(k);

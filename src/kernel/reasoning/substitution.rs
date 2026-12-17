@@ -704,7 +704,7 @@ pub(crate) fn substitute_pointer_variable_in_proposition(
 }
 
 /// Bind a pointer witness without discarding its subobject provenance.
-pub(crate) fn substitute_pointer_value_in_proposition(
+pub fn substitute_pointer_value_in_proposition(
     proposition: &Proposition,
     from: Variable,
     to: &Pointer,
@@ -3061,7 +3061,7 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
 /// capture avoidance for constructor-match binders; this traversal adds the
 /// proposition-quantifier layer that its leaf-only proposition API
 /// deliberately does not cross.
-pub(crate) fn substitute_algebraic_variable_in_proposition(
+pub fn substitute_algebraic_variable_in_proposition(
     proposition: &Proposition,
     from: Variable,
     to: &AlgebraicTerm,
@@ -3796,13 +3796,13 @@ fn collect_pointer_bound_variables(pointer: &Address, variables: &mut BTreeSet<V
     collect_pointer_offset_bound_variables(&pointer.offset, variables);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static MEMORY_BOUND_CELL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A debug cross-check's own whole collection is not counted.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn count_memory_bound_cell_visit() {
     if !crate::instrumentation::in_uncharged_debug_check() {
         MEMORY_BOUND_CELL_VISITS.with(|count| count.set(count.get() + 1));
@@ -3856,7 +3856,7 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
         collect_machine_bound_variables(contents.allocation_size().byte_root(), variables);
     }
     for (pointer, value) in memory.cells.concrete().iter() {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         count_memory_bound_cell_visit();
         collect_pointer_bound_variables(pointer, variables);
         collect_expression_value_bound_variables(value.value(), variables);
@@ -3919,7 +3919,7 @@ fn collect_memory_bound_variables_entering(
     for change in base.cells.concrete().diff(memory.cells.concrete()) {
         let pointer = change.key();
         if let Some(value) = memory.cells.concrete().get(pointer) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             count_memory_bound_cell_visit();
             collect_pointer_bound_variables(pointer, variables);
             collect_expression_value_bound_variables(value.value(), variables);
@@ -4850,7 +4850,7 @@ fn collect_shared_integer_bound_variables_seen(
 /// here would make a proof object appear instantiated while leaving an
 /// occurrence of the old variable behind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum IntegerPureSubstitutionError {
+pub enum IntegerPureSubstitutionError {
     UnsupportedCarrier,
     UnsupportedSort,
     WorkLimitExceeded,
@@ -4918,7 +4918,7 @@ pub(crate) fn substitute_machine_constant_in_pure_proposition(
 // TODO((B) SharedIntegerTerm Deref removal): the walker reads the
 // replacement's native form until `TermRewrite::for_integer_variables`
 // takes a shared one.
-pub(crate) fn substitute_shared_integer_variable_in_pure_proposition(
+pub fn substitute_shared_integer_variable_in_pure_proposition(
     proposition: &Proposition,
     from: Variable,
     to: &SharedIntegerTerm,
@@ -5724,6 +5724,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term(
     BitvectorSubstitution::from_operand(from, to).algebraic_term(term)
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
     expression: &ProgramExpression,
     from: Variable,

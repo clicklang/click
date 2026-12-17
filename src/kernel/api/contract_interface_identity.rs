@@ -91,7 +91,7 @@ struct Names<'a> {
     canonical_binders: &'a mut Vec<GeneratedBinderId>,
     bindings: BTreeMap<BindingName, BindingName>,
     next: usize,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     visits: usize,
 }
 
@@ -101,13 +101,13 @@ impl<'a> Names<'a> {
             canonical_binders,
             bindings: BTreeMap::new(),
             next: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             visits: 0,
         }
     }
 
     fn visit(&mut self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.visits += 1;
         }

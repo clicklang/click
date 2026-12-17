@@ -36,7 +36,7 @@ impl Drop for GuardedReadSelectionScope {
 /// Check a local proposition proof with guarded reads available for selection.
 /// The caller can check the original proof with ordinary propagation if the
 /// selection missed. The child proof never modifies its parent fact store.
-pub(crate) fn with_guarded_read_selection<T>(check: impl FnOnce() -> T) -> (T, bool) {
+pub fn with_guarded_read_selection<T>(check: impl FnOnce() -> T) -> (T, bool) {
     if GUARDED_READ_SELECTION.get() != GuardedReadSelection::Eager {
         return (check(), false);
     }
@@ -520,7 +520,7 @@ impl PureFactContext {
         self
     }
 
-    pub(crate) fn has_guarded_read_watches(&self) -> bool {
+    pub fn has_guarded_read_watches(&self) -> bool {
         !self.exact_propagation.guarded_read_watches.is_empty()
     }
 

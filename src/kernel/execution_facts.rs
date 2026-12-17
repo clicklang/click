@@ -30,27 +30,27 @@ fn take_context_block_probes() -> usize {
     CONTEXT_BLOCK_PROBES.with(|probes| probes.replace(0))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INDEXED_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static MERGED_INDEX_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many indexed facts appends have merged into a built index on this
 /// thread: the smaller side of each merge.
-#[cfg(test)]
-pub(crate) fn merged_index_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn merged_index_facts() -> usize {
     MERGED_INDEX_FACTS.with(std::cell::Cell::get)
 }
 
 /// How many facts streams have indexed from scratch on this thread, when a
 /// lookup first asked for their membership.
-#[cfg(test)]
-pub(crate) fn indexed_execution_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn indexed_execution_facts() -> usize {
     INDEXED_FACTS.with(std::cell::Cell::get)
 }
 
@@ -245,7 +245,7 @@ impl FactIndexes {
         } else {
             (other, self)
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         MERGED_INDEX_FACTS.with(|merged| merged.set(merged.get() + smaller.exact.len()));
         for (fact, count) in smaller.exact {
             count_up!(larger.exact, fact, count);
@@ -424,7 +424,7 @@ impl ExecutionFacts {
     /// (a path's case facts) keeps them current through each push and every
     /// fork shares them, rather than each fork indexing its whole history
     /// when first asked.
-    pub(crate) fn ensure_indexed(&self) {
+    pub fn ensure_indexed(&self) {
         self.indexes();
     }
     /// Drops the membership indexes, for a stream about to be extended by
@@ -494,7 +494,7 @@ impl ExecutionFacts {
     pub fn to_vec(&self) -> Vec<ExecutionPureFact> {
         self.iter().cloned().collect()
     }
-    pub(crate) fn contains_proposition(&self, proposition: &Proposition) -> bool {
+    pub fn contains_proposition(&self, proposition: &Proposition) -> bool {
         self.indexes().contains_proposition(proposition)
     }
     /// An expression consumer can use a guard indexed by its producer, without
@@ -550,7 +550,7 @@ impl ExecutionFacts {
         }
         data.len += 1;
     }
-    pub(crate) fn push(&mut self, fact: ExecutionPureFact) {
+    pub fn push(&mut self, fact: ExecutionPureFact) {
         self.push_shared(Arc::new(fact));
     }
     /// Interface joins keep the first occurrence, including its producer metadata.
@@ -587,7 +587,7 @@ impl ExecutionFacts {
         data.blocks.append(std::mem::take(&mut other.blocks));
         other.len = 0;
     }
-    pub(crate) fn extend_shared(&mut self, other: &Self) {
+    pub fn extend_shared(&mut self, other: &Self) {
         self.append(&mut other.clone());
     }
     fn fresh_context_facts(&self, facts: &ContextFacts) -> Vec<Arc<ExecutionPureFact>> {
@@ -779,7 +779,7 @@ impl ExecutionFacts {
     }
     /// Retain selected occurrences, not selected object addresses: the same
     /// shared fact can occur more than once in a producer stream.
-    pub(crate) fn selected(&self, indices: &[usize]) -> Self {
+    pub fn selected(&self, indices: &[usize]) -> Self {
         debug_assert!(indices.windows(2).all(|pair| pair[0] < pair[1]));
         debug_assert!(indices.last().is_none_or(|index| *index < self.len()));
         if indices.len() == self.len() {
@@ -850,8 +850,8 @@ impl ExecutionFacts {
         data.blocks = imbl::vector![FactBlock::Facts(Arc::new(facts))];
         data.indexes = std::sync::OnceLock::new();
     }
-    #[cfg(test)]
-    pub(crate) fn pop(&mut self) -> Option<ExecutionPureFact> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pop(&mut self) -> Option<ExecutionPureFact> {
         if self.is_empty() {
             return None;
         }
@@ -880,14 +880,14 @@ impl ExecutionFacts {
         // Copy only the selected object, including its producer metadata.
         Arc::make_mut(&mut Arc::make_mut(facts)[index])
     }
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
     /// The facts after `ancestor`'s length, for a stream built by cloning
     /// `ancestor` and appending to it: whole plain blocks of the shared prefix
     /// are passed over by their length and the prefix is not compared, so
     /// the work is the suffix's. `None` when the stream is shorter.
-    pub(crate) fn appended_since(&self, ancestor: &Self) -> Option<Self> {
+    pub fn appended_since(&self, ancestor: &Self) -> Option<Self> {
         if self.shares_storage_with(ancestor) {
             return Some(Self::new());
         }
@@ -956,7 +956,7 @@ impl ExecutionFacts {
 fn block_fact_indexes(blocks: &imbl::Vector<FactBlock>) -> MembershipIndexes {
     let mut indexes = FactIndexes::default();
     let mut index = |fact: &Arc<ExecutionPureFact>| {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         INDEXED_FACTS.with(|count| count.set(count.get() + 1));
         indexes.insert(fact)
     };
@@ -1149,21 +1149,21 @@ impl PartialEq<[ExecutionPureFact]> for ExecutionFacts {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StorageSample {
-    pub(crate) paths: usize,
-    pub(crate) logical_facts: usize,
-    pub(crate) fact_values: usize,
-    pub(crate) vector_chunks: usize,
+pub struct StorageSample {
+    pub paths: usize,
+    pub logical_facts: usize,
+    pub fact_values: usize,
+    pub vector_chunks: usize,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static STORAGE_SAMPLES: std::cell::RefCell<Option<[StorageSample; 2]>> = const { std::cell::RefCell::new(None) };
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ExecutionFacts {
-    pub(crate) fn measure_published_storage<T>(run: impl FnOnce() -> T) -> (T, [StorageSample; 2]) {
+    pub fn measure_published_storage<T>(run: impl FnOnce() -> T) -> (T, [StorageSample; 2]) {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {

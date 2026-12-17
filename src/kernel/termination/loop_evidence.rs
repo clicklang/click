@@ -141,12 +141,12 @@ impl LoopSourceIndex {
 /// The constructor retains both the selected source identity and the exact
 /// annotated statement to execute. There is no API to retag a completed rule.
 #[derive(Clone, Debug)]
-pub(crate) struct StatementProofInput {
+pub struct StatementProofInput {
     pub(in crate::kernel) statement: ProgramStatement,
     pub(in crate::kernel) loop_evidence: Option<LoopEvidence>,
 }
 impl StatementProofInput {
-    pub(crate) fn statement(&self) -> &ProgramStatement {
+    pub fn statement(&self) -> &ProgramStatement {
         &self.statement
     }
 }
@@ -265,12 +265,12 @@ fn nested_loop_modes(
 
 impl ProgramFunction {
     /// Establish the source index once during function proof setup.
-    pub(crate) fn prepare_loop_proofs(&self) {
+    pub fn prepare_loop_proofs(&self) {
         self.loop_source_index
             .0
             .get_or_init(|| LoopSourceIndex::new(self));
     }
-    pub(crate) fn open_loop_proof(
+    pub fn open_loop_proof(
         &self,
         index: usize,
         statement: ProgramStatement,

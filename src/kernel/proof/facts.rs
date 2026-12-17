@@ -6,11 +6,9 @@ mod selected_atoms;
 pub(in crate::kernel) use selected_atoms::clear_selected_atom_cache;
 
 use super::fact_keys::{FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key};
+use super::fact_keys::{MemoryErasedPropositionKey, memory_erased_proposition_key};
 use super::fact_reasoning::*;
-use super::{
-    MemoryErasedPropositionKey, PersistentSequence, QuantifiedEquivalenceKey,
-    memory_erased_proposition_key, quantified_equivalence_index_key,
-};
+use super::{PersistentSequence, QuantifiedEquivalenceKey, quantified_equivalence_index_key};
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
@@ -114,7 +112,7 @@ mod constant_truth_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INDEXED_FACT_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static STATEMENT_PRIORITY_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -123,16 +121,16 @@ thread_local! {
     static MATERIALIZED_FACT_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(crate) fn take_fact_entry_counts() -> (usize, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_fact_entry_counts() -> (usize, usize) {
     (
         INDEXED_FACT_ENTRIES.with(|count| count.replace(0)),
         MATERIALIZED_FACT_ENTRIES.with(|count| count.replace(0)),
     )
 }
 
-#[cfg(test)]
-pub(crate) fn take_statement_priority_entries() -> (usize, usize, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_statement_priority_entries() -> (usize, usize, usize) {
     (
         STATEMENT_PRIORITY_ENTRIES.with(|count| count.replace(0)),
         STATEMENT_PRIORITY_MAX_SUFFIX.with(|count| count.replace(0)),
@@ -140,7 +138,7 @@ pub(crate) fn take_statement_priority_entries() -> (usize, usize, usize) {
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static RESERVED_FACT_VARIABLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -148,8 +146,8 @@ thread_local! {
 /// The variables facts, and reserved execution states, handed to their fact
 /// sets' reservations on this thread so far, beyond those of states already
 /// reserved.
-#[cfg(test)]
-pub(crate) fn reserved_fact_variable_entries() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reserved_fact_variable_entries() -> usize {
     RESERVED_FACT_VARIABLES.with(std::cell::Cell::get)
 }
 
@@ -180,7 +178,7 @@ fn reserve_fact_variables(
         fact,
         retained_states,
     );
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     RESERVED_FACT_VARIABLES.with(|count| count.set(count.get() + variables.len()));
     pending.extend(variables);
     #[cfg(debug_assertions)]
@@ -221,7 +219,7 @@ fn commit_reserved_variables(
 /// the kernel's incrementally updated reasoning context. Forking shares both;
 /// adding one fact copies only logarithmic index/context paths.
 #[derive(Clone, Default)]
-pub(crate) struct PureFactStore {
+pub struct PureFactStore {
     ordered: PersistentSequence<Arc<Proposition>>,
     reserved_variables: PersistentSet<Variable>,
     /// The highest witness `reserved_variables` holds, maintained as
@@ -549,7 +547,7 @@ fn index_call_payload(
 /// Borrowed access to proposition premises. Persistent proofs supply their
 /// existing indexes; source/setup slices retain their ordered boundary view.
 /// This interface owns neither proof state nor completion evidence.
-pub(crate) trait PropositionSource {
+pub trait PropositionSource {
     fn propositions(&self) -> impl Iterator<Item = &Proposition>;
     fn pure_context(&self) -> PureFactContext {
         self.propositions()
@@ -685,28 +683,26 @@ pub(crate) fn constructor_consequent_instances(proposition: &Proposition) -> Vec
 }
 
 impl PureFactStore {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.presentation.len()
     }
 
     /// Strict written membership, independent of the comparison aliases
     /// admitted by checked proof queries.
-    pub(crate) fn has_stated_conjunct(&self, fact: &Proposition) -> bool {
+    pub fn has_stated_conjunct(&self, fact: &Proposition) -> bool {
         self.presentation.has_conjunct(fact)
     }
 
-    pub(crate) fn contains_presented(&self, fact: &Proposition) -> bool {
+    pub fn contains_presented(&self, fact: &Proposition) -> bool {
         self.presentation.contains(fact)
     }
 
-    pub(crate) fn occurrences(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &Proposition> + ExactSizeIterator {
+    pub fn occurrences(&self) -> impl DoubleEndedIterator<Item = &Proposition> + ExactSizeIterator {
         self.presentation.iter()
     }
 
-    #[cfg(test)]
-    pub(crate) fn occurrence(&self, index: usize) -> Option<&Proposition> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn occurrence(&self, index: usize) -> Option<&Proposition> {
         self.presentation.get(index)
     }
     pub(crate) fn unique_presentation(&self) -> Self {
@@ -716,7 +712,7 @@ impl PureFactStore {
         }
     }
 
-    pub(crate) fn with_list_fact(&self, fact: Proposition) -> Self {
+    pub fn with_list_fact(&self, fact: Proposition) -> Self {
         if let Some(shared) = self.top_level_exact.get(&fact) {
             let mut successor = self.clone();
             successor.presentation.append(shared.clone());
@@ -729,7 +725,7 @@ impl PureFactStore {
     /// Explicitly restrict the available scope. An unchanged selection keeps
     /// context lineage; a changed selection constructs a new root, never an
     /// in-place withdrawal from a branch's reasoning graph.
-    pub(crate) fn retaining(&self, mut keep: impl FnMut(&Proposition) -> bool) -> Self {
+    pub fn retaining(&self, mut keep: impl FnMut(&Proposition) -> bool) -> Self {
         let selected = self
             .occurrences()
             .filter(|fact| keep(fact))
@@ -744,7 +740,7 @@ impl PureFactStore {
     /// Show only the statement's explicit premises while using the incoming
     /// proof's reasoning indexes. Branch conflicts and exact written citations
     /// still consult the selected presentation.
-    pub(crate) fn statement_view(&self, facts: Vec<Proposition>) -> Self {
+    pub fn statement_view(&self, facts: Vec<Proposition>) -> Self {
         let mut view = Self {
             presentation: FactPresentation::default(),
             ..self.clone()
@@ -758,7 +754,7 @@ impl PureFactStore {
     /// Bounded newest-first view for diagnostics. This deliberately exposes
     /// references into the persistent sequence and never materializes the
     /// ambient proof history.
-    pub(crate) fn recent_facts(&self, limit: usize) -> Vec<&Proposition> {
+    pub fn recent_facts(&self, limit: usize) -> Vec<&Proposition> {
         self.ordered
             .recent(limit)
             .into_iter()
@@ -766,7 +762,7 @@ impl PureFactStore {
             .collect()
     }
 
-    pub(crate) fn fact_count(&self) -> usize {
+    pub fn fact_count(&self) -> usize {
         self.ordered.len()
     }
 
@@ -781,7 +777,7 @@ impl PureFactStore {
     ) -> impl Iterator<Item = Arc<Proposition>> + '_ {
         self.presentation.shared_unique_iter()
     }
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.presentation.len() == 0
     }
     /// Search candidates from the ordinary quantified-fact index, independent
@@ -797,13 +793,13 @@ impl PureFactStore {
             .filter(|fact| matches!(fact, Proposition::ForAll { .. }))
     }
 
-    pub(crate) fn from_ordered(facts: &[Proposition]) -> Self {
+    pub fn from_ordered(facts: &[Proposition]) -> Self {
         Self::from_source(facts)
     }
 
     /// Build a reasoning context for a checked `using` list. Keep each
     /// cited proposition's written form in the exact premise index.
-    pub(crate) fn from_selected_premises(facts: &[Proposition]) -> Self {
+    pub fn from_selected_premises(facts: &[Proposition]) -> Self {
         let assumptions = facts.iter().fold(PureFactContext::new(), |context, fact| {
             crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
             context.assume_proposition(
@@ -818,7 +814,7 @@ impl PureFactStore {
     /// context. Cached sources carry the trusted graph lineage already paired
     /// with entry resources; rebuilding it would disconnect that publication.
     /// Uncached sources build their context once through PropositionSource.
-    pub(crate) fn from_source(facts: &(impl PropositionSource + ?Sized)) -> Self {
+    pub fn from_source(facts: &(impl PropositionSource + ?Sized)) -> Self {
         facts.fact_store()
     }
 
@@ -884,14 +880,14 @@ impl PureFactStore {
     /// `self` with `state`'s memory reserved: its variables, and the state
     /// itself, so a later fact naming a state derived from it reserves only
     /// the entries the two differ on instead of walking every earlier state.
-    pub(crate) fn with_reserved_state_memory(&self, state: &crate::kernel::ExecutionState) -> Self {
+    pub fn with_reserved_state_memory(&self, state: &crate::kernel::ExecutionState) -> Self {
         let memory = crate::kernel::primitives::intern_memory_ref(state.memory());
         let mut reserved_states = self.reserved_states.clone();
         let variables = crate::kernel::reasoning::variable_collection::memory_variables_reserving(
             &memory,
             &mut reserved_states,
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         RESERVED_FACT_VARIABLES.with(|count| count.set(count.get() + variables.len()));
         let mut highest_reserved_witness = self.highest_reserved_witness;
         let reserved_variables = commit_reserved_variables(
@@ -907,7 +903,7 @@ impl PureFactStore {
         }
     }
 
-    pub(crate) fn with_reserved_variables(
+    pub fn with_reserved_variables(
         mut self,
         variables: impl IntoIterator<Item = Variable>,
     ) -> Self {
@@ -923,7 +919,7 @@ impl PureFactStore {
     /// Indexed membership for fact bookkeeping and certificate construction,
     /// by the fact itself or by its comparison form
     /// (`kernel::comparison_form`), under which every fact is filed too.
-    pub(crate) fn contains(&self, fact: &Proposition) -> bool {
+    pub fn contains(&self, fact: &Proposition) -> bool {
         self.exact.contains(fact)
             || spatial_separation_key(fact).is_some_and(|key| self.exact.contains(&key))
             || call_payload_identity_key(fact).is_some_and(|key| self.call_payloads.contains(&key))
@@ -933,7 +929,7 @@ impl PureFactStore {
 
     /// Exact alpha membership of one explicitly selected quantified fact.
     /// Conjunctions consist of the selected leaves, each an indexed query.
-    pub(crate) fn contains_quantified_identity(&self, fact: &Proposition) -> bool {
+    pub fn contains_quantified_identity(&self, fact: &Proposition) -> bool {
         if self.contains(fact) {
             return true;
         }
@@ -951,7 +947,7 @@ impl PureFactStore {
 
     /// Semantic availability for checking a requested premise or goal, as
     /// written or by its comparison form (`kernel::comparison_form`).
-    pub(crate) fn available(&self, fact: &Proposition) -> bool {
+    pub fn available(&self, fact: &Proposition) -> bool {
         self.available_as_written(fact)
             || crate::kernel::comparison_form(fact)
                 .is_some_and(|comparison| self.available_as_written(&comparison))
@@ -978,7 +974,7 @@ impl PureFactStore {
         })
     }
 
-    pub(crate) fn contains_top_level(&self, fact: &Proposition) -> bool {
+    pub fn contains_top_level(&self, fact: &Proposition) -> bool {
         self.top_level_exact.contains(fact)
     }
 
@@ -987,19 +983,19 @@ impl PureFactStore {
     /// returned by those operations; it deliberately does not become a
     /// second semantic checker. The raw index mutation below remains scoped
     /// to the kernel so every such publication is visible in the kernel audit.
-    pub(crate) fn with_kernel_checked_fact(&self, fact: Proposition) -> Self {
+    pub fn with_kernel_checked_fact(&self, fact: Proposition) -> Self {
         self.with_fact(fact)
     }
 
     /// Keep an instantiated theorem conclusion for replay and add its
     /// stored-value comparison to the reasoning context.
-    pub(crate) fn with_theorem_conclusion(&self, fact: Proposition) -> Self {
+    pub fn with_theorem_conclusion(&self, fact: Proposition) -> Self {
         self.with_fact_in_context(fact, stored_value_condition)
     }
 
     /// A checked `have` keeps its exact judgment for replay and rewriting.
     /// Use its definitional form when adding it to the reasoning context.
-    pub(crate) fn with_kernel_checked_have(&self, fact: Proposition) -> Self {
+    pub fn with_kernel_checked_have(&self, fact: Proposition) -> Self {
         self.with_fact_in_context(fact, |fact| {
             Some(crate::kernel::canonical_condition_fact(fact))
         })
@@ -1029,7 +1025,7 @@ impl PureFactStore {
     /// Retain producer evidence for a read whose defining proposition was
     /// already published by the checked statement. Plain propositions and
     /// evidence outside this branch cannot introduce a typed read bridge.
-    pub(crate) fn retain_checked_read_fact(&mut self, fact: &ExecutionPureFact) {
+    pub fn retain_checked_read_fact(&mut self, fact: &ExecutionPureFact) {
         if fact.is_certified() && fact.has_checked_pointer_read() {
             self.assumptions = self.assumptions.clone().assume_execution_pure_fact(fact);
             return;
@@ -1153,7 +1149,7 @@ impl PureFactStore {
     /// and repeated occurrences, which differ for bulk and incremental input.
     fn index_new_fact(&mut self, fact: Arc<Proposition>) {
         use std::mem::take;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         INDEXED_FACT_ENTRIES.with(|count| count.set(count.get() + 1));
         self.presentation.append(Arc::clone(&fact));
         self.ordered.push(Arc::clone(&fact));
@@ -1299,15 +1295,15 @@ impl PureFactStore {
         self.opened_forall_body(binder, &Sort::Algebraic(algebraic_type.clone()), body)
     }
 
-    #[cfg(test)]
-    pub(crate) fn reserves_variable(&self, variable: Variable) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reserves_variable(&self, variable: Variable) -> bool {
         self.reserved_variables.contains(&variable)
     }
 
     /// Numeric induction enters once per theorem. Check its domain from
     /// exact signed bounds on this measure, without searching other facts
     /// or deriving a replacement proof state.
-    pub(crate) fn has_nonnegative_induction_domain<'a>(
+    pub fn has_nonnegative_induction_domain<'a>(
         &self,
         measure: impl Into<crate::kernel::MachineOperandView<'a>>,
     ) -> bool {
@@ -1331,7 +1327,7 @@ impl PureFactStore {
     /// are in classes of distinct known constants. One class lookup per
     /// side; a context that already holds a contradiction proves every goal,
     /// so it never refutes one.
-    pub(crate) fn refutes_equality_goal(&self, goal: &Proposition) -> bool {
+    pub fn refutes_equality_goal(&self, goal: &Proposition) -> bool {
         let Proposition::ConditionIs(condition, true) = goal else {
             return false;
         };
@@ -1393,7 +1389,7 @@ impl PureFactStore {
     }
 
     /// Exact membership of false (or the equivalent negated true) in this branch.
-    pub(crate) fn holds_false(&self) -> bool {
+    pub fn holds_false(&self) -> bool {
         let falsehood =
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         self.contains(&falsehood)
@@ -1452,13 +1448,13 @@ impl PureFactStore {
     /// Materializes only the separations selected by this explicit goal.
     /// A conjunction also needs every other leaf (including range bounds) as
     /// an existing fact. No unrelated resource pairs are enumerated.
-    pub(crate) fn with_selected_resource_separation(&self, goal: &Proposition) -> Self {
+    pub fn with_selected_resource_separation(&self, goal: &Proposition) -> Self {
         self.with_selected_separation_facts(goal)
     }
 
     /// Apply the exact partition rule to the written separation leaves only.
     /// No containment, aliases, composition traversal or fact search occurs.
-    pub(crate) fn with_exact_partition_separation(
+    pub fn with_exact_partition_separation(
         &self,
         goal: &Proposition,
         resources: &ResourceContext,
@@ -1484,7 +1480,7 @@ impl PureFactStore {
     /// state. Unfolding independent instances exposes members of the same
     /// live partition, even when their retained body compositions are separate.
     /// Do not retain/hash the whole state composition or enumerate its pairs.
-    pub(crate) fn with_selected_held_resource_separation(
+    pub fn with_selected_held_resource_separation(
         &self,
         goal: &Proposition,
         state: &crate::kernel::ExecutionState,
@@ -1542,13 +1538,13 @@ impl PureFactStore {
             .with_prepared_resource_addresses(resources);
     }
 
-    pub(crate) fn assumptions(&self) -> &PureFactContext {
+    pub fn assumptions(&self) -> &PureFactContext {
         &self.assumptions
     }
 
     /// Proper-conjunct membership uses the same observation identity for native
     /// and retained comparisons, without consulting unrelated held facts.
-    pub(crate) fn contains_proper_conjunct(&self, required: &Proposition) -> bool {
+    pub fn contains_proper_conjunct(&self, required: &Proposition) -> bool {
         self.proper_conjuncts
             .contains(&PropositionKey::new(required))
             || condition_polarity_forms(required)
@@ -1573,7 +1569,7 @@ impl PureFactStore {
 
     /// Availability modulo the shared equality closure for deterministic
     /// rewriting. This admits no unfolding or cross-state transport.
-    pub(crate) fn materialization_available(&self, required: &Proposition) -> bool {
+    pub fn materialization_available(&self, required: &Proposition) -> bool {
         self.available(required)
     }
 
@@ -1603,7 +1599,7 @@ impl PureFactStore {
     /// judgment used inside fixed-state proofs. This deliberately excludes
     /// cross-effect state transport: such a transport needs its own
     /// retained proof step before a later `close()` step may consume it.
-    pub(crate) fn pure_known_available(&self, required: &Proposition) -> bool {
+    pub fn pure_known_available(&self, required: &Proposition) -> bool {
         self.materialization_available(required)
             || self.integer_alpha_fact_available(required)
             || self.quantified_fact_available(required)
@@ -1618,7 +1614,7 @@ impl PureFactStore {
             || self.quantified_fact_available(required)
     }
 
-    pub(crate) fn implicit_transport_assumptions(&self) -> &PureFactContext {
+    pub fn implicit_transport_assumptions(&self) -> &PureFactContext {
         &self.implicit_transport_assumptions
     }
 
@@ -1702,19 +1698,15 @@ impl PureFactStore {
         instances
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_statement_facts(&self, facts: Vec<Proposition>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_statement_facts(&self, facts: Vec<Proposition>) -> Self {
         let view = self.statement_view(facts);
         self.publish_statement_view(view, &ExecutionFacts::new())
     }
 
     /// Commit the selected fork's semantic indexes and prioritize its
     /// statement-local presentation in the encompassing proof.
-    pub(crate) fn publish_statement_view(
-        &self,
-        mut successor: Self,
-        _prefix: &ExecutionFacts,
-    ) -> Self {
+    pub fn publish_statement_view(&self, mut successor: Self, _prefix: &ExecutionFacts) -> Self {
         let mut facts = successor
             .occurrences()
             .map(crate::kernel::clone_proposition_iteratively)
@@ -1758,7 +1750,7 @@ impl PureFactStore {
             })
             .collect::<Vec<_>>();
         successor.presentation.prioritize(displayed);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             let shared_prefix = facts.len() >= _prefix.len()
                 && facts
@@ -1793,7 +1785,7 @@ impl PureFactStore {
     /// Availability accepted by explicit check, answered from persistent
     /// indexes. MemoryState-blind buckets only select structurally compatible
     /// candidates; the kernel still proves every cross-state match.
-    pub(crate) fn available_across_effects(
+    pub fn available_across_effects(
         &self,
         required: &Proposition,
         framing: &(impl ExecutionFactSource + ?Sized),
@@ -1821,7 +1813,7 @@ impl PureFactStore {
             .filter(move |candidate| quantified_binder_equivalent(required, candidate))
     }
 
-    pub(crate) fn quantified_fact_available(&self, required: &Proposition) -> bool {
+    pub fn quantified_fact_available(&self, required: &Proposition) -> bool {
         self.matching_quantified_fact(required).is_some()
     }
 
@@ -1835,7 +1827,7 @@ impl PureFactStore {
     /// A different guard, binder sort, or conjunct has a different key or
     /// fails that check. The returned fact is not itself `required`; the
     /// caller must still establish the weakening with checked steps.
-    pub(crate) fn quantified_conjunct_projection_source(
+    pub fn quantified_conjunct_projection_source(
         &self,
         required: &Proposition,
     ) -> Option<&Proposition> {
@@ -1964,10 +1956,7 @@ impl PureFactStore {
             .is_some()
     }
 
-    pub(crate) fn contains_discharged_implication_consequent(
-        &self,
-        required: &Proposition,
-    ) -> bool {
+    pub fn contains_discharged_implication_consequent(&self, required: &Proposition) -> bool {
         let antecedents_available = |candidate: &ImplicationCandidate| {
             candidate
                 .antecedents
@@ -2002,7 +1991,7 @@ impl PureFactStore {
     /// implication fact itself and that whole consequent. `apply(fact)` states
     /// the whole consequent from the fact, and `required` is then a proper
     /// conjunct of an available fact.
-    pub(crate) fn discharged_implication_containing(
+    pub fn discharged_implication_containing(
         &self,
         required: &Proposition,
     ) -> Option<(Proposition, Proposition)> {
@@ -2060,7 +2049,7 @@ impl PureFactStore {
     /// its premises through this one method, so a premise is accepted by one
     /// list exactly when it is accepted by another. Goal-closing tactics such
     /// as `close()` use the same scoped equality knowledge directly.
-    pub(crate) fn listed_premise_available(
+    pub fn listed_premise_available(
         &self,
         premise: &Proposition,
         framing: &(impl ExecutionFactSource + ?Sized),
@@ -2075,7 +2064,7 @@ impl PureFactStore {
         })
     }
 
-    pub(crate) fn exact_available_across_effects(
+    pub fn exact_available_across_effects(
         &self,
         required: &Proposition,
         framing: &(impl ExecutionFactSource + ?Sized),
@@ -2157,18 +2146,15 @@ impl PureFactStore {
         })
     }
 
-    pub(crate) fn directly_conflicts_with(&self, fact: &Proposition) -> bool {
+    pub fn directly_conflicts_with(&self, fact: &Proposition) -> bool {
         directly_conflicts_with_normalized_index(&self.exact, fact)
     }
 
     /// Returns exact equality facts attached to terms occurring in this
     /// proposition. Selection cost follows the proposition and the matching
     /// equality buckets; unrelated ambient equalities are never visited.
-    #[cfg(test)]
-    pub(crate) fn bitvector_equalities_mentioning(
-        &self,
-        proposition: &Proposition,
-    ) -> Vec<Proposition> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bitvector_equalities_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
         self.load_equalities_mentioning(proposition)
             .into_iter()
             .filter(|equality| {
@@ -2190,10 +2176,7 @@ impl PureFactStore {
     /// a special-arithmetic goal.  This is deliberately narrower than
     /// `to_vec`: unrelated ambient facts are never materialized for smart
     /// certificate planning.
-    pub(crate) fn special_candidates_mentioning(
-        &self,
-        proposition: &Proposition,
-    ) -> Vec<Proposition> {
+    pub fn special_candidates_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
         // A fact can be indexed under both operands of a relation, and the
         // finite classification lookup below can return the same fact again.
         // Keep deduplication logarithmic and deterministic instead of using
@@ -2232,10 +2215,7 @@ impl PureFactStore {
     /// this proposition.  The persistent term index keeps constructor
     /// disequality rewrites goal-local; callers never inspect unrelated
     /// proposition facts.
-    pub(crate) fn algebraic_equalities_mentioning(
-        &self,
-        proposition: &Proposition,
-    ) -> Vec<Proposition> {
+    pub fn algebraic_equalities_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
         let mut terms = BTreeSet::new();
         collect_proposition_algebraic_terms(proposition, &mut terms);
         let mut equalities = BTreeSet::new();
@@ -2250,7 +2230,7 @@ impl PureFactStore {
     /// The exact bitvector equalities attached to terms of this proposition
     /// (through the addresses of its loads), together with the indexed
     /// pointer equalities between scaled offsets, each fact once.
-    pub(crate) fn load_equalities_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
+    pub fn load_equalities_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
         self.indexed_load_equalities_mentioning(proposition)
             .into_iter()
             .map(|fact| fact.as_ref().clone())
@@ -2275,10 +2255,7 @@ impl PureFactStore {
     /// consequent shares an atomic operand with `proposition`, oldest first
     /// within each atom and deduplicated by identity. The lookup visits only
     /// the buckets of the atoms the proposition names.
-    pub(crate) fn guarded_implications_mentioning(
-        &self,
-        proposition: &Proposition,
-    ) -> Vec<Proposition> {
+    pub fn guarded_implications_mentioning(&self, proposition: &Proposition) -> Vec<Proposition> {
         let mut atoms = BTreeSet::new();
         collect_proposition_bitvector_atoms(proposition, &mut atoms);
         let mut seen = BTreeSet::new();
@@ -2379,14 +2356,14 @@ impl PureFactStore {
     /// identity proves the shared history. Returns `None` when `ancestor`
     /// is not this context's ancestor. This is the output-sensitive
     /// introduction delta the execution sibling-split joins consume.
-    pub(crate) fn introduced_since(&self, ancestor: &Self) -> Option<Vec<Proposition>> {
+    pub fn introduced_since(&self, ancestor: &Self) -> Option<Vec<Proposition>> {
         self.introduced_since_within(ancestor, usize::MAX)
     }
 
     /// [`Self::introduced_since`], or `None` once the delta would exceed
     /// `limit` facts: the walk stops there, so a caller that would rather
     /// rebuild than fold a large delta pays at most `limit` to find out.
-    pub(crate) fn introduced_since_within(
+    pub fn introduced_since_within(
         &self,
         ancestor: &Self,
         limit: usize,
@@ -2417,17 +2394,17 @@ impl PureFactStore {
         Some(introduced)
     }
 
-    pub(crate) fn to_vec(&self) -> Vec<Proposition> {
+    pub fn to_vec(&self) -> Vec<Proposition> {
         let ordered = self
             .propositions()
             .map(crate::kernel::clone_proposition_iteratively)
             .collect::<Vec<_>>();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         MATERIALIZED_FACT_ENTRIES.with(|count| count.set(count.get() + ordered.len()));
         ordered
     }
 
-    pub(crate) fn mentioning_predicate(&self, name: &String) -> impl Iterator<Item = &Proposition> {
+    pub fn mentioning_predicate(&self, name: &String) -> impl Iterator<Item = &Proposition> {
         self.by_predicate
             .get(name)
             .into_iter()
@@ -2435,47 +2412,47 @@ impl PureFactStore {
             .map(Arc::as_ref)
     }
 
-    #[cfg(test)]
-    pub(crate) fn lookup_comparisons(&self, fact: &Proposition) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lookup_comparisons(&self, fact: &Proposition) -> usize {
         self.exact.lookup_comparisons(&Arc::new(fact.clone()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn equality_atom_lookup_comparisons(&self, term: &KernelTerm) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn equality_atom_lookup_comparisons(&self, term: &KernelTerm) -> usize {
         let key = selected_atoms::root_atom(term).expect("test term should be an indexed atom");
         self.bitvector_equalities_by_atom.lookup_comparisons(&key)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_exact_index_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_exact_index_with(&self, other: &Self) -> bool {
         self.exact.shares_root_with(&other.exact)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_assumptions_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_assumptions_with(&self, other: &Self) -> bool {
         self.assumptions
             .shares_persistent_storage_with(&other.assumptions)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_ordered_tail_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_ordered_tail_with(&self, other: &Self) -> bool {
         self.ordered.shares_tail_with(&other.ordered)
     }
 
-    #[cfg(test)]
-    pub(crate) fn shares_predicate_index_with(&self, other: &Self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shares_predicate_index_with(&self, other: &Self) -> bool {
         self.by_predicate.shares_root_with(&other.by_predicate)
     }
 
-    #[cfg(test)]
-    pub(crate) fn implication_bucket_len(&self, key: &MemoryErasedPropositionKey) -> Option<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn implication_bucket_len(&self, key: &super::MemoryErasedPropositionKey) -> Option<usize> {
         self.implications_by_consequent
-            .get(&ImplicationConsequentKey::Other(key.clone()))
+            .get(&ImplicationConsequentKey::Other(key.0.clone()))
             .map(PersistentSequence::len)
     }
 
-    #[cfg(test)]
-    pub(crate) fn quantified_bucket_len(&self, key: &QuantifiedEquivalenceKey) -> Option<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn quantified_bucket_len(&self, key: &QuantifiedEquivalenceKey) -> Option<usize> {
         self.by_quantified_equivalence
             .get(key)
             .map(PersistentSequence::len)
@@ -2754,7 +2731,7 @@ fn collect_equality_atoms(
 
 /// Whether a proposition is only a C definedness guard: a conjunction of
 /// the no-overflow conditions lowering attaches to partial arithmetic.
-pub(crate) fn is_definedness_guard(proposition: &Proposition) -> bool {
+pub fn is_definedness_guard(proposition: &Proposition) -> bool {
     if crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition)
         .is_some()
     {

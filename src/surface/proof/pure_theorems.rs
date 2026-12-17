@@ -2213,7 +2213,7 @@ fn check_direct_pure_goal_with_proof(
         TraceOrigin::enter(Some("solve"))
     };
     let (result, checks) = crate::surface::proof_diagnostics::capture_check_observations(|| {
-        crate::kernel::search::ProofSearch::try_solve_closure(&root)
+        crate::surface::proof::ProofSearch::try_solve_closure(&root)
     });
     let result = match result {
         Ok(result) => result,

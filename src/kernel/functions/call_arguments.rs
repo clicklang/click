@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) trait ContractArgumentValue {
+pub trait ContractArgumentValue {
     fn written(&self) -> &ProgramValue;
     fn retained(&self) -> Option<&ExecutionValue> {
         None
@@ -625,7 +625,7 @@ pub(super) fn symbolic_contract_result_with_freshness(
         .with_pointer_declared_object_class(interface.return_pointee_class())
 }
 
-pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
+pub fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
     match program_type {
         ProgramType::Parameter(name) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
             algebraic_type: name.algebraic_type(),

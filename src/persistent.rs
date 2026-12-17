@@ -66,24 +66,24 @@ impl<K: Ord + Clone> PersistentComponents<K> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static NODE_ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PERSISTENT_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_persistent_work(units: usize) {
     PERSISTENT_WORK.with(|work| work.set(work.get().saturating_add(units)));
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) fn record_persistent_work(_units: usize) {}
 
 /// A persistent AVL map. Clones share the complete root; updating one key
 /// copies only the search path and any rotation nodes.
 #[derive(Clone)]
-pub(crate) struct PersistentMap<K, V> {
+pub struct PersistentMap<K, V> {
     root: Option<Arc<Node<K, V>>>,
     len: usize,
 }
@@ -94,7 +94,7 @@ struct Node<K, V> {
     left: Option<Arc<Node<K, V>>>,
     right: Option<Arc<Node<K, V>>>,
     height: u16,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     subtree_len: usize,
 }
 
@@ -163,15 +163,15 @@ impl<K, V> Default for PersistentMap<K, V> {
 }
 
 impl<K: Ord, V> PersistentMap<K, V> {
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.len
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {
@@ -183,7 +183,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         self.get_key_value_by(compare).map(|(_, value)| value)
     }
 
-    pub(crate) fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
     where
         K: Borrow<Q>,
     {
@@ -214,14 +214,14 @@ impl<K: Ord, V> PersistentMap<K, V> {
         found
     }
 
-    pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
     {
         self.get(key).is_some()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// Select by ordinal without enumerating the prefix.
     pub(crate) fn get_index(&self, mut index: usize) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref();
@@ -241,7 +241,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Greatest entry, found by the tree's right spine.
-    pub(crate) fn last(&self) -> Option<(&K, &V)> {
+    pub fn last(&self) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref()?;
         loop {
             record_persistent_work(1);
@@ -270,7 +270,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Returns the least entry whose key is strictly greater than `key`.
-    pub(crate) fn get_greater_than(&self, key: &K) -> Option<(&K, &V)> {
+    pub fn get_greater_than(&self, key: &K) -> Option<(&K, &V)> {
         let mut node = self.root.as_deref();
         let mut candidate = None;
         while let Some(current) = node {
@@ -286,7 +286,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         candidate
     }
 
-    pub(crate) fn with_inserted(&self, key: K, value: V) -> Self {
+    pub fn with_inserted(&self, key: K, value: V) -> Self {
         let (root, inserted) = insert_node(self.root.as_ref(), Arc::new(key), Arc::new(value));
         Self {
             root: Some(root),
@@ -295,11 +295,11 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// Update one binding while retaining structural sharing with cloned maps.
-    pub(crate) fn insert(&mut self, key: K, value: V) {
+    pub fn insert(&mut self, key: K, value: V) {
         *self = self.with_inserted(key, value);
     }
 
-    pub(crate) fn remove(&mut self, key: &K) {
+    pub fn remove(&mut self, key: &K) {
         *self = self.without_key(key);
     }
 
@@ -311,11 +311,11 @@ impl<K: Ord, V> PersistentMap<K, V> {
         }
     }
 
-    pub(crate) fn iter(&self) -> PersistentMapIter<'_, K, V> {
+    pub fn iter(&self) -> PersistentMapIter<'_, K, V> {
         PersistentMapIter::new(self.root.as_deref(), self.len)
     }
 
-    pub(crate) fn values(&self) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator {
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> + ExactSizeIterator {
         self.iter().map(|(_, value)| value)
     }
 
@@ -323,8 +323,8 @@ impl<K: Ord, V> PersistentMap<K, V> {
         self.iter().map(|(key, _)| key)
     }
 
-    #[cfg(test)]
-    pub(crate) fn lookup_comparisons(&self, key: &K) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn lookup_comparisons(&self, key: &K) -> usize {
         let mut comparisons = 0;
         let mut node = self.root.as_ref();
         while let Some(current) = node {
@@ -338,7 +338,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
         comparisons
     }
 
-    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+    pub fn shares_root_with(&self, other: &Self) -> bool {
         match (&self.root, &other.root) {
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),
             (None, None) => true,
@@ -353,7 +353,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
     /// Subtrees and values the two maps share are skipped by identity, so
     /// for maps derived from one another, or from one base, by `k` updates
     /// the walk is proportional to the `k` changed paths, not to the maps.
-    pub(crate) fn diff<'a>(
+    pub fn diff<'a>(
         &'a self,
         other: &'a Self,
     ) -> impl Iterator<Item = (&'a K, Option<&'a V>, Option<&'a V>)> + 'a
@@ -540,7 +540,7 @@ impl<K: Ord + fmt::Debug, V: fmt::Debug> fmt::Debug for PersistentMap<K, V> {
     }
 }
 
-pub(crate) struct PersistentMapIter<'a, K, V> {
+pub struct PersistentMapIter<'a, K, V> {
     front: Vec<&'a Node<K, V>>,
     back: Vec<&'a Node<K, V>>,
     remaining: usize,
@@ -606,7 +606,7 @@ impl<'a, K, V> DoubleEndedIterator for PersistentMapIter<'a, K, V> {
 impl<K, V> ExactSizeIterator for PersistentMapIter<'_, K, V> {}
 
 #[derive(Clone)]
-pub(crate) struct PersistentSet<T> {
+pub struct PersistentSet<T> {
     map: PersistentMap<T, ()>,
 }
 
@@ -633,7 +633,7 @@ impl<T> Default for PersistentSet<T> {
 }
 
 impl<T: Ord> PersistentSet<T> {
-    pub(crate) fn with_value(&self, value: T) -> Self {
+    pub fn with_value(&self, value: T) -> Self {
         Self {
             map: self.map.with_inserted(value, ()),
         }
@@ -646,14 +646,14 @@ impl<T: Ord> PersistentSet<T> {
         self.map.get_key_value(value).map(|(key, ())| key)
     }
 
-    pub(crate) fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
+    pub fn contains<Q: Ord + ?Sized>(&self, value: &Q) -> bool
     where
         T: Borrow<Q>,
     {
         self.map.get(value).is_some()
     }
 
-    pub(crate) fn last(&self) -> Option<&T> {
+    pub fn last(&self) -> Option<&T> {
         self.map.last().map(|(key, ())| key)
     }
 
@@ -667,13 +667,13 @@ impl<T: Ord> PersistentSet<T> {
         self.map.get_greater_than(value).map(|(key, ())| key)
     }
 
-    pub(crate) fn without_value(&self, value: &T) -> Self {
+    pub fn without_value(&self, value: &T) -> Self {
         Self {
             map: self.map.without_key(value),
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
 
@@ -681,7 +681,7 @@ impl<T: Ord> PersistentSet<T> {
         self.map.len()
     }
 
-    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
         self.map.keys()
     }
 
@@ -693,12 +693,12 @@ impl<T: Ord> PersistentSet<T> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn lookup_comparisons(&self, value: &T) -> usize {
         self.map.lookup_comparisons(value)
     }
 
-    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+    pub fn shares_root_with(&self, other: &Self) -> bool {
         self.map.shares_root_with(&other.map)
     }
 
@@ -997,7 +997,7 @@ fn make_node<K, V>(
     right: Option<Arc<Node<K, V>>>,
 ) -> Arc<Node<K, V>> {
     record_persistent_work(1);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     NODE_ALLOCATIONS.with(|allocations| allocations.set(allocations.get() + 1));
     Arc::new(build_node(key, value, left, right))
 }
@@ -1012,7 +1012,7 @@ fn build_node<K, V>(
         key,
         value,
         height: 1 + node_height(left.as_ref()).max(node_height(right.as_ref())),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         subtree_len: 1
             + left.as_ref().map_or(0, |node| node.subtree_len)
             + right.as_ref().map_or(0, |node| node.subtree_len),
@@ -1021,13 +1021,13 @@ fn build_node<K, V>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn persistent_node_allocations() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn persistent_node_allocations() -> usize {
     NODE_ALLOCATIONS.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn measure_persistent_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
     let before = PERSISTENT_WORK.with(std::cell::Cell::get);
     let result = operation();
     let after = PERSISTENT_WORK.with(std::cell::Cell::get);

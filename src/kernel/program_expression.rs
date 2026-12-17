@@ -4,7 +4,7 @@ use super::*;
 
 /// Visit direct children in source order. Callers decide whether to descend
 /// further, e.g. to change how variables are collected under an address.
-pub(crate) fn for_each_child<'a>(
+pub fn for_each_child<'a>(
     expression: &'a ProgramExpression,
     mut visit: impl FnMut(&'a ProgramExpression),
 ) {
@@ -15,7 +15,7 @@ pub(crate) fn for_each_child<'a>(
 }
 
 /// Search direct children in source order, stopping at the first match.
-pub(crate) fn any_child<'a>(
+pub fn any_child<'a>(
     expression: &'a ProgramExpression,
     mut matches: impl FnMut(&'a ProgramExpression) -> bool,
 ) -> bool {
@@ -31,9 +31,9 @@ pub(crate) fn any_child<'a>(
 // Match ergonomics give each visitor the same children in the same order,
 // with the borrow type of its parent.
 macro_rules! child_visitor {
-    ($name:ident, $borrow:ty) => {
+    ($vis:vis $name:ident, $borrow:ty) => {
         /// Visit direct children in source order up to and including the first error.
-        pub(crate) fn $name<'a, E>(
+        $vis fn $name<'a, E>(
             expression: $borrow,
             mut inner: impl FnMut($borrow) -> Result<(), E>,
         ) -> Result<(), E> {
@@ -89,8 +89,8 @@ macro_rules! child_visitor {
     };
 }
 
-child_visitor!(try_for_each_child, &'a ProgramExpression);
-child_visitor!(try_for_each_child_mut, &'a mut ProgramExpression);
+child_visitor!(pub try_for_each_child, &'a ProgramExpression);
+child_visitor!(pub(crate) try_for_each_child_mut, &'a mut ProgramExpression);
 
 /// Visit direct children mutably in source order.
 pub(crate) fn for_each_child_mut(
@@ -300,7 +300,7 @@ pub fn pointer_offset_bytes(
     }
 }
 
-pub(crate) fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramExpression {
+pub fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramExpression {
     ProgramExpression::value(ExecutionValue::Shared(KernelMachineLiteral::constant_term(
         value,
     )))
@@ -448,7 +448,7 @@ pub fn typed_load(pointer: ProgramExpression, value_type: ProgramType) -> Progra
     typed_load_with_source(pointer, value_type, None)
 }
 
-pub(crate) fn typed_load_with_source(
+pub fn typed_load_with_source(
     pointer: ProgramExpression,
     value_type: ProgramType,
     source: Option<crate::kernel::LoadSourceId>,
@@ -456,7 +456,7 @@ pub(crate) fn typed_load_with_source(
     qualified_typed_load_with_source(pointer, value_type, false, None, source)
 }
 
-pub(crate) fn qualified_typed_load_with_source(
+pub fn qualified_typed_load_with_source(
     pointer: ProgramExpression,
     value_type: ProgramType,
     pointee_constant: bool,
@@ -479,7 +479,7 @@ pub(crate) fn qualified_typed_load_with_source(
 /// give (`design/effective-types.md`).
 /// A C access of `value_type` through `pointer`, with the access class and
 /// volatility its lvalue's type gives (C11 6.5p7, 6.7.3p7).
-pub(crate) fn classed_load(
+pub fn classed_load(
     pointer: ProgramExpression,
     value_type: ProgramType,
     access_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -495,7 +495,7 @@ pub(crate) fn classed_load(
     }
 }
 
-pub(crate) fn qualified_volatile_typed_load(
+pub fn qualified_volatile_typed_load(
     pointer: ProgramExpression,
     value_type: ProgramType,
     pointee_constant: bool,

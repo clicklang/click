@@ -5,7 +5,7 @@ use crate::kernel::eval::typed_reads::{self, ReadType, SharedAddressMiss};
 use crate::kernel::prelude::*;
 use crate::kernel::{IntegerComparisonOperator, KernelTerm, StoredConditionTerm};
 
-pub(crate) fn observation_resource(
+pub fn observation_resource(
     fp: &Resource,
     result: &Proposition,
     field: Option<typed_reads::FieldSelection>,
@@ -67,7 +67,7 @@ pub(in crate::kernel) fn access_span(range: &MemoryRange) -> Option<(Address, Ad
     Some((address.clone(), stored_address(address), bytes))
 }
 
-pub(crate) fn apply(
+pub fn apply(
     separation: &Proposition,
     field: Option<typed_reads::FieldSelection>,
     result: &Proposition,

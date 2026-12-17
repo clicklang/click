@@ -30,7 +30,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ALPHA_PROPOSITION_KEY_VISITS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
@@ -692,7 +692,7 @@ fn memory_erased_address_offset_key(offset: &AddressOffset) -> MemoryErasedAddre
 /// `MemoryLoadable` atom retains the exact state that is part of its
 /// checked premise.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct QuantifiedEquivalenceKey(AlphaPropositionKey);
+pub struct QuantifiedEquivalenceKey(AlphaPropositionKey);
 
 /// Structural identity for a stated proposition.  Unlike the older
 /// state-blind selection key, this key retains the identity of every
@@ -703,7 +703,7 @@ pub(crate) struct QuantifiedEquivalenceKey(AlphaPropositionKey);
 /// indexed lookup, but cannot manufacture one without walking a checked
 /// proposition through [`proposition_identity_key`].
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct PropositionIdentityKey(AlphaPropositionKey);
+pub struct PropositionIdentityKey(AlphaPropositionKey);
 
 /// Candidate selector for pointer congruence. Pointer values are holes, but
 /// their types and positions, other arguments, and memory versions remain in
@@ -3499,9 +3499,7 @@ fn alpha_proposition_key<const ALLOW_LOADS: bool>(
 /// Surface/kernel goal correspondence. MemoryState-aware load keys make a
 /// registered load and its spelled load agree only when they name the same
 /// memory version.
-pub(crate) fn proposition_identity_key(
-    proposition: &Proposition,
-) -> Option<PropositionIdentityKey> {
+pub fn proposition_identity_key(proposition: &Proposition) -> Option<PropositionIdentityKey> {
     proposition_identity_key_with_raw_load_flag(proposition).map(|(key, _)| key)
 }
 
@@ -3562,7 +3560,7 @@ fn implication_chain_depth(proposition: &Proposition) -> usize {
 /// Compare propositions up to alpha-renaming of binders, while retaining
 /// exact semantic identity for free variables, sorts, connectives, and memory
 /// versions. Unsupported proposition forms return `false`.
-pub(crate) fn propositions_are_alpha_equal(left: &Proposition, right: &Proposition) -> bool {
+pub fn propositions_are_alpha_equal(left: &Proposition, right: &Proposition) -> bool {
     if left == right {
         return true;
     }
@@ -3585,7 +3583,7 @@ pub(crate) fn propositions_are_alpha_equal(left: &Proposition, right: &Propositi
 }
 
 /// The structural comparison used when the indexed identity declines.
-pub(crate) fn proposition_with_canonical_binders(proposition: &Proposition) -> Proposition {
+pub fn proposition_with_canonical_binders(proposition: &Proposition) -> Proposition {
     crate::kernel::quantifiers::canonical_binders(proposition)
 }
 
@@ -4047,7 +4045,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
     next_binder: &mut usize,
 ) -> Option<AlphaPropositionKey> {
     alpha_work_checkpoint(bindings, 1)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ALPHA_PROPOSITION_KEY_VISITS.with(|visits| visits.set(visits.get() + 1));
 
     let binary = |left: &Proposition,
@@ -4317,7 +4315,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
 /// independently lowered with fresh binders by a `have` and by the claim it
 /// discharges; indexing the whole chain lets an explicit `close()` find
 /// the alpha-equivalent fact without a derivation search.
-pub(crate) fn quantified_equivalence_index_key(
+pub fn quantified_equivalence_index_key(
     proposition: &Proposition,
 ) -> Option<QuantifiedEquivalenceKey> {
     if !matches!(

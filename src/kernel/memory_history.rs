@@ -14,7 +14,7 @@ use std::hash::Hash;
 /// Results retained from the actual selected read query, never reconstructed
 /// by the terminal renderer under a different arena or assumption context.
 #[derive(Clone)]
-pub(crate) struct ReadResolutionDiagnostic {
+pub struct ReadResolutionDiagnostic {
     pub query: StoredConditionTerm,
     pub producer: SharedMemory,
     /// The state the touch index names as the read's version, if any.
@@ -31,9 +31,7 @@ thread_local! {
 
 /// Capture only a written check's queries. Nesting and unwinding restore the
 /// caller's collector; ordinary graph queries retain no diagnostic history.
-pub(crate) fn capture_read_resolutions<T>(
-    run: impl FnOnce() -> T,
-) -> (T, Vec<ReadResolutionDiagnostic>) {
+pub fn capture_read_resolutions<T>(run: impl FnOnce() -> T) -> (T, Vec<ReadResolutionDiagnostic>) {
     struct Restore(Option<Vec<ReadResolutionDiagnostic>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -132,7 +130,7 @@ pub(crate) fn instance_field_values_proven_equal(
 /// [`resource_field_values_proven_equal`] over two stored fields, read as
 /// stored. Two retained fields compare their roots; a native input on either
 /// side compares in native form until inputs are admitted as roots.
-pub(crate) fn resource_field_roots_proven_equal(
+pub fn resource_field_roots_proven_equal(
     left: crate::kernel::ResourceFieldRoot<'_>,
     right: crate::kernel::ResourceFieldRoot<'_>,
     assumptions: &PureFactContext,
@@ -214,8 +212,8 @@ fn algebraic_roots_proven_equal(
     ) == Some(true)
 }
 
-#[cfg(test)]
-pub(crate) fn canonical_program_memory_for_pointer_load(
+#[cfg(any(test, feature = "test-support"))]
+pub fn canonical_program_memory_for_pointer_load(
     memory: &SymbolicMemory,
     pointer: &Address,
 ) -> SymbolicMemory {
@@ -241,7 +239,7 @@ pub(crate) fn canonical_projected_load_memory(
 /// Checks whether two resource forms denote the same resource using only
 /// exact facts and the bounded memory-resolution relation. This is intended
 /// for certificate validation: it does not search for containment or separation.
-pub(crate) fn resources_directly_match(
+pub fn resources_directly_match(
     left: &Resource,
     right: &Resource,
     assumptions: &PureFactContext,
@@ -851,7 +849,7 @@ fn canonicalize_retained_tree(
         match step {
             Step::Visit(term, stage) if seen.insert((term.id(), stage)) => {
                 if root_stage.is_some() {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     ROOT_CANONICALIZATION_VISITS.with(|visits| visits.set(visits.get() + 1));
                     let plan = root_plan(term, stage);
                     if let RootPlan::Children(operands, operand_stage) = plan {
@@ -1763,12 +1761,12 @@ impl Drop for CheckedOriginLoadEqualityGuard {
     }
 }
 
-pub(crate) struct CheckedCallEventScope {
+pub struct CheckedCallEventScope {
     active: bool,
 }
 
 impl CheckedCallEventScope {
-    pub(crate) fn start(call_events: &crate::kernel::proof::CheckedCallEvents) -> Self {
+    pub fn start(call_events: &crate::kernel::proof::CheckedCallEvents) -> Self {
         Self::start_with_registration(call_events, false)
     }
 
@@ -4335,11 +4333,11 @@ fn matches_stored_narrow_read(
 /// The writes the memory history records on every path from one point to a
 /// later one: what a region did to memory, read from its steps.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct RecordedWrites {
+pub struct RecordedWrites {
     /// Each store's destination and extent.
-    pub(crate) accesses: BTreeSet<(Address, AccessExtent)>,
+    pub accesses: BTreeSet<(Address, AccessExtent)>,
     /// Each call's or loop's write ranges, with the memory it started from.
-    pub(crate) ranges: Vec<(MemoryRange, SharedMemory)>,
+    pub ranges: Vec<(MemoryRange, SharedMemory)>,
     /// The blocks the region declared or allocated: storage it created.
     pub(crate) created: BTreeSet<AddressBase>,
     /// The allocations whose lifetime the region ended, or may have: each
@@ -4507,7 +4505,7 @@ pub(crate) fn liveness_preserved_between_points(
         .or_else(|| left.visit_steps_since(right, preserves))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The loadable facts the carried-loadability route of
     /// `proves_atomic_without_search` examined.
@@ -4675,7 +4673,7 @@ pub(crate) fn program_condition_fact_transport_theorem(
 /// Parses the retained-premise representation of a condition transport.
 /// Returns the exact contextual premises followed by the transported target;
 /// arbitrary implication theorems and malformed source placement are rejected.
-pub(crate) fn program_condition_fact_transport_parts<'a>(
+pub fn program_condition_fact_transport_parts<'a>(
     theorem: &'a Theorem,
     source: &Proposition,
 ) -> Option<(Vec<&'a Proposition>, &'a Proposition)> {
@@ -4715,7 +4713,7 @@ fn prove_program_condition_fact_transport_with_assumptions(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<Theorem> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::kernel::search::record_discovery("condition fact transport");
     if crate::instrumentation::replay_forbids_discovery("condition fact transport") {
         return None;
@@ -4778,7 +4776,7 @@ pub(in crate::kernel) fn canonicalize_atomic_written_read(
             "canonical form",
             "canonicalize atomic loads: miss",
             || {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let (point, address, kind) = read.written_read_parts();
                 canonicalize_root_read(point, address, kind, read.borrowed_identity().0)
@@ -4897,7 +4895,7 @@ fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemo
             "canonical form",
             "canonicalize atomic loads: miss",
             || {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
                 canonicalize_root_read(point, address, kind, load)
                     .unwrap_or_else(|| RootReadValue::Produced(carrier, read.as_ref().clone()))
@@ -4923,9 +4921,9 @@ thread_local! {
             (RootReadValue, std::rc::Rc<crate::instrumentation::MemoCharge>),
         >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     static ROOT_CANONICALIZATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -6327,9 +6325,7 @@ mod condition_fact_graph_equivalence_tests {
 /// Exports each certified store as the condition fact its record proves:
 /// loading the stored pointer from the post-store memory yields the stored
 /// value. These are execution-certified equations usable by check.
-pub(crate) fn certified_store_equations(
-    facts: &(impl ExecutionFactSource + ?Sized),
-) -> Vec<Proposition> {
+pub fn certified_store_equations(facts: &(impl ExecutionFactSource + ?Sized)) -> Vec<Proposition> {
     facts
         .fact_iter()
         .filter_map(|fact| {
@@ -6431,7 +6427,7 @@ pub(super) fn store_machine_equation_at(
     Proposition::condition_is(condition, true)
 }
 
-pub(crate) fn certified_store_loadability_facts(
+pub fn certified_store_loadability_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
 ) -> Vec<Proposition> {
     facts
@@ -7190,7 +7186,7 @@ fn transport_framed_load_variable(
     Some(crate::kernel::eval::name_written_load(&transported).0)
 }
 
-pub(crate) fn program_pointer_offsets_proven_equal_for_effect(
+pub fn program_pointer_offsets_proven_equal_for_effect(
     left: &AddressOffset,
     right: &AddressOffset,
     assumptions: &PureFactContext,
@@ -8343,108 +8339,6 @@ mod opaque_pointer_frame_tests {
         for arm in [first, second] {
             assert!(!wide_read_has_recorded_value(&read, &arm, &context));
         }
-    }
-
-    #[test]
-    fn recovered_wide_word_uses_current_equality_closure() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
-        let parent = Address::symbolic(Variable(9_880_501));
-        let alias = Address::symbolic(Variable(9_880_502));
-        let equality = Proposition::condition_is(
-            StoredConditionTerm::address_equal(&parent.clone(), &alias.clone()),
-            true,
-        );
-        let context = PureFactContext::new().assume_proposition(equality);
-        let stored = crate::kernel::test_terms::numeric_address(
-            &parent,
-            crate::kernel::AddressObjectClass::NONE,
-        );
-        let wanted = crate::kernel::test_terms::numeric_address(
-            &alias,
-            crate::kernel::AddressObjectClass::NONE,
-        );
-        assert_ne!(stored, wanted);
-        assert!(context.equality_graph.are_uint64_equal(&stored, &wanted));
-        let state = after_store(
-            &crate::kernel::ExecutionState::new(),
-            field.clone(),
-            ProgramValue::UInt64(
-                RetainedUInt64::from_operator_result(stored)
-                    .expect("explicit UInt64 address projection"),
-            ),
-        );
-        let shared_read =
-            crate::kernel::KernelMemoryRead::at(state.program_point().for_exact_read(), &field)
-                .scalar_operand(MachineIntegerType::Int64, LoadKind::Bits64);
-        let shared_wanted = wanted.with_machine_observation_type(MachineIntegerType::Int64);
-        let left = &shared_read;
-        let right = &shared_wanted;
-        let exports = KernelTermExport::machine_export_count();
-        assert!(wide_read_has_recorded_value(left, right, &context));
-        assert!(wide_read_has_recorded_value(right, left, &context));
-        let (proved, diagnostics) = capture_read_resolutions(|| {
-            wide_read_has_recorded_value(left, right, &PureFactContext::new())
-        });
-        assert!(!proved);
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(
-            diagnostics[0].expected,
-            StoredMachineTerm::from_root(wanted.clone()).unwrap(),
-        );
-        assert!(!shared_read.has_cached_machine_leaf());
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-        let read = crate::kernel::test_terms::read_root(
-            MachineIntegerType::UInt64,
-            state.program_point(),
-            field.clone(),
-            LoadKind::Bits64,
-        );
-        assert!(wide_read_has_recorded_value(&read, &wanted, &context));
-        assert!(wide_read_has_recorded_value(&wanted, &read, &context));
-        let (proved, diagnostics) = capture_read_resolutions(|| {
-            wide_read_has_recorded_value(&read, &wanted, &PureFactContext::new())
-        });
-        assert!(!proved);
-        assert_eq!(diagnostics.len(), 1);
-        let diagnostic = &diagnostics[0];
-        assert_eq!(diagnostic.reason, "a store of the whole cell");
-        assert!(diagnostic.recovered.is_some());
-        assert!(!diagnostic.equal);
-        assert_eq!(
-            diagnostic.expected,
-            StoredMachineTerm::from_root(wanted.clone()).unwrap(),
-        );
-        let selected = KernelTerm::scalar_read_descriptor(
-            MachineIntegerType::Int64,
-            &state.program_point(),
-            &field,
-            LoadKind::Bits64,
-        )
-        .unwrap();
-        assert_eq!(
-            diagnostic.query,
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [&selected, &wanted].map(MachineOperandView::Shared),
-            ),
-        );
-        assert_eq!(diagnostic.version.as_ref(), Some(&diagnostic.producer));
-        let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::ambient();
-        let rendered = crate::surface::proof_diagnostics::render::render_read_resolution(
-            diagnostic,
-            &mut labels,
-        );
-        assert!(rendered.contains("recovered word equality:"), "{rendered}");
-        assert!(
-            rendered.contains("equality check: not proved"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("producer source: state#"), "{rendered}");
-        assert!(!rendered.contains("…"), "{rendered}");
-        assert!(wide_read_has_recorded_value(&read, &wanted, &context));
     }
 
     #[cfg(test)]

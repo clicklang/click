@@ -213,7 +213,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         .then(|| Self::from_admitted_root(root.clone()))
     }
 
-    pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+    pub fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         Self::accepts_exact_root(root).then(|| Self::from_admitted_root(root.clone()))
     }
 
@@ -249,7 +249,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         &self.root
     }
 
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub fn operand_view(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(self.operand_root())
     }
 
@@ -701,7 +701,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         RetainedArithmeticWord::from_root(root).map(|word| Self(WideWordProducer::Arithmetic(word)))
     }
 
-    pub(crate) fn operand_root(&self) -> &KernelTerm {
+    pub fn operand_root(&self) -> &KernelTerm {
         self.0.operand_root()
     }
 
@@ -1279,7 +1279,7 @@ impl StoredMachineTerm {
 
     /// Own an exact machine producer for a result or descriptor. Its type and
     /// children remain those of the producer, including match and fold binders.
-    pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
+    pub fn from_root(root: KernelTerm) -> Option<Self> {
         let KernelType::Program(ty) = root.ty() else {
             return None;
         };
@@ -1289,7 +1289,7 @@ impl StoredMachineTerm {
 
     /// Store the selected producer at its declared type. Only an untyped
     /// written input needs the carrier supplied by its caller.
-    pub(crate) fn from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+    pub fn from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         Self::from_root(operand.root().clone())
     }
 
@@ -1299,7 +1299,7 @@ impl StoredMachineTerm {
     }
 
     /// A machine value of type `ty` held by `root`, observed at `ty`.
-    pub(crate) fn new(ty: MachineIntegerType, root: KernelTerm) -> Self {
+    pub fn new(ty: MachineIntegerType, root: KernelTerm) -> Self {
         Self(ExecutionValue::Shared(root.with_machine_observation_type(ty)).into())
     }
 
@@ -1315,7 +1315,7 @@ impl StoredMachineTerm {
         Some(Self(value.clone()))
     }
 
-    pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
+    pub fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
             ExecutionValue::Native(value) => Some(match value {
@@ -1349,7 +1349,7 @@ impl StoredMachineTerm {
     pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
         MachineIntegerType::from_program_type(self.0.program_type()).expect("machine descriptor")
     }
-    pub(crate) fn as_const(&self) -> Option<u32> {
+    pub fn as_const(&self) -> Option<u32> {
         match self.0.written_machine_leaf() {
             Some(WrittenMachineLeaf::Literal(
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -1367,13 +1367,13 @@ impl StoredMachineTerm {
             .expect("stored machine producer")
     }
 
-    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+    pub fn operand_view(&self) -> MachineOperandView<'_> {
         MachineOperandView::Shared(self.operand_root())
     }
-    pub(crate) fn value(&self) -> &ExecutionValue {
+    pub fn value(&self) -> &ExecutionValue {
         self.0.value()
     }
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
 
@@ -1407,12 +1407,12 @@ impl StoredMachineTerm {
     }
 
     /// Recover an exact retained producer, including a cold input read.
-    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+    pub fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_written_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_written_output(&self) -> bool {
         self.0.has_written_machine_output()
     }
     pub(in crate::kernel) fn storage_key(
@@ -2034,26 +2034,26 @@ impl PartialEq<ProgramValue> for StoredProgramValue {
     }
 }
 impl StoredProgramValue {
-    pub(crate) fn retained(&self) -> &RetainedProgramValue {
+    pub fn retained(&self) -> &RetainedProgramValue {
         &self.0
     }
 
-    pub(crate) fn program_type(&self) -> ProgramType {
+    pub fn program_type(&self) -> ProgramType {
         self.0.program_type()
     }
 
-    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+    pub fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
     }
 
-    pub(crate) fn pointer(&self) -> Option<&Pointer> {
+    pub fn pointer(&self) -> Option<&Pointer> {
         if MachineIntegerType::from_program_type(self.program_type()).is_some() {
             return None;
         }
         self.value().pointer()
     }
 
-    pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
+    pub fn machine_literal(&self) -> Option<MachineIntegerConstant> {
         if let Some(leaf) = self.0.written_machine_leaf() {
             let WrittenMachineLeaf::Literal(format, bits) = leaf else {
                 return None;
@@ -2070,23 +2070,20 @@ impl StoredProgramValue {
             .constant_at(format)
     }
 
-    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+    pub fn int32_word(&self) -> Option<MachineOperandView<'_>> {
         self.machine_word(MachineIntegerType::Int32)
     }
-    pub(crate) fn machine_word(
-        &self,
-        expected: MachineIntegerType,
-    ) -> Option<MachineOperandView<'_>> {
+    pub fn machine_word(&self, expected: MachineIntegerType) -> Option<MachineOperandView<'_>> {
         let (format, word) = self.value().written_machine()?;
         (format == expected).then(|| word.written_input_view())
     }
-    pub(crate) fn value(&self) -> &ExecutionValue {
+    pub fn value(&self) -> &ExecutionValue {
         self.0.value()
     }
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
-    pub(crate) fn old_form(&self) -> &ProgramValue {
+    pub fn old_form(&self) -> &ProgramValue {
         self.0.old_form()
     }
 }
@@ -2109,16 +2106,16 @@ impl From<IntegerTerm> for StoredIntegerTerm {
     }
 }
 impl StoredIntegerTerm {
-    pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
+    pub fn from_root(root: KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Integer).then(|| Self(StoredInteger::Shared(root)))
     }
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         match &self.0 {
             StoredInteger::Input(_) => None,
             StoredInteger::Shared(root) => Some(root),
         }
     }
-    pub(crate) fn into_shared(self) -> SharedIntegerTerm {
+    pub fn into_shared(self) -> SharedIntegerTerm {
         match self.0 {
             StoredInteger::Shared(root) => SharedIntegerTerm::from_root(root),
             StoredInteger::Input(value) => Arc::unwrap_or_clone(value).into(),
@@ -2131,7 +2128,7 @@ impl StoredIntegerTerm {
             .unwrap_or_else(|| self.old_form().shallow_key())
     }
 
-    pub(crate) fn old_form(&self) -> &IntegerTerm {
+    pub fn old_form(&self) -> &IntegerTerm {
         match &self.0 {
             StoredInteger::Input(value) => value,
             StoredInteger::Shared(root) => {
@@ -2181,10 +2178,10 @@ impl StoredAlgebraicTerm {
         })
     }
 
-    pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
+    pub fn from_root(root: KernelTerm) -> Option<Self> {
         matches!(root.ty(), KernelType::Algebraic(_)).then(|| Self(StoredAlgebraic::Shared(root)))
     }
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         match &self.0 {
             StoredAlgebraic::Input(_) => None,
             StoredAlgebraic::Shared(root) => Some(root),
@@ -2201,7 +2198,7 @@ impl StoredAlgebraicTerm {
                 .expect("algebraic field output"),
         }
     }
-    pub(crate) fn algebraic_type(&self) -> &AlgebraicType {
+    pub fn algebraic_type(&self) -> &AlgebraicType {
         match &self.0 {
             StoredAlgebraic::Input(value) => &value.term.algebraic_type,
             StoredAlgebraic::Shared(root) => match root.ty() {
@@ -2297,7 +2294,7 @@ impl StoredAlgebraicTerm {
         }
     }
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(crate) fn old_form(&self) -> &AlgebraicTerm {
+    pub fn old_form(&self) -> &AlgebraicTerm {
         match &self.0 {
             StoredAlgebraic::Input(value) => &value.term,
             StoredAlgebraic::Shared(root) => root
@@ -2312,7 +2309,7 @@ impl StoredAlgebraicTerm {
 pub struct StoredConditionTerm(KernelTerm);
 
 /// Exact operands of a stored pointer-domain equality, in written order.
-pub(crate) enum PointerEquality<'a> {
+pub enum PointerEquality<'a> {
     Address(&'a [SharedAddress; 2]),
     Offset(&'a [SharedAddressOffset; 2]),
     Pointer(&'a [SharedPointer; 2]),
@@ -2326,7 +2323,7 @@ impl ConditionFacts {
 
 /// Borrowed operands at interfaces shared with written condition producers.
 #[derive(Clone, Copy)]
-pub(crate) enum WrittenPointerEquality<'a> {
+pub enum WrittenPointerEquality<'a> {
     Address([&'a Address; 2]),
     Offset([&'a AddressOffset; 2]),
     Pointer([&'a Pointer; 2]),
@@ -2400,7 +2397,7 @@ impl PointerEquality<'_> {
         })
     }
 
-    pub(crate) fn with_written<R>(&self, read: impl FnOnce(WrittenPointerEquality<'_>) -> R) -> R {
+    pub fn with_written<R>(&self, read: impl FnOnce(WrittenPointerEquality<'_>) -> R) -> R {
         match self {
             Self::Address(pair) => read(WrittenPointerEquality::Address(
                 pair.each_ref()
@@ -2439,13 +2436,13 @@ impl PointerEquality<'_> {
 impl<'a> MachineOperandView<'a> {
     /// Compare the operands as written inside machine predicates, preserving
     /// the argument carriers of nested calls.
-    pub(crate) fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
+    pub fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
         match self {
             Self::Shared(root) => root.scalar_storage_key(),
         }
     }
 
-    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
+    pub fn same_predicate_operand(self, other: Self) -> bool {
         match (self, other) {
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
             _ => self.written_scalar_key() == other.written_scalar_key(),
@@ -2460,7 +2457,7 @@ impl StoredConditionTerm {
     }
 
     /// Fold two literal words and retain the written operands of a symbolic comparison.
-    pub(crate) fn signed_word32_comparison_views(
+    pub fn signed_word32_comparison_views(
         relation: CompareRelation,
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
@@ -2483,7 +2480,7 @@ impl StoredConditionTerm {
             .map_or_else(|| pair.stored(), Self::constant)
     }
 
-    pub(crate) fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
+    pub fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
         let sides = self.true_pointer_offset_sides()?;
         if let Some(PointerEquality::Pointer([a, b])) = self.pointer_equality()
             && !(a.condition_domains_equal(b) && a.condition_counts_equal(b))
@@ -2515,7 +2512,7 @@ impl StoredConditionTerm {
         })
     }
 
-    pub(crate) fn pointer_equality(&self) -> Option<PointerEquality<'_>> {
+    pub fn pointer_equality(&self) -> Option<PointerEquality<'_>> {
         match self.root()?.node() {
             KernelTermNode::AddressEqual { arguments, .. } => {
                 Some(PointerEquality::Address(arguments))
@@ -2528,7 +2525,7 @@ impl StoredConditionTerm {
         }
     }
 
-    pub(crate) fn is_pointer_equality(&self) -> bool {
+    pub fn is_pointer_equality(&self) -> bool {
         self.pointer_equality().is_some()
     }
 
@@ -2539,7 +2536,7 @@ impl StoredConditionTerm {
         Some(self.pointer_equality()?.with_written(read))
     }
 
-    pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
+    pub fn mirrored_pointer_equality(&self) -> Option<Self> {
         if let Some([left, right]) = self.operand_view().pointer_term_operands() {
             return Self::pointer_terms([right.clone(), left.clone()]);
         }
@@ -2558,7 +2555,7 @@ impl StoredConditionTerm {
         .then_some(true)
     }
 
-    pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
+    pub fn is_reflexive_pointer_equality(&self) -> bool {
         let view = self.producer_view();
         view.pointer_addresses()
             .is_some_and(|[a, b]| a.syntax_equal(&b))
@@ -2577,7 +2574,7 @@ impl StoredConditionTerm {
 
     /// Logical lowering keeps a reflexive thin, non-null pointer comparison
     /// as written evidence, including the declaration on each operand.
-    pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
+    pub fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         if left == right && !left.is_null() && !left.is_wide() {
             return Self::written_address_equal(left.address(), right.address());
         }
@@ -2596,7 +2593,7 @@ impl StoredConditionTerm {
         ]))
     }
 
-    pub(crate) fn algebraic_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Self {
+    pub fn algebraic_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Self {
         let mut import = KernelTermImport::for_exact_field_inputs();
         Self(KernelTerm::algebraic_equal_raw([
             import.algebraic(left),
@@ -2620,23 +2617,23 @@ impl StoredConditionTerm {
         Self(root)
     }
 
-    #[cfg(test)]
-    pub(crate) fn written_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn written_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         WrittenPointerEquality::Pointer([left, right]).stored()
     }
 
-    pub(crate) fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
+    pub fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
         WrittenPointerEquality::Offset([left, right]).stored()
     }
 
     /// Keep both address operands as evidence, including reflexive equalities.
-    pub(crate) fn written_address_equal(left: &Address, right: &Address) -> Self {
+    pub fn written_address_equal(left: &Address, right: &Address) -> Self {
         WrittenPointerEquality::Address([left, right]).stored()
     }
 
     /// Construct an address comparison from written operands, preserving the
     /// producer's block payloads when the comparison stays symbolic.
-    pub(crate) fn address_equal(left: &Address, right: &Address) -> Self {
+    pub fn address_equal(left: &Address, right: &Address) -> Self {
         Self::shared_address_equal([left.shared().clone(), right.shared().clone()])
     }
 
@@ -2648,7 +2645,7 @@ impl StoredConditionTerm {
     }
 
     /// Preserve operand order and spelling for exact overflow premises.
-    pub(crate) fn written_overflow(
+    pub fn written_overflow(
         format: MachineIntegerType,
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
@@ -2676,7 +2673,7 @@ impl StoredConditionTerm {
 
     /// Keep the predicate and both written operands without evaluating them
     /// or renaming an operand that reads memory.
-    pub(crate) fn written_machine_comparison(
+    pub fn written_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
@@ -2754,7 +2751,7 @@ impl StoredConditionTerm {
         ))
     }
 
-    pub(crate) fn signed_add_overflows<'a>(
+    pub fn signed_add_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,
     ) -> Self {
@@ -2872,14 +2869,14 @@ impl StoredConditionTerm {
         Self(KernelTerm::boolean_literal(value))
     }
 
-    pub(crate) fn kernel_operand(&self) -> KernelTerm {
+    pub fn kernel_operand(&self) -> KernelTerm {
         self.0.clone()
     }
 
-    pub(crate) fn operand_view(&self) -> BooleanOperandView<'_> {
+    pub fn operand_view(&self) -> BooleanOperandView<'_> {
         BooleanOperandView::Shared(&self.0)
     }
-    pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
+    pub fn from_root(root: KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Bool).then(|| Self(root))
     }
     pub(in crate::kernel) fn from_written_call(application: &SharedPureApplication) -> Self {
@@ -2887,10 +2884,10 @@ impl StoredConditionTerm {
         Self(root)
     }
 
-    pub(crate) fn root(&self) -> Option<&KernelTerm> {
+    pub fn root(&self) -> Option<&KernelTerm> {
         Some(&self.0)
     }
-    pub(crate) fn producer_view(&self) -> BooleanOperandView<'_> {
+    pub fn producer_view(&self) -> BooleanOperandView<'_> {
         self.operand_view()
     }
 
@@ -2988,8 +2985,8 @@ impl StoredPointerOffset {
         }))
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_cached_native_offset(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_cached_native_offset(&self) -> bool {
         self.0.value.native.get().is_some()
     }
 
@@ -3002,7 +2999,7 @@ impl StoredPointerOffset {
         native.get_or_init(|| AddressOffset::try_from_shared(root.clone()).expect("stored offset"))
     }
 
-    pub(crate) fn root(&self) -> &SharedAddressOffset {
+    pub fn root(&self) -> &SharedAddressOffset {
         &self.0.value.root
     }
 }

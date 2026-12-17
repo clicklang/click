@@ -479,7 +479,7 @@ fn offset_read_as_index(read: &SyntaxTerm) -> Option<SyntaxTerm> {
     ))
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// A broad separation is a search hint. Record its restriction to the
     /// actual cell so checked replay never walks the footprint's ranges.
     fn close_from_separated_range(
@@ -1535,12 +1535,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_discharged_consequent_closure(&(proof))?
+                crate::surface::proof::ProofSearch::try_discharged_consequent_closure(&(proof))?
             {
                 break 'close closed;
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_quantified_conjunct_projection_closure(
+                crate::surface::proof::ProofSearch::try_quantified_conjunct_projection_closure(
                     &(proof),
                 )?
             {
@@ -1649,7 +1649,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
             }
-            return crate::kernel::search::ProofSearch::try_discharged_consequent_conjunct_closure(
+            return crate::surface::proof::ProofSearch::try_discharged_consequent_conjunct_closure(
                 search_input,
                 goal,
                 surface,
@@ -1767,7 +1767,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             guards += 1;
             conclusion = consequent;
         }
-        let Some(quantified) = crate::kernel::search::ProofSearch::resolve_solve_premises(
+        let Some(quantified) = crate::surface::proof::ProofSearch::resolve_solve_premises(
             search_input,
             std::slice::from_ref(&source),
             &[],
@@ -1837,7 +1837,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_direct_structural_closure");
         let mut scope = attempt::search_scope("direct structural closure");
-        let result = crate::kernel::search::ProofSearch::try_direct_structural_closure_inner(
+        let result = crate::surface::proof::ProofSearch::try_direct_structural_closure_inner(
             search_input,
             &mut |_| Ok(None),
         )?;
@@ -1867,7 +1867,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             "surface",
             "solve closure",
             "solve closure: direct structural",
-            || crate::kernel::search::ProofSearch::try_direct_structural_closure(search_input),
+            || crate::surface::proof::ProofSearch::try_direct_structural_closure(search_input),
         )
     }
 
@@ -1883,7 +1883,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_direct_structural_closure_with_quantified");
         let mut scope = attempt::search_scope("direct structural closure");
-        let result = crate::kernel::search::ProofSearch::try_direct_structural_closure_inner(
+        let result = crate::surface::proof::ProofSearch::try_direct_structural_closure_inner(
             search_input,
             quantified,
         )?;
@@ -1899,7 +1899,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_direct_structural_closure_inner");
-        crate::kernel::search::ProofSearch::try_direct_structural_closure_inner_impl(
+        crate::surface::proof::ProofSearch::try_direct_structural_closure_inner_impl(
             search_input,
             quantified,
         )
@@ -1918,7 +1918,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_discharged_consequent_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_discharged_consequent_closure(search_input)?
         {
             return Ok(Some(closed));
         }
@@ -1944,7 +1944,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let marker = split_proof.conjunction_checkpoint(ids)?;
             let Some(left) =
-                crate::kernel::search::ProofSearch::try_direct_structural_closure_inner(
+                crate::surface::proof::ProofSearch::try_direct_structural_closure_inner(
                     &(split_proof.focus_branch(ids[0])?),
                     quantified,
                 )?
@@ -1952,7 +1952,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(None);
             };
             let Some(right) =
-                crate::kernel::search::ProofSearch::try_direct_structural_closure_inner(
+                crate::surface::proof::ProofSearch::try_direct_structural_closure_inner(
                     &(left.focus_branch(ids[1])?),
                     quantified,
                 )?
@@ -1991,7 +1991,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         match attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Intro))? {
             Some(introduced) => {
                 let closed =
-                    crate::kernel::search::ProofSearch::try_direct_structural_closure_inner(
+                    crate::surface::proof::ProofSearch::try_direct_structural_closure_inner(
                         &introduced,
                         quantified,
                     )?;
@@ -2075,19 +2075,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_arithmetic_fact_closure");
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_direct_logical_closure(search_input)?
         {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_arithmetic_with_selected_premises(search_input)?
+            crate::surface::proof::ProofSearch::try_arithmetic_with_selected_premises(search_input)?
         {
             return Ok(Some(closed));
         }
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ArithmeticSubgoal) else {
             return Ok(None);
         };
-        crate::kernel::search::ProofSearch::try_solve_closure(search_input)
+        crate::surface::proof::ProofSearch::try_solve_closure(search_input)
     }
 
     /// Arithmetic subgoals do not recursively select the same premises.
@@ -2105,33 +2105,33 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_selected_arithmetic(search_input)?
+            crate::surface::proof::ProofSearch::try_selected_arithmetic(search_input)?
         {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_bridged_selected_arithmetic(search_input)?
+            crate::surface::proof::ProofSearch::try_bridged_selected_arithmetic(search_input)?
         {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_machine_goal_through_integer(search_input)?
+            crate::surface::proof::ProofSearch::try_machine_goal_through_integer(search_input)?
         {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_equality_by_bounds_early(search_input)?
+            crate::surface::proof::ProofSearch::try_equality_by_bounds_early(search_input)?
         {
             return Ok(Some(closed));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_disequality_by_selected_refutation(
+            crate::surface::proof::ProofSearch::try_disequality_by_selected_refutation(
                 search_input,
             )?
         {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_definedness_by_bounds(search_input)
+        crate::surface::proof::ProofSearch::try_definedness_by_bounds(search_input)
     }
 
     /// The arithmetic `close()` tries last, once every other strategy has
@@ -2150,11 +2150,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_wide_equality_through_integer(search_input)?
+            crate::surface::proof::ProofSearch::try_wide_equality_through_integer(search_input)?
         {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_native_goal_by_integer_reading(search_input)
+        crate::surface::proof::ProofSearch::try_native_goal_by_integer_reading(search_input)
     }
 
     /// A known different scalar value or a nonzero mathematical offset
@@ -2307,7 +2307,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> bool {
         #[cfg(test)]
         crate::kernel::search::record_discovery("scalar_equality_goal_is_refuted");
-        if crate::kernel::search::ProofSearch::scalar_offset_goal_is_refuted(search_input) {
+        if crate::surface::proof::ProofSearch::scalar_offset_goal_is_refuted(search_input) {
             return true;
         }
         let Some(Proposition::ConditionIs(condition, wanted)) = search_input.goal() else {
@@ -2384,7 +2384,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             return Ok(None);
         }
-        crate::kernel::search::ProofSearch::selected_arithmetic(search_input, true, &[])
+        crate::surface::proof::ProofSearch::selected_arithmetic(search_input, true, &[])
     }
 
     /// Close a native comparison of exact observations, such as `a < 100`
@@ -2411,7 +2411,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 true,
             ))
         ) {
-            return crate::kernel::search::ProofSearch::equality_by_bounds(search_input, true);
+            return crate::surface::proof::ProofSearch::equality_by_bounds(search_input, true);
         }
         let readings =
             crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
@@ -2489,7 +2489,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let written = written_integer_observations(std::iter::once(surface));
         let identities = direct.iter().collect::<Vec<_>>();
-        if let Ok((proof, _)) = crate::kernel::search::ProofSearch::prove_operation_identities(
+        if let Ok((proof, _)) = crate::surface::proof::ProofSearch::prove_operation_identities(
             search_input,
             &identities,
             &written,
@@ -2523,7 +2523,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let surface_goal = &observed_goal;
         if identities
             && let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_operation_identity(search_input)?
+                crate::surface::proof::ProofSearch::try_direct_operation_identity(search_input)?
         {
             return Ok(Some(closed));
         }
@@ -2693,7 +2693,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             attempts += 1;
                         }
                         IntegerRefutation::Counterexample(_) if identities => {
-                            return crate::kernel::search::ProofSearch::try_operation_identity_closure(search_input,
+                            return crate::surface::proof::ProofSearch::try_operation_identity_closure(search_input,
                                 goal,
                                 surface_goal,
                                 &extended,
@@ -2782,7 +2782,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // of its own; the goal and the other facts spell the
                 // identities.
                 if let Some((_, surface)) =
-                    crate::kernel::search::ProofSearch::resolve_solve_premises(
+                    crate::surface::proof::ProofSearch::resolve_solve_premises(
                         search_input,
                         std::slice::from_ref(premise),
                         &[],
@@ -2811,7 +2811,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if !used.iter().all(|identity| spells(&written, identity)) {
                 for premise in written_facts.iter().take(MAX_SOLVER_SPELLING_FACTS) {
                     if let Some((_, surface)) =
-                        crate::kernel::search::ProofSearch::resolve_solve_premises(
+                        crate::surface::proof::ProofSearch::resolve_solve_premises(
                             search_input,
                             std::slice::from_ref(premise),
                             &[],
@@ -2828,7 +2828,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 identities.retain(|(_, _, identity)| identity != &unspelled);
                 continue;
             }
-            match crate::kernel::search::ProofSearch::prove_operation_identities(
+            match crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &used,
                 &written,
@@ -2844,7 +2844,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         identities.retain(|(_, _, identity)| identity != &skipped);
                         continue;
                     }
-                    return crate::kernel::search::ProofSearch::selected_arithmetic(
+                    return crate::surface::proof::ProofSearch::selected_arithmetic(
                         &(proof),
                         false,
                         &established,
@@ -3132,7 +3132,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         } else {
                             (&max, false)
                         };
-                        crate::kernel::search::ProofSearch::prove_product_bound_from_ranges(
+                        crate::surface::proof::ProofSearch::prove_product_bound_from_ranges(
                             &proof,
                             [(left, spelled_left), (right, spelled_right)],
                             bound,
@@ -3343,7 +3343,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let written = written_integer_observations(std::iter::once(surface_goal));
         let identities = identities.iter().collect::<Vec<_>>();
         Ok(
-            crate::kernel::search::ProofSearch::prove_operation_identities(
+            crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
                 &written,
@@ -3400,7 +3400,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        crate::kernel::search::ProofSearch::try_solve_closure(&witnessed)
+        crate::surface::proof::ProofSearch::try_solve_closure(&witnessed)
     }
 
     /// Reuse a witness from a function-entry existential, then preserve its
@@ -3459,7 +3459,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_selected_entry_existential_closure(
+                crate::surface::proof::ProofSearch::try_selected_entry_existential_closure(
                     &proof, &selection,
                 )?
             {
@@ -3626,13 +3626,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             let Some(carried) =
-                crate::kernel::search::ProofSearch::try_carry_entry_conjunct(&(proof), &conjunct)?
+                crate::surface::proof::ProofSearch::try_carry_entry_conjunct(&(proof), &conjunct)?
             else {
                 return Ok(None);
             };
             proof = carried;
         }
-        crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+        crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
             &(proof),
             &source_leaves,
         )
@@ -3816,42 +3816,42 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_flat_solve_conjunction(search_input, &[])?
+            crate::surface::proof::ProofSearch::try_flat_solve_conjunction(search_input, &[])?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
         if !direct_logical_missed
             && let Some(proof) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_zero_witness_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_zero_witness_closure(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_entry_existential_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_entry_existential_closure(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
-        if crate::kernel::search::ProofSearch::scalar_equality_goal_is_refuted(search_input) {
+        if crate::surface::proof::ProofSearch::scalar_equality_goal_is_refuted(search_input) {
             // The facts decide the goal false, so only an undetected
             // contradiction proves it; a rewrite chain may expose one.
             let result =
-                crate::kernel::search::ProofSearch::try_connected_fact_closure(search_input)?;
+                crate::surface::proof::ProofSearch::try_connected_fact_closure(search_input)?;
             if result.is_some() {
                 scope.succeed();
             }
             return Ok(result);
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_direct_structural_closure_under_binders(
+            crate::surface::proof::ProofSearch::try_direct_structural_closure_under_binders(
                 search_input,
             )?
         {
@@ -3880,22 +3880,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_direct_operation_identity(search_input)?
+            crate::surface::proof::ProofSearch::try_direct_operation_identity(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
-        let result = match crate::kernel::search::ProofSearch::try_solve_closure_after_direct(search_input, false)? {
+        let result = match crate::surface::proof::ProofSearch::try_solve_closure_after_direct(search_input, false)? {
             Some(proof) => Some(proof),
-            None => match crate::kernel::search::ProofSearch::try_restated_constant_upper_bound(search_input)? {
+            None => match crate::surface::proof::ProofSearch::try_restated_constant_upper_bound(search_input)? {
                 Some(proof) => Some(proof),
-                None => match crate::kernel::search::ProofSearch::try_connected_fact_closure(search_input)? {
+                None => match crate::surface::proof::ProofSearch::try_connected_fact_closure(search_input)? {
                     Some(proof) => Some(proof),
-                    None => match crate::kernel::search::ProofSearch::try_late_arithmetic_with_selected_premises(search_input)? {
+                    None => match crate::surface::proof::ProofSearch::try_late_arithmetic_with_selected_premises(search_input)? {
                         Some(proof) => Some(proof),
-                        None => match crate::kernel::search::ProofSearch::try_disequality_by_refuted_equality(search_input)? {
+                        None => match crate::surface::proof::ProofSearch::try_disequality_by_refuted_equality(search_input)? {
                             Some(proof) => Some(proof),
-                            None => crate::kernel::search::ProofSearch::try_element_address_disequality(search_input)?,
+                            None => crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)?,
                         },
                     },
                 },
@@ -4270,26 +4270,26 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         // First: it costs little when it does not apply.
-        if let Some(closed) = crate::kernel::search::ProofSearch::try_definition_condition_closure(
+        if let Some(closed) = crate::surface::proof::ProofSearch::try_definition_condition_closure(
             search_input,
             &equalities,
         )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) = crate::kernel::search::ProofSearch::try_single_rewrite_closure(
+        if let Some(closed) = crate::surface::proof::ProofSearch::try_single_rewrite_closure(
             search_input,
             &equalities,
         )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) = crate::kernel::search::ProofSearch::try_equality_chain_closure_over(
+        if let Some(closed) = crate::surface::proof::ProofSearch::try_equality_chain_closure_over(
             search_input,
             equalities.clone(),
             RewriteClosers::Ambient,
         )? {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_constructor_join_closure(search_input, &equalities)
+        crate::surface::proof::ProofSearch::try_constructor_join_closure(search_input, &equalities)
     }
 
     /// Closes `value <= c` over a constant by proving the same bound
@@ -5575,7 +5575,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_solve_closure_after_direct");
         let mut scope = attempt::search_scope("solve closure after direct candidates");
         let result =
-            crate::kernel::search::ProofSearch::try_solve_closure_after_direct_with_surfaces(
+            crate::surface::proof::ProofSearch::try_solve_closure_after_direct_with_surfaces(
                 search_input,
                 exclude_exact_goal,
                 &[],
@@ -5607,13 +5607,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_direct_logical_closure(search_input)?
         {
             scope.succeed();
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_direct_structural_closure_under_binders(
+            crate::surface::proof::ProofSearch::try_direct_structural_closure_under_binders(
                 search_input,
             )?
         {
@@ -5621,7 +5621,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         let result =
-            crate::kernel::search::ProofSearch::try_solve_closure_after_direct_with_surfaces(
+            crate::surface::proof::ProofSearch::try_solve_closure_after_direct_with_surfaces(
                 search_input,
                 false,
                 introduced_surfaces,
@@ -5639,7 +5639,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_solve_closure_after_direct_with_surfaces");
-        crate::kernel::search::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(search_input,
+        crate::surface::proof::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(search_input,
             exclude_exact_goal,
             introduced_surfaces,
             true,
@@ -5812,7 +5812,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let goal_spelling = search_input.goal_spelling();
         if let Some(surface) = goal_spelling.as_ref()
             && let Some(proof) =
-                crate::kernel::search::ProofSearch::try_cell_frame_transport_closure(
+                crate::surface::proof::ProofSearch::try_cell_frame_transport_closure(
                     search_input,
                     surface,
                 )?
@@ -5824,7 +5824,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // names; the full search over the reads follows only when that
         // misses.
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_stored_value_goal(search_input)?
+            crate::surface::proof::ProofSearch::try_stored_value_goal(search_input)?
         {
             return Ok(Some(proof));
         }
@@ -5832,7 +5832,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // a goal of one of their shapes is closed by naming the lemma, from
         // the exact premise it requires.
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_unsigned_order_step(search_input)
+            crate::surface::proof::ProofSearch::try_unsigned_order_step(search_input)
         {
             return Ok(Some(proof));
         }
@@ -5890,7 +5890,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "solve closure",
                 "solve closure: indexed bounds",
                 || {
-                    crate::kernel::search::ProofSearch::try_execution_signed_arithmetic(
+                    crate::surface::proof::ProofSearch::try_execution_signed_arithmetic(
                         search_input,
                     )
                 },
@@ -5899,7 +5899,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_equality_from_opposite_bounds(search_input)
+            crate::surface::proof::ProofSearch::try_equality_from_opposite_bounds(search_input)
         {
             return Ok(Some(proof));
         }
@@ -5922,7 +5922,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             "solve closure: goal equality rewrite",
             || {
                 Ok::<_, ClickError>(
-                    crate::kernel::search::ProofSearch::try_indexed_direct_equality_rewrite(
+                    crate::surface::proof::ProofSearch::try_indexed_direct_equality_rewrite(
                         search_input,
                         exclude_exact_goal,
                     ),
@@ -5945,7 +5945,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let goal_spelling = search_input.goal_spelling();
         if let Some(surface_goal) = goal_spelling.as_ref()
             && let Some(proof) =
-                crate::kernel::search::ProofSearch::try_selected_unchanged_load_forall_goal(
+                crate::surface::proof::ProofSearch::try_selected_unchanged_load_forall_goal(
                     search_input,
                     surface_goal,
                     &[],
@@ -6042,7 +6042,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // leaves, which is quadratic in the chain. Each conjunct still gets
         // the complete closure, including these strategies, and the
         // whole-goal strategies still run, unchanged, when the split misses.
-        if let Some(flat) = crate::kernel::search::ProofSearch::try_flat_solve_conjunction(
+        if let Some(flat) = crate::surface::proof::ProofSearch::try_flat_solve_conjunction(
             search_input,
             introduced_surfaces,
         )? {
@@ -6058,7 +6058,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "solve closure",
                 "solve closure: structural",
                 || {
-                    crate::kernel::search::ProofSearch::try_structural_solve_closure_with_surfaces(
+                    crate::surface::proof::ProofSearch::try_structural_solve_closure_with_surfaces(
                         search_input,
                         surface_goal,
                         introduced_surfaces,
@@ -6075,7 +6075,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Refute it before the whole implication's connected memory facts are
         // selected and given historical source spellings.
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_constructor_guard_refutation(search_input)?
+            crate::surface::proof::ProofSearch::try_constructor_guard_refutation(search_input)?
         {
             return Ok(Some(closed));
         }
@@ -6085,7 +6085,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut anchored_pairs = Vec::new();
         let atomic = (|| {
             let (goal, derivation) =
-                crate::kernel::search::ProofSearch::selected_solve_derivation_plan(
+                crate::surface::proof::ProofSearch::selected_solve_derivation_plan(
                     search_input,
                     exclude_exact_goal,
                 )?;
@@ -6095,7 +6095,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // spelling them all costs work in the path's length for a
             // closer that cites one or two.
             let cited_pairs = derivation.recorded_path_premises().and_then(|cited| {
-                crate::kernel::search::ProofSearch::resolve_solve_premises(
+                crate::surface::proof::ProofSearch::resolve_solve_premises(
                     search_input,
                     &cited,
                     introduced_surfaces,
@@ -6104,7 +6104,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             });
             if let Some(pairs) = &cited_pairs
                 && let Some(closed) =
-                    crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                    crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                         search_input,
                         &goal,
                         &derivation,
@@ -6119,7 +6119,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if derivation.disjunction_choice().is_some() {
                 return None;
             }
-            anchored_pairs = crate::kernel::search::ProofSearch::resolve_solve_premises(
+            anchored_pairs = crate::surface::proof::ProofSearch::resolve_solve_premises(
                 search_input,
                 &derivation.context_premises(),
                 introduced_surfaces,
@@ -6129,7 +6129,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // Avoid a speculative generic candidate for this same predecessor
             // goal before constructing that scope.
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_selected_predecessor_upper_bound(
+                crate::surface::proof::ProofSearch::try_selected_predecessor_upper_bound(
                     search_input,
                     &goal,
                     premise_pairs,
@@ -6141,7 +6141,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // it cites; the wider context does not translate it either.
             let goal_spelling = search_input.goal_spelling();
             let typed_atomic =
-                match crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
+                match crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
                     search_input,
                     &derivation,
                     premise_pairs,
@@ -6149,7 +6149,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     Ok(Some(extracted)) if extracted.is_complete() => Some(extracted),
                     _ if cited_pairs.is_some() => None,
                     Ok(Some(extracted)) => {
-                        crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                        crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                             &(extracted),
                             &goal,
                             &derivation,
@@ -6157,7 +6157,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         )
                     }
                     Ok(None) | Err(()) => {
-                        crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                        crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                             search_input,
                             &goal,
                             &derivation,
@@ -6167,14 +6167,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
             typed_atomic
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::try_selected_pointer_inequality_rewrite(
+                    crate::surface::proof::ProofSearch::try_selected_pointer_inequality_rewrite(
                         search_input,
                         &goal,
                         premise_pairs,
                     )
                 })
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::try_premise_equality_chain_closure(
+                    crate::surface::proof::ProofSearch::try_premise_equality_chain_closure(
                         search_input,
                         premise_pairs,
                         RewriteClosers::Selected,
@@ -6183,7 +6183,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .flatten()
                 })
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::try_selected_constant_bound_weakening(
+                    crate::surface::proof::ProofSearch::try_selected_constant_bound_weakening(
                         search_input,
                         &goal,
                         &derivation,
@@ -6191,13 +6191,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })
                 .or_else(|| {
                     goal_spelling.as_ref().and_then(|surface_goal| {
-                        crate::kernel::search::ProofSearch::try_selected_unchanged_load_forall_goal(
+                        crate::surface::proof::ProofSearch::try_selected_unchanged_load_forall_goal(
                             search_input,
                             surface_goal,
                             premise_pairs,
                         )
                         .or_else(|| {
-                            crate::kernel::search::ProofSearch::try_selected_forall_goal(
+                            crate::surface::proof::ProofSearch::try_selected_forall_goal(
                                 search_input,
                                 &goal,
                                 surface_goal,
@@ -6207,14 +6207,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     })
                 })
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::try_selected_forall_instantiation(
+                    crate::surface::proof::ProofSearch::try_selected_forall_instantiation(
                         search_input,
                         &goal,
                         premise_pairs,
                     )
                 })
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::try_selected_disjunction_cases(
+                    crate::surface::proof::ProofSearch::try_selected_disjunction_cases(
                         search_input,
                         premise_pairs,
                     )
@@ -6280,12 +6280,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             check_verification_deadline()?;
         }
         if let Some(anchored) =
-            crate::kernel::search::ProofSearch::try_outcome_anchored_order_transitivity(
+            crate::surface::proof::ProofSearch::try_outcome_anchored_order_transitivity(
                 search_input,
                 &anchored_pairs,
             )
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_outcome_anchored_increment_order(
+                crate::surface::proof::ProofSearch::try_outcome_anchored_increment_order(
                     search_input,
                     &anchored_pairs,
                 )
@@ -6298,7 +6298,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // and transport strategies below spend their work in the context's
         // facts.
         if let Some(proof) =
-            crate::kernel::search::ProofSearch::try_arithmetic_with_selected_premises(search_input)?
+            crate::surface::proof::ProofSearch::try_arithmetic_with_selected_premises(search_input)?
         {
             return Ok(Some(proof));
         }
@@ -6310,14 +6310,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         check_verification_deadline()?;
         if allow_function_unfold
             && let Some(rewritten) =
-                crate::kernel::search::ProofSearch::try_introduced_equality_then_function_unfold_closure(search_input, introduced_surfaces)?
+                crate::surface::proof::ProofSearch::try_introduced_equality_then_function_unfold_closure(search_input, introduced_surfaces)?
         {
             return Ok(Some(rewritten));
         }
         // A recursive call over constants: evaluate it one level at a time.
         if allow_function_unfold
             && let Some(evaluated) =
-                crate::kernel::search::ProofSearch::try_ground_recursion_closure(
+                crate::surface::proof::ProofSearch::try_ground_recursion_closure(
                     search_input,
                     introduced_surfaces,
                 )?
@@ -6332,7 +6332,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .assumptions()
                 .has_algebraic_constructor_facts()
             && let Some(rewritten) =
-                crate::kernel::search::ProofSearch::try_constructor_evaluation_closure(
+                crate::surface::proof::ProofSearch::try_constructor_evaluation_closure(
                     search_input,
                     introduced_surfaces,
                 )?
@@ -6353,7 +6353,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let goal_spelling = search_input.goal_spelling();
         if let Some(surface_goal) = goal_spelling.as_ref()
-            && let Some(proof) = crate::kernel::search::ProofSearch::try_state_transport_closure(
+            && let Some(proof) = crate::surface::proof::ProofSearch::try_state_transport_closure(
                 search_input,
                 surface_goal,
             )?
@@ -6361,7 +6361,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         if let Some(instantiated) =
-            crate::kernel::search::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
+            crate::surface::proof::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
                 search_input,
                 introduced_surfaces,
             )
@@ -6369,17 +6369,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(instantiated));
         }
         if let Some(defined) =
-            crate::kernel::search::ProofSearch::try_signed_definedness_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_signed_definedness_closure(search_input)?
         {
             return Ok(Some(defined));
         }
         if let Some(eliminated) =
-            crate::kernel::search::ProofSearch::try_disjunctive_syllogism_closure(search_input)
+            crate::surface::proof::ProofSearch::try_disjunctive_syllogism_closure(search_input)
         {
             return Ok(Some(eliminated));
         }
         if let Some(guarded) =
-            crate::kernel::search::ProofSearch::try_guarded_consequent_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_guarded_consequent_closure(search_input)?
         {
             return Ok(Some(guarded));
         }
@@ -6391,7 +6391,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if goal_spelling.as_ref().is_none()
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
         {
-            return crate::kernel::search::ProofSearch::try_structural_and_solve_closure(
+            return crate::surface::proof::ProofSearch::try_structural_and_solve_closure(
                 search_input,
                 introduced_surfaces,
             );
@@ -6400,7 +6400,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(surface_goal) = goal_spelling.as_ref().cloned() else {
             return Ok(None);
         };
-        if let Some(enumerated) = crate::kernel::search::ProofSearch::try_finite_forall_enumeration(
+        if let Some(enumerated) = crate::surface::proof::ProofSearch::try_finite_forall_enumeration(
             search_input,
             &surface_goal,
         )? {
@@ -6416,11 +6416,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // applies; the split still runs for everything the certificate
         // declines.
         if let Some(arithmetic) =
-            crate::kernel::search::ProofSearch::try_pure_signed_arithmetic(search_input)
+            crate::surface::proof::ProofSearch::try_pure_signed_arithmetic(search_input)
         {
             return Ok(Some(arithmetic));
         }
-        if let Some(split) = crate::kernel::search::ProofSearch::try_upper_bound_split_closure(
+        if let Some(split) = crate::surface::proof::ProofSearch::try_upper_bound_split_closure(
             search_input,
             introduced_surfaces,
         )? {
@@ -6439,7 +6439,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "solve closure",
                 "solve closure: structural",
                 || {
-                    crate::kernel::search::ProofSearch::try_structural_solve_closure_with_surfaces(
+                    crate::surface::proof::ProofSearch::try_structural_solve_closure_with_surfaces(
                         search_input,
                         &surface_goal,
                         introduced_surfaces,
@@ -6451,7 +6451,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         if allow_function_unfold
             && let Some(unfolded) =
-                crate::kernel::search::ProofSearch::try_function_unfold_solve_closure(
+                crate::surface::proof::ProofSearch::try_function_unfold_solve_closure(
                     search_input,
                     introduced_surfaces,
                 )?
@@ -6459,7 +6459,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(unfolded));
         }
         if let Some(appended) =
-            crate::kernel::search::ProofSearch::try_range_fold_append_closure(search_input)?
+            crate::surface::proof::ProofSearch::try_range_fold_append_closure(search_input)?
         {
             return Ok(Some(appended));
         }
@@ -6499,7 +6499,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         goal,
                     ))
                     .filter_map(|premise| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             search_input,
                             surface_facts,
                             &premise,
@@ -6572,7 +6572,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "solve closure",
                 "solve closure: indexed bounds",
                 || {
-                    crate::kernel::search::ProofSearch::try_execution_signed_arithmetic(
+                    crate::surface::proof::ProofSearch::try_execution_signed_arithmetic(
                         search_input,
                     )
                 },
@@ -6597,7 +6597,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let ProofContext::Pure(context) = search_input.context.as_ref() else {
             return None;
         };
-        crate::kernel::search::ProofSearch::try_indexed_signed_arithmetic(
+        crate::surface::proof::ProofSearch::try_indexed_signed_arithmetic(
             search_input,
             &context.theorem_context.surface_requirements,
         )
@@ -6630,7 +6630,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 None => &search_input.execution()?.surface_propositions,
             },
         };
-        crate::kernel::search::ProofSearch::try_indexed_signed_arithmetic(search_input, surfaces)
+        crate::surface::proof::ProofSearch::try_indexed_signed_arithmetic(search_input, surfaces)
     }
 
     /// An equality of two machine integers from the two opposite order facts
@@ -6708,7 +6708,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let spelled = facts
                 .iter()
                 .map(|fact| match surfaces {
-                    Some(surfaces) => crate::kernel::search::ProofSearch::available_surface_fact(
+                    Some(surfaces) => crate::surface::proof::ProofSearch::available_surface_fact(
                         search_input,
                         surfaces,
                         fact,
@@ -6896,7 +6896,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !is_pure
             && crate::surface::checking::is_unsigned_order_goal(goal)
             && let Some(closed) =
-                crate::kernel::search::ProofSearch::try_indexed_unsigned_order_chain(
+                crate::surface::proof::ProofSearch::try_indexed_unsigned_order_chain(
                     search_input,
                     surfaces,
                     goal,
@@ -6918,7 +6918,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // If the literal bounds miss, retain the existing relational-bound
         // and equality routes.
         if compact_plan.is_none() {
-            let (bounds, _) = crate::kernel::search::ProofSearch::indexed_arithmetic_premises(
+            let (bounds, _) = crate::surface::proof::ProofSearch::indexed_arithmetic_premises(
                 search_input,
                 goal,
                 false,
@@ -6932,7 +6932,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             plan
         } else {
             let (expanded, has_equalities) =
-                crate::kernel::search::ProofSearch::indexed_arithmetic_premises(
+                crate::surface::proof::ProofSearch::indexed_arithmetic_premises(
                     search_input,
                     goal,
                     true,
@@ -6948,7 +6948,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let planned_premises = available.len();
         let mut pairs = Vec::new();
         for fact in available {
-            let source = crate::kernel::search::ProofSearch::available_surface_fact(
+            let source = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 surfaces,
                 &fact,
@@ -6969,7 +6969,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && let Some(SolveEvidence::Derivation(derivation)) =
                 plan_solve_certificate(goal, &assumptions_from_propositions(&kernels))
             && let Some(closed) =
-                crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                     search_input,
                     goal,
                     &derivation,
@@ -7000,7 +7000,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_indexed_unsigned_order_chain");
-        let available = crate::kernel::search::ProofSearch::indexed_arithmetic_premises(
+        let available = crate::surface::proof::ProofSearch::indexed_arithmetic_premises(
             search_input,
             goal,
             false,
@@ -7008,7 +7008,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         .0;
         let mut pairs = Vec::new();
         for fact in available {
-            let source = crate::kernel::search::ProofSearch::available_surface_fact(
+            let source = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 surfaces,
                 &fact,
@@ -7027,7 +7027,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return None;
         };
-        crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+        crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
             search_input,
             goal,
             &derivation,
@@ -7181,7 +7181,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         spelling: surface.clone(),
                     })
                     .or_else(|| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             search_input,
                             surfaces,
                             &fact,
@@ -7193,7 +7193,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     })
                     .or_else(|| {
                         condition_polarity_forms(&fact).iter().find_map(|form| {
-                            crate::kernel::search::ProofSearch::available_surface_fact(
+                            crate::surface::proof::ProofSearch::available_surface_fact(
                                 search_input,
                                 surfaces,
                                 form,
@@ -7372,12 +7372,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     continue;
                 };
                 if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_direct_logical_closure(&(rewritten))?
+                    crate::surface::proof::ProofSearch::try_direct_logical_closure(&(rewritten))?
                 {
                     return Ok(Some(closed));
                 }
                 if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_function_unfold_solve_closure(
+                    crate::surface::proof::ProofSearch::try_function_unfold_solve_closure(
                         &(rewritten),
                         introduced_surfaces,
                     )?
@@ -7460,7 +7460,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&applied)?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&applied)?
             {
                 return Ok(Some(closed));
             }
@@ -7518,7 +7518,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // A recursion over constants is evaluated one level at a time before
         // anything unfolds in this goal, whose size each unfold would grow.
-        if let Some(evaluated) = crate::kernel::search::ProofSearch::try_ground_recursion_closure(
+        if let Some(evaluated) = crate::surface::proof::ProofSearch::try_ground_recursion_closure(
             search_input,
             introduced_surfaces,
         )? {
@@ -7533,7 +7533,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             proof = unfolded;
             unfolded_any = true;
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))?
             {
                 return Ok(Some(closed));
             }
@@ -7541,14 +7541,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // recursive call on a smaller argument. Evaluate those calls to a
             // fixed fuel before searching.
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_constructor_evaluation_closure(
+                crate::surface::proof::ProofSearch::try_constructor_evaluation_closure(
                     &(proof),
                     introduced_surfaces,
                 )?
             {
                 return Ok(Some(closed));
             }
-            if let Some(closed) = crate::kernel::search::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(&(proof),
+            if let Some(closed) = crate::surface::proof::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(&(proof),
                     false,
                     introduced_surfaces,
                     false,
@@ -7560,7 +7560,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // No application unfolds as it stands, as when its argument is a
         // variable a fact equates to a constructor: evaluate from a rewrite.
         if !unfolded_any {
-            return crate::kernel::search::ProofSearch::try_constructor_evaluation_closure(
+            return crate::surface::proof::ProofSearch::try_constructor_evaluation_closure(
                 search_input,
                 introduced_surfaces,
             );
@@ -7616,7 +7616,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     continue;
                 }
                 if let Some((_, surface)) =
-                    crate::kernel::search::ProofSearch::resolve_solve_premises(
+                    crate::surface::proof::ProofSearch::resolve_solve_premises(
                         search_input,
                         std::slice::from_ref(equality),
                         &[],
@@ -7801,11 +7801,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(known));
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(&proof)?
+            crate::surface::proof::ProofSearch::try_direct_logical_closure(&proof)?
         {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(
+        crate::surface::proof::ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold(
             &proof,
             false,
             introduced_surfaces,
@@ -7891,7 +7891,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     for equality in equalities.iter().take(CONSTRUCTOR_EVALUATION_FACTS) {
                         if let Some((_, surface)) =
-                            crate::kernel::search::ProofSearch::resolve_solve_premises(
+                            crate::surface::proof::ProofSearch::resolve_solve_premises(
                                 &(proof),
                                 std::slice::from_ref(equality),
                                 &[],
@@ -7926,7 +7926,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(Some(proof));
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))?
             {
                 return Ok(Some(closed));
             }
@@ -8051,7 +8051,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return None;
                 }
                 let bound_surface = introduced_surface.or_else(|| {
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         search_input,
                         surface_facts,
                         &bound,
@@ -8167,7 +8167,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let then_branch = disequality_done.join()?;
             then_surfaces.push(disequality);
             let Some(then_done) =
-                crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+                crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
                     &(then_branch),
                     &then_surfaces,
                 )?
@@ -8209,7 +8209,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     // the form `x <= pivot` needs nothing more.
                     std::iter::once(None)
                         .chain(
-                            crate::kernel::search::ProofSearch::increment_headroom_premises(
+                            crate::surface::proof::ProofSearch::increment_headroom_premises(
                                 search_input,
                                 pivot.operand_view(),
                                 surface_facts,
@@ -8259,7 +8259,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .as_ref()
                 .and_then(old_reflexive_transport_source)
                 .and_then(|source| {
-                    crate::kernel::search::ProofSearch::try_execution_proposition_read_preservation(
+                    crate::surface::proof::ProofSearch::try_execution_proposition_read_preservation(
                         &(else_branch),
                         &source,
                         goal_spelling.as_ref()?,
@@ -8279,7 +8279,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .as_ref()
                         .and_then(old_reflexive_transport_source)
                         .and_then(|source| {
-                            crate::kernel::search::ProofSearch::try_execution_proposition_read_preservation(&(rewritten),
+                            crate::surface::proof::ProofSearch::try_execution_proposition_read_preservation(&(rewritten),
                                     &source,
                                     rewritten_surface_goal.as_ref()?,
                                     MAX_TRANSPORT_SOURCE_POINTS,
@@ -8291,7 +8291,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     if transported.is_some() {
                         transported
                     } else {
-                        crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+                        crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
                             &(rewritten),
                             &else_surfaces,
                         )?
@@ -8304,7 +8304,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             } else if rewritten_else.is_some() {
                 rewritten_else
             } else {
-                crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+                crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
                     &(else_branch),
                     &else_surfaces,
                 )?
@@ -8373,7 +8373,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         return Some(applied);
                     }
                     if let Some(closed) =
-                        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+                        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
                             .ok()
                             .flatten()
                     {
@@ -9410,7 +9410,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             "solve closure: state transport",
             || {
                 crate::kernel::with_closure_failure_memo(|| {
-                    crate::kernel::search::ProofSearch::try_state_transport_closure_candidates(
+                    crate::surface::proof::ProofSearch::try_state_transport_closure_candidates(
                         search_input,
                         surface_goal,
                     )
@@ -9510,7 +9510,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         if let Some(source) = old_reflexive_transport_source(surface_goal) {
-            match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+            match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                 search_input,
                 &source,
                 surface_goal,
@@ -9603,7 +9603,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 selector,
                 proposition: Box::new(surface_goal.clone()),
             };
-            match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+            match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                 search_input,
                 &source,
                 surface_goal,
@@ -9615,7 +9615,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     check_verification_deadline()?;
                 }
             }
-            if let Some(proof) = crate::kernel::search::ProofSearch::try_projected_state_transport(
+            if let Some(proof) = crate::surface::proof::ProofSearch::try_projected_state_transport(
                 search_input,
                 &source,
                 surface_goal,
@@ -9655,7 +9655,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let full = full.clone();
-        let Some(full_surface) = crate::kernel::search::ProofSearch::resolve_solve_premises(
+        let Some(full_surface) = crate::surface::proof::ProofSearch::resolve_solve_premises(
             search_input,
             std::slice::from_ref(&full),
             &[],
@@ -9664,7 +9664,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         .map(|(_, surface)| surface) else {
             return Ok(None);
         };
-        match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+        match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
             search_input,
             &full_surface,
             surface_goal,
@@ -9815,7 +9815,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // `Contradiction` checks that exact fact and its indexed
             // opposite, without scanning ambient path facts.
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_introduced_antecedent_contradiction(
+                crate::surface::proof::ProofSearch::try_introduced_antecedent_contradiction(
                     &(introduced),
                     &antecedent,
                 )?
@@ -9863,7 +9863,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // `a and b implies c` closes where `a implies b implies c`
                 // does, when the facts hold a conjunct's exact opposite.
                 if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_introduced_antecedent_contradiction(
+                    crate::surface::proof::ProofSearch::try_introduced_antecedent_contradiction(
                         &(introduced),
                         conjunct,
                     )?
@@ -9900,7 +9900,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && let Some(surface_goal) = goal_spelling.as_ref()
                 && let Some(source) = old_reflexive_transport_source(surface_goal)
             {
-                match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+                match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
                     &(introduced),
                     &source,
                     surface_goal,
@@ -9913,14 +9913,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     Err(_) => check_verification_deadline()?,
                 }
             }
-            if let Some(split) = crate::kernel::search::ProofSearch::try_upper_bound_split_closure(
+            if let Some(split) = crate::surface::proof::ProofSearch::try_upper_bound_split_closure(
                 &(introduced),
                 &available_surfaces,
             )? {
                 break split;
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&(introduced))?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(introduced))?
             {
                 break closed;
             }
@@ -10336,7 +10336,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         if search_input.has_conjunctive_goal() {
-            return crate::kernel::search::ProofSearch::try_structural_and_solve_closure(
+            return crate::surface::proof::ProofSearch::try_structural_and_solve_closure(
                 search_input,
                 introduced_surfaces,
             );
@@ -10354,7 +10354,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })
         };
         if let Some((surface_left, surface_right)) = disjuncts {
-            return crate::kernel::search::ProofSearch::try_structural_or_solve_closure(
+            return crate::surface::proof::ProofSearch::try_structural_or_solve_closure(
                 search_input,
                 &surface_left,
                 &surface_right,
@@ -10364,7 +10364,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if matches!(goal, Proposition::Implies(_, _))
             && let Some(surface_antecedent) = surface_implication_antecedent(surface_goal)
         {
-            return crate::kernel::search::ProofSearch::try_implication_solve_closure(
+            return crate::surface::proof::ProofSearch::try_implication_solve_closure(
                 search_input,
                 &surface_antecedent,
                 introduced_surfaces,
@@ -10373,7 +10373,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let (SyntaxProposition::Exists { .. }, Proposition::Exists { var, body, .. }) =
             (surface_goal, goal)
             && let Some(closed) =
-                crate::kernel::search::ProofSearch::try_constructor_witness_exists_closure(
+                crate::surface::proof::ProofSearch::try_constructor_witness_exists_closure(
                     search_input,
                     **var,
                     body,
@@ -10386,7 +10386,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             (SyntaxProposition::Exists { .. }, goal @ Proposition::Exists { .. })
                 if quantified_external_range_goal(goal) =>
             {
-                crate::kernel::search::ProofSearch::try_structural_exists_solve_closure(
+                crate::surface::proof::ProofSearch::try_structural_exists_solve_closure(
                     search_input,
                     introduced_surfaces,
                 )
@@ -10394,7 +10394,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             (
                 SyntaxProposition::ForAll { .. } | SyntaxProposition::RangeAll { .. },
                 Proposition::ForAll { .. },
-            ) => crate::kernel::search::ProofSearch::try_structural_forall_solve_closure(
+            ) => crate::surface::proof::ProofSearch::try_structural_forall_solve_closure(
                 search_input,
                 surface_goal,
                 introduced_surfaces,
@@ -10402,7 +10402,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // A predicate goal can follow from a separate proof of its
             // body. Search guards against revisiting the same definition.
             (SyntaxProposition::PredicateCall { name, .. }, _) => {
-                crate::kernel::search::ProofSearch::try_structural_predicate_solve_closure(
+                crate::surface::proof::ProofSearch::try_structural_predicate_solve_closure(
                     search_input,
                     name,
                     introduced_surfaces,
@@ -10530,7 +10530,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+        crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
             &(introduced),
             introduced_surfaces,
         )
@@ -10574,7 +10574,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+                crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
                     &(introduced),
                     introduced_surfaces,
                 )?
@@ -10593,7 +10593,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_structural_forall_solve_closure");
-        if let Some(enumerated) = crate::kernel::search::ProofSearch::try_finite_forall_enumeration(
+        if let Some(enumerated) = crate::surface::proof::ProofSearch::try_finite_forall_enumeration(
             search_input,
             surface_goal,
         )? {
@@ -10601,7 +10601,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         match attempt::candidate_outcome(search_input.driver().apply_step(ProofStep::Intro))? {
             Some(introduced) => {
-                crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+                crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
                     &introduced,
                     introduced_surfaces,
                 )?
@@ -10621,14 +10621,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_structural_and_solve_closure");
         let (split_proof, split, ids) = search_input.split_focused_both()?;
         let marker = split_proof.conjunction_checkpoint(ids)?;
-        let Some(left) = crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+        let Some(left) = crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
             &(split_proof.focus_branch(ids[0])?),
             introduced_surfaces,
         )?
         else {
             return Ok(None);
         };
-        let Some(right) = crate::kernel::search::ProofSearch::try_solve_closure_with_surfaces(
+        let Some(right) = crate::surface::proof::ProofSearch::try_solve_closure_with_surfaces(
             &(left.focus_branch(ids[1])?),
             introduced_surfaces,
         )?
@@ -10978,7 +10978,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     )> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("selected_solve_derivation");
-        crate::kernel::search::ProofSearch::selected_solve_derivation_with_surfaces(
+        crate::surface::proof::ProofSearch::selected_solve_derivation_with_surfaces(
             search_input,
             exclude_exact_goal,
             &[],
@@ -10997,11 +10997,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("selected_solve_derivation_with_surfaces");
         let (goal, derivation) =
-            crate::kernel::search::ProofSearch::selected_solve_derivation_plan(
+            crate::surface::proof::ProofSearch::selected_solve_derivation_plan(
                 search_input,
                 exclude_exact_goal,
             )?;
-        let premise_pairs = crate::kernel::search::ProofSearch::resolve_solve_premises(
+        let premise_pairs = crate::surface::proof::ProofSearch::resolve_solve_premises(
             search_input,
             &derivation.context_premises(),
             introduced_surfaces,
@@ -11084,7 +11084,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             "solve closure",
             "solve closure: premise raising",
             || {
-                crate::kernel::search::ProofSearch::resolve_solve_premises_unmeasured(
+                crate::surface::proof::ProofSearch::resolve_solve_premises_unmeasured(
                     search_input,
                     premises,
                     introduced_surfaces,
@@ -11107,14 +11107,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if crate::instrumentation::deadline_exceeded() {
                 return None;
             }
-            if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
+            if let Some(surface) = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
                 premise,
             ) {
                 return Some((premise.clone(), surface));
             }
-            if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
+            if let Some(surface) = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 search_input.local_surface_facts(),
                 premise,
@@ -11136,7 +11136,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             condition_polarity_forms(premise)
                 .into_iter()
                 .find_map(|form| {
-                    let surface = crate::kernel::search::ProofSearch::available_surface_fact(
+                    let surface = crate::surface::proof::ProofSearch::available_surface_fact(
                         search_input,
                         surface_facts,
                         &form,
@@ -11161,13 +11161,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             if crate::instrumentation::deadline_exceeded() {
                                 return None;
                             }
-                            crate::kernel::search::ProofSearch::available_surface_fact(
+                            crate::surface::proof::ProofSearch::available_surface_fact(
                                 search_input,
                                 surface_facts,
                                 whole,
                             )
                             .or_else(|| {
-                                crate::kernel::search::ProofSearch::available_surface_fact(
+                                crate::surface::proof::ProofSearch::available_surface_fact(
                                     search_input,
                                     search_input.local_surface_facts(),
                                     whole,
@@ -11260,7 +11260,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if !search_input.facts().contains(&fact) {
                 continue;
             }
-            if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
+            if let Some(surface) = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
                 &fact,
@@ -11278,12 +11278,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_surface_fact");
-        let surface = crate::kernel::search::ProofSearch::available_surface_fact_raw(
+        let surface = crate::surface::proof::ProofSearch::available_surface_fact_raw(
             search_input,
             surface_facts,
             kernel,
         )?;
-        crate::kernel::search::ProofSearch::named_returned_pointer_surface_fact(
+        crate::surface::proof::ProofSearch::named_returned_pointer_surface_fact(
             search_input,
             &surface,
             kernel,
@@ -11367,7 +11367,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_goal_equality_rewrite_closure");
-        crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure_excluding(
+        crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure_excluding(
             search_input,
             false,
             true,
@@ -11384,7 +11384,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_goal_equality_rewrite_closure_excluding");
-        match crate::kernel::search::ProofSearch::try_indexed_direct_equality_rewrite(
+        match crate::surface::proof::ProofSearch::try_indexed_direct_equality_rewrite(
             search_input,
             exclude_goal_fact,
         ) {
@@ -11393,7 +11393,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ConnectedFacts) else {
                     return Ok(None);
                 };
-                crate::kernel::search::ProofSearch::try_connected_equality_chain_closure(
+                crate::surface::proof::ProofSearch::try_connected_equality_chain_closure(
                     search_input,
                     RewriteClosers::GoalLocal {
                         allow_function_unfold,
@@ -11414,7 +11414,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ConnectedFacts) else {
             return Ok(None);
         };
-        crate::kernel::search::ProofSearch::try_connected_equality_chain_closure(
+        crate::surface::proof::ProofSearch::try_connected_equality_chain_closure(
             search_input,
             RewriteClosers::GoalLocal {
                 allow_function_unfold,
@@ -11439,7 +11439,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) {
             return None;
         }
-        crate::kernel::search::ProofSearch::try_indexed_direct_equality_rewrite(search_input, false)
+        crate::surface::proof::ProofSearch::try_indexed_direct_equality_rewrite(search_input, false)
             .break_value()
             .flatten()
     }
@@ -11453,13 +11453,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_rewrite_equality");
-        crate::kernel::search::ProofSearch::available_surface_fact(
+        crate::surface::proof::ProofSearch::available_surface_fact(
             search_input,
             search_input.context_surface_propositions()?,
             equality,
         )
         .or_else(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
+            crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 search_input.local_surface_facts(),
                 equality,
@@ -11626,11 +11626,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) {
             return Continue(());
         }
-        if crate::kernel::search::ProofSearch::scalar_offset_goal_is_refuted(search_input) {
+        if crate::surface::proof::ProofSearch::scalar_offset_goal_is_refuted(search_input) {
             return Break(if exclude_goal_fact {
                 None
             } else {
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(search_input)
                     .ok()
                     .flatten()
             });
@@ -11708,12 +11708,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // Check source availability before walking `goal` so unrecorded
             // store equalities are skipped in O(1) per fact.
             let (surface, candidate_proof, held) =
-                match crate::kernel::search::ProofSearch::available_rewrite_equality(
+                match crate::surface::proof::ProofSearch::available_rewrite_equality(
                     proof, &equality,
                 ) {
                     Some(surface) => (surface, proof.clone(), true),
                     None => {
-                        match crate::kernel::search::ProofSearch::try_goal_operand_constant_equality(
+                        match crate::surface::proof::ProofSearch::try_goal_operand_constant_equality(
                             proof, &equality,
                         ) {
                             Some((surface, candidate)) => (surface, candidate, false),
@@ -11801,10 +11801,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // Checked rewrites preserve this obligation. Once one
                 // reaches a refuted scalar equality, more equivalent
                 // rewrites or function expansions cannot help the search.
-                if crate::kernel::search::ProofSearch::scalar_offset_goal_is_refuted(&(rewritten)) {
+                if crate::surface::proof::ProofSearch::scalar_offset_goal_is_refuted(&(rewritten)) {
                     if !exclude_goal_fact
                         && let Some(closed) =
-                            crate::kernel::search::ProofSearch::try_direct_logical_closure(
+                            crate::surface::proof::ProofSearch::try_direct_logical_closure(
                                 &(rewritten),
                             )
                             .ok()
@@ -11829,7 +11829,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     closure_key.is_none_or(|key| attempted_closures.borrow_mut().insert(key));
                 if fresh_closure
                     && let Some(closed) =
-                        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(rewritten))
+                        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(rewritten))
                             .ok()
                             .flatten()
                 {
@@ -11870,13 +11870,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .collect::<Vec<_>>();
         match plan_solve_certificate(&goal, &assumptions_from_propositions(&restricted))? {
             SolveEvidence::GoalLocal => {
-                crate::kernel::search::ProofSearch::try_local_checked_closure(search_input, None)
+                crate::surface::proof::ProofSearch::try_local_checked_closure(search_input, None)
                     .ok()
                     .flatten()
                     .filter(Proof::is_complete)
             }
             SolveEvidence::Derivation(derivation) => {
-                crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                     search_input,
                     &goal,
                     &derivation,
@@ -12002,7 +12002,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Some(applied);
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
                     .ok()
                     .flatten()
             {
@@ -12026,7 +12026,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_unsigned_order_step");
-        crate::kernel::search::ProofSearch::try_unsigned_order_step_from(
+        crate::surface::proof::ProofSearch::try_unsigned_order_step_from(
             search_input,
             &|kernel| search_input.unsigned_surface_fact(kernel),
             true,
@@ -12052,7 +12052,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             })
             .map(|premise| (premise.kernel.clone(), premise.spelling.clone()))
             .collect::<Vec<_>>();
-        crate::kernel::search::ProofSearch::try_unsigned_order_step_from(
+        crate::surface::proof::ProofSearch::try_unsigned_order_step_from(
             search_input,
             &|kernel| {
                 listed
@@ -12118,7 +12118,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .driver()
                 .have_by_integer_arithmetic(conclusion, vec![surface])
                 .ok()?;
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+            crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
                 .ok()
                 .flatten()
         };
@@ -12362,7 +12362,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return Some(applied);
                 }
                 if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_direct_logical_closure(&(applied))
+                    crate::surface::proof::ProofSearch::try_direct_logical_closure(&(applied))
                         .ok()
                         .flatten()
                 {
@@ -12422,12 +12422,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             },
         };
         candidates.into_iter().find_map(|disjunction| {
-            let surface = crate::kernel::search::ProofSearch::available_surface_fact(
+            let surface = crate::surface::proof::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
                 &disjunction,
             )?;
-            crate::kernel::search::ProofSearch::try_selected_disjunction_cases(
+            crate::surface::proof::ProofSearch::try_selected_disjunction_cases(
                 search_input,
                 &[(disjunction, surface)],
             )
@@ -12571,7 +12571,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
                 let selected = branch
                     .or_else(|| {
-                        crate::kernel::search::ProofSearch::try_solve_closure(&(focused_branch))
+                        crate::surface::proof::ProofSearch::try_solve_closure(&(focused_branch))
                             .ok()
                             .flatten()
                     })
@@ -12951,7 +12951,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_indexed_forall_instantiation");
-        crate::kernel::search::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
+        crate::surface::proof::ProofSearch::try_indexed_forall_instantiation_with_surfaces(
             search_input,
             &[],
         )
@@ -13370,7 +13370,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     transport_surfaces.insert(0, source.clone());
                     let goal_spelling = search_input.goal_spelling();
                     let target = goal_spelling.as_ref()?.clone();
-                    match crate::kernel::search::ProofSearch::try_fact_transport_from_candidates(
+                    match crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
                         &(instantiated_proof),
                         &source,
                         &target,
@@ -13460,7 +13460,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .context_premises()
                     .into_iter()
                     .filter_map(|premise| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             &(proof),
                             &data.surface_propositions,
                             &premise,
@@ -13515,7 +13515,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return None;
         };
         let candidates = std::iter::once(anchored_candidate.clone()).chain(guard_surfaces);
-        let transported = match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
+        let transported = match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
             &(proof),
             &source,
             &target,
@@ -13543,34 +13543,34 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_typed_atomic_solve_closure");
         let (goal, derivation, premise_pairs) =
-            crate::kernel::search::ProofSearch::selected_solve_derivation(search_input, false)?;
+            crate::surface::proof::ProofSearch::selected_solve_derivation(search_input, false)?;
         // Resource unfolding records the body conjunction as one checked
         // fact.  Special derivations cite the exact relation leaf, so expose
         // that leaf through an ordinary checked `have` proof before
         // constructing a certificate.  This keeps certificate premises
         // top-level and preserves the source spelling/state that produced
         // the resource fact.
-        match crate::kernel::search::ProofSearch::extract_special_conjunct_premises(
+        match crate::surface::proof::ProofSearch::extract_special_conjunct_premises(
             search_input,
             &derivation,
             &premise_pairs,
         ) {
             Ok(Some(extracted)) if extracted.is_complete() => Some(extracted),
             Ok(Some(extracted)) => {
-                crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+                crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                     &(extracted),
                     &goal,
                     &derivation,
                     &premise_pairs,
                 )
             }
-            Ok(None) => crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+            Ok(None) => crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                 search_input,
                 &goal,
                 &derivation,
                 &premise_pairs,
             ),
-            Err(()) => crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+            Err(()) => crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                 search_input,
                 &goal,
                 &derivation,
@@ -13624,7 +13624,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .copied()
                 .cloned()
                 .or_else(|| {
-                    crate::kernel::search::ProofSearch::available_surface_fact(
+                    crate::surface::proof::ProofSearch::available_surface_fact(
                         &(proof),
                         surface_facts,
                         premise,
@@ -13632,7 +13632,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })
                 .or_else(|| {
                     premise_anchor.as_ref().and_then(|_| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             &(proof),
                             surface_facts,
                             premise,
@@ -13735,7 +13735,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Some(closed);
         }
-        if let Some(closed) = crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(
+        if let Some(closed) = crate::surface::proof::ProofSearch::try_deduce_before_arithmetic(
             search_input,
             surfaces,
             cited.as_deref(),
@@ -13751,7 +13751,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged())
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_cited_operation_identities(
+                crate::surface::proof::ProofSearch::try_cited_operation_identities(
                     search_input,
                     &cited,
                 )
@@ -14024,7 +14024,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         );
         let identities = identities.iter().collect::<Vec<_>>();
         let Ok((proof, established)) =
-            crate::kernel::search::ProofSearch::prove_operation_identities(
+            crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
                 &written,
@@ -14650,11 +14650,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let split = (|| {
                 let (proof, split, ids) = search_input.split_focused_both().ok()?;
                 let marker = proof.conjunction_checkpoint(ids).ok()?;
-                let left = crate::kernel::search::ProofSearch::try_deduce(
+                let left = crate::surface::proof::ProofSearch::try_deduce(
                     &(proof.focus_branch(ids[0]).ok()?),
                     surfaces,
                 )?;
-                let right = crate::kernel::search::ProofSearch::try_deduce(
+                let right = crate::surface::proof::ProofSearch::try_deduce(
                     &(left.focus_branch(ids[1]).ok()?),
                     surfaces,
                 )?;
@@ -14748,7 +14748,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // state: prove the guard from the other listed premises, extract the
         // consequent, and continue from the list with the consequent in the
         // implication's place.
-        if let Some(closed) = crate::kernel::search::ProofSearch::try_restricted_guarded_consequent(
+        if let Some(closed) = crate::surface::proof::ProofSearch::try_restricted_guarded_consequent(
             &(proof),
             surfaces,
             &premise_pairs,
@@ -14801,7 +14801,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 return None;
             };
-            crate::kernel::search::ProofSearch::check_typed_atomic_solve_candidate(
+            crate::surface::proof::ProofSearch::check_typed_atomic_solve_candidate(
                 &(proof),
                 goal,
                 &derivation,
@@ -14994,7 +14994,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         typed
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_premise_equality_chain_closure(
+                crate::surface::proof::ProofSearch::try_premise_equality_chain_closure(
                     &(proof),
                     &premise_pairs,
                     RewriteClosers::Listed(&premise_pairs),
@@ -15003,13 +15003,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .flatten()
             })
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_outcome_anchored_order_transitivity(
+                crate::surface::proof::ProofSearch::try_outcome_anchored_order_transitivity(
                     &(proof),
                     &premise_pairs,
                 )
             })
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_outcome_anchored_increment_order(
+                crate::surface::proof::ProofSearch::try_outcome_anchored_increment_order(
                     &(proof),
                     &premise_pairs,
                 )
@@ -15018,7 +15018,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // close directly. An arbitrary ambient `close()` must remain
             // invisible through this explicitly restricted boundary.
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_typed_atomic_solve_from_selected_premises(
+                crate::surface::proof::ProofSearch::try_typed_atomic_solve_from_selected_premises(
                     &(proof),
                     &premise_pairs,
                 )
@@ -15028,7 +15028,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // `int64_defined` rule. It runs after the operand-specific `int32`
             // theorem applications above, which keep their checked form.
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_restricted_signed_definedness_closure(
+                crate::surface::proof::ProofSearch::try_restricted_signed_definedness_closure(
                     &(proof),
                     &premise_pairs,
                 )
@@ -15084,7 +15084,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     };
                     if let Ok(Some(closed)) =
-                        crate::kernel::search::ProofSearch::try_direct_logical_closure(&(rewritten))
+                        crate::surface::proof::ProofSearch::try_direct_logical_closure(&(rewritten))
                     {
                         return Some(closed);
                     }
@@ -15616,13 +15616,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Use the same checked-step entry point as written `step()` so
         // smart execution retains its fact deltas in the opt-in trace too.
         let initial = search_input.driver().apply_step(step.clone());
-        let stepped = crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+        let stepped = crate::surface::proof::ProofSearch::retry_statement_after_refusal(
             search_input,
             step.clone(),
             retried_requirements,
             initial,
         )?;
-        crate::kernel::search::ProofSearch::retry_statement_keeping_store_cells(
+        crate::surface::proof::ProofSearch::retry_statement_keeping_store_cells(
             search_input,
             step,
             stepped,
@@ -15742,7 +15742,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 Ok(stepped) => return Ok(stepped),
                 Err(next) if next.missing_resource().is_some() => refusal = next,
                 Err(next) => {
-                    return crate::kernel::search::ProofSearch::retry_statement_after_refusal(
+                    return crate::surface::proof::ProofSearch::retry_statement_after_refusal(
                         &(proof),
                         step,
                         retried_requirements,
@@ -15766,7 +15766,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         match initial {
             Ok(proof) => Ok(proof),
             Err(error) if error.missing_resource().is_some() => {
-                crate::kernel::search::ProofSearch::retry_statement_after_solve_open(
+                crate::surface::proof::ProofSearch::retry_statement_after_solve_open(
                     search_input,
                     step,
                     retried_requirements,
@@ -15870,7 +15870,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_statement_step");
-        crate::kernel::search::ProofSearch::try_statement_step_with_apply(search_input, |proof| {
+        crate::surface::proof::ProofSearch::try_statement_step_with_apply(search_input, |proof| {
             proof.driver().apply_step(ProofStep::Step)
         })
     }
@@ -15882,8 +15882,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_smart_statement_step");
-        crate::kernel::search::ProofSearch::try_statement_step_with_apply(search_input, |proof| {
-            crate::kernel::search::ProofSearch::try_statement_step_with_retries(
+        crate::surface::proof::ProofSearch::try_statement_step_with_apply(search_input, |proof| {
+            crate::surface::proof::ProofSearch::try_statement_step_with_retries(
                 proof,
                 step.clone(),
                 retried_requirements,

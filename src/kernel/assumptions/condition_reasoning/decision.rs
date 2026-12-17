@@ -1162,7 +1162,7 @@ impl PureFactContext {
             })
     }
 
-    pub(crate) fn decide_boolean_operand(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+    pub fn decide_boolean_operand(&self, view: BooleanOperandView<'_>) -> Option<bool> {
         if let Some(value) = view.constant() {
             return Some(value);
         }

@@ -319,7 +319,7 @@ impl<'a> Proof<'a> {
             // so the proof and its report are the run's without it.
             let scope = crate::surface::proof::attempt::search_scope("raise-lower census");
             let spelled = crate::instrumentation::without_charging(|| {
-                crate::kernel::search::ProofSearch::resolve_solve_premises(
+                crate::surface::proof::ProofSearch::resolve_solve_premises(
                     next,
                     std::slice::from_ref(fact),
                     &[],

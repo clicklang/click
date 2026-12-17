@@ -59,7 +59,7 @@ impl KernelMachineLiteral {
     }
 }
 impl KernelTerm {
-    pub(crate) fn boolean_overflow_raw(
+    pub fn boolean_overflow_raw(
         format: MachineIntegerType,
         operation: OverflowOperation,
         arguments: [Self; 2],

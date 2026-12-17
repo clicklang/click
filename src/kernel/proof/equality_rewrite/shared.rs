@@ -655,7 +655,8 @@ pub(in crate::kernel) fn transport_node(
 }
 
 mod exact_normalization;
-pub(crate) use exact_normalization::{normalize_node, normalize_selected_node};
+pub(crate) use exact_normalization::normalize_node;
+pub use exact_normalization::normalize_selected_node;
 
 /// Rebuild a word call from its canonical inputs, folding literal float conversions.
 fn rebuilt_call(

@@ -4,7 +4,7 @@ use super::*;
 use crate::kernel::proof::{BranchId, ProofBranch, ProofBranchState, ProofObject, PureFactStore};
 use crate::persistent::PersistentMap;
 mod root;
-pub(crate) use root::{CompletedContractExecution, WholeContractRoot};
+pub use root::{CompletedContractExecution, WholeContractRoot};
 #[derive(Clone)]
 enum ContractRootObligation {
     WholeContract,
@@ -13,7 +13,7 @@ enum ContractRootObligation {
 type RootProof = ProofObject<Arc<PreparedContractEntryCases>, ContractRootObligation, ()>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum ContractCompletionGoal {
+pub enum ContractCompletionGoal {
     RecursiveDescent {
         case: usize,
     },
@@ -51,7 +51,7 @@ impl std::fmt::Debug for WholeContractProof {
 /// Eligible rules are usable during modular proof execution. Whole-contract
 /// completion also needs the enclosing program's termination obligations.
 #[derive(Clone, Debug)]
-pub(crate) struct ContractBodyProof {
+pub struct ContractBodyProof {
     termination: crate::kernel::termination::inputs::CompletedBodyTermination,
     rule: VerifiedFunctionRule,
     modular: bool,
@@ -60,7 +60,7 @@ pub(crate) struct ContractBodyProof {
 
 /// Affine owner of one strategy's execution and ordinary outcome completions.
 /// Successors are installed during completion, never by a later receipt pass.
-pub(crate) struct ContractExecutionOwner {
+pub struct ContractExecutionOwner {
     execution: CheckedFunctionExecution,
     progress: Option<ContractProofProgress>,
     open: PersistentMap<usize, crate::kernel::proof::OutcomeIdentity>,
@@ -181,10 +181,10 @@ impl ContractBodyProof {
     ) -> &crate::kernel::termination::inputs::CompletedBodyTermination {
         &self.termination
     }
-    pub(crate) fn loop_rules(&self) -> &[VerifiedLoopRule] {
+    pub fn loop_rules(&self) -> &[VerifiedLoopRule] {
         &self.loop_rules
     }
-    pub(crate) fn to_reusable_rule(&self) -> Option<VerifiedFunctionRule> {
+    pub fn to_reusable_rule(&self) -> Option<VerifiedFunctionRule> {
         self.modular.then(|| self.rule.clone())
     }
     pub(in crate::kernel) fn termination_rule(&self) -> &VerifiedFunctionRule {

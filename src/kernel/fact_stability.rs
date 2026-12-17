@@ -44,14 +44,14 @@ pub(crate) fn undo_when_shadow_ends(undo: impl FnOnce() + 'static) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Runs `run` with the check recording to memory, and returns its lines.
-#[cfg(test)]
-pub(crate) fn capture(run: impl FnOnce()) -> Vec<String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn capture(run: impl FnOnce()) -> Vec<String> {
     CAPTURE.with(|lines| lines.replace(Some(Vec::new())));
     run();
     CAPTURE.with(|lines| lines.take()).unwrap_or_default()
@@ -128,7 +128,7 @@ pub(crate) fn enabled() -> bool {
     if SHADOWING.with(std::cell::Cell::get) {
         return false;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CAPTURE.with(|lines| lines.borrow().is_some()) {
         return true;
     }
@@ -166,7 +166,7 @@ pub(crate) fn shadow<T>(lower: impl FnOnce() -> T) -> T {
 /// bound variables, the equality both lowering audits use. The alpha
 /// identity key renumbers every binder it scopes, quantifier, fold or match
 /// arm, and keeps free variables, sorts and reads exact.
-pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> bool {
+pub fn same_up_to_binders(left: &Proposition, right: &Proposition) -> bool {
     left == right
         || crate::kernel::api::contract_certification::propositions_alpha_equivalent(left, right)
         || crate::kernel::proof::propositions_are_alpha_equal(left, right)
@@ -235,7 +235,7 @@ fn compare_uncharged(
             thread_name()
         ),
     };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CAPTURE.with(|lines| {
         lines
             .borrow_mut()
@@ -414,7 +414,7 @@ fn without_term_ids(printed: &str) -> String {
 }
 
 fn record(line: String) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CAPTURE.with(|lines| {
         lines
             .borrow_mut()
@@ -446,28 +446,6 @@ mod tests {
     use super::*;
     use crate::kernel::Variable;
     use crate::kernel::test_terms::{conditions, int32_literal, int32_variable};
-
-    #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn a_proposition_lowered_without_consulting_facts_is_stable() {
-        let c = "int32 id(int32 x) { return x; }";
-        let click = r#"verifying "f.c";
-
-int32 id(int32 x) {
-    requires 0 <= x and x <= 10;
-    ensures result == x;
-} by {
-    have x <= 10;
-    step_until(function.exit);
-    close();
-}
-"#;
-        let lines = capture(|| {
-            crate::surface::verify_c_sources(click, &[("f.c", c)]).unwrap();
-        });
-        assert!(lines.is_empty(), "{lines:#?}");
-    }
 
     #[test]
     fn comparing_alpha_equivalent_binders_does_not_charge_the_observed_proof() {
@@ -509,42 +487,6 @@ int32 id(int32 x) {
         });
         assert!(lines.is_empty());
         assert_eq!(audit_work, 0);
-    }
-
-    const TABLE_C: &str = "const int32 values[4] = {1, 2, 3, 4};
-int32 g(int32 x) {
-    int32 r = 0;
-    if (0 <= x && x < 4) {
-        r = values[x];
-    }
-    return r;
-}";
-    const TABLE_CLICK: &str = r#"verifying "t.c";
-
-int32 g(int32 x) {
-    ensures result >= 0;
-    ensures result <= 4;
-}
-"#;
-
-    /// The guard `0 <= x < 4` keeps the read of `values[x]` to the table's
-    /// four cells. Checking the read under the audit charges the observed
-    /// proof nothing and leaves no name behind: the verdict and the
-    /// deterministic work are the same with the audit on as off. Debug
-    /// builds also assert, per read, that the shadow left every load
-    /// registry and the program-point sequence as it found them.
-    #[test]
-    #[ignore = "nightly: 1.8s"]
-    fn auditing_a_guarded_table_read_leaves_the_proof_unchanged() {
-        let verify = || crate::surface::verify_c_sources(TABLE_CLICK, &[("t.c", TABLE_C)]).is_ok();
-        verify();
-        let (off, off_work) = crate::instrumentation::measure_deterministic_work(verify);
-        let mut on = false;
-        let (_, on_work) =
-            crate::instrumentation::measure_deterministic_work(|| capture(|| on = verify()));
-        assert!(off);
-        assert_eq!(on, off);
-        assert_eq!(on_work, off_work);
     }
 
     /// A read under facts that forms a case its fact-free read does not is

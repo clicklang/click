@@ -77,7 +77,7 @@ pub(super) fn clear() {
     NODES.with(|nodes| *nodes.borrow_mut() = Registry::default());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn len() -> usize {
     NODES.with(|nodes| nodes.borrow().len())
 }

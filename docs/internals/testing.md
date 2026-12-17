@@ -338,9 +338,8 @@ The budget is kept by what the gate leaves out, not by a faster machine:
   When that would leave a test file with no test in the gate, its fastest
   test stays. The gate kills a test still running after 30 seconds.
   One approved exception: `standard_library_theorems_are_proved_by_their_own_entry_point`
-  proves every library theorem through `verify_standard_library`, about 7.5
-  CPU-seconds in a debug build, and stays in the gate as its only proof of the
-  library.
+  proves every library theorem through `verify_standard_library` and stays in
+  the gate as its only proof of the library.
 - A mutation test, which re-verifies a whole example with one C statement
   changed, is nightly. A family keeps at most one or two in the gate.
 - An example that does is listed in `NIGHTLY` in `tests/examples.rs`, and an
@@ -547,16 +546,47 @@ checked-out revisions, and workflow links are recorded below.
 
 ### Memory and disk in cloud sessions
 
-One rustc compiling Click takes about 7 GB. A cargo command that compiles the
-library and a test crate at once, such as `cargo test`, `cargo build --lib
---tests`, or nextest selecting `--lib` with `--test mdtests`, runs two of them:
-on 2026-11-26 a default `cargo test --no-run` peaked at 15.5 GB of the 16 GB
-with two compiles of 7.6 and 6.0 GB. Without swap the kernel kills one of
-them. The `click` environment's setup script therefore adds 8 GB of
-compressed swap in RAM (zram), which absorbed that build's overflow in up to
-1.25 GB of compressed pages. Check that it is present with
-`cat /proc/swaps`; with it, keep the default build jobs and incremental
-compilation instead of `-j1` or `CARGO_INCREMENTAL=0`.
+**Acceptance criterion for the crate split.** The full development gate must
+exit zero on 8 GB of RAM with no swap, starting with an empty Cargo target
+directory. Require both pinned frontends. Run formatting, documentation,
+script regressions, both library test executables, all fast frontend tests,
+mdtests and examples with the ordinary filters, budgets and timeouts.
+
+To reproduce on a larger Linux machine, prepare the tools, C++ exporter and
+Charon as above. Run this from the checkout in a fresh cgroup v2 container
+with `--memory=8000000000 --memory-swap=8000000000`. Docker's second limit
+includes RAM. A separate target directory preserves the prepared frontends
+in `target/`. The peak includes all processes and file cache in the cgroup.
+
+```bash
+(
+    set -eu
+    cg=/sys/fs/cgroup
+    test "$(cat "$cg/memory.max")" = 8000000000
+    test "$(cat "$cg/memory.swap.max")" = 0
+    CARGO_TARGET_DIR=$(mktemp -d "$PWD/target/gate-8gb.XXXXXXXX")
+    export CARGO_TARGET_DIR
+    CLICK_REQUIRE_FRONTENDS=1 scripts/check.sh
+    cat "$cg/memory.peak" "$cg/memory.events"
+    test "$(cat "$cg/memory.swap.peak")" = 0
+    awk '$1 ~ /^oom/ && $2 != 0 { exit 1 }' "$cg/memory.events"
+)
+```
+
+`scripts/fast-gate-build.sh` detects Linux machines with at most 8 GiB of
+physical RAM or a container limit of at most 8 GiB. Set `CLICK_LOW_MEMORY=1`
+to select the same build explicitly on other hosts. This mode disables
+incremental compilation and uses at most two Cargo jobs. It builds the
+kernel library and Surface test executable first. Nextest reuses those
+artifacts and compiles the kernel test executable separately. The two large
+test compilations cannot overlap. Test execution still uses the available cores.
+
+Only this gate build sets the workspace test profile to `opt-level = 1`,
+`lto = "off"` and 128 codegen units. This keeps the standard-library proof
+within its 30-second timeout on the cloud CPU while retaining test assertions
+and overflow checks. Cold builds and rebuilds after edits take longer.
+For direct Cargo commands on a small machine, start with
+`CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0`.
 
 Disk is a per-session allowance, often 40 GB or less, and `df` shows the
 remaining part of it. Cargo's incremental cache is most of `target/`: each
@@ -569,6 +599,13 @@ of one of them is then a full Click build.
 
 ### Measurement evidence
 
+- **Single-crate baseline on 2026-12-17.** At `af3873f973`, the fast gate
+  built one test executable with 11,388 tests. With dependency artifacts
+  cached, `CARGO_INCREMENTAL=0`, one Cargo job, Rust 1.98.1 and no swap,
+  the compiler alone reached 13.57 GB RSS. The build cgroup peaked at
+  13,775,425,536 bytes. This baseline used a 16 GB limit to finish compiling.
+  The library proof test took 33.8 and 34.7 seconds in two isolated runs
+  after warmup, exceeding the 30-second test timeout.
 - **Codex cloud fresh setup:** measured on 2026-10-24 at `929f45018`, with
   this change's provisioning fixes and no verifier changes. The host is Debian
   13; the isolated container is Ubuntu 24.04, with a four-core CPU quota,
@@ -670,29 +707,31 @@ not measure how long a user waits. Record a fresh row only when tools as well
 as Cargo artifacts were absent. A retry of CI still uses a new hosted runner
 and can restore remote caches; it is not equivalent to a local unchanged run.
 
-## One verifier build in the budgeted gate
+## Two library test targets in the budgeted gate
 
-The ordinary `scripts/check.sh` gate compiles only the library test target,
-with `--lib --features fast-gate`. `src/gate_tests.rs` includes the existing
-API and proof-fixture harnesses in that same `cfg(test)` executable. Tests
-that launch the real `click` binary, including command dispatch and installation
-checks, remain in their standalone targets for `scripts/check.sh --nightly`.
-The nightly also compiles and lints the normal production configuration.
-CI also type-checks the default-feature test targets on a separate runner.
-Full production builds and CLI execution remain in nightly.
+The ordinary `scripts/check.sh` gate builds both workspace libraries with
+`--workspace --lib --features fast-gate`. `click-kernel` runs the kernel and
+shared data-structure tests. `clicklang` builds the `click` library test
+target for Surface, language frontends, cross-layer regressions, and the API
+and proof-fixture harnesses in `src/gate_tests.rs`. The root package's
+dev-dependency enables the kernel's `test-support` feature for fixtures,
+counters and discovery guards that cross the crate boundary. Cargo sets
+`cfg(test)` on the test target itself and compiles dependencies as libraries.
+Kernel-only tests stay under `cfg(test)`.
 
-`scripts/fast-gate-build.sh` uses the ordinary Rust compiler. Clippy runs with
-production checks in nightly: its driver changes MIR optimization and compiler
-checks for lint analysis, so its code generation is not used for executable
-tests. The local script saves nextest's binary metadata and runs those binaries
-without another Cargo build. CI archives that same test executable and
-partitions it by test-module names.
+Tests that launch the real `click` binary, including command dispatch and
+installation checks, remain in their standalone targets for
+`scripts/check.sh --nightly`. The nightly also compiles and lints the normal
+production configuration. CI type-checks the default-feature test targets
+on a separate runner.
 
-One verifier target also prevents Cargo from compiling the production library
-and its large unit-test variant at the same time. Dependencies still build in
-parallel under the usual Cargo job limit. The remaining test compilation can
-still need several GiB; this removes overlapping verifier builds rather than
-placing a memory cap on rustc.
+`scripts/fast-gate-build.sh` uses the ordinary Rust compiler. Clippy's
+driver changes MIR optimization and compiler checks for lint analysis, so
+its code generation is not used for executable tests. The local script
+saves nextest's binary metadata and runs both executables without another
+Cargo build. CI archives both and partitions the tests by module name.
+See [memory and disk in cloud sessions](#memory-and-disk-in-cloud-sessions)
+for the low-memory build and its acceptance test.
 
 The unit/API group runs in parallel. The markdown harness and example-project
 harness run separately, each using all available cores. Their existing work
@@ -711,8 +750,10 @@ remaining time is in what the tests do, not in how they are compiled. Look
 for ways to test the same behavior with less work (see "Where the test time
 goes" below) before changing flags again.
 
-The gate builds Click at `opt-level = 0`, its dependencies at
+The default profile builds Click at `opt-level = 0`, its dependencies at
 `opt-level = 2`, and the build script at `opt-level = 3` (`Cargo.toml`).
+The [low-memory gate](#memory-and-disk-in-cloud-sessions) overrides the
+workspace optimization level only for its non-incremental test build.
 
 Measured on Claude Code cloud (4 vCPUs), one run each, tests run from nextest
 binary metadata as `scripts/check.sh` runs them. "Small edit" appends one
@@ -744,12 +785,12 @@ change; the other build columns are at `54347ef`, after it. All runs passed the 
   At `opt-level = 1` rebuilds used about three cores, so a larger runner would
   help only that rejected configuration.
 - **Linker.** Linking took 3s of a full rebuild; a faster linker cannot help.
-- **Splitting the crate.** Not tried. The non-test kernel uses `crate::surface`
-  in 3 places and `crate::languages` in 18, so a `click-kernel` crate is
-  feasible, but 38 of the 52 merges before `3c38b4b` that changed `src/`
-  changed non-test kernel code and would still rebuild everything downstream.
-  A crate with in-module tests is also compiled twice, once as a dependency
-  and once with its tests.
+- **Splitting the crate (kept for memory).** The kernel builds once as
+  a dependency and once with its own tests. An edit to Surface can reuse
+  both. Kernel edits can still rebuild both crates. On a sample of 52
+  merges before `3c38b4b` that changed `src/`, 38 touched non-test kernel
+  code. See the [memory measurements](#measurement-evidence) for the
+  tradeoff on small machines.
 - **Build script (kept).** `build.rs` parsed the kernel and surface trees with
   unoptimized `syn` in 28s after every source edit, before rustc could start;
   at `opt-level = 3` it takes 6s with identical output.
@@ -1039,8 +1080,8 @@ CI uses these internal modes for code-affecting changes:
 
 - `--ci-quality` runs formatting, setup/build regressions, and documentation
   on its own runner, alongside preparation. It does not delay test runners.
-- `--ci-prepare ARTIFACTS` builds both exporters and compiles the single
-  fast-gate test executable into an archive. It does not execute tests.
+- `--ci-prepare ARTIFACTS` builds both exporters and packages both
+  fast-gate test executables in one archive. It does not execute tests.
 - `--ci-shard ARTIFACTS SUITE [SHARD/TOTAL]` runs the selected archive tests
   without compiling Click or either exporter. Six deterministic nextest
   hash partitions cover the unit, C, and C++ import tests, and two more cover
@@ -1127,16 +1168,16 @@ The tree is clippy-clean, so a new diagnostic belongs to the change that
 introduced it. When a lint is wrong about a deliberate design, silence exactly
 that case with an `#[allow(clippy::…)]` carrying a one-line reason rather than
 reshaping verifier behaviour to satisfy the lint. The crate-wide exceptions
-live at the top of `src/lib.rs` with their reasons.
+live at the top of `src/lib.rs` and `kernel/lib.rs` with their reasons.
 
 ## Time-Bounded runs
 
 Ordinary development and test builds carry no debug information
-(`debug = false`): every test executable statically links all of Click, and
-line tables alone made each one about 60% larger. A cold build of the gate's
-test targets takes about 5.3 GB and 193 seconds on four cores, against 7.7 GB
-and 243 seconds with line tables. This does not change optimization,
-assertions, overflow checks, or incremental compilation. Panic and assertion
+(`debug = false`). Before the crate split, line tables alone made the
+test executables about 60% larger. In that measurement a cold build of the
+test targets took about 5.3 GB and 193 seconds on four cores, against 7.7 GB
+and 243 seconds with line tables. Disabling debug information leaves optimization,
+assertions, overflow checks and incremental compilation unchanged. Panic and assertion
 messages still give their file and line, and backtraces still name every
 function. For file and line numbers in backtraces, rebuild with
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only
@@ -1147,11 +1188,11 @@ shrink automatically; clean an old target directory only when no task is using
 it.
 
 A machine that runs the gate once, such as a fresh cloud container, gains
-nothing from Cargo's incremental cache, which is about 3.4 GB for the gate's
-targets. `CARGO_INCREMENTAL=0 scripts/check.sh` skips it, and also makes the
-cold build faster because there is no cache to write. Keep the default when
-editing and rerunning: without the cache, a one-line edit recompiles all of
-Click instead of taking about half a minute.
+nothing from writing Cargo's incremental cache. The low-memory gate already
+disables it. For a one-off build on a larger machine, use
+`CARGO_INCREMENTAL=0 scripts/check.sh`. Keep the default there when editing
+and rerunning. Without the cache, even a one-line edit rebuilds the whole
+affected crate and its dependents.
 
 Prover regressions usually manifest as hangs rather than failures, so the
 suite has a hard per-test time budget enforced by cargo-nextest. Prepare all

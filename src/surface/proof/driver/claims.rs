@@ -2994,7 +2994,7 @@ fn close_claim_directly_from_outcome<'a>(
     }
     let mut search = super::attempt::search_scope("claim outcome closure");
     if let ClaimClosureSearch::Restricted(premises) = closure_search {
-        let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
+        let selected = crate::surface::proof::ProofSearch::try_deduce(&(proof), premises);
         check_verification_deadline()?;
         if let Some(completed) = selected
             && completed.is_complete()
@@ -3004,13 +3004,13 @@ fn close_claim_directly_from_outcome<'a>(
         }
     } else if closure_search != ClaimClosureSearch::None {
         if let Some(completed) =
-            crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))?
+            crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))?
             && completed.is_complete()
         {
             search.succeed();
             return Ok(Ok(completed));
         }
-        if let Some(completed) = crate::kernel::search::ProofSearch::try_solve_closure(&(proof))?
+        if let Some(completed) = crate::surface::proof::ProofSearch::try_solve_closure(&(proof))?
             && completed.is_complete()
         {
             search.succeed();
@@ -3496,7 +3496,7 @@ fn apply_post_execution_arithmetic_using<'a>(
             .map(|(kernel, _)| kernel.clone())
             .collect::<Vec<_>>();
         if crate::kernel::proof::arithmetic_special::signed_definedness_query(goal).is_some() {
-            return crate::kernel::search::ProofSearch::try_restricted_signed_definedness_closure(
+            return crate::surface::proof::ProofSearch::try_restricted_signed_definedness_closure(
                 focused, &pairs,
             )?
             .ok_or_else(|| {
@@ -3518,7 +3518,7 @@ fn apply_post_execution_arithmetic_using<'a>(
                     surface_goal,
                 );
                 let plan = &certificate;
-                return crate::kernel::search::ProofSearch::apply_specialized_composition(
+                return crate::surface::proof::ProofSearch::apply_specialized_composition(
                     focused, plan,
                 )?
                 .ok_or_else(|| {
@@ -3546,7 +3546,7 @@ fn apply_post_execution_arithmetic_using<'a>(
                     pairs.clone()
                 };
                 if let Some(closed) = attempt::candidate_outcome(
-                    crate::kernel::search::ProofSearch::apply_integer_composition(
+                    crate::surface::proof::ProofSearch::apply_integer_composition(
                         focused,
                         &plan,
                         &integer_pairs,
@@ -3569,7 +3569,7 @@ fn apply_post_execution_arithmetic_using<'a>(
                             "post-execution signed arithmetic step could not be transcribed",
                         )
                     })?;
-                return crate::kernel::search::ProofSearch::apply_signed_interval_composition(
+                return crate::surface::proof::ProofSearch::apply_signed_interval_composition(
                     focused,
                     &certificate,
                 )?
@@ -3962,15 +3962,15 @@ fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
             // only what follows them.
             let before_solve = proof.checkpoint();
             let selected = if let Some(premises) = restricted_premises {
-                let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
+                let selected = crate::surface::proof::ProofSearch::try_deduce(&(proof), premises);
                 check_verification_deadline()?;
                 selected
             } else if let Some(completed) =
-                crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))?
+                crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))?
             {
                 Some(completed)
             } else {
-                crate::kernel::search::ProofSearch::try_solve_closure(&(proof))?
+                crate::surface::proof::ProofSearch::try_solve_closure(&(proof))?
             };
             match selected {
                 Some(completed) => Some((claim_index, before_solve, completed)),
@@ -5313,9 +5313,8 @@ pub(super) fn finish_ordered_proof<'a>(
                     // not the rewritten representation where execution began.
                     let contract_pre_state = proof_execution
                         .core
-                        .function_entry
-                        .as_ref()
-                        .map_or(pre_state, |entry| entry.caller_state());
+                        .entry_caller_state()
+                        .unwrap_or(pre_state);
                     let _path_preparation_timing = crate::instrumentation::OperationTiming::new(
                         function_block.signature().name(),
                         proof_label.as_str(),
@@ -7008,7 +7007,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         let proof = opened
                             .proof
                             .refresh_outcome_from(required_outcome(&outcome_proof)?)?;
-                        match crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))? {
+                        match crate::surface::proof::ProofSearch::try_direct_logical_closure(&(proof))? {
                             Some(completed) if completed.is_complete() => {
                                 // The source's witness steps are already
                                 // retained in the path surface stream. The

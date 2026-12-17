@@ -67,7 +67,10 @@ impl Adapter<'_> {
             ))
             .cloned()
             .ok_or_else(|| unsupported("closure without a supported written expression path"))?;
-        Ok((site.contract_name(&owner), site))
+        Ok((
+            crate::languages::rust::source_statements::closure_contract_name(&site, &owner),
+            site,
+        ))
     }
 }
 
