@@ -163,10 +163,11 @@ printf '%s %s %s %s %s %s\\n' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" \\
             env=dict(env, CLICK_LOW_MEMORY="1", CARGO_BUILD_JOBS=jobs, CARGO_INCREMENTAL="1"),
             check=True, capture_output=True, text=True,
         )
-        profile = f"{limit} 0 1 off 128"
-        first_stage = f"{profile} test -p clicklang --lib --features fast-gate --no-run"
+        profile = f"{limit} 0 0 off 128"
+        kernel = "--config profile.test.package.click-kernel.opt-level=1"
+        first_stage = f"{profile} test -p clicklang --lib --features fast-gate {kernel} --no-run"
         assert build.stderr.strip() == first_stage, build.stderr
-        assert build.stdout.strip() == f"{profile} nextest {command}", build.stdout
+        assert build.stdout.strip() == f"{profile} nextest {command} {kernel}", build.stdout
 
 print("nightly driver: failure aggregation, phase recording and shard selection passed")
 print("local gate: Charon selection checks passed")

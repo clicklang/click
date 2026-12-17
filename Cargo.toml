@@ -63,8 +63,8 @@ debug = false
 # Dependencies are compiled once and cached, so optimizing them leaves Click's
 # rebuild after an edit about as fast and makes the gate's tests 12-15% faster.
 # Click defaults to opt-level 0. At level 1 real PR changes rebuilt about
-# twice as slowly, which cancelled the faster tests in CI. Only the low-memory
-# gate overrides this for its non-incremental test build (see
+# twice as slowly, which cancelled the faster tests in CI. The low-memory
+# gate optimizes just the kernel in its non-incremental test build (see
 # `docs/internals/testing.md`, "Memory and disk in cloud sessions").
 [profile.dev.package."*"]
 opt-level = 2

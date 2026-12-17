@@ -581,10 +581,11 @@ kernel library and Surface test executable first. Nextest reuses those
 artifacts and compiles the kernel test executable separately. The two large
 test compilations cannot overlap. Test execution still uses the available cores.
 
-Only this gate build sets the workspace test profile to `opt-level = 1`,
-`lto = "off"` and 128 codegen units. This keeps the standard-library proof
-within its 30-second timeout on the cloud CPU while retaining test assertions
-and overflow checks. Cold builds and rebuilds after edits take longer.
+The low-memory gate uses `opt-level = 1` for the kernel and keeps Surface
+at level 0 for smaller, faster rebuilds. The test profile uses `lto = "off"`
+and 128 codegen units. This keeps the standard-library proof within its
+30-second timeout on the cloud CPU while retaining test assertions and
+overflow checks. Cold builds and rebuilds after edits can exceed ten minutes.
 For direct Cargo commands on a small machine, start with
 `CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0`.
 
@@ -599,6 +600,14 @@ of one of them is then a full Click build.
 
 ### Measurement evidence
 
+- **Optimization comparison on 2026-12-17.** At `a75038f824`, optimizing both
+  workspace packages at level 1 passed the same 8 GB gate in 31m00s cold
+  and 4m14s unchanged. Touching `src/surface.rs` reused both kernel artifacts
+  but took 14m47s including 9m43s of compilation. Rebuilding Surface at
+  level 0 with the same optimized kernel reduced that gate to 10m36s,
+  including 4m02s of compilation. The Surface compiler's sampled peak RSS
+  fell from 7.56 GB to 6.79 GB. The four runs passed identical tests with
+  no swap use or OOM events.
 - **Single-crate baseline on 2026-12-17.** At `af3873f973`, the fast gate
   built one test executable with 11,388 tests. With dependency artifacts
   cached, `CARGO_INCREMENTAL=0`, one Cargo job, Rust 1.98.1 and no swap,
@@ -752,8 +761,8 @@ goes" below) before changing flags again.
 
 The default profile builds Click at `opt-level = 0`, its dependencies at
 `opt-level = 2`, and the build script at `opt-level = 3` (`Cargo.toml`).
-The [low-memory gate](#memory-and-disk-in-cloud-sessions) overrides the
-workspace optimization level only for its non-incremental test build.
+The [low-memory gate](#memory-and-disk-in-cloud-sessions) optimizes the
+kernel only for its non-incremental test build.
 
 Measured on Claude Code cloud (4 vCPUs), one run each, tests run from nextest
 binary metadata as `scripts/check.sh` runs them. "Small edit" appends one
