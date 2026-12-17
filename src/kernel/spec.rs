@@ -3144,6 +3144,29 @@ enum IntegerBinaryOperation {
     TruncatingRemainder,
 }
 
+fn comparison_path(
+    equality: Proposition,
+    equal: bool,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> SpecPropositionPath {
+    let (proposition, introductions) = if equal {
+        (equality, Vec::new())
+    } else {
+        (
+            Proposition::Not(Box::new(equality)),
+            vec![LoweringIntroduction::ComparisonNegation],
+        )
+    };
+    SpecPropositionPath {
+        conjuncts: None,
+        proposition,
+        introductions,
+        facts,
+        obligations,
+    }
+}
+
 fn lower_spec_algebraic_comparison_at_state_in(
     scope: SpecScope<'_>,
     left: &SpecAlgebraicExpression,
@@ -3190,21 +3213,7 @@ fn lower_spec_algebraic_comparison_at_state_in(
                 algebraic_output(left_path.value.root().clone()),
                 algebraic_output(right_path.value.into_kernel()),
             );
-            paths.push(SpecPropositionPath {
-                conjuncts: None,
-                introductions: if equal {
-                    Vec::new()
-                } else {
-                    vec![LoweringIntroduction::ComparisonNegation]
-                },
-                proposition: if equal {
-                    equality
-                } else {
-                    Proposition::Not(Box::new(equality))
-                },
-                facts,
-                obligations,
-            });
+            paths.push(comparison_path(equality, equal, facts, obligations));
         }
     }
     Ok(paths)
@@ -4511,21 +4520,7 @@ fn lower_spec_sequence_comparison_at_state_in(
             } else {
                 finite_sequence_equality(&left_path.value, &right_path.value)
             };
-            paths.push(SpecPropositionPath {
-                conjuncts: None,
-                introductions: if equal {
-                    Vec::new()
-                } else {
-                    vec![LoweringIntroduction::ComparisonNegation]
-                },
-                proposition: if equal {
-                    equality
-                } else {
-                    Proposition::Not(Box::new(equality))
-                },
-                facts,
-                obligations,
-            });
+            paths.push(comparison_path(equality, equal, facts, obligations));
         }
     }
     Ok(paths)
