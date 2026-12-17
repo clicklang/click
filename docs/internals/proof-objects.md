@@ -461,13 +461,15 @@ need the suffix. If every live constructor returns, a written suffix is an
 error. A named `with` in a logical arm can restore the resource separately
 on a private exit and on the path that continues outside the scope.
 The shared sequence interpreter walks the siblings inside `with`, carrying
-the checked resource scope forward. For a binary proof `if`, `cases`,
-C `branch`, or call `outcomes`, the arm interpreter identifies a sole
-survivor from checked exits. An arm can reach that exit by stepping or
-by finishing explicitly. The scope restores the departing path. The
-survivor checks any join interface, runs the remaining tactics inside
-`with`, restores the instance, and runs the outside continuation once.
-When both paths return, the checker retains both proofs without running
+the checked resource scope forward. For a proof `if`, `cases`, `match`,
+C `branch` (including a switch), or call `outcomes`, the arm interpreter
+identifies the surviving paths from checked exits. An arm can reach an
+exit by stepping or by finishing explicitly. When some paths leave and
+others continue, the named scope restores each departing path separately.
+The live paths check any join interface and rejoin before running the
+remaining tactics inside `with`. That single continuation restores the
+instance and runs the outside tactics once.
+When all paths return, the checker retains both proofs without running
 the block again. An enclosing C branch still owns its execution boundary.
 
 A checked node normally advances to its next sibling.
