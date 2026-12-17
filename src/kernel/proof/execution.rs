@@ -6566,12 +6566,7 @@ fn checked_switch_case(
     }
 }
 
-/// Whether two statements are the same C source. A proof binds loop
-/// clauses into the `while` statements at its frontier, so the theorem it
-/// records names the annotated statement while the proof object holds the
-/// plain source; the invariant and effect annotations do not change what
-/// the C executes, only what the theorem additionally checks.
-fn statements_have_same_source(left: &ProgramStatement, right: &ProgramStatement) -> bool {
+fn source_statements(statement: &ProgramStatement) -> Vec<&ProgramStatement> {
     fn flatten<'a>(statement: &'a ProgramStatement, output: &mut Vec<&'a ProgramStatement>) {
         match statement {
             ProgramStatement::Seq(statements) => {
@@ -6582,12 +6577,21 @@ fn statements_have_same_source(left: &ProgramStatement, right: &ProgramStatement
             statement => output.push(statement),
         }
     }
+    let mut statements = Vec::new();
+    flatten(statement, &mut statements);
+    statements
+}
+
+/// Whether two statements are the same C source. A proof binds loop
+/// clauses into the `while` statements at its frontier, so the theorem it
+/// records names the annotated statement while the proof object holds the
+/// plain source; the invariant and effect annotations do not change what
+/// the C executes, only what the theorem additionally checks.
+fn statements_have_same_source(left: &ProgramStatement, right: &ProgramStatement) -> bool {
     match (left, right) {
         (ProgramStatement::Seq(..), _) | (_, ProgramStatement::Seq(..)) => {
-            let mut left_statements = Vec::new();
-            flatten(left, &mut left_statements);
-            let mut right_statements = Vec::new();
-            flatten(right, &mut right_statements);
+            let left_statements = source_statements(left);
+            let right_statements = source_statements(right);
             left_statements.len() == right_statements.len()
                 && left_statements
                     .iter()
@@ -6637,27 +6641,14 @@ fn statement_sequence_has_same_source_prefix(
     expected_prefix: &Option<ProgramStatement>,
     actual: Option<&ProgramStatement>,
 ) -> bool {
-    fn flatten<'a>(statement: &'a ProgramStatement, output: &mut Vec<&'a ProgramStatement>) {
-        match statement {
-            ProgramStatement::Seq(statements) => {
-                for statement in statements.iter() {
-                    flatten(statement, output);
-                }
-            }
-            statement => output.push(statement),
-        }
-    }
-
     let Some(expected_prefix) = expected_prefix else {
         return true;
     };
     let Some(actual) = actual else {
         return false;
     };
-    let mut expected_statements = Vec::new();
-    flatten(expected_prefix, &mut expected_statements);
-    let mut actual_statements = Vec::new();
-    flatten(actual, &mut actual_statements);
+    let expected_statements = source_statements(expected_prefix);
+    let actual_statements = source_statements(actual);
     expected_statements.len() <= actual_statements.len()
         && expected_statements
             .iter()
