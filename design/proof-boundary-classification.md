@@ -217,11 +217,10 @@ aliases and access (L1), ownership candidates (R2), and call framing (C1). The
   fast-checking guarantee; being called from search grants no exemption.
 - **Unmeasured/coverage work:** the three bridge groups, transition checks, declaration validation, and operation-map growth axes.
   An unresolved label is an investigation task, not proof of a bug.
-- **Owned elsewhere:** `roadmap/kernel-term-split.md` owns the remaining
-  shared-term representation boundaries. Its original R1–R7 reproductions are
-  closed; use its current closure checklist rather than reopening those groups.
-  Representation costs can occur without any `ProofSearch` call; do not duplicate
-  their fixes here.
+- The [value storage identity contracts](../docs/internals/kernel.md#value-storage-identity-contracts)
+  describe how the kernel retains typed producers and compares their observations.
+  Track the cost of representing a term at the kernel operation that builds or
+  reads it. This work can occur without calling `ProofSearch`.
   The [operation audit ledger](../docs/internals/verification-efficiency.md#operation-audit-ledger)
   tracks memory-history coverage M1. Scaling lifecycle E1 and quantifier Q1 retain their existing deferred owners.
 

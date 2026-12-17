@@ -261,7 +261,7 @@ validity still apply when raw memory is read.
 | `docs/concepts/memory-model.md`, "Blocks and pointers" | rewrite in step 7 |
 | `docs/internals/equality-closure.md` | update with step 3 |
 | `docs/reference/language/index.md`: `same_object`, pointer equality, `address` | update in steps 2 and 7 |
-| `roadmap/kernel-term-split.md`, complete-pointer equality items | update with step 3 |
+| [Value storage identity contracts](../docs/internals/kernel.md#value-storage-identity-contracts) | Check complete-pointer equality in step 3 |
 
 ## Decisions
 

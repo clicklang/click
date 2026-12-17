@@ -8,7 +8,7 @@ does not establish that a proof can name, rewrite and replay its facts.
 
 | Existing work | What to check when resuming |
 | --- | --- |
-| [Kernel term migration](../roadmap/kernel-term-split.md#evaluation-specs-pointers-and-ranges) | Keep the type and interpretation of indices, offsets, bounds and loads through equality reasoning. This changes how operands are stored. It leaves the rules for comparing pointers to be checked separately. |
+| [Machine-integer rules](../docs/internals/kernel.md#machine-integer-rules) | Keep the type and interpretation of indices, offsets, bounds and loads through equality reasoning. Check pointer comparison rules separately. |
 | [Pointer model, steps 3–5](pointer-model.md#plan) and [point-named reads](point-named-reads.md) | Keep the type on the term, identify each read once and raise the operation that produced it. Check displaced reads across stores. |
 | [Subobject bounds](pointer-subobject-bounds.md) and [integer representations](pointer-integer-representations.md#accepted-policy) | Preserve the original array object and bounds across supported tagged-word operations. Exercise those rules through real rbtree updates. |
 
