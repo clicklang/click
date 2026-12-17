@@ -581,11 +581,12 @@ kernel library and Surface test executable first. Nextest reuses those
 artifacts and compiles the kernel test executable separately. The two large
 test compilations cannot overlap. Test execution still uses the available cores.
 
-The low-memory gate uses `opt-level = 1` for the kernel and keeps Surface
-at level 0 for smaller, faster rebuilds. The test profile uses `lto = "off"`
-and 128 codegen units. This keeps the standard-library proof within its
-30-second timeout on the cloud CPU while retaining test assertions and
-overflow checks. Cold builds and rebuilds after edits can exceed ten minutes.
+Both the local gate and the CI archive use `opt-level = 1` for the kernel,
+leave Surface at level 0 and disable LTO. The standard-library proof can
+exceed its 30-second timeout with an unoptimized kernel, including on CI.
+Test assertions and overflow checks stay enabled. The low-memory build
+also sets 128 codegen units. Cold builds and rebuilds after edits can
+exceed ten minutes.
 For direct Cargo commands on a small machine, start with
 `CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0`.
 
@@ -777,8 +778,8 @@ goes" below) before changing flags again.
 
 The default profile builds Click at `opt-level = 0`, its dependencies at
 `opt-level = 2`, and the build script at `opt-level = 3` (`Cargo.toml`).
-The [low-memory gate](#memory-and-disk-in-cloud-sessions) optimizes the
-kernel only for its non-incremental test build.
+The [development gate](#memory-and-disk-in-cloud-sessions) overrides the
+kernel to level 1 for both incremental and non-incremental test builds.
 
 Measured on Claude Code cloud (4 vCPUs), one run each, tests run from nextest
 binary metadata as `scripts/check.sh` runs them. "Small edit" appends one

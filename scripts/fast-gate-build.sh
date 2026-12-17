@@ -29,15 +29,16 @@ else
     exit 2
 fi
 
+# The standard-library proof needs an optimized kernel to stay within its
+# 30-second timeout on CI as well as smaller hosts. Avoid the extra cost of
+# ThinLTO and keep the usual test assertions and overflow checks.
+kernel_profile=(--config profile.test.package.click-kernel.opt-level=1)
+export CARGO_PROFILE_TEST_LTO=off
+
 if [[ "${CLICK_LOW_MEMORY:-}" == 1 ]] || small_machine; then
-    # Kernel optimization keeps the standard-library proof inside its usual
-    # 30-second timeout. Leave Surface unoptimized for smaller, faster
-    # rebuilds. Keep test assertions and overflow checks in both crates.
     export CARGO_INCREMENTAL=0
     export CARGO_PROFILE_TEST_OPT_LEVEL=0
-    export CARGO_PROFILE_TEST_LTO=off
     export CARGO_PROFILE_TEST_CODEGEN_UNITS=128
-    kernel_profile=(--config profile.test.package.click-kernel.opt-level=1)
 
     # Compile the kernel dependency and then the Surface test executable.
     # Nextest reuses them and builds the kernel test executable separately.
@@ -45,7 +46,6 @@ if [[ "${CLICK_LOW_MEMORY:-}" == 1 ]] || small_machine; then
     # overlap. Leave test execution in check.sh at its usual concurrency.
     if [[ "${CARGO_BUILD_JOBS:-}" != 1 ]]; then export CARGO_BUILD_JOBS=2; fi
     cargo test -p clicklang "${targets[@]}" "${kernel_profile[@]}" --no-run >&2
-    command+=("${kernel_profile[@]}")
 fi
 
-exec cargo nextest "${command[@]}"
+exec cargo nextest "${command[@]}" "${kernel_profile[@]}"

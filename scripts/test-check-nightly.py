@@ -154,19 +154,28 @@ printf '%s %s %s %s %s %s\\n' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" \\
     "$CARGO_PROFILE_TEST_OPT_LEVEL" "$CARGO_PROFILE_TEST_LTO" "$CARGO_PROFILE_TEST_CODEGEN_UNITS" "$*"
 """)
     targets = "--workspace --lib --features fast-gate"
-    for arguments, jobs, limit, command in [
-        ([], "5", "2", f"list {targets} --list-type binaries-only --message-format json"),
-        (["--archive", "gate.tar.zst"], "1", "1", f"archive {targets} --archive-file gate.tar.zst"),
+    kernel = "--config profile.test.package.click-kernel.opt-level=1"
+    archive = f"archive {targets} --archive-file gate.tar.zst"
+    for arguments, jobs, low_memory, command in [
+        ([], "5", "1", f"list {targets} --list-type binaries-only --message-format json"),
+        (["--archive", "gate.tar.zst"], "1", "1", archive),
+        (["--archive", "gate.tar.zst"], "4", "", archive),
     ]:
         build = subprocess.run(
             ["bash", str(Path(__file__).with_name("fast-gate-build.sh")), *arguments],
-            env=dict(env, CLICK_LOW_MEMORY="1", CARGO_BUILD_JOBS=jobs, CARGO_INCREMENTAL="1"),
+            env=dict(env, CLICK_LOW_MEMORY=low_memory, CARGO_BUILD_JOBS=jobs, CARGO_INCREMENTAL="1",
+                     CARGO_PROFILE_TEST_OPT_LEVEL="0", CARGO_PROFILE_TEST_LTO="false",
+                     CARGO_PROFILE_TEST_CODEGEN_UNITS="256"),
             check=True, capture_output=True, text=True,
         )
-        profile = f"{limit} 0 0 off 128"
-        kernel = "--config profile.test.package.click-kernel.opt-level=1"
-        first_stage = f"{profile} test -p clicklang --lib --features fast-gate {kernel} --no-run"
-        assert build.stderr.strip() == first_stage, build.stderr
+        # Automatic selection can also stage builds on a small host. The
+        # normal parallel CI build needs the same optimized kernel either way.
+        if low_memory or build.stderr:
+            profile = f"{min(2, int(jobs))} 0 0 off 128"
+            first_stage = f"{profile} test -p clicklang --lib --features fast-gate {kernel} --no-run"
+            assert build.stderr.strip() == first_stage, build.stderr
+        else:
+            profile = f"{jobs} 1 0 off 256"
         assert build.stdout.strip() == f"{profile} nextest {command} {kernel}", build.stdout
 
 print("nightly driver: failure aggregation, phase recording and shard selection passed")
