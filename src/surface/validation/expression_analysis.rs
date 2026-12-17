@@ -849,46 +849,6 @@ impl RecursionValidator<'_> {
         structural_subterms: &BinderMap<ClickType>,
     ) -> Result<(), ClickError> {
         match expression {
-            SyntaxTerm::IntegerContext(value) => {
-                self.expression(value, lower_bounds, structural_subterms)
-            }
-
-            SyntaxTerm::Proposition(proposition) => {
-                self.proposition(proposition, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::Resource(_) => Ok(()),
-            SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. } => Ok(()),
-            SyntaxTerm::Lambda { body, .. } => {
-                self.expression(body, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::Apply {
-                function,
-                arguments,
-            } => {
-                self.expression(function, lower_bounds, structural_subterms)?;
-                for argument in arguments {
-                    self.expression(argument, lower_bounds, structural_subterms)?;
-                }
-                Ok(())
-            }
-
-            SyntaxTerm::IntegerLiteral(_) => Ok(()),
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner) => {
-                self.expression(inner, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::ResourceField(_)
-            | SyntaxTerm::AlgebraicVariable { .. }
-            | SyntaxTerm::Binding(_) => Ok(()),
-            SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-                for argument in arguments {
-                    self.expression(argument, lower_bounds, structural_subterms)?;
-                }
-                Ok(())
-            }
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.expression(scrutinee, lower_bounds, structural_subterms)?;
                 // Parameter nodes retain their binder identity, whereas a match
@@ -941,41 +901,6 @@ impl RecursionValidator<'_> {
                 }
                 Ok(())
             }
-            SyntaxTerm::SequenceLiteral(elements) => {
-                for element in elements {
-                    self.expression(element, lower_bounds, structural_subterms)?;
-                }
-                Ok(())
-            }
-            SyntaxTerm::SequenceConcat(left, right) => {
-                self.expression(left, lower_bounds, structural_subterms)?;
-                self.expression(right, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::QualifiedC { .. }
-            | SyntaxTerm::ProgramExpression(_)
-            | SyntaxTerm::ProgramBinding(_)
-            | SyntaxTerm::ResourceWildcard => Ok(()),
-            SyntaxTerm::ResourceCount(resource) => {
-                if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
-                    for argument in arguments {
-                        self.expression(argument, lower_bounds, structural_subterms)?;
-                    }
-                }
-                Ok(())
-            }
-            SyntaxTerm::Field { base, .. } => {
-                self.expression(base, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) | SyntaxTerm::BitwiseNot(body) => {
-                self.expression(body, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::At { expression, .. } => {
-                self.expression(expression, lower_bounds, structural_subterms)
-            }
-            crate::surface::binary_contract_expression!(left, right) => {
-                self.expression(left, lower_bounds, structural_subterms)?;
-                self.expression(right, lower_bounds, structural_subterms)
-            }
             SyntaxTerm::If {
                 condition,
                 then_branch,
@@ -1026,25 +951,19 @@ impl RecursionValidator<'_> {
                 }
                 self.expression(body, &body_bounds, &body_subterms)
             }
-            SyntaxTerm::ArrayIndex { base, .. } => {
-                self.expression(base, lower_bounds, structural_subterms)
-            }
-            SyntaxTerm::MethodCall {
-                receiver,
-                arguments,
-                ..
-            } => {
-                self.expression(receiver, lower_bounds, structural_subterms)?;
-                for argument in arguments {
-                    self.expression(argument, lower_bounds, structural_subterms)?;
+            // Resource terms are opaque here. Resource propositions below
+            // inspect their subjects as part of the recursion check.
+            SyntaxTerm::Resource(_) => Ok(()),
+            _ => {
+                self.children(
+                    AnalysisInput::Term(expression),
+                    lower_bounds,
+                    structural_subterms,
+                )?;
+                if let SyntaxTerm::Call { name, arguments } = expression {
+                    self.edge(name, arguments, lower_bounds, structural_subterms)?;
                 }
                 Ok(())
-            }
-            SyntaxTerm::Call { name, arguments } => {
-                for argument in arguments {
-                    self.expression(argument, lower_bounds, structural_subterms)?;
-                }
-                self.edge(name, arguments, lower_bounds, structural_subterms)
             }
         }
     }
@@ -1055,67 +974,31 @@ impl RecursionValidator<'_> {
         lower_bounds: &BinderMap<i64>,
         structural_subterms: &BinderMap<ClickType>,
     ) -> Result<(), ClickError> {
-        let expression = |expression: &SyntaxTerm| {
-            self.expression(expression, lower_bounds, structural_subterms)
-        };
-        let recurse_proposition = |proposition: &SyntaxProposition| {
-            self.proposition(proposition, lower_bounds, structural_subterms)
-        };
-        match proposition {
-            SyntaxProposition::Value(value) => expression(value),
-
-            SyntaxProposition::Comparison { left, right, .. } => {
-                expression(left)?;
-                expression(right)
-            }
-            SyntaxProposition::FloatClassification {
-                expression: value, ..
-            } => expression(value),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                recurse_proposition(left)?;
-                recurse_proposition(right)
-            }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. }
-            | SyntaxProposition::At {
-                proposition: body, ..
-            } => recurse_proposition(body),
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                expression(start)?;
-                expression(end)?;
-                recurse_proposition(body)
-            }
-            SyntaxProposition::PredicateCall { arguments, .. } => {
-                for argument in arguments {
-                    expression(argument)?;
-                }
-                Ok(())
-            }
-            SyntaxProposition::Defined { expression: body }
-            | SyntaxProposition::IsA { pointer: body, .. } => expression(body),
-            SyntaxProposition::ResourceViewable { resource } => {
-                self.subject(resource, lower_bounds, structural_subterms)
-            }
-            SyntaxProposition::Separate { left, right }
-            | SyntaxProposition::Contains {
-                parent: left,
-                child: right,
-            } => {
-                self.subject(left, lower_bounds, structural_subterms)?;
-                self.subject(right, lower_bounds, structural_subterms)
-            }
-            SyntaxProposition::Loadable { segment } => {
-                self.segment(segment, lower_bounds, structural_subterms)
-            }
+        if let SyntaxProposition::Loadable { segment } = proposition {
+            return self.segment(segment, lower_bounds, structural_subterms);
         }
+        self.children(
+            AnalysisInput::Proposition(proposition),
+            lower_bounds,
+            structural_subterms,
+        )
+    }
+
+    fn children(
+        &self,
+        input: AnalysisInput<'_>,
+        lower_bounds: &BinderMap<i64>,
+        structural_subterms: &BinderMap<ClickType>,
+    ) -> Result<(), ClickError> {
+        input.try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => self.expression(term, lower_bounds, structural_subterms),
+            AnalysisInput::Proposition(prop) => {
+                self.proposition(prop, lower_bounds, structural_subterms)
+            }
+            AnalysisInput::Resource(subject) => {
+                self.subject(subject, lower_bounds, structural_subterms)
+            }
+        })
     }
 
     fn subject(
