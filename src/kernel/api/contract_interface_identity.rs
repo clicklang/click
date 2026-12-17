@@ -147,7 +147,9 @@ impl<'a> Names<'a> {
         if let ProgramExpression::Variable(name) = expression {
             self.program_reference(name);
         } else {
-            crate::kernel::program_expression::for_each_child_mut(expression, |child| self.c(child));
+            crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+                self.c(child)
+            });
         }
     }
     fn integer(&mut self, expression: &mut SpecIntegerExpression) {
@@ -222,18 +224,7 @@ impl<'a> Names<'a> {
                     self.expression(e);
                 }
             }
-            Add(a, b)
-            | Subtract(a, b)
-            | Multiply(a, b)
-            | Divide(a, b)
-            | Remainder(a, b)
-            | ShiftLeft(a, b)
-            | RustShiftLeft(a, b)
-            | RustShiftRight(a, b)
-            | ShiftRight(a, b)
-            | BitwiseAnd(a, b)
-            | BitwiseOr(a, b)
-            | BitwiseXor(a, b) => {
+            crate::kernel::binary_spec_expression!(a, b) => {
                 self.expression(a);
                 self.expression(b);
             }
