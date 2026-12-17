@@ -121,12 +121,7 @@ fn retained_conditional_joins_reuse_the_guard_in_both_polarities() {
 
 #[test]
 fn conditional_arms_keep_shared_identity_and_native_observations() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = VerificationSession::enter();
         let x = variable(format, 998100);
         let one = word(format, 1);

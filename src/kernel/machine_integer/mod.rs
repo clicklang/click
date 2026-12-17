@@ -61,6 +61,26 @@ pub(crate) const FORMATS: [MachineIntegerType; 10] = [
     MachineIntegerType::UInt128,
 ];
 
+#[cfg(test)]
+pub(crate) const FORMATS_32_64: [MachineIntegerType; 4] = [
+    MachineIntegerType::Int32,
+    MachineIntegerType::UInt32,
+    MachineIntegerType::Int64,
+    MachineIntegerType::UInt64,
+];
+
+#[cfg(test)]
+pub(crate) const FORMATS_THROUGH_64: [MachineIntegerType; 8] = [
+    MachineIntegerType::Int8,
+    MachineIntegerType::UInt8,
+    MachineIntegerType::Int16,
+    MachineIntegerType::UInt16,
+    MachineIntegerType::Int32,
+    MachineIntegerType::UInt32,
+    MachineIntegerType::Int64,
+    MachineIntegerType::UInt64,
+];
+
 /// A comparison, as `left REL right`. `>` and `>=` are `<` and `<=` with
 /// the operands swapped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

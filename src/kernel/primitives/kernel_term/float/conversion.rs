@@ -102,16 +102,7 @@ mod tests {
     fn float_to_machine_conversions_preserve_types_and_invalid_literal_payloads() {
         let _session = crate::kernel::VerificationSession::enter();
         for source in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            for target in [
-                MachineIntegerType::Int8,
-                MachineIntegerType::UInt8,
-                MachineIntegerType::Int16,
-                MachineIntegerType::UInt16,
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt32,
-                MachineIntegerType::Int64,
-                MachineIntegerType::UInt64,
-            ] {
+            for target in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
                 let literals = match source {
                     KernelFloatType::Float32 => [0x3fc00000, 0x80000000, 0x7f800000, 0x7fc00001],
                     KernelFloatType::Float64 => [

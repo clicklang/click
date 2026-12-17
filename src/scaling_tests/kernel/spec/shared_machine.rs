@@ -35,12 +35,7 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
 
 #[test]
 fn shared_arithmetic_children_are_not_reimported_or_expanded_during_construction() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for size in [16, 64, 256] {
             let mut term =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982000));
@@ -425,12 +420,7 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.0s in the parallel gate"]
 fn closed_order_lowering_ignores_unrelated_state_and_facts() {
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let mut baseline = None;
         for unrelated in [0, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();

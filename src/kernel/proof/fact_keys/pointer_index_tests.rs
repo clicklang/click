@@ -71,12 +71,7 @@ fn bindings() -> AlphaBindings {
 #[test]
 fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
     let _session = VerificationSession::enter();
-    for ty in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for ty in crate::kernel::machine_integer::FORMATS_32_64 {
         let x = machine_variable(ty, Variable(1019001));
         let fold = fold_node(
             int32_var(Variable(1019001)),

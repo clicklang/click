@@ -1671,12 +1671,7 @@ mod condition_output_tests {
     #[test]
     fn evaluated_machine_comparisons_retain_roots_and_exact_native_outputs() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let left = SpecValue::Shared(KernelTerm::variable(
                 KernelType::Program(format.program_type()),
                 Variable(10993720),

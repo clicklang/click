@@ -65,12 +65,7 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             let other_memory_state = read(&later, &q, LoadKind::UInt8);
             let other_kind = read(&observed, &q, LoadKind::Int8);
             let mut work = 0;
-            for ty in [
-                MachineIntegerType::Int32,
-                MachineIntegerType::UInt32,
-                MachineIntegerType::Int64,
-                MachineIntegerType::UInt64,
-            ] {
+            for ty in crate::kernel::machine_integer::FORMATS_32_64 {
                 // A 32-bit observation of a byte load is the byte's own.
                 let observation = |value: crate::kernel::MachineOperandView<'_>| {
                     IntegerTerm::from_machine(ty, value).unwrap()

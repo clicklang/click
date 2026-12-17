@@ -1,15 +1,6 @@
 use super::*;
 use crate::kernel::VerificationSession;
-const FORMATS: [MachineIntegerType; 8] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-];
+use crate::kernel::machine_integer::FORMATS_THROUGH_64 as FORMATS;
 fn value(format: MachineIntegerType, id: u64) -> SpecExpression {
     SpecExpression::value(value_of(format, roots::int32_var(Variable(id))))
 }
@@ -30,11 +21,7 @@ fn folded(
     left: &KernelTerm,
     right: &KernelTerm,
 ) -> KernelTerm {
-    KernelTerm::machine_binary_folded(
-        format,
-        op,
-        [left, right].map(MachineOperandView::Shared),
-    )
+    KernelTerm::machine_binary_folded(format, op, [left, right].map(MachineOperandView::Shared))
 }
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -50,8 +37,7 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
                     opaque(f, "bits", Variable(995601)),
                 ];
                 if f.format().bits() >= 32 {
-                    let one =
-                        constant_word(f, &1.into()).unwrap();
+                    let one = constant_word(f, &1.into()).unwrap();
                     v.push(roots::binary(f, MachineBinaryOp::Add, one.clone(), one));
                 }
                 for n in [lo, hi, 0.into(), 1.into()] {
@@ -219,14 +205,8 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     let empty = PureFactContext::new();
     let bounded = empty
         .clone()
-        .assume_condition_field(
-            le(&roots::int32_literal(0), &tag),
-            true,
-        )
-        .assume_condition_field(
-            le(&tag, &roots::int32_literal(1)),
-            true,
-        );
+        .assume_condition_field(le(&roots::int32_literal(0), &tag), true)
+        .assume_condition_field(le(&tag, &roots::int32_literal(1)), true);
     let clear = empty.clone().assume_condition_field(
         roots::root_condition::uint64_equal(
             folded(

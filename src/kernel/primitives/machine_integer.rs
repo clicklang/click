@@ -1169,16 +1169,7 @@ mod tests {
     fn symbolic_modulo_conversions_match_exact_numeric_oracle_after_substitution() {
         use crate::kernel::reasoning::substitute_bitvector_variable_in_term;
         use crate::kernel::{Term, Variable};
-        let types = [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ];
+        let types = crate::kernel::machine_integer::FORMATS_THROUGH_64;
         let variable = Variable(138_001);
         for source in types {
             let format = source.format();

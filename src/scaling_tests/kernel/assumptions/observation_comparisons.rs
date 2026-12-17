@@ -127,12 +127,7 @@ fn observed_call_condition(
 #[test]
 fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
     use crate::kernel::{KernelTermExport, KernelTermImport, SharedPureApplication};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern_declared(
             "fact_call".into(),

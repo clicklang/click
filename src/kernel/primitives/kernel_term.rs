@@ -3097,12 +3097,7 @@ mod tests {
 
     #[test]
     fn shared_observation_keeps_identity_across_lazy_boxing_and_source_drop() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let leaf = KernelTerm::variable(
                 KernelType::Program(format.program_type()),
                 Variable(87654325),
@@ -3818,12 +3813,7 @@ mod tests {
     #[test]
     fn machine_observation_retains_its_format_and_reconstructs_after_source_drop() {
         let mut observations = Vec::new();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let word = roots::machine_variable(format, Variable(87654322));
             let machine = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
             let source: SharedIntegerTerm = IntegerTerm::Machine(machine.clone()).into();

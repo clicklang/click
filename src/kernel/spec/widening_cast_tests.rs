@@ -3,16 +3,7 @@ use super::*;
 use crate::kernel::VerificationSession;
 use crate::kernel::test_terms as roots;
 
-const FORMATS: [MachineIntegerType; 8] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-];
+use crate::kernel::machine_integer::FORMATS_THROUGH_64 as FORMATS;
 
 #[test]
 fn retained_widening_casts_match_native_terms_at_every_supported_width() {

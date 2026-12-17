@@ -3959,12 +3959,7 @@ mod tests {
             .for_exact_read();
         let address = Address::symbolic(Variable(74100));
         let exports = KernelTermExport::machine_export_count();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let from = roots::machine_variable(format, Variable(74101));
             let to = roots::machine_literal(format, 7);
             let read = roots::int32_read_value(point.clone(), address.clone());

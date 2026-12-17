@@ -2586,12 +2586,7 @@ mod tests {
     fn mirrored_word_equality_forms_preserve_the_written_format() {
         use super::*;
         let _session = VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let [left, right] = [895041, 895042].map(|id| {
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
             });

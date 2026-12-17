@@ -2545,12 +2545,7 @@ mod tests {
         use crate::kernel::machine_integer::{Operation, bounds, identity};
         use crate::kernel::test_terms::machine_variable;
         let _session = crate::kernel::VerificationSession::enter();
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,

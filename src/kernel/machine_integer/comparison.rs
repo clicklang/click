@@ -2287,16 +2287,7 @@ mod borrowed_comparison_tests {
 
     #[test]
     fn literal_native_orders_are_builtin_truths_without_ambient_facts() {
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             let signed = format.format().is_signed();
             let left = KernelTerm::machine_word(format, format.format().mask());
             let right = KernelTerm::machine_word(format, 0);
@@ -3162,12 +3153,7 @@ mod scalar_atom_comparison_tests {
     fn typed_scalar_operands_build_the_written_comparison() {
         use CompareRelation as R;
         let _session = VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let variable = Variable(1_032_001);
             let typed_variable =
                 KernelTerm::variable(KernelType::Program(format.program_type()), variable);
@@ -3240,12 +3226,7 @@ mod canonical_condition_tests {
     #[test]
     fn a_typed_operation_builds_its_written_native_comparison() {
         let _session = VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let root = terms::machine_binary(
                 format,
                 MachineBinaryOp::Add,

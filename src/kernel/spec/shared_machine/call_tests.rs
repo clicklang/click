@@ -1,15 +1,6 @@
 use super::*;
 use crate::kernel::VerificationSession;
-const FORMATS: [MachineIntegerType; 8] = [
-    MachineIntegerType::Int8,
-    MachineIntegerType::UInt8,
-    MachineIntegerType::Int16,
-    MachineIntegerType::UInt16,
-    MachineIntegerType::Int32,
-    MachineIntegerType::UInt32,
-    MachineIntegerType::Int64,
-    MachineIntegerType::UInt64,
-];
+use crate::kernel::machine_integer::FORMATS_THROUGH_64 as FORMATS;
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern_declared(
         name.into(),
@@ -930,12 +921,7 @@ fn actual_call_arithmetic_keeps_results_and_definedness() {
 #[test]
 fn actual_call_comparisons_preserve_operand_order_and_polarity() {
     let _session = VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let expression = call_expression(format, vec![]);
         let actual = produced_paths(&expression, false).pop().unwrap().value;
         let root = KernelTerm::fixture_call(

@@ -5306,12 +5306,7 @@ mod shared_wide_order_evidence_tests {
 
     #[test]
     fn order_evidence_keeps_shared_endpoints_and_exact_polarity_sources() {
-        for ty in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for ty in crate::kernel::machine_integer::FORMATS_32_64 {
             for mixed in [false, true] {
                 let _session = crate::kernel::VerificationSession::enter();
                 let term = |id| {

@@ -4194,12 +4194,7 @@ mod integer_equality_citation_tests {
 
     #[test]
     fn listed_closed_native_order_is_checked_without_facts() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let condition = crate::kernel::StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessThan,

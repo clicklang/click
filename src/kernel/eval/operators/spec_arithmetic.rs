@@ -609,12 +609,7 @@ mod tests {
 
     #[test]
     fn logical_arithmetic_retains_domains_for_every_machine_format() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -731,12 +726,7 @@ mod tests {
 
     #[test]
     fn a_zero_divisor_is_owed_only_by_program_definedness_and_keeps_the_opaque_quotient() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let word = |value| t::machine_literal(format, value);
             let wrap = |root| t::machine_value(format, root);
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {

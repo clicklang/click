@@ -298,13 +298,8 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
 
 #[test]
 fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
-    use crate::kernel::{CompareRelation, IntegerTerm, MachineIntegerType};
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    use crate::kernel::{CompareRelation, IntegerTerm};
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let _session = crate::kernel::VerificationSession::enter();
         let leaf = word_call(
             format,
@@ -334,12 +329,7 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
 fn machine_observation_round_trip_keeps_equality_scope_and_format() {
     use crate::kernel::{CompareRelation, IntegerTerm};
     let _session = VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let x = machine_variable(format, Variable(989811));
         let y = machine_variable(format, Variable(989812));
         let converted = integer_to_machine(

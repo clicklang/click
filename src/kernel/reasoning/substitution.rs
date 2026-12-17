@@ -11997,16 +11997,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             crate::kernel::test_terms::uint64_literal(0x3ffc000000000000),
         ),
     ] {
-        for target in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for target in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             let symbolic = evaluate_cast(symbolic.clone(), target.program_type());
             let actual =
                 substitute_bitvector_variable_in_program_value(&symbolic, variable, &literal);

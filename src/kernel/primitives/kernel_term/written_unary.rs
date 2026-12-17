@@ -507,12 +507,7 @@ mod tests {
     fn complement_reads_low_bits_and_preserves_the_entire_written_literal() {
         let _session = crate::kernel::VerificationSession::enter();
         let bits = (1u128 << 110) | 0x9abc;
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let literal = KernelTerm::written_machine_literal(format, bits);
             let exports = KernelTermExport::machine_export_count();
             let complement = KernelTerm::machine_unary_shared(

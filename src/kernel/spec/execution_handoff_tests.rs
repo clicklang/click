@@ -30,12 +30,7 @@ fn sum(format: MachineIntegerType) -> SpecExpression {
 #[test]
 fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let expression = sum(format);
         let mut budget = ExecutionBudget::new();
         let expected = evaluate_spec_expression_paths_with_bindings_in(
@@ -212,12 +207,7 @@ fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
 #[test]
 fn specification_machine_expression_handoff_keeps_the_execution_root() {
     let _session = crate::kernel::VerificationSession::enter();
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         let source = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
                 format.symbolic_value(Variable(999997)),
@@ -767,12 +757,7 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             assert_eq!(actual.value.into_native(), old.value.into_native());
         }
     }
-    for format in [
-        MachineIntegerType::Int32,
-        MachineIntegerType::UInt32,
-        MachineIntegerType::Int64,
-        MachineIntegerType::UInt64,
-    ] {
+    for format in crate::kernel::machine_integer::FORMATS_32_64 {
         for target in [ProgramType::Float32, ProgramType::Float64] {
             let operand = sum(format);
             let source = evaluate(&operand, false);

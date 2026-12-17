@@ -581,12 +581,7 @@ mod tests {
 
     #[test]
     fn nested_division_retains_total_and_program_defined_domains() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let constant = |n: i64| {
                 constant_word(format, &n.into()).unwrap_or_else(|| {
                     if format.format().bits() == 32 {
@@ -660,12 +655,7 @@ mod tests {
             paths
         };
 
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let constant = |n: u64| constant_word(format, &n.into()).unwrap();
             for shift_right in [false, true] {
                 for (left, count) in [
@@ -993,12 +983,7 @@ mod tests {
 
     #[test]
     fn deferred_requirements_preserve_results_domains_and_order() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let operand = |id| {
                 Box::new(SpecExpression::Requires {
                     requirement: Box::new(SpecProposition::Comparison {

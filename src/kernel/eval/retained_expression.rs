@@ -4557,12 +4557,7 @@ mod tests {
 
     #[test]
     fn retained_execution_bitwise_formats_match_native() {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let left = format.symbolic_value(Variable(991104));
             let right = format.symbolic_value(Variable(991105));
             for (op, operation) in [
@@ -5369,16 +5364,7 @@ mod tests {
     #[test]
     fn rust_execution_handoffs_preserve_original_widths_and_refusals() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
             let left = ProgramExpression::value(format.symbolic_value(Variable(998300)));
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
                 let right = ProgramExpression::value(

@@ -623,12 +623,7 @@ mod tests {
     #[test]
     fn offset_payload_preserves_the_index_carrier_independently_of_interpretation() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-        ] {
+        for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let value = SharedMachineIntegerTerm::from_shared(
                 format,
                 crate::kernel::test_terms::machine_variable(format, Variable(994006)),
