@@ -173,3 +173,38 @@ pub(super) fn memory_clause(verb: &str, position: &SourcePosition) -> Vec<Spanne
         vec![ident(verb), Token::Star, ident("object"), Token::Semicolon],
     )
 }
+
+/// Own the receiver resource and preserve its model fields for shared access.
+pub(super) fn object_clauses(
+    holder: &str,
+    object: &ObjectModel,
+    family: Vec<Spanned>,
+    address_of: bool,
+    kept: bool,
+    position: &SourcePosition,
+) -> (Vec<Spanned>, Vec<Spanned>) {
+    let mut owns = at(position, vec![ident("owns")]);
+    owns.extend(object_resource(Some(holder), position));
+    owns.push((Token::Colon, position.clone()));
+    owns.extend(family);
+    owns.push((Token::LParen, position.clone()));
+    if address_of {
+        owns.push((Token::Amp, position.clone()));
+    }
+    owns.extend(at(
+        position,
+        vec![ident(holder), Token::RParen, Token::Semicolon],
+    ));
+    let mut keeps = Vec::new();
+    for (function, _) in object.functions.iter().filter(|_| kept) {
+        keeps.extend(at(position, vec![ident("ensures")]));
+        keeps.extend(field_read(Some(holder), function, position));
+        keeps.extend(at(
+            position,
+            vec![Token::EqualEqual, ident("old"), Token::LParen],
+        ));
+        keeps.extend(field_read(Some(holder), function, position));
+        keeps.extend(at(position, vec![Token::RParen, Token::Semicolon]));
+    }
+    (owns, keeps)
+}

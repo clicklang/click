@@ -25,7 +25,7 @@ use super::*;
 
 use super::object_model::{
     Interface, OBJECT_RESOURCE, ObjectModel, field_read, instance_clause, mark_refinement,
-    memory_clause, object_declaration, object_resource, preservation_clause,
+    memory_clause, object_clauses, object_declaration, preservation_clause,
 };
 pub(super) use super::object_model::{Spanned, at, ident};
 
@@ -468,44 +468,6 @@ pub(super) fn same_tokens(left: &[Spanned], right: &[Spanned]) -> bool {
             .all(|(left, right)| left.0 == right.0)
 }
 
-/// The clauses that make a function hold the object of `parameter`: it owns
-/// the object, and keeps its fields when the reference is shared.
-fn object_clauses(
-    parameter: &str,
-    object: &ObjectModel,
-    shared: bool,
-    position: &SourcePosition,
-) -> (Vec<Spanned>, Vec<Spanned>) {
-    let mut owns = at(position, vec![ident("owns")]);
-    owns.extend(object_resource(Some(parameter), position));
-    owns.push((Token::Colon, position.clone()));
-    owns.extend(family_use(object, position));
-    owns.extend(at(
-        position,
-        vec![
-            Token::LParen,
-            ident(parameter),
-            Token::RParen,
-            Token::Semicolon,
-        ],
-    ));
-    let mut keeps = Vec::new();
-    if shared {
-        for (function, _) in &object.functions {
-            keeps.extend(at(position, vec![ident("ensures")]));
-            keeps.extend(field_read(Some(parameter), function, position));
-            keeps.extend(at(
-                position,
-                vec![Token::EqualEqual, ident("old"), Token::LParen],
-            ));
-            keeps.extend(field_read(Some(parameter), function, position));
-            keeps.extend(at(position, vec![Token::RParen, Token::Semicolon]));
-        }
-    }
-    owns.shrink_to_fit();
-    (owns, keeps)
-}
-
 /// Finds the crate traits that declare model functions, with their methods'
 /// interfaces.
 fn object_traits(source: &[Spanned]) -> Result<BTreeMap<String, ObjectModel>, ClickError> {
@@ -922,7 +884,14 @@ fn rewrite_function(
     output.extend(source[index..=body_open].iter().cloned());
     let mut keeps = Vec::new();
     for (parameter, object, shared) in &objects {
-        let (owns, keep) = object_clauses(parameter, object, *shared, position);
+        let (owns, keep) = object_clauses(
+            parameter,
+            object,
+            family_use(object, position),
+            false,
+            *shared,
+            position,
+        );
         output.extend(owns);
         keeps.extend(keep);
     }
