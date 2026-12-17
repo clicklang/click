@@ -24,7 +24,7 @@ use std::sync::Arc;
 pub(crate) const VARIABLE_ARGUMENT_TYPE: &str = "VarArg";
 
 /// The library module that declares [`VARIABLE_ARGUMENT_TYPE`].
-pub(crate) const STDARG_MODULE: &str = "library/c/stdarg.click";
+pub const STDARG_MODULE: &str = "library/c/stdarg.click";
 
 /// The `VarArg` variant that holds an argument of each promoted type.
 const VARIANTS: [(&str, InterfaceType); 5] = [
@@ -103,7 +103,7 @@ pub(crate) fn variable_argument_type() -> TypeParameterName {
 }
 
 /// The kernel type of a call's variable arguments, `List<VarArg>`.
-pub(crate) fn variable_arguments_type() -> TypeParameterName {
+pub fn variable_arguments_type() -> TypeParameterName {
     static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
     *TYPE.get_or_init(|| {
         let (_, variants, schemas) = schemas();

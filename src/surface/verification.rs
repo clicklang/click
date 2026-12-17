@@ -3352,7 +3352,7 @@ fn required_functions(
                 .into_iter()
                 .flatten(),
         );
-        if let Some(constructor) = parsed.opaque_exception_constructor {
+        if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
         if let Some(lowered) = parsed.prelowered_kernel_function() {
@@ -5009,7 +5009,7 @@ impl parser::ProgramLayouts {
                 }
             }
             if let Some(generic) = function.generic_instance() {
-                if let Some(target) = &function.rust_destructor {
+                if let Some(target) = function.rust_destructor() {
                     tables.rust_destructor_instances.push(target.clone());
                 }
                 tables.rust_generic_instances.push((
@@ -5035,7 +5035,7 @@ impl parser::ProgramLayouts {
                     receiver_constant(function),
                 ));
             }
-            if let Some(signature) = &function.cpp_source_signature {
+            if let Some(signature) = function.cpp_source_signature() {
                 tables.cpp_signatures.insert(
                     signature,
                     function.name(),
@@ -5239,7 +5239,7 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
                     .with_kind(ClickErrorKind::Type));
                 }
                 function.assume_interface();
-            } else if function.interface_only {
+            } else if function.is_interface_only() {
                 return Err(ClickError::new(format!(
                     "skipped body of `{}` requires a matching imported interface",
                     function.source_name()
@@ -5270,11 +5270,12 @@ fn attach_callee_static_storage(
             None => c_statement_calls(function).into_iter().flatten().collect(),
         };
         let own = &storage[name];
-        function.callee_static_storage = callees
+        let additional = callees
             .iter()
             .filter(|callee| *callee != name)
             .filter_map(|callee| storage.get(callee)?.static_storage_beyond(own))
             .collect();
+        function.set_callee_static_storage(additional);
     }
 }
 

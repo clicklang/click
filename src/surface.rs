@@ -74,7 +74,6 @@ pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_input
 mod diagnostics;
 mod expansion;
 mod generics;
-pub(crate) use generics::primitive_instance_type;
 mod integer_conversions;
 mod integer_truncation;
 mod lambdas;
@@ -111,7 +110,7 @@ mod verification;
 
 pub use crate::source::SourceContainer;
 use checking::*;
-pub(crate) use expansion::click_import_sites_in_container;
+pub use expansion::click_import_sites_in_container;
 pub use expansion::{
     ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite, ContractProofClaim,
     ProofSourceIndex, SelectedTacticExpansion, SmartTacticCandidate, SmartTacticSelectionError,
@@ -146,7 +145,7 @@ pub fn click_source_is_declaration_module(source: &str) -> bool {
 
 /// Interface function heads are declarations even when written in a
 /// language whose syntax requires the importing sidecar's compiler inputs.
-pub(crate) fn interface_is_declaration_module(source: &str) -> bool {
+pub fn interface_is_declaration_module(source: &str) -> bool {
     parser::declares_only_definitions(source, true)
 }
 use parser::ContractLetBinding;

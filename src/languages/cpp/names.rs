@@ -114,11 +114,7 @@ fn declaration_key(path: &str, id: &DeclarationId) -> String {
 
 /// The checked declaration at a written lambda expression. The regular
 /// C++ codec keeps the complete proof spelling in one path component.
-pub(crate) fn lambda_name(
-    owner: &str,
-    statements: &[usize],
-    argument: Option<(usize, usize)>,
-) -> String {
+pub fn lambda_name(owner: &str, statements: &[usize], argument: Option<(usize, usize)>) -> String {
     let mut path = owner.to_owned();
     for statement in statements {
         write!(path, ".statement({statement})").expect("writing to String");
@@ -182,7 +178,7 @@ fn decode(text: &str) -> Option<(String, &str, bool)> {
 
 /// Whether a verifier key selects a declaration more precisely than its
 /// displayed path. A bare path must not select this key in CLI claim lookup.
-pub(crate) fn is_declaration_key(name: &str) -> bool {
+pub fn is_declaration_key(name: &str) -> bool {
     name.contains("_D")
         && decode(name).is_some_and(|(_, rest, declaration)| declaration && rest.is_empty())
 }
@@ -343,6 +339,6 @@ mod tests {
 
 /// Nominal exception sorts are distinct from generic type parameters with the
 /// same identifier. Their name is an existing, parseable elaborated type.
-pub(crate) fn opaque_exception_type(record: &str) -> crate::kernel::TypeParameterName {
+pub fn opaque_exception_type(record: &str) -> crate::kernel::TypeParameterName {
     crate::kernel::TypeParameterName::intern(&format!("struct {record}"))
 }

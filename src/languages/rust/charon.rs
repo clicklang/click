@@ -1210,7 +1210,7 @@ impl Adapter<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 if components.is_empty() {
                     Type::Unit
-                } else if components.len() > crate::surface::tuples::MAX_ARITY {
+                } else if components.len() > crate::program_types::tuples::MAX_ARITY {
                     return Err(unsupported("tuple of more than 12 components"));
                 } else {
                     Type::Tuple { components }

@@ -308,7 +308,7 @@ impl CGlobal {
 
     /// This global with its pointer initializer's address resolved by its
     /// defining translation unit.
-    pub(crate) fn with_resolved_address(mut self, address: crate::kernel::ProgramValue) -> Self {
+    pub fn with_resolved_address(mut self, address: crate::kernel::ProgramValue) -> Self {
         self.resolved_address = Some(address);
         self
     }
@@ -330,7 +330,7 @@ impl CGlobal {
     }
 
     /// An external declaration eligible to link with a const library value.
-    pub(crate) fn can_supply_library_value(&self) -> bool {
+    pub fn can_supply_library_value(&self) -> bool {
         self.is_constant()
             && !self.is_file_static()
             && !self.is_defined()
@@ -338,20 +338,20 @@ impl CGlobal {
             && !self.pointee_is_volatile()
     }
 
-    pub(crate) fn with_library_value(mut self, value: crate::kernel::ProgramValue) -> Self {
+    pub fn with_library_value(mut self, value: crate::kernel::ProgramValue) -> Self {
         self.library_value = Some(value);
         self
     }
 
-    pub(crate) fn is_library_value(&self) -> bool {
+    pub fn is_library_value(&self) -> bool {
         self.library_value.is_some()
     }
 
-    pub(crate) fn is_hosted_stdout(&self) -> bool {
+    pub fn is_hosted_stdout(&self) -> bool {
         self.hosted_stdout
     }
 
-    pub(crate) fn library_value(&self) -> Option<&crate::kernel::ProgramValue> {
+    pub fn library_value(&self) -> Option<&crate::kernel::ProgramValue> {
         self.library_value.as_ref()
     }
 
@@ -363,7 +363,7 @@ impl CGlobal {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -551,7 +551,7 @@ impl CGlobalArray {
     }
 
     /// This array as lowered by its defining translation unit.
-    pub(crate) fn with_resolved(mut self, resolved: crate::kernel::GlobalArray) -> Self {
+    pub fn with_resolved(mut self, resolved: crate::kernel::GlobalArray) -> Self {
         self.resolved = Some(resolved);
         self
     }
@@ -570,7 +570,7 @@ impl CGlobalArray {
     }
 
     #[cfg(test)]
-    pub(crate) fn array_length(&self) -> Option<u32> {
+    pub fn array_length(&self) -> Option<u32> {
         self.length
     }
 
@@ -586,7 +586,7 @@ impl CGlobalArray {
     /// An incomplete outer dimension uses `1` as a placeholder because it
     /// affects no inner stride; the linked complete definition supplies the
     /// actual storage length later.
-    pub(crate) fn index_shape(&self) -> Option<Vec<u32>> {
+    pub fn index_shape(&self) -> Option<Vec<u32>> {
         if let Some(shape) = &self.shape {
             return Some(shape.clone());
         }
@@ -621,7 +621,7 @@ impl CGlobalArray {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -764,7 +764,7 @@ impl CGlobalAggregateArray {
             .expect("incomplete external aggregate array has no source-level length")
     }
 
-    pub(crate) fn array_length(&self) -> Option<u32> {
+    pub fn array_length(&self) -> Option<u32> {
         self.length
     }
 
@@ -798,7 +798,7 @@ impl CGlobalAggregateArray {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -922,7 +922,7 @@ impl CGlobalAggregate {
         self.tentative
     }
 
-    pub(crate) fn is_initialized_definition(&self) -> bool {
+    pub fn is_initialized_definition(&self) -> bool {
         self.is_defined() && !self.is_tentative()
     }
 
@@ -1550,7 +1550,7 @@ pub struct CZeroFill {
     stride: u32,
     count: u32,
     cells: std::sync::Arc<[(u32, InterfaceType, bool, CExpression)]>,
-    pub(crate) written_elements: std::sync::Arc<[(u32, CExpression)]>,
+    pub written_elements: std::sync::Arc<[(u32, CExpression)]>,
 }
 
 impl CZeroFill {
@@ -1891,7 +1891,7 @@ impl CStaticAggregate {
 
 impl CallbackInterface {
     /// The function-pointer type of this signature.
-    pub(crate) fn pointer_type(&self) -> InterfaceType {
+    pub fn pointer_type(&self) -> InterfaceType {
         function_pointer_type(self)
     }
 }
@@ -2394,7 +2394,7 @@ pub struct CStatementSite {
 }
 
 /// Persistent lexical declaration index captured at a C loop head.
-pub(crate) type CSourceBindings = imbl::OrdMap<String, (usize, BindingName)>;
+pub type CSourceBindings = imbl::OrdMap<String, (usize, BindingName)>;
 
 /// The longest statement excerpt a site keeps, in characters.
 const SITE_TEXT_LIMIT: usize = 100;
@@ -2463,12 +2463,12 @@ impl std::fmt::Debug for CSite {
 }
 
 impl CStatementSite {
-    pub(crate) fn source_bindings(&self) -> Option<&CSourceBindings> {
+    pub fn source_bindings(&self) -> Option<&CSourceBindings> {
         self.source_bindings.as_deref()
     }
 
     /// The declarations visible where this statement starts; see the field.
-    pub(crate) fn scope(&self) -> Option<&CSourceBindings> {
+    pub fn scope(&self) -> Option<&CSourceBindings> {
         self.scope.as_ref()
     }
 
@@ -2476,7 +2476,7 @@ impl CStatementSite {
     /// the one visible both where the statement starts and where it ends.
     /// `None` when the statement itself declares `name`, or a scope is not
     /// recorded.
-    pub(crate) fn declaration_throughout(&self, name: &str) -> Option<&BindingName> {
+    pub fn declaration_throughout(&self, name: &str) -> Option<&BindingName> {
         let (start_order, start) = self.scope.as_ref()?.get(name)?;
         let (end_order, end) = self.end_scope.as_ref()?.get(name)?;
         (start_order == end_order && start == end).then_some(start)
@@ -2766,7 +2766,7 @@ pub enum CFloatClassification {
 }
 
 impl CFloatClassification {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Finite => "isfinite",
             Self::Infinite => "isinf",
@@ -2776,7 +2776,7 @@ impl CFloatClassification {
         }
     }
 
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "isfinite" => Self::Finite,
             "isinf" => Self::Infinite,
@@ -2787,7 +2787,7 @@ impl CFloatClassification {
         })
     }
 
-    pub(crate) fn from_kernel(classification: crate::kernel::FloatClassification) -> Self {
+    pub fn from_kernel(classification: crate::kernel::FloatClassification) -> Self {
         use crate::kernel::FloatClassification as K;
         match classification {
             K::Finite => Self::Finite,
@@ -2798,7 +2798,7 @@ impl CFloatClassification {
         }
     }
 
-    pub(crate) fn to_kernel(self) -> crate::kernel::FloatClassification {
+    pub fn to_kernel(self) -> crate::kernel::FloatClassification {
         use crate::kernel::FloatClassification as K;
         match self {
             Self::Finite => K::Finite,
@@ -2902,7 +2902,7 @@ pub enum CAssignmentTarget {
 }
 
 impl CAssignmentTarget {
-    pub(crate) fn pointer(&self) -> Option<&CExpression> {
+    pub fn pointer(&self) -> Option<&CExpression> {
         match self {
             Self::Variable(_) => None,
             Self::Field { pointer, .. } => Some(pointer),
@@ -3206,7 +3206,7 @@ pub struct CSyntaxError {
 }
 
 impl ImportedFunction {
-    pub(crate) fn with_file_literals(mut self, literals: std::sync::Arc<[CStringLiteral]>) -> Self {
+    pub fn with_file_literals(mut self, literals: std::sync::Arc<[CStringLiteral]>) -> Self {
         self.file_literals = literals;
         self
     }
@@ -3488,7 +3488,7 @@ impl ImportedFunction {
     /// The address an externally linked pointer global's initializer names,
     /// resolved against this translation unit's own names, where any private
     /// object it names is visible. Validates the initializer first.
-    pub(crate) fn resolve_linked_pointer_initializer(
+    pub fn resolve_linked_pointer_initializer(
         &self,
         global: &CGlobal,
     ) -> Result<Option<crate::kernel::ProgramValue>, CSyntaxError> {
@@ -3509,7 +3509,7 @@ impl ImportedFunction {
     /// An externally linked pointer array lowered against this translation
     /// unit's own names, as [`Self::resolve_linked_pointer_initializer`] does
     /// for a scalar. Validates the element initializers first.
-    pub(crate) fn resolve_linked_pointer_array(
+    pub fn resolve_linked_pointer_array(
         &self,
         array: &CGlobalArray,
     ) -> Result<Option<crate::kernel::GlobalArray>, CSyntaxError> {
@@ -3525,7 +3525,7 @@ impl ImportedFunction {
         Ok(self.to_kernel_global_array(array))
     }
 
-    pub(crate) fn validate_static_initializers(&self) -> Result<(), CSyntaxError> {
+    pub fn validate_static_initializers(&self) -> Result<(), CSyntaxError> {
         for global in self.globals.values() {
             if global.interface_type().is_pointer()
                 && global.resolved_address.is_none()
@@ -3622,7 +3622,7 @@ impl ImportedFunction {
     }
 
     /// This function's static storage alone, as a storage-only function.
-    pub(crate) fn kernel_static_storage(&self) -> crate::kernel::ProgramFunction {
+    pub fn kernel_static_storage(&self) -> crate::kernel::ProgramFunction {
         match &self.prelowered_kernel_function {
             Some(function) => function.static_storage_only(),
             None => self.to_kernel_static_storage(true),
@@ -3707,7 +3707,7 @@ impl ImportedFunction {
 
     /// Startup needs storage declarations, not another copy of each body
     /// or each function's complete visible global environment.
-    pub(crate) fn to_kernel_static_storage(
+    pub fn to_kernel_static_storage(
         &self,
         include_globals: bool,
     ) -> crate::kernel::ProgramFunction {
@@ -4130,7 +4130,7 @@ impl CStatement {
         }
     }
 
-    pub(crate) fn to_kernel_statement_with_control_targets(
+    pub fn to_kernel_statement_with_control_targets(
         &self,
         targets: &BTreeMap<String, (crate::kernel::ControlTargetId, usize)>,
     ) -> crate::kernel::ProgramStatement {
@@ -4840,7 +4840,7 @@ impl CSyntaxError {
     }
 
     /// The parser stopped at a run limit rather than rejecting C syntax.
-    pub(crate) fn limit_exceeded(&self) -> bool {
+    pub fn limit_exceeded(&self) -> bool {
         self.limit_exceeded
     }
 
@@ -4878,7 +4878,7 @@ pub fn parse_functions(source: &str) -> Result<Vec<ImportedFunction>, CSyntaxErr
 }
 
 #[derive(Clone)]
-pub(crate) struct CTranslationUnit {
+pub struct CTranslationUnit {
     pub file_literals: Vec<CStringLiteral>,
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
@@ -4901,7 +4901,7 @@ pub(crate) struct CTranslationUnit {
 /// `typedef unsigned int u32;`, `typedef const char *name_t;`,
 /// `typedef struct node node_t;` or `typedef struct node *node_ptr;`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum CHeadTypedef {
+pub enum CHeadTypedef {
     /// A scalar type, or a pointer to one.
     Scalar {
         interface_type: InterfaceType,
@@ -5021,7 +5021,7 @@ pub(crate) fn parse_translation_unit_for_source(
 
 /// Parses one expanded source-bundle translation unit under `target`, whose
 /// ABI and plain `char` signedness its types take.
-pub(crate) fn parse_translation_unit_for_target(
+pub fn parse_translation_unit_for_target(
     source: &str,
     source_identity: &str,
     line_map: &ExpandedLineMap,
@@ -5073,7 +5073,7 @@ pub(crate) fn parse_translation_unit_for_import(
 
 /// Parses compiler-preprocessed C under the import's target, retaining
 /// original file/line locations from validated line markers.
-pub(crate) fn parse_translation_unit_for_import_target(
+pub fn parse_translation_unit_for_import_target(
     source: &str,
     source_identity: &str,
     map: &CSourceMap,
@@ -5175,7 +5175,7 @@ pub fn validate_header_for_target(
     validate_header_with_interfaces(source, line_map, target, &BTreeSet::new())
 }
 
-pub(crate) fn validate_header_with_interfaces(
+pub fn validate_header_with_interfaces(
     source: &str,
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
@@ -5249,7 +5249,7 @@ fn validate_function_returns(
     }
 }
 
-pub(crate) fn flatten_direct_c_statements<'a>(
+pub fn flatten_direct_c_statements<'a>(
     statement: &'a CStatement,
     statements: &mut Vec<&'a CStatement>,
 ) {
@@ -5917,7 +5917,7 @@ enum StaticIntegerKind {
     Unsigned,
 }
 
-pub(crate) fn is_non_bool_integer_type(interface_type: InterfaceType) -> bool {
+pub fn is_non_bool_integer_type(interface_type: InterfaceType) -> bool {
     static_integer_type_info(interface_type).is_some()
 }
 
@@ -7089,7 +7089,7 @@ fn contains_aggregate_where(
 }
 
 /// Type starts recognized by both the C and Click parsers.
-pub(crate) fn shared_type_keyword(name: &str) -> bool {
+pub fn shared_type_keyword(name: &str) -> bool {
     matches!(
         name,
         "void"
@@ -7294,14 +7294,14 @@ fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
     shape.iter().copied().try_fold(1u32, u32::checked_mul)
 }
 
-pub(crate) fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
+pub fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => left == right,
         _ => true,
     }
 }
 
-pub(crate) fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray) -> bool {
+pub fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray) -> bool {
     match (
         left.shape(),
         left.incomplete_shape(),
@@ -7318,7 +7318,7 @@ pub(crate) fn array_shapes_compatible(left: &CGlobalArray, right: &CGlobalArray)
     }
 }
 
-pub(crate) fn merge_global_array_declarations(
+pub fn merge_global_array_declarations(
     previous: Option<&CGlobalArray>,
     declaration: CGlobalArray,
 ) -> CGlobalArray {
@@ -7601,7 +7601,7 @@ struct VariableMetadata {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CFunctionHeader {
+pub struct CFunctionHeader {
     declaration_line: usize,
     /// Where the declarator names the function, for a diagnostic about the
     /// declaration as a whole.
@@ -7652,28 +7652,27 @@ impl CFunctionHeader {
         &self.parameters
     }
 
-    pub(crate) fn linkage_name(&self) -> &str {
+    pub fn linkage_name(&self) -> &str {
         self.name.execution_key()
     }
 
-    pub(crate) fn linkage_identity(&self) -> &FunctionName {
+    pub fn linkage_identity(&self) -> &FunctionName {
         &self.name
     }
 
     /// Whether the declaration ends with `...`.
-    pub(crate) fn is_variadic(&self) -> bool {
+    pub fn is_variadic(&self) -> bool {
         self.variadic
     }
 
-    pub(crate) fn compatible_with(&self, other: &Self) -> bool {
+    pub fn compatible_with(&self, other: &Self) -> bool {
         function_headers_compatible(self, other)
     }
 }
 
 mod standard_library;
-pub(crate) use standard_library::{
-    allocator, library_contract_module, library_contract_module_named,
-};
+pub use standard_library::allocator;
+pub use standard_library::{library_contract_module, library_contract_module_named};
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -7681,7 +7680,7 @@ pub(crate) use standard_library::{
 /// ...)`, has the contract of `library/c/fprintf.interface.click`.
 /// `printf`'s contract names the hosted `stdout`, so it is supplied only
 /// where the unit declares it (`hosted_stdout`).
-pub(crate) fn library_interface_contract(
+pub fn library_interface_contract(
     header: &CFunctionHeader,
     hosted_stdout: bool,
 ) -> Option<&'static str> {
@@ -7723,7 +7722,7 @@ pub(crate) fn library_interface_contract(
 
 /// Whether `name` is a C library function whose contract
 /// [`library_interface_contract`] supplies.
-pub(crate) fn is_library_interface_function(name: &str) -> bool {
+pub fn is_library_interface_function(name: &str) -> bool {
     matches!(name, "fprintf" | "printf" | "snprintf")
 }
 
@@ -20485,7 +20484,7 @@ fn function_pointer_signature_from_header(header: &CFunctionHeader) -> CallbackI
 /// typed pointer receives it. `None` when the program cannot take the address
 /// (a variadic, returns-twice or `error`-attributed function) or its
 /// signature uses a type the kernel does not model.
-pub(crate) fn function_address_signature(
+pub fn function_address_signature(
     header: &CFunctionHeader,
 ) -> Option<crate::kernel::CallbackSignature> {
     if header.variadic || header.returns_twice || header.compile_time_error {
@@ -21614,7 +21613,7 @@ impl ImportedFunction {
     /// cycle region. The gotos may be nested in an `if`; the proof layer wraps
     /// this exact source region in a checked loop rule while retaining the
     /// original gotos.
-    pub(crate) fn natural_control_loop(
+    pub fn natural_control_loop(
         &self,
     ) -> Option<(
         crate::kernel::ControlTargetId,

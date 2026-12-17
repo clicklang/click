@@ -3,7 +3,7 @@
 //! The kernel models the operations ([`crate::kernel::thread_runtime`]); this
 //! module binds the pthread and C11 atomic names to them.
 
-pub(crate) use crate::kernel::thread_runtime::{
+pub use crate::kernel::thread_runtime::{
     MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, PublicationOperation,
     RuntimeOperation, ThreadOperation as PthreadOperation, ThreadRuntimeBinding,
     publication_payload as atomic_init_payload,
@@ -11,7 +11,7 @@ pub(crate) use crate::kernel::thread_runtime::{
 use sha2::{Digest, Sha256};
 
 /// The C binding owns the spelling of each kernel operation.
-pub(crate) trait PthreadName {
+pub trait PthreadName {
     fn name(self) -> &'static str;
 }
 
@@ -51,11 +51,11 @@ pub(crate) fn is_thread_function(name: &str) -> bool {
     name == PthreadOperation::Create.name() || name == PthreadOperation::Join.name()
 }
 
-pub(crate) fn pthread_operation(name: &str) -> Option<PthreadOperation> {
+pub fn pthread_operation(name: &str) -> Option<PthreadOperation> {
     PthreadOperation::all().find(|op| op.name() == name)
 }
 
-pub(crate) fn modeled_pthread_functions() -> impl Iterator<Item = &'static str> {
+pub fn modeled_pthread_functions() -> impl Iterator<Item = &'static str> {
     PthreadOperation::all().map(PthreadOperation::name)
 }
 

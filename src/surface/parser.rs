@@ -111,7 +111,7 @@ pub(in crate::surface) fn source_tokens_in_container(
 // headers as hints. Verification requires a resolved interface for every
 // skipped body, even if the prepared import came from another sidecar.
 impl ClickProject {
-    pub(crate) fn interface_candidates(&self) -> BTreeSet<String> {
+    pub fn interface_candidates(&self) -> BTreeSet<String> {
         fn headers(source: &str, mut visit: impl FnMut(&[Token])) {
             let Ok((tokens, _)) = tokenizer::tokenize(source, None) else {
                 return;

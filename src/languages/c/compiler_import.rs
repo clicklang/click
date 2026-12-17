@@ -20,12 +20,12 @@ use super::source_map::CSourceMap;
 use super::syntax::PromiseAttributes;
 use super::system_headers::{self, HeaderKind};
 use super::target::{COptimization, CTarget};
-use crate::cli::write_file_atomically;
 use crate::languages::compiler_process::{CompilerLimits, run_compiler};
 use crate::languages::envelope::{self, Entry, SourceParts};
 use crate::languages::inputs::{
     Leaf, hex_digest, open_regular, path_identity, read_regular, read_stable,
 };
+use crate::source::write_file_atomically;
 
 const SCHEMA: u32 = 1;
 const LOCK_SCHEMA: u32 = 3;

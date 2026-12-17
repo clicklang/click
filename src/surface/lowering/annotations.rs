@@ -1985,7 +1985,7 @@ fn annotate_function(
     )?;
     // Startup already provides the memory frame for main. Its stream
     // resource carries a logical history without transferring C memory.
-    let resource_derived_mutable_frame = parsed_function.program_entry_state.is_none()
+    let resource_derived_mutable_frame = parsed_function.program_entry_state().is_none()
         && !function_block.is_tactic_procedure()
         && (construction_result_layout(parsed_function).is_some()
             || function_block
@@ -3891,7 +3891,7 @@ fn function_contract_summary_with_source(
 
     let mut mutable = Vec::new();
     {
-        if let Some(startup) = &parsed_function.program_entry_state {
+        if let Some(startup) = parsed_function.program_entry_state() {
             mutable.extend(startup.resources().facts().iter().filter_map(|fact| {
                 // Program-entry resources are concrete C globals, built with
                 // signed int32 bounds by the program-entry initializer.

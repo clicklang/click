@@ -73,13 +73,24 @@ updates and tests and ends when the loop exits.
 
 ## Repository map
 
-The workspace has two library crates. The root package `clicklang` builds
-the `click` library and command-line tools. It depends on the internal
-`click-kernel` package in `kernel/`, which owns the kernel, instrumentation,
-persistent collections and allocator. The dependency is one-way. Parsing,
-rendering and search that needs source-level proof state live in `click`.
-The library re-exports `click::kernel` and `click::instrumentation` so existing
-callers keep their paths.
+The four production libraries depend only on layers below them. A library
+can use a lower layer directly, for example when Surface constructs kernel
+terms.
+
+| Package | Crate root | Responsibility |
+| --- | --- | --- |
+| `clicklang` | `src/lib.rs` | Public `click::` paths, CLI orchestration, documentation and reporting. The package also builds `click` and `cargo-click`. |
+| `click-verifier` | `src/verifier_lib.rs` | Surface parsing, elaboration, verification, tactics, proof rendering and expansion. |
+| `click-program` | `src/program_lib.rs` | Project loading, source locations, C, C++ and Rust input, program lowering and the imported program interface. |
+| `click-kernel` | `kernel/lib.rs` | Proof checking, execution semantics, instrumentation, persistent collections and the allocator. |
+
+The facade re-exports `languages`, `project`, `surface`, `kernel` and
+`instrumentation`. A prepared program passes straight from its frontend to
+the verifier. When a program value needs a kernel representation that Surface
+also constructs, keep the shared definition in `src/program_types.rs`.
+This gives Rust lowering and Surface elaboration one tuple encoding and
+one registry of library primitive instances. Keep proof search and decisions
+about which obligations to generate in the verifier.
 
 `kernel/lib.rs` uses the existing `src/kernel/` and shared source files.
 This preserves the paths used by the build-time proof-operation inventory

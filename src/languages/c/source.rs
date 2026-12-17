@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::source::{SourceOrigin, SourcePosition};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CSourceErrorKind {
+pub enum CSourceErrorKind {
     Syntax,
     Unsupported,
 }
@@ -24,7 +24,7 @@ pub struct CSourceError {
     path: String,
     line: usize,
     message: String,
-    pub(crate) kind: CSourceErrorKind,
+    pub kind: CSourceErrorKind,
 }
 
 impl CSourceError {
@@ -115,7 +115,7 @@ impl ExpandedLineMap {
     /// The same map with each origin in a source extracted from a larger
     /// file, such as a ```c block of an mdtest, moved to its line in that
     /// file. Other origins are unchanged.
-    pub(crate) fn in_containers(
+    pub fn in_containers(
         &self,
         containers: &BTreeMap<String, crate::source::SourceContainer>,
     ) -> std::borrow::Cow<'_, Self> {

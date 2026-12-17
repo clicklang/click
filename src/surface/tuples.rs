@@ -20,17 +20,7 @@
 
 use super::*;
 
-/// The largest arity the library declares, as Rust implements its standard
-/// traits on tuples of at most twelve components.
-pub(crate) const MAX_ARITY: usize = 12;
-
-const PREFIX: &str = "(tuple)";
-
-/// The datatype, and constructor, name of the tuple type of `arity`
-/// components.
-pub(crate) fn type_name(arity: usize) -> String {
-    format!("{PREFIX}{arity}")
-}
+pub(crate) use crate::program_types::tuples::{MAX_ARITY, PREFIX, program_kernel_type, type_name};
 
 /// The arity of tuple datatype `name`, when it is one.
 pub(crate) fn arity(name: &str) -> Option<usize> {
@@ -177,43 +167,6 @@ pub(crate) fn spell_projection(tuple: &str, index: usize) -> String {
         format!("({tuple}).{index}")
     } else {
         format!("{tuple}.{index}")
-    }
-}
-
-/// The kernel type of the tuple of program values of `components`, the
-/// type of a Rust tuple program value (`design/tuples.md`, step T2). It is
-/// the type a specification `(A, B)` of those program types lowers to:
-/// the datatype [`type_name`]`(n)` at the components, whose one
-/// constructor holds them, so a program tuple and a specification tuple
-/// of the same components are one type.
-pub(crate) fn program_kernel_type(
-    components: &[crate::kernel::ProgramType],
-) -> crate::kernel::AlgebraicType {
-    use crate::kernel::{
-        AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-    };
-    let name = type_name(components.len());
-    let arguments = components
-        .iter()
-        .map(|component| AlgebraicValueType::Program(*component))
-        .collect::<Vec<_>>();
-    let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
-        name: name.clone(),
-        fields: arguments.clone(),
-    }]
-    .into();
-    let nominal = AlgebraicValueType::Algebraic {
-        name: name.clone(),
-        arguments: arguments.clone(),
-    };
-    AlgebraicType {
-        rigid: false,
-        name,
-        arguments,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            nominal, variants,
-        )]))),
     }
 }
 
