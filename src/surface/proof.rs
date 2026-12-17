@@ -741,30 +741,16 @@ struct IndexedTactic {
     tactic: ProofTactic,
 }
 
-/// A lowered arm can target the enclosing goal directly or contain a
-/// child that does so. Deferred outcome proofs need this distinction when
-/// selecting a goal. Neither effect changes the current execution cursor.
-/// Only reaching the actual Finish instruction transfers that cursor.
-#[derive(Clone, Copy, Default)]
-struct ArmEffect {
-    direct: bool,
-    nested: bool,
-}
-
 struct ProofContinuation {
     next: Box<InternalProofNode>,
-    effect: ArmEffect,
 }
 impl ProofContinuation {
     fn end() -> Self {
-        Self::new(InternalProofNode::Done, false)
+        Self::new(InternalProofNode::Done)
     }
-    fn new(next: InternalProofNode, direct: bool) -> Self {
-        let mut effect = next.effect();
-        effect.direct |= direct;
+    fn new(next: InternalProofNode) -> Self {
         Self {
             next: Box::new(next),
-            effect,
         }
     }
     fn as_ref(&self) -> &InternalProofNode {
@@ -998,11 +984,6 @@ fn visit_proof_source_indices(node: &mut InternalProofNode, visit: &impl Fn(usiz
 }
 
 impl InternalProofNode {
-    fn effect(&self) -> ArmEffect {
-        self.continuation()
-            .map_or_else(ArmEffect::default, |tail| tail.effect)
-    }
-
     /// Child regions in source order, excluding the same-depth continuation.
     /// Switch arms are built later, at the C switch frontier.
     fn nested_regions(&self) -> impl Iterator<Item = &Self> {
@@ -1090,10 +1071,7 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         proof_match: proof_match.clone(),
                         arms: arms.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1103,10 +1081,7 @@ impl Clone for InternalProofNode {
                 } => (
                     InternalProofNode::Linear {
                         tactics: tactics.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1122,10 +1097,7 @@ impl Clone for InternalProofNode {
                         source_index: *source_index,
                         resource: resource.clone(),
                         body: body.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1145,10 +1117,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1168,10 +1137,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1189,10 +1155,7 @@ impl Clone for InternalProofNode {
                         ensuring: ensuring.clone(),
                         then_branch: then_branch.clone(),
                         else_branch: else_branch.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1206,10 +1169,7 @@ impl Clone for InternalProofNode {
                         index: *index,
                         source_index: *source_index,
                         branch: branch.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1229,10 +1189,7 @@ impl Clone for InternalProofNode {
                         payload_bindings: payload_bindings.clone(),
                         returned_branch: returned_branch.clone(),
                         threw_branch: threw_branch.clone(),
-                        continuation: ProofContinuation::new(
-                            InternalProofNode::Done,
-                            continuation.effect.direct,
-                        ),
+                        continuation: ProofContinuation::end(),
                     },
                     continuation,
                 ),
@@ -1249,16 +1206,9 @@ impl Clone for InternalProofNode {
 fn link_proof_segments(mut segments: Vec<InternalProofNode>) -> InternalProofNode {
     let mut proof = InternalProofNode::Done;
     while let Some(mut segment) = segments.pop() {
-        let child_leaves = |node: &InternalProofNode| {
-            let effect = node.effect();
-            effect.direct || effect.nested
-        };
-        let nested = segment.nested_regions().any(child_leaves);
         let tail = segment
             .continuation_mut()
             .expect("every segment holds a continuation");
-        tail.effect.direct |= proof.effect().direct;
-        tail.effect.nested = nested || proof.effect().nested;
         *tail.next = proof;
         proof = segment;
     }
@@ -1512,16 +1462,13 @@ fn indexed_linear_tactics(
     index_offset: usize,
     source_index_offset: usize,
 ) -> InternalProofNode {
-    let mut direct = false;
     let mut source_index = source_index_offset;
     let tactics = tactics
         .iter()
         .cloned()
         .enumerate()
         .map(|(index, tactic)| {
-            direct |= matches!(tactic, ProofTactic::Finish);
             if let ProofTactic::Synthetic(inner) = tactic {
-                direct |= matches!(*inner, ProofTactic::Finish);
                 // A synthetic tactic is no source site: its index lies past
                 // every source position, so no site lookup can match it.
                 return IndexedTactic {
@@ -1541,7 +1488,7 @@ fn indexed_linear_tactics(
         .collect();
     InternalProofNode::Linear {
         tactics,
-        continuation: ProofContinuation::new(InternalProofNode::Done, direct),
+        continuation: ProofContinuation::end(),
     }
 }
 

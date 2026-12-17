@@ -270,6 +270,8 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
 /// Value binders checked during finalization survive until their source block ends.
 #[derive(Default)]
 struct DeferredOutcomeLocals {
+    /// Only scopes already open at the transfer enclose the contract suffix.
+    choices_at_finish: usize,
     joining_without_goal: bool,
     source: Option<PersistentBinderMap<SyntaxTerm>>,
     bindings: PersistentBinderMap<SyntaxTerm>,
@@ -1113,7 +1115,8 @@ fn next_checked_post_execution_tactic<'a>(
                     continue;
                 };
                 if !rest.is_empty() {
-                    has_continuation = true;
+                    has_continuation =
+                        !matches!(rest[0].tactic, PostExecutionTactic::CloseOpen { .. });
                     pending.push(PendingPostExecutionTactic::Block(
                         rest,
                         depth,
@@ -1209,10 +1212,19 @@ fn next_checked_post_execution_tactic<'a>(
                     true
                 }
                 PendingPostExecutionTactic::Block(..) => false,
-                PendingPostExecutionTactic::Tactic(step, ..) => matches!(
-                    step.tactic,
-                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
-                ),
+                PendingPostExecutionTactic::Tactic(step, ..) => match &step.tactic {
+                    PostExecutionTactic::CloseOpen {
+                        restoration: None, ..
+                    } => choices.iter().rev().any(|choice| {
+                        choice.occurrence == step.source_index
+                            && matches!(choice.selector, SurfacePathSelector::Open(_))
+                            && choice.scope_end.is_none()
+                    }),
+                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve => {
+                        true
+                    }
+                    _ => false,
+                },
             };
             finish(&mut arm[0]);
             if matches!(
@@ -1224,6 +1236,7 @@ fn next_checked_post_execution_tactic<'a>(
             }
             pending.retain_mut(finish);
             pending.extend(arm);
+            locals.choices_at_finish = choices.len();
             locals.joining_without_goal = false;
             surface_tactics.push(ProofTactic::Finish);
             continue;
@@ -1255,67 +1268,59 @@ fn next_checked_post_execution_tactic<'a>(
         if let PostExecutionTactic::Match {
             source,
             arms,
-            routes_finish,
             exclusions,
         } = &deferred.tactic
         {
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
-            let mut restore_scope = None;
+            let outer_scope;
             let mut restore_integers = None;
-            let (arm, bindings) = if let Some(selected) =
-                root.checked_outcome_match_arm(deferred.source_index)
-            {
-                if *routes_finish || !selected.integers.is_empty() {
-                    restore_scope = Some(
-                        enclosing
-                            .cloned()
-                            .unwrap_or_else(|| root.surface_local_scope()),
-                    );
-                }
-                if !selected.integers.is_empty() {
-                    restore_integers = Some(root.integer_local_scope());
-                    *proof = Some(root.with_integer_local_scope(selected.integers));
-                }
-                (selected.written, selected.values)
-            } else {
-                // An unpartitioned match checks the state reached by
-                // its preceding proof tactics.
-                locals.enter(proof, deferred.source_index, enclosing);
-                let root = required_outcome(proof)?
-                    .clone()
-                    .at_source_tactic(deferred.source_index);
-                if !*routes_finish
-                    && let Some((joined, checked)) =
+            let (arm, bindings) =
+                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
+                    outer_scope = enclosing
+                        .cloned()
+                        .unwrap_or_else(|| root.surface_local_scope());
+                    if !selected.integers.is_empty() {
+                        restore_integers = Some(root.integer_local_scope());
+                        *proof = Some(root.with_integer_local_scope(selected.integers));
+                    }
+                    (selected.written, selected.values)
+                } else {
+                    // An unpartitioned match checks the state reached by
+                    // its preceding proof tactics.
+                    locals.enter(proof, deferred.source_index, enclosing);
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(deferred.source_index);
+                    if let Some((joined, checked)) =
                         checked_balanced_return_match(&root, source, arms, exclusions.as_deref())?
-                {
-                    surface_tactics.extend(checked.to_proof_tactics());
-                    *proof = Some(joined);
-                    continue;
-                }
-                restore_scope = Some(root.surface_local_scope());
-                restore_integers = Some(root.integer_local_scope());
-                let (entered, arm, bindings) =
-                    root.enter_decided_outcome_match(source).map_err(|error| {
-                        error.with_context(format!("post-execution path {path_index}"))
-                    })?;
-                *proof = Some(entered);
-                (arm, bindings)
-            };
-            if let Some(outer_scope) = restore_scope {
-                pending.push(PendingPostExecutionTactic::EndMatchArm {
-                    choice: choices.len(),
-                    outer_joining: std::mem::replace(
-                        &mut locals.joining_without_goal,
-                        source.ensuring.is_none(),
-                    ),
-                    outer_scope,
-                    outer_integers: restore_integers,
-                    source_index: deferred.source_index,
-                    assertions: source.ensuring.as_deref(),
-                    finishes: false,
-                });
-            }
+                    {
+                        surface_tactics.extend(checked.to_proof_tactics());
+                        *proof = Some(joined);
+                        continue;
+                    }
+                    outer_scope = root.surface_local_scope();
+                    restore_integers = Some(root.integer_local_scope());
+                    let (entered, arm, bindings) =
+                        root.enter_decided_outcome_match(source).map_err(|error| {
+                            error.with_context(format!("post-execution path {path_index}"))
+                        })?;
+                    *proof = Some(entered);
+                    (arm, bindings)
+                };
+
+            pending.push(PendingPostExecutionTactic::EndMatchArm {
+                choice: choices.len(),
+                outer_joining: std::mem::replace(
+                    &mut locals.joining_without_goal,
+                    source.ensuring.is_none(),
+                ),
+                outer_scope,
+                outer_integers: restore_integers,
+                source_index: deferred.source_index,
+                assertions: source.ensuring.as_deref(),
+                finishes: false,
+            });
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
                 selector: SurfacePathSelector::MatchArm(Arc::clone(source), arm),
@@ -1344,7 +1349,12 @@ fn next_checked_post_execution_tactic<'a>(
             .lexical_bindings
             .clone()
             .or_else(|| arm_scope.clone());
-        if let PostExecutionTactic::Open { body, close, .. } = &deferred.tactic {
+        if let PostExecutionTactic::Open {
+            body,
+            close: Some(close),
+            ..
+        } = &deferred.tactic
+        {
             if required_outcome(proof)?
                 .checked_sequence_step(deferred.source_index)
                 .is_some()
@@ -6107,7 +6117,10 @@ pub(super) fn finish_ordered_proof<'a>(
                             PostExecutionTactic::Open { resource, .. } => {
                                 let evolving = required_outcome(&outcome_proof)?;
                                 let (opened, restoration) =
-                                    evolving.open_outcome_resource_scope(resource)?;
+                                    match evolving.checked_return_open(*source_index) {
+                                        Some(template) => (evolving.clone(), template),
+                                        None => evolving.open_outcome_resource_scope(resource)?,
+                                    };
                                 outcome_open_scopes.push((restoration, surface_post_choices.len()));
                                 surface_post_choices.push(SurfacePathChoice {
                                     occurrence: *source_index,
@@ -6188,10 +6201,22 @@ pub(super) fn finish_ordered_proof<'a>(
                                     if let Some(tail) = tail {
                                         path_surface_post_tactics.extend(tail.to_proof_tactics());
                                     }
+                                    let finishes = choice < deferred_locals.choices_at_finish;
+                                    // A private contract proof is printed inside the arm,
+                                    // before the lexical end of `with`. Show the checked
+                                    // restoration there so its resource claims can replay.
+                                    if finishes
+                                        && named
+                                        && !already_restored
+                                        && let OpenTarget::Composite(resource) = resource
+                                    {
+                                        path_surface_post_tactics
+                                            .push(ProofTactic::FoldResource(resource.clone()));
+                                    }
                                     let scope_end = SurfaceScopeEnd {
                                         step_offset: path_surface_post_tactics.len(),
                                         nested_choices: surface_post_choices.len() - choice - 1,
-                                        finishes: false,
+                                        finishes,
                                         binds_locals: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);

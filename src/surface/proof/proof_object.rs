@@ -1180,6 +1180,7 @@ struct ExecutionBranchDecisions {
     /// Binary splits use 0 for then and 1 for else. Matches use written order.
     return_sites: PersistentSequence<(usize, usize)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
+    opened_scopes: PersistentMap<usize, OpenResourceRestoration>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
     departed: bool,

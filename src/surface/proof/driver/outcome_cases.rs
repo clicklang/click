@@ -31,9 +31,24 @@ fn advance_return_sequence<'a>(
         .take_while(|step| !step.tactic.enters_contract_cursor());
     let (end, certificates) =
         interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
+            if let PostExecutionTactic::Open {
+                resource,
+                close: None,
+                ..
+            } = &step.tactic
+            {
+                let (opened, template) = state
+                    .at_source_tactic(step.source_index)
+                    .open_outcome_resource_scope(resource)?;
+                evidence
+                    .branch_decisions
+                    .opened_scopes
+                    .insert(step.source_index, template);
+                return Ok((opened, None));
+            }
             let (checked, certificate) = check_return_operation(state, step)?;
             let retained = ReturnStepEvidence::new(&checked, certificate);
-            Ok((checked, retained))
+            Ok((checked, Some(retained)))
         })?;
     evidence.branch_decisions.sequence_locals = Some(Arc::new(end.state.locals().clone()));
     let delta = end
@@ -42,6 +57,9 @@ fn advance_return_sequence<'a>(
         .ok_or_else(|| entry.step_error("shared return sequence lost its fact root"))?;
     let decisions = &mut evidence.branch_decisions;
     for (step, certificate) in rest.zip(certificates) {
+        let Some(certificate) = certificate else {
+            continue;
+        };
         decisions.sequence_steps = decisions
             .sequence_steps
             .with_inserted(step.source_index, certificate);

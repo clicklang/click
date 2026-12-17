@@ -27,5 +27,5 @@ int32 read_tag(int32 x) {
 ```
 
 ```expect
-fail: could not establish `x == 1 or x == 2`
+fail: `cases` could not prove that its alternatives are exhaustive: `x == 1 or x == 2`
 ```

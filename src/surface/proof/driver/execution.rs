@@ -979,15 +979,11 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                let local_join = in_open_scope
-                    && ![then_branch.as_ref(), else_branch.as_ref()]
-                        .into_iter()
-                        .any(|arm| arm.effect().direct);
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
                     disjunction: false,
                     execution_route: None,
-                    local_join,
+                    local_join: in_open_scope,
                     ensuring: DeferredPostExecutionTactic::interface_check(
                         ensuring.as_deref(),
                         *index,
@@ -1022,10 +1018,6 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
             } => {
-                let local_join = in_open_scope
-                    && ![then_branch.as_ref(), else_branch.as_ref()]
-                        .into_iter()
-                        .any(|arm| arm.effect().direct);
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
                     reads_deferred_binding: false,
@@ -1035,7 +1027,7 @@ fn deferred_region_with_bindings(
                         condition: disjunction.clone(),
                         disjunction: true,
                         execution_route: None,
-                        local_join,
+                        local_join: in_open_scope,
                         ensuring: DeferredPostExecutionTactic::interface_check(
                             ensuring.as_deref(),
                             *index,
@@ -1097,6 +1089,7 @@ fn deferred_region_with_bindings(
                     resource,
                     body,
                     &bindings,
+                    true,
                 )?);
                 continuation
             }
@@ -1113,6 +1106,7 @@ fn deferred_post_execution_open(
     resource: &OpenTarget,
     body: &InternalProofNode,
     bindings: &DeferredValueBindings,
+    embedded: bool,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
     let close = DeferredPostExecutionTactic {
         lexical_bindings: None,
@@ -1133,10 +1127,79 @@ fn deferred_post_execution_open(
         source_index,
         tactic: PostExecutionTactic::Open {
             resource: Arc::new(resource.clone()),
-            body: deferred_region_with_bindings(body, bindings, true)?,
-            close: Arc::new(close),
+            body: deferred_region_with_bindings(body, bindings, embedded)?,
+            close: Some(Arc::new(close)),
         },
     })
+}
+
+/// Schedule the scope boundaries around the ordinary return sequence.
+/// Partition on the opened state, so private paths inherit the same
+/// restoration as the continuation and escape only at their own finish.
+fn schedule_return_scope<'a>(
+    mut proof: Proof<'a>,
+    step: &DeferredPostExecutionTactic,
+    mut capture: Option<&mut ExpansionCapture>,
+) -> Result<Proof<'a>, ClickError> {
+    let mut terminal = false;
+    if let PostExecutionTactic::Open {
+        resource,
+        body,
+        close: Some(close),
+    } = &step.tactic
+    {
+        proof = proof.defer_post_execution_source_tactic(
+            step.tactic_index,
+            step.source_index,
+            PostExecutionTactic::Open {
+                resource: resource.clone(),
+                body: Arc::new(Vec::new()),
+                close: None,
+            },
+            capture.as_deref_mut(),
+        )?;
+        for child in body.iter() {
+            proof = schedule_return_scope(proof, child, capture.as_deref_mut())?;
+        }
+        return proof.defer_post_execution_source_tactic(
+            close.tactic_index,
+            close.source_index,
+            close.tactic.clone(),
+            None,
+        );
+    }
+    let mut step = step.clone();
+    if matches!(
+        step.tactic,
+        PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
+    ) && (!step.reads_deferred_binding || proof.resumes_return_join())
+    {
+        step.reads_deferred_binding = false;
+        let result = proof
+            .driver()
+            .split_outcome_paths(&step)
+            .map_err(|error| match error {
+                OutcomeSplitFailure::Obligation(error) | OutcomeSplitFailure::Partition(error) => {
+                    error
+                }
+                OutcomeSplitFailure::Condition(reason) => {
+                    unlowered_condition(&proof, step.source_index, "with", &reason)
+                }
+            })?;
+        terminal = result.continuation.is_none();
+        proof = result.evidence.0;
+    }
+    let scheduled = proof.defer_post_execution_source_tactic(
+        step.tactic_index,
+        step.source_index,
+        step.tactic,
+        capture,
+    )?;
+    if terminal {
+        scheduled.finish_execution_split("with")
+    } else {
+        Ok(scheduled)
+    }
 }
 
 fn post_execution_open(
@@ -1145,7 +1208,7 @@ fn post_execution_open(
     source_index: usize,
     resource: &OpenTarget,
     body: &InternalProofNode,
-) -> Result<PostExecutionTactic, ClickError> {
+) -> Result<DeferredPostExecutionTactic, ClickError> {
     let execution = proof
         .execution()
         .expect("a terminal frontier retains execution");
@@ -1155,8 +1218,8 @@ fn post_execution_open(
         resource,
         body,
         &execution.presentation.deferred_value_bindings,
+        false,
     )
-    .map(|open| open.tactic)
     .map_err(|_| {
         proof
             .clone()
@@ -1175,12 +1238,8 @@ fn deferred_post_execution_match(
     bindings: &DeferredValueBindings,
     in_open_scope: bool,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
-    let routes_finish = arms
-        .iter()
-        .any(|arm| arm.effect().direct || arm.effect().nested);
     let tactic = PostExecutionTactic::Match {
         source: Arc::clone(proof_match),
-        routes_finish,
         exclusions: None,
         arms: arms
             .iter()
@@ -3982,7 +4041,6 @@ fn advance_prepared_execution_match<'a>(
         let tactic = PostExecutionTactic::Match {
             source: Arc::clone(source),
             arms: deferred,
-            routes_finish: false,
             exclusions: Some(certificates.into()),
         };
         return Ok(Ok((
@@ -4773,12 +4831,7 @@ fn advance_live_region<'a, 'n>(
             } => {
                 if proof.is_at_function_exit() {
                     let open = post_execution_open(&proof, *index, *source_index, resource, body)?;
-                    proof = proof.defer_post_execution_source_tactic(
-                        *index,
-                        *source_index,
-                        open,
-                        expansion_capture.as_deref_mut(),
-                    )?;
+                    proof = schedule_return_scope(proof, &open, expansion_capture.as_deref_mut())?;
                     branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
@@ -5387,7 +5440,7 @@ fn switch_branch_region(
                 source_index: SWITCH_DISPATCH_SITE,
                 tactic: ProofTactic::Step,
             }],
-            continuation: ProofContinuation::new(body, false),
+            continuation: ProofContinuation::new(body),
         };
         let Some(label) = arm.label else {
             default = Some(body);
@@ -6517,12 +6570,12 @@ fn advance_open_node<'a>(
         if scope.is_at_function_exit() {
             let open =
                 post_execution_open(scope.body(), *index, *source_index, resource, nested_body)?;
-            let scope = scope.defer_post_execution_source_tactic(
-                *index,
-                *source_index,
-                open,
+            let checked = schedule_return_scope(
+                scope.body().clone(),
+                &open,
                 expansion_capture.as_deref_mut(),
             )?;
+            let scope = scope.replacing_body(checked);
             return resume(scope);
         }
         let scope = scope.with_execution_tactic_index(*index)?;
@@ -7069,7 +7122,7 @@ mod tests {
                     tactic: ProofTactic::Step,
                 })
                 .collect(),
-            continuation: ProofContinuation::new(continuation, false),
+            continuation: ProofContinuation::new(continuation),
         }
     }
 
@@ -7080,7 +7133,7 @@ mod tests {
             ensuring: None,
             then_branch: Box::new(linear(1, InternalProofNode::Done)),
             else_branch: Box::new(linear(1, InternalProofNode::Done)),
-            continuation: ProofContinuation::new(continuation, false),
+            continuation: ProofContinuation::new(continuation),
         }
     }
 

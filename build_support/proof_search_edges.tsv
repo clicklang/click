@@ -83,6 +83,7 @@ src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_
 src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	3
 src/surface/proof/driver/execution.rs	driver	::apply_written_theorem	driver	1
 src/surface/proof/driver/execution.rs	driver	::close_refuted_arm	driver	1
+src/surface/proof/driver/execution.rs	driver	::schedule_return_scope	driver	1
 src/surface/proof/driver/execution.rs	driver	::defer_post_execution_case_split	driver	1
 src/surface/proof/driver/execution.rs	driver	::defer_post_execution_match	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	driver	1

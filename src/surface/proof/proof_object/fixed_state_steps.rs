@@ -2659,6 +2659,17 @@ impl<'a> Proof<'a> {
             })
     }
 
+    pub(in crate::surface::proof) fn checked_return_open(
+        &self,
+        site: usize,
+    ) -> Option<OpenResourceRestoration> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .opened_scopes
+            .get(&site)
+            .cloned()
+    }
+
     pub(in crate::surface::proof) fn checked_return_join(
         &self,
         site: usize,
