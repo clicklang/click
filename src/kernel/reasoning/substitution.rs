@@ -5741,6 +5741,11 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
     from: Variable,
     to: &KernelTerm,
 ) -> ProgramExpression {
+    let boxed = |child: &ProgramExpression| {
+        Box::new(substitute_bitvector_variable_in_program_expression(
+            child, from, to,
+        ))
+    };
     match expression {
         ProgramExpression::StringLiteral(_) => expression.clone(),
         ProgramExpression::Value(value) => ProgramExpression::value(
@@ -5761,9 +5766,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
             pointee_constant,
             explicit_qualification,
         } => ProgramExpression::Cast {
-            expression: Box::new(substitute_bitvector_variable_in_program_expression(
-                expression, from, to,
-            )),
+            expression: boxed(expression),
             target_type: *target_type,
             integer_mode: *integer_mode,
             pointee_struct: pointee_struct.clone(),
@@ -5777,35 +5780,21 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
             then_branch,
             else_branch,
         } => ProgramExpression::Ternary {
-            condition: Box::new(substitute_bitvector_variable_in_program_expression(
-                condition, from, to,
-            )),
-            then_branch: Box::new(substitute_bitvector_variable_in_program_expression(
-                then_branch,
-                from,
-                to,
-            )),
-            else_branch: Box::new(substitute_bitvector_variable_in_program_expression(
-                else_branch,
-                from,
-                to,
-            )),
+            condition: boxed(condition),
+            then_branch: boxed(then_branch),
+            else_branch: boxed(else_branch),
         },
         ProgramExpression::FloatClassification {
             expression,
             classification,
         } => ProgramExpression::FloatClassification {
-            expression: Box::new(substitute_bitvector_variable_in_program_expression(
-                expression, from, to,
-            )),
+            expression: boxed(expression),
             classification: *classification,
         },
-        ProgramExpression::Negate(expression) => ProgramExpression::Negate(Box::new(
-            substitute_bitvector_variable_in_program_expression(expression, from, to),
-        )),
-        ProgramExpression::FloatNegate(expression) => ProgramExpression::FloatNegate(Box::new(
-            substitute_bitvector_variable_in_program_expression(expression, from, to),
-        )),
+        ProgramExpression::Negate(expression) => ProgramExpression::Negate(boxed(expression)),
+        ProgramExpression::FloatNegate(expression) => {
+            ProgramExpression::FloatNegate(boxed(expression))
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -5823,62 +5812,38 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
             variant,
             index,
         } => ProgramExpression::EnumField {
-            value: Box::new(substitute_bitvector_variable_in_program_expression(
-                value, from, to,
-            )),
+            value: boxed(value),
             variant: variant.clone(),
             index: *index,
         },
         ProgramExpression::EnumIs { value, variant } => ProgramExpression::EnumIs {
-            value: Box::new(substitute_bitvector_variable_in_program_expression(
-                value, from, to,
-            )),
+            value: boxed(value),
             variant: variant.clone(),
         },
-        ProgramExpression::SliceLength(slice) => ProgramExpression::SliceLength(Box::new(
-            substitute_bitvector_variable_in_program_expression(slice, from, to),
-        )),
-        ProgramExpression::SliceData(slice) => ProgramExpression::SliceData(Box::new(
-            substitute_bitvector_variable_in_program_expression(slice, from, to),
-        )),
+        ProgramExpression::SliceLength(slice) => ProgramExpression::SliceLength(boxed(slice)),
+        ProgramExpression::SliceData(slice) => ProgramExpression::SliceData(boxed(slice)),
         ProgramExpression::SliceFromRawParts { data, count } => {
             ProgramExpression::SliceFromRawParts {
-                data: Box::new(substitute_bitvector_variable_in_program_expression(
-                    data, from, to,
-                )),
-                count: Box::new(substitute_bitvector_variable_in_program_expression(
-                    count, from, to,
-                )),
+                data: boxed(data),
+                count: boxed(count),
             }
         }
-        ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(Box::new(
-            substitute_bitvector_variable_in_program_expression(body, from, to),
-        )),
+        ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(boxed(body)),
         ProgramExpression::CheckedObjectAddress(body) => {
-            ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_bitvector_variable_in_program_expression(body, from, to),
-            ))
+            ProgramExpression::CheckedObjectAddress(boxed(body))
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
             ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(substitute_bitvector_variable_in_program_expression(
-                    pointer, from, to,
-                )),
+                pointer: boxed(pointer),
                 bytes: *bytes,
             }
         }
         ProgramExpression::Subobject { pointer, width } => ProgramExpression::Subobject {
-            pointer: Box::new(substitute_bitvector_variable_in_program_expression(
-                pointer, from, to,
-            )),
+            pointer: boxed(pointer),
             width: *width,
         },
-        ProgramExpression::Not(body) => ProgramExpression::Not(Box::new(
-            substitute_bitvector_variable_in_program_expression(body, from, to),
-        )),
-        ProgramExpression::Load(body) => ProgramExpression::Load(Box::new(
-            substitute_bitvector_variable_in_program_expression(body, from, to),
-        )),
+        ProgramExpression::Not(body) => ProgramExpression::Not(boxed(body)),
+        ProgramExpression::Load(body) => ProgramExpression::Load(boxed(body)),
         ProgramExpression::TypedLoad {
             pointer,
             value_type,
@@ -5887,186 +5852,73 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
             access_class,
             source,
         } => ProgramExpression::TypedLoad {
-            pointer: Box::new(substitute_bitvector_variable_in_program_expression(
-                pointer, from, to,
-            )),
+            pointer: boxed(pointer),
             value_type: *value_type,
             volatile: *volatile,
             pointee_constant: *pointee_constant,
             access_class: access_class.clone(),
             source: source.clone(),
         },
-        ProgramExpression::LessThan(left, right) => ProgramExpression::LessThan(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::LessEqual(left, right) => ProgramExpression::LessEqual(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::GreaterThan(left, right) => ProgramExpression::GreaterThan(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::GreaterEqual(left, right) => ProgramExpression::GreaterEqual(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Equal(left, right) => ProgramExpression::Equal(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::NotEqual(left, right) => ProgramExpression::NotEqual(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::And(left, right) => ProgramExpression::And(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Or(left, right) => ProgramExpression::Or(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Add(left, right) => ProgramExpression::Add(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Subtract(left, right) => ProgramExpression::Subtract(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Multiply(left, right) => ProgramExpression::Multiply(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Divide(left, right) => ProgramExpression::Divide(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::Remainder(left, right) => ProgramExpression::Remainder(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::ShiftLeft(left, right) => ProgramExpression::ShiftLeft(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::RustShiftLeft(left, right) => ProgramExpression::RustShiftLeft(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::ShiftRight(left, right) => ProgramExpression::ShiftRight(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::RustShiftRight(left, right) => ProgramExpression::RustShiftRight(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::BitwiseAnd(left, right) => ProgramExpression::BitwiseAnd(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::BitwiseOr(left, right) => ProgramExpression::BitwiseOr(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::BitwiseXor(left, right) => ProgramExpression::BitwiseXor(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
-        ProgramExpression::BitwiseNot(expression) => ProgramExpression::BitwiseNot(Box::new(
-            substitute_bitvector_variable_in_program_expression(expression, from, to),
-        )),
-        ProgramExpression::Index(left, right) => ProgramExpression::Index(
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                left, from, to,
-            )),
-            Box::new(substitute_bitvector_variable_in_program_expression(
-                right, from, to,
-            )),
-        ),
+        ProgramExpression::LessThan(left, right) => {
+            ProgramExpression::LessThan(boxed(left), boxed(right))
+        }
+        ProgramExpression::LessEqual(left, right) => {
+            ProgramExpression::LessEqual(boxed(left), boxed(right))
+        }
+        ProgramExpression::GreaterThan(left, right) => {
+            ProgramExpression::GreaterThan(boxed(left), boxed(right))
+        }
+        ProgramExpression::GreaterEqual(left, right) => {
+            ProgramExpression::GreaterEqual(boxed(left), boxed(right))
+        }
+        ProgramExpression::Equal(left, right) => {
+            ProgramExpression::Equal(boxed(left), boxed(right))
+        }
+        ProgramExpression::NotEqual(left, right) => {
+            ProgramExpression::NotEqual(boxed(left), boxed(right))
+        }
+        ProgramExpression::And(left, right) => ProgramExpression::And(boxed(left), boxed(right)),
+        ProgramExpression::Or(left, right) => ProgramExpression::Or(boxed(left), boxed(right)),
+        ProgramExpression::Add(left, right) => ProgramExpression::Add(boxed(left), boxed(right)),
+        ProgramExpression::Subtract(left, right) => {
+            ProgramExpression::Subtract(boxed(left), boxed(right))
+        }
+        ProgramExpression::Multiply(left, right) => {
+            ProgramExpression::Multiply(boxed(left), boxed(right))
+        }
+        ProgramExpression::Divide(left, right) => {
+            ProgramExpression::Divide(boxed(left), boxed(right))
+        }
+        ProgramExpression::Remainder(left, right) => {
+            ProgramExpression::Remainder(boxed(left), boxed(right))
+        }
+        ProgramExpression::ShiftLeft(left, right) => {
+            ProgramExpression::ShiftLeft(boxed(left), boxed(right))
+        }
+        ProgramExpression::RustShiftLeft(left, right) => {
+            ProgramExpression::RustShiftLeft(boxed(left), boxed(right))
+        }
+        ProgramExpression::ShiftRight(left, right) => {
+            ProgramExpression::ShiftRight(boxed(left), boxed(right))
+        }
+        ProgramExpression::RustShiftRight(left, right) => {
+            ProgramExpression::RustShiftRight(boxed(left), boxed(right))
+        }
+        ProgramExpression::BitwiseAnd(left, right) => {
+            ProgramExpression::BitwiseAnd(boxed(left), boxed(right))
+        }
+        ProgramExpression::BitwiseOr(left, right) => {
+            ProgramExpression::BitwiseOr(boxed(left), boxed(right))
+        }
+        ProgramExpression::BitwiseXor(left, right) => {
+            ProgramExpression::BitwiseXor(boxed(left), boxed(right))
+        }
+        ProgramExpression::BitwiseNot(expression) => {
+            ProgramExpression::BitwiseNot(boxed(expression))
+        }
+        ProgramExpression::Index(left, right) => {
+            ProgramExpression::Index(boxed(left), boxed(right))
+        }
     }
 }
 
