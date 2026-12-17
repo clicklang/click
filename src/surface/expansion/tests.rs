@@ -808,12 +808,7 @@ int32 identity(int32 x) { ensures result == x; } by {
 "#;
     let sources = [("identity.c", c)];
     verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        &sources,
-        &crate::surface::claim_labels::claim(source, &sources, "if x == 0 {"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(source, &sources, "if x == 0 {");
     verify_c_sources(&expanded, &sources).unwrap();
     assert!(
         verify_c_sources(
@@ -3968,12 +3963,7 @@ fn builtin_nat_integer_laws_expand_and_reject_invalid_conversions() {
         );
         verify_c_sources(&source, &[])
             .unwrap_or_else(|error| panic!("{source}\n{}", error.message()));
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
         verify_c_sources(&expanded, &[]).unwrap();
     }
     for source in [
@@ -3993,12 +3983,7 @@ fn builtin_nat_integer_laws_expand_and_reject_invalid_conversions() {
 fn nat_addition_agrees_with_integer_addition_and_rechecks_expansion() {
     let source = "theorem client(a: Nat, b: Nat) { ensures to_integer(nat::add(a, b)) == to_integer(a) + to_integer(b) by { apply(nat::to_integer_add(a, b)); } }";
     verify_c_sources(source, &[]).unwrap();
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        &[],
-        &crate::surface::claim_labels::claim(source, &[], "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
     verify_c_sources(&expanded, &[]).unwrap();
     assert!(
         verify_c_sources(
@@ -4018,12 +4003,7 @@ fn signed_to_unsigned_interval_comparisons_expand_and_recheck_both_sides() {
             "theorem cast_bound(x: int32) {{ requires 0 < x; requires x <= 4; ensures {goal} by {{ deduce(0 < x, x <= 4); }} }}"
         );
         verify_c_sources(&source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &[],
-            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &[], "ensures");
         verify_c_sources(&expanded, &[]).unwrap();
         assert!(verify_c_sources(&source.replace(goal, "5u32 <= (x as uint32)"), &[]).is_err());
     }
@@ -4783,12 +4763,7 @@ fn resource_and_theorem_name_namespaces_roundtrip_with_commented_imports() {
         "unfold(cell);",
         "ensures x == x by close();",
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &sources,
-            &crate::surface::claim_labels::claim(source, &sources, label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &sources, label);
         verify_c_sources(&expanded, &sources).unwrap();
     }
 }
@@ -4986,12 +4961,7 @@ int32 f(int32 x) {
 fn common_machine_call_expansion_rechecks_selected_call_premises() {
     let source = "function f(x: int32) -> int32 { x } theorem client(x: int32) { requires f(x) == 7; requires defined(f(x) + 1); ensures f(x) + 1 == 8 by { deduce(f(x) == 7, defined(f(x) + 1)); } }";
     verify_c_sources(source, &[]).unwrap();
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        &[],
-        &crate::surface::claim_labels::claim(source, &[], "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures");
     verify_c_sources(&expanded, &[]).unwrap();
     assert!(expanded.contains("f(x)"));
     assert!(verify_c_sources(&expanded.replace("requires f(x) == 7;", ""), &[]).is_err());
@@ -5271,12 +5241,7 @@ fn c_declaration_references_raise_expand_and_recheck() {
         let source = fixture.click_source.as_deref().unwrap();
         let sources = crate::cli::source_refs(&fixture.c_sources);
         verify_c_sources(source, &sources).expect("declaration reference proof");
-        let expanded = expand_c_claim_source_by_label(
-            source,
-            &sources,
-            &crate::surface::claim_labels::claim(source, &sources, label),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &sources, label);
         assert!(!expanded.contains("#scope"), "{expanded}");
         assert!(!expanded.contains("#static"), "{expanded}");
         assert!(!expanded.contains("#file-static"), "{expanded}");
@@ -5419,12 +5384,8 @@ theorem fold_case(end: int32) {
     }
 }
 "#;
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        &[],
-        &crate::surface::claim_labels::claim(source, &[], "ensures tally(end) == 0 by {"),
-    )
-    .unwrap();
+    let expanded =
+        crate::surface::claim_labels::expand_claim(source, &[], "ensures tally(end) == 0 by {");
     let invalid = expanded.replacen("requires end <= 0;", "requires end <= 1;", 1);
     assert_ne!(invalid, expanded);
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&invalid, &[]))
@@ -5559,12 +5520,7 @@ void release(uint8* p, uint64 n, int32* q) {
 "#;
     let sources = [("free_borrow.c", c)];
     verify_c_sources(proof, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
-    let expanded = expand_c_claim_source_by_label(
-        proof,
-        &sources,
-        &crate::surface::claim_labels::claim(proof, &sources, "by { step("),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(proof, &sources, "by { step(");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             proof,

@@ -1092,12 +1092,7 @@ mod tests {
         // This regression checks that algebra analysis keeps their domains.
         let native = "theorem bridge(i:int32,len:int32) { requires 0<=i; requires i<len; ensures to_integer(i)<=to_integer(i+1) by {deduce(0<=i,i<len);} }";
         verify_c_sources(native, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(
-            native,
-            &[],
-            &crate::surface::claim_labels::claim(native, &[], "ensures"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(native, &[], "ensures");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
 
         for source in [

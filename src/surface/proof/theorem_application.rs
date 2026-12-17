@@ -2007,12 +2007,8 @@ mod observed_integer_argument_tests {
             );
             verify_c_sources(&source, &[])
                 .unwrap_or_else(|error| panic!("{ty}: {}", error.message()));
-            let expanded = expand_c_claim_source_by_label(
-                &source,
-                &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
-            )
-            .unwrap();
+            let expanded =
+                crate::surface::claim_labels::expand_claim(&source, &[], "ensures to_integer(");
             verify_c_sources(&expanded, &[]).unwrap();
             if ty != "int128" {
                 let apply_start = expanded.find("apply(reflexive(").unwrap();

@@ -538,12 +538,11 @@ fn viewability_transport_expands_to_ordinary_restriction() {
     let (source, sources) = mdtest_sources("mdtests/viewable_restrict_transport_expansion.md");
     let sources = crate::cli::source_refs(&sources);
     verify_c_sources(&source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(
+    let expanded = crate::surface::claim_labels::expand_claim(
         &source,
         &sources,
-        &crate::surface::claim_labels::claim(&source, &sources, "have viewable(p[a..b]) by {"),
-    )
-    .unwrap();
+        "have viewable(p[a..b]) by {",
+    );
     assert!(
         expanded.contains("separation::viewable_restrict"),
         "{expanded}"
@@ -745,12 +744,7 @@ fn inequality_transport_handles_multiple_statements_and_resource_fields() {
     );
     for source in [source, resource, reversed] {
         let sources = [(sources[0].0.as_str(), c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -797,12 +791,7 @@ fn known_value_transport_preserves_resource_fields_across_statements() {
         .replace("*q", "m.value");
     for source in [source, resource] {
         let sources = [(sources[0].0.as_str(), c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "owns *p;"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "owns *p;");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -878,12 +867,7 @@ fn state_comparison_transport_handles_resource_fields_across_statements() {
         .replace("*q", "m.value");
     for source in [source, resource] {
         let sources = [(sources[0].0.as_str(), c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -957,12 +941,7 @@ fn two_read_transport_handles_resources_and_multiple_statements() {
         .replace("*r", "b.value");
     for source in [source, resource] {
         let sources = [(sources[0].0.as_str(), c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -1042,12 +1021,7 @@ fn conjunction_transport_handles_resources_and_multiple_statements() {
         .replace("*r", "b.value");
     for source in [source, resource] {
         let sources = [(sources[0].0.as_str(), c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -1085,12 +1059,7 @@ fn nested_conjunction_transport_expands_and_replays() {
         ),
         resource,
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &files,
-            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &files, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &files)).unwrap();
@@ -1140,12 +1109,7 @@ fn conjunction_projection_transport_expands_only_the_selected_leaf() {
         ),
         resource,
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &files,
-            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &files, "} ‸by {");
         assert!(!expanded.contains("all {"), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
@@ -1235,12 +1199,7 @@ fn conjunction_selection_transport_expands_and_replays() {
         ),
         resource,
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &files,
-            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &files, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &files)).unwrap();
@@ -1330,12 +1289,7 @@ fn implication_transport_expands_by_preserving_guard_and_conclusion() {
         resource,
         shared,
     ] {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &files,
-            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &files, "} ‸by {");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &files)).unwrap();
@@ -1474,12 +1428,7 @@ fn compound_implication_transport_expands_without_whole_goal_rewrites() {
         variants.push(source.replace(original, formula));
     }
     for source in variants {
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &files,
-            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &files, "} ‸by {");
         assert!(!expanded.contains("rewrite("), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         assert!(!expanded.contains("transport_certificate"), "{expanded}");
@@ -1614,12 +1563,7 @@ fn indexed_read_transport_expansion_replays_without_search() {
     let (source, sources) = mdtest_sources("mdtests/two_read_transport_expansion.md");
     let source = source.replace("*q", "q[0]").replace("*r", "q[1]");
     let sources = crate::cli::source_refs(&sources);
-    let expanded = expand_c_claim_source_by_label(
-        &source,
-        &sources,
-        &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
 }
@@ -1830,12 +1774,7 @@ fn local_pointer_memory_observation_uses_its_element_type() {
         let sources = crate::cli::source_refs(&sources);
         verify_c_sources(&source, &sources).unwrap();
         for claim in claims {
-            source = expand_c_claim_source_by_label(
-                &source,
-                &sources,
-                &crate::surface::claim_labels::claim(&source, &sources, claim),
-            )
-            .unwrap();
+            source = crate::surface::claim_labels::expand_claim(&source, &sources, claim);
         }
         assert!(!source.contains("transport("), "{fixture}: {source}");
         for claim in claims {

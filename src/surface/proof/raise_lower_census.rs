@@ -1259,12 +1259,7 @@ theorem only_element(v: int32, x: int32) {
     ensures v == x;
 }
 "#;
-        let expanded = crate::surface::expansion::expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures v == x;"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(source, &[], "ensures v == x;");
         crate::surface::proof::without_implicit_solve(|| {
             crate::surface::verify_click_theorems(&expanded).unwrap();
         });
@@ -1308,12 +1303,8 @@ theorem only_element(v: int32, x: int32) {
             .split("```")
             .next()
             .unwrap();
-        let expanded = crate::surface::expansion::expand_c_claim_source_by_label(
-            source,
-            &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures choose(flag, x) by {"),
-        )
-        .unwrap();
+        let expanded =
+            crate::surface::claim_labels::expand_claim(source, &[], "ensures choose(flag, x) by {");
         crate::surface::proof::without_implicit_solve(|| {
             crate::surface::verify_click_theorems(&expanded).unwrap();
         });

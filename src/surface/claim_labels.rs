@@ -203,6 +203,13 @@ pub(crate) fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> Str
     )
 }
 
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn expand_claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+    let label = claim(source, c_sources, text);
+    super::expand_c_claim_source_by_label(source, c_sources, &label).unwrap()
+}
+
 /// As [`claim`], for `source` verified against `inputs`.
 #[cfg(test)]
 #[track_caller]

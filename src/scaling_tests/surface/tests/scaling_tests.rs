@@ -11330,12 +11330,7 @@ fn multi_statement_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11386,12 +11381,7 @@ fn inequality_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11442,12 +11432,7 @@ fn known_value_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11498,12 +11483,7 @@ fn state_comparison_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by {");
         assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11576,12 +11556,7 @@ fn two_read_transport_replay_cost(indexed: bool) {
             source
         };
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
         assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11638,12 +11613,7 @@ fn conjunction_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
         assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11945,12 +11915,7 @@ fn implication_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(
-            &source,
-            &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
-        )
-        .unwrap();
+        let expanded = crate::surface::claim_labels::expand_claim(&source, &sources, "} ‸by");
         assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));

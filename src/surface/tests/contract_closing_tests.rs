@@ -52,12 +52,7 @@ fn per_clause_contract_closing_expands_after_its_source_proof() {
     let source = r#"verifying "closing.c";
         int32 value() { ensures result == 7 by { step_until(function.exit); }; }
     "#;
-    let expanded = expand_c_claim_source_by_label(
-        source,
-        C,
-        &crate::surface::claim_labels::claim(source, C, "ensures"),
-    )
-    .unwrap();
+    let expanded = crate::surface::claim_labels::expand_claim(source, C, "ensures");
     without_implicit_solve(|| verify_c_sources(&expanded, C))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
