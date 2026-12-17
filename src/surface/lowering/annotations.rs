@@ -4090,41 +4090,10 @@ fn collect_local_pointer_element_types(
             ProgramStatement::Seq(statements) => {
                 // The pair nodes beyond the first the tree held.
                 crate::instrumentation::record_deterministic_work(statements.len() - 2);
-                pending.extend(statements.iter().map(|statement| statement.as_ref()))
-            }
-            ProgramStatement::If {
-                then_branch,
-                else_branch,
-                ..
-            } => pending.extend([then_branch.as_ref(), else_branch.as_ref()]),
-            ProgramStatement::Loop {
-                test: loop_test,
-                update,
-                body,
-                ..
-            } => {
-                let test = loop_test.source_region();
-                pending.push(body);
-                if let Some(test) = test {
-                    pending.push(&test.statement);
-                }
-                if let Some(update) = update {
-                    pending.push(update);
-                }
-            }
-
-            ProgramStatement::TryCatchInt32 {
-                try_body, handler, ..
-            }
-            | ProgramStatement::UnwindCleanup {
-                body: try_body,
-                cleanup: handler,
-            } => pending.extend([try_body.as_ref(), handler.as_ref()]),
-            ProgramStatement::Switch { cases, .. } => {
-                pending.extend(cases.iter().map(|case| case.body.as_ref()))
             }
             _ => {}
         }
+        crate::kernel::for_each_statement_child(statement, |child| pending.push(child));
     }
 }
 

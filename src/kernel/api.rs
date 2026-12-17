@@ -3232,7 +3232,7 @@ impl LoopTestRegion {
 
 /// Visit immediate source statements in structural order. Pure loop
 /// decisions belong to their loop and have no source statement number.
-pub(super) fn for_each_statement_child<'a>(
+pub(crate) fn for_each_statement_child<'a>(
     statement: &'a ProgramStatement,
     mut visit: impl FnMut(&'a ProgramStatement),
 ) {
