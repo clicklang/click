@@ -1,8 +1,8 @@
 use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
-    ArmResult, Departures, PairRoute, Partition, Survivors, interpret_binary, interpret_pair,
-    interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
+    ArmResult, ContinuationStack, Departures, PairRoute, Partition, Survivors, interpret_binary,
+    interpret_pair, interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
     try_interpret_sequence,
 };
 
@@ -4461,7 +4461,8 @@ struct FunctionProgress<'a> {
 
 /// A function keeps its pending outcome tactics. An arm can transfer to
 /// its enclosing goal and must restore the enclosing diagnostic context.
-enum LiveScope<'r, 'a> {
+enum LiveScope<'r, 'a, 's> {
+    Resuming(usize, &'r mut Option<ScopeExit<'s, 'a>>),
     Function(&'r mut FunctionProgress<'a>),
     Arm(ArmExecution<'r, 'a>),
 }
@@ -4481,11 +4482,19 @@ fn advance_live_region<'a, 'n>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    scope: LiveScope<'_, 'a>,
+    scope: LiveScope<'_, 'a, '_>,
 ) -> Driven<Proof<'a>> {
-    let (mut function, arm) = match scope {
-        LiveScope::Function(progress) => (Some(progress), ArmExecution::default()),
-        LiveScope::Arm(arm) => (None, arm),
+    let (mut function, arm, mut pending) = match scope {
+        LiveScope::Function(progress) => (Some(progress), ArmExecution::default(), None),
+        LiveScope::Arm(arm) => (None, arm, None),
+        LiveScope::Resuming(depth, pending) => (
+            None,
+            ArmExecution {
+                depth,
+                ..ArmExecution::default()
+            },
+            Some(pending),
+        ),
     };
     let ArmExecution {
         depth,
@@ -4778,7 +4787,11 @@ fn advance_live_region<'a, 'n>(
                 let scope = opened.begin_open(resource.clone(), *source_index)?;
                 // A bounded C arm must return to its own join. A logical
                 // arm at the function frontier can finish the contract.
-                let outside = enclosing_record.is_none().then_some(continuation.as_ref());
+                let stack = match pending.as_deref().copied().flatten() {
+                    Some((boundary, outer)) => outer.push(boundary, continuation.as_ref()),
+                    None => ContinuationStack::outer(continuation.as_ref()),
+                };
+                let outside = enclosing_record.is_none().then_some(&stack);
                 let scope = match driven!(advance_open_region(
                     scope,
                     body,
@@ -4789,6 +4802,9 @@ fn advance_live_region<'a, 'n>(
                     depth,
                 )) {
                     ScopedSplitAdvance::Terminal(terminal) => {
+                        if let Some(parent) = pending.as_deref_mut() {
+                            parent.take();
+                        }
                         return Ok(Ok((restore(terminal, &owner)?, ExecutionNext::Complete)));
                     }
                     ScopedSplitAdvance::Scope(scope) => scope,
@@ -5148,7 +5164,18 @@ fn reduce_checked_cases<'a>(
     Ok(left)
 }
 
-type ScopeExit<'s, 'a> = (&'s ProofScope<'a>, &'s InternalProofNode);
+type OpenContinuations<'s, 'a> = ContinuationStack<'s, ProofScope<'a>, InternalProofNode>;
+type ScopeExit<'s, 'a> = (&'s ProofScope<'a>, &'s OpenContinuations<'s, 'a>);
+
+fn restore_departing_arm<'a>(
+    scope: &ProofScope<'a>,
+    outside: &OpenContinuations<'_, 'a>,
+    arm: Proof<'a>,
+) -> Result<Proof<'a>, ClickError> {
+    outside.depart(scope, arm, |proof, boundary| {
+        boundary.restore_open_split_arm(proof, false)
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PartitionProgress {
@@ -5258,7 +5285,7 @@ fn interpret_execution_partition<'a>(
         // Restore each private exit before combining its outcome evidence.
         // Only the joined live group crosses the lexical boundary.
         for arm in &mut finished {
-            arm.proof = scope.restore_open_split_arm(arm.proof.clone(), false)?;
+            arm.proof = restore_departing_arm(scope, outside, arm.proof.clone())?;
         }
         driven!(resume_open_scope(
             scope,
@@ -5786,9 +5813,9 @@ fn advance_checked_branch_arms<'a>(
         ));
     }
     if let PairRoute::Resume(take_then) = route {
-        if let Some((scope, _)) = scope_exit {
+        if let Some((scope, outside)) = scope_exit {
             let leaving = advanced.focus_split_arm(record, !take_then)?;
-            advanced = scope.restore_open_split_arm(leaving, false)?;
+            advanced = restore_departing_arm(scope, outside, leaving)?;
         }
         let mut continuing = advanced
             .focus_split_arm(record, take_then)?
@@ -6151,39 +6178,51 @@ enum ScopedSplitAdvance<'a> {
     Terminal(Proof<'a>),
 }
 
-/// The only live path owns both suffixes. Restore the instance exactly
-/// between them, even when the inner suffix reaches the function exit.
+/// The joined live path owns the local suffix and all pending outer
+/// continuations. Restore each instance at its own lexical boundary.
 #[allow(clippy::too_many_arguments)]
 fn resume_open_scope<'a>(
     scope: &ProofScope<'a>,
     continuing: Proof<'a>,
     continuation: &InternalProofNode,
-    outside: &InternalProofNode,
+    outside: &OpenContinuations<'_, 'a>,
     mut capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<Proof<'a>> {
-    let continuing = driven!(advance_focused_execution_region(
+    let depth = depth + 1;
+    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
+        return decline_region_depth();
+    }
+    let resumed = outside.resume(
+        scope,
         continuing,
-        None,
         continuation,
-        capture.as_deref_mut(),
-        proof_site,
-        owning_source_index,
-        depth + 1,
-    ));
-    let emit_fold = !continuing.is_at_function_exit();
-    let continuing = scope.restore_open_split_arm(continuing, emit_fold)?;
-    let continuing = driven!(advance_focused_execution_region(
-        continuing,
-        None,
-        outside,
-        capture,
-        proof_site,
-        owning_source_index,
-        depth + 1,
-    ));
+        |proof, boundary| {
+            let emit_fold = !proof.is_at_function_exit();
+            boundary
+                .restore_open_split_arm(proof, emit_fold)
+                .map_err(Err)
+        },
+        |proof, next, pending| match advance_live_region(
+            proof,
+            next,
+            capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            LiveScope::Resuming(depth, pending),
+        ) {
+            Ok(Ok(checked)) => Ok(checked),
+            Ok(Err(reason)) => Err(Ok(reason)),
+            Err(error) => Err(Err(error)),
+        },
+    );
+    let continuing = match resumed {
+        Ok(checked) => checked,
+        Err(Ok(reason)) => return Ok(Err(reason)),
+        Err(Err(error)) => return Err(error),
+    };
     finish_terminal_if_arm(continuing)
 }
 
@@ -6193,7 +6232,7 @@ fn resume_open_scope<'a>(
 fn advance_open_call_outcomes<'a>(
     scope: ProofScope<'a>,
     node: &InternalProofNode,
-    outside: Option<&InternalProofNode>,
+    outside: Option<&OpenContinuations<'_, 'a>>,
     mut capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -6250,7 +6289,7 @@ fn advance_open_call_outcomes<'a>(
     let leaving = advanced
         .focus_split_arm(&record, !first)?
         .restore_branch_local_scope_from(owner);
-    let restored = scope.restore_open_split_arm(leaving, false)?;
+    let restored = restore_departing_arm(&scope, outside, leaving)?;
     let continuing = continuing_outcome(&restored, &record, first, owner, ensuring.as_deref())?;
     let terminal = driven!(resume_open_scope(
         &scope,
@@ -6292,7 +6331,7 @@ fn advance_checked_open_scope<'a>(
 fn advance_open_region<'a>(
     scope: ProofScope<'a>,
     body: &InternalProofNode,
-    outside: Option<&InternalProofNode>,
+    outside: Option<&OpenContinuations<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -6331,7 +6370,7 @@ fn advance_open_region<'a>(
 fn advance_open_node<'a>(
     scope: ProofScope<'a>,
     body: &InternalProofNode,
-    outside: Option<&InternalProofNode>,
+    outside: Option<&OpenContinuations<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -6472,7 +6511,7 @@ fn advance_open_node<'a>(
         source_index,
         resource,
         body: nested_body,
-        ..
+        continuation,
     } = body
     {
         if scope.is_at_function_exit() {
@@ -6488,15 +6527,26 @@ fn advance_open_node<'a>(
         }
         let scope = scope.with_execution_tactic_index(*index)?;
         let nested = scope.begin_open(resource.clone(), *source_index)?;
-        let nested = driven!(advance_checked_open_scope(
+        let stack = outside.map(|parent| parent.push(&scope, continuation.as_ref()));
+        match driven!(advance_open_region(
             nested,
             nested_body,
+            stack.as_ref(),
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
-        ));
-        let scope = scope.driver().complete_nested_scope(nested)?;
-        return resume(scope);
+            depth,
+        )) {
+            ScopedSplitAdvance::Scope(nested) => {
+                return resume(scope.driver().complete_nested_scope(nested)?);
+            }
+            ScopedSplitAdvance::Terminal(closed) => {
+                // The continuation stack already restored this boundary.
+                // Only attach the direct checked child to its certificate.
+                let scope = scope.join_nested_result(closed)?;
+                return terminal(scope.finish_restored_partition()?);
+            }
+        }
     }
     if let InternalProofNode::If {
         condition,
@@ -6600,7 +6650,7 @@ fn advance_open_node<'a>(
                     let outside =
                         outside.expect("only a scope with an outside continuation can resume");
                     let leaving = advanced.focus_execution_if_arm(&record, !first)?;
-                    let restored = scope.restore_open_split_arm(leaving, false)?;
+                    let restored = restore_departing_arm(&scope, outside, leaving)?;
                     let mut live = restored
                         .focus_execution_if_arm(&record, first)?
                         .restore_branch_local_scope_from(&entry);

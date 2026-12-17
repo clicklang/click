@@ -2,6 +2,61 @@
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
 
+/// Pending lexical continuations, shared by all arms at a split. Each
+/// boundary borrows its parent, so entering a scope is constant work.
+pub(in crate::surface::proof) struct ContinuationStack<'s, B, K> {
+    next: &'s K,
+    parent: Option<(&'s B, &'s Self)>,
+}
+
+impl<'s, B, K> ContinuationStack<'s, B, K> {
+    pub(in crate::surface::proof) fn outer(next: &'s K) -> Self {
+        Self { next, parent: None }
+    }
+
+    pub(in crate::surface::proof) fn push(&'s self, boundary: &'s B, next: &'s K) -> Self {
+        Self {
+            next,
+            parent: Some((boundary, self)),
+        }
+    }
+
+    /// A private departure crosses every boundary without running suffixes.
+    pub(in crate::surface::proof) fn depart<S, X>(
+        &'s self,
+        boundary: &'s B,
+        mut state: S,
+        mut restore: impl FnMut(S, &B) -> Result<S, X>,
+    ) -> Result<S, X> {
+        let mut pending = Some((boundary, self));
+        while let Some((boundary, stack)) = pending {
+            state = restore(state, boundary)?;
+            pending = stack.parent;
+        }
+        Ok(state)
+    }
+
+    /// A live path resumes locally before crossing each boundary. A nested
+    /// split can take the remaining stack, so its caller cannot run it again.
+    pub(in crate::surface::proof) fn resume<S, X>(
+        &'s self,
+        boundary: &'s B,
+        state: S,
+        local: &K,
+        mut restore: impl FnMut(S, &B) -> Result<S, X>,
+        mut run: impl FnMut(S, &K, &mut Option<(&'s B, &'s Self)>) -> Result<S, X>,
+    ) -> Result<S, X> {
+        let mut pending = Some((boundary, self));
+        let mut state = run(state, local, &mut pending)?;
+        while let Some((boundary, stack)) = pending {
+            state = restore(state, boundary)?;
+            pending = stack.parent;
+            state = run(state, stack.next, &mut pending)?;
+        }
+        Ok(state)
+    }
+}
+
 pub(in crate::surface::proof) struct ArmResult<S, E> {
     pub(in crate::surface::proof) continuation: Option<S>,
     pub(in crate::surface::proof) evidence: E,
@@ -326,6 +381,44 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_continuations_restore_in_order_and_only_resume_live_paths() {
+        let outer = ContinuationStack::outer(&6);
+        let middle = outer.push(&5, &4);
+        let inner = middle.push(&3, &2);
+        let record = |mut steps: Vec<i32>, step: &i32| {
+            steps.push(*step);
+            Ok::<_, ()>(steps)
+        };
+        assert_eq!(inner.depart(&1, vec![], record), Ok(vec![1, 3, 5]));
+        assert_eq!(
+            inner.resume(&1, vec![], &0, record, |steps, next, _| record(steps, next)),
+            Ok(vec![0, 1, 2, 3, 4, 5, 6])
+        );
+        let mut visited = vec![];
+        let stopped = inner.resume(
+            &1,
+            (),
+            &0,
+            |(), boundary| {
+                if *boundary == 3 { Err(()) } else { Ok(()) }
+            },
+            |(), next, _| {
+                visited.push(*next);
+                Ok(())
+            },
+        );
+        assert_eq!(stopped, Err(()));
+        assert_eq!(visited, [0, 2]);
+        let transferred = inner.resume(&1, vec![], &0, record, |steps, next, pending| {
+            if *next == 2 {
+                pending.take();
+            }
+            record(steps, next)
+        });
+        assert_eq!(transferred, Ok(vec![0, 1, 2]));
+    }
 
     #[test]
     fn pair_transfers_the_suffix_only_when_a_whole_arm_leaves() {

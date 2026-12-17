@@ -1006,11 +1006,18 @@ pub(super) fn append_surface_tactics_by_leaf(
         }
     }
 
+    // Share the enclosing resource names between sibling certificates.
+    // Each leaf consumes its own restorations in innermost-first order.
+    struct EnclosingOpen<'a> {
+        resource: &'a OpenTarget,
+        parent: Option<&'a Self>,
+    }
+
     fn append_certificate(
         proof: &mut ProofCertificate,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
-        open_scope: Option<&OpenTarget>,
+        open_scope: Option<&EnclosingOpen<'_>>,
     ) {
         if !proof.is_pruned_execution_arm() {
             append(proof.steps_mut(), path_steps, next_path, open_scope);
@@ -1021,7 +1028,7 @@ pub(super) fn append_surface_tactics_by_leaf(
         steps: &mut Vec<ProofStep>,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
-        open_scope: Option<&OpenTarget>,
+        open_scope: Option<&EnclosingOpen<'_>>,
     ) {
         #[cfg(test)]
         SURFACE_LEAF_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -1079,7 +1086,11 @@ pub(super) fn append_surface_tactics_by_leaf(
         {
             // A scope shared by several return paths needs each path's
             // restoration proof in its own arm, before its closing fold.
-            append_certificate(proof, path_steps, next_path, Some(resource));
+            let scope = EnclosingOpen {
+                resource,
+                parent: open_scope,
+            };
+            append_certificate(proof, path_steps, next_path, Some(&scope));
             return;
         }
         if let Some(ProofStep::Open {
@@ -1087,7 +1098,11 @@ pub(super) fn append_surface_tactics_by_leaf(
         }) = steps.last_mut()
             && ends_in_terminal_match(proof.steps())
         {
-            append_certificate(proof, path_steps, next_path, Some(resource));
+            let scope = EnclosingOpen {
+                resource,
+                parent: open_scope,
+            };
+            append_certificate(proof, path_steps, next_path, Some(&scope));
             return;
         }
         if let Some(ProofStep::Match {
@@ -1129,8 +1144,28 @@ pub(super) fn append_surface_tactics_by_leaf(
             append_certificate(returned_proof, path_steps, next_path, open_scope);
             append_certificate(threw_proof, path_steps, next_path, open_scope);
         } else if let Some(suffix) = path_steps.get(*next_path) {
+            let mut pending = open_scope;
             for step in suffix {
-                append_scoped_leaf_step(steps, step, open_scope);
+                // A path that already folded an inner instance may only
+                // have deferred operations for the remaining outer ones.
+                let mut closing = None;
+                if let ProofStep::Open {
+                    resource,
+                    deferred_tail: Some(_),
+                    ..
+                } = step
+                {
+                    let mut cursor = pending;
+                    while let Some(scope) = cursor {
+                        if scope.resource == resource {
+                            closing = Some(scope.resource);
+                            pending = scope.parent;
+                            break;
+                        }
+                        cursor = scope.parent;
+                    }
+                }
+                append_scoped_leaf_step(steps, step, closing);
             }
             *next_path += 1;
         }
