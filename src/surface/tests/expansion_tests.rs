@@ -463,6 +463,23 @@ fn finishing_wide_cases_replay_with_one_return_state_continuation() {
 }
 
 #[test]
+fn nested_logical_finishes_replay_inside_a_c_branch() {
+    for fixture in [
+        "mdtests/finish_nested_c_branch.md",
+        "mdtests/finish_nested_c_dispatch.md",
+    ] {
+        let (source, program) = mdtest_sources(fixture);
+        let program = crate::cli::source_refs(&program);
+        let claim = "ensures result == 0 or result == 1;";
+        let label = crate::surface::claim_labels::claim(&source, &program, claim);
+        let expanded = expand_c_claim_source_by_label(&source, &program, &label)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        replay_expanded_claim(&source, &expanded, &program, &label)
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
+#[test]
 fn a_finishing_match_arm_replays_at_the_return_state_join() {
     for fixture in [
         "mdtests/a_finishing_match_arm_can_leave_a_return_state_join.md",

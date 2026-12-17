@@ -465,9 +465,11 @@ named fold needed before the contract claims.
 
 Live function proofs and nested execution arms share one node dispatcher
 and sequence interpreter. The function scope retains unconsumed outcome
-tactics for the final contract check. An arm carries its enclosing split
-and the destination of a written `finish()`. When a nested tactic rejoins,
-it restores the enclosing arm’s diagnostic context.
+tactics for the final contract check. A bounded C arm records its split and branch
+ID on entry. Nested logical arms inherit that pair in constant time. Each
+path consumes its own copy at `finish()` to attach the remaining C statements
+once, even if the logical split changed the focused branch ID. When a nested
+tactic rejoins, it restores the enclosing arm’s diagnostic context.
 
 At a function frontier, a nested `match` gets the same local continuation
 as a top-level `match`, including inside `with`. An arm can reach a C return
