@@ -2,6 +2,33 @@
 
 use super::*;
 
+// The parser stores four concrete declaration types. Check their common
+// properties in diagnostic order after each type's compatibility checks.
+macro_rules! check_redeclaration {
+    ($parser:expr, $kind:literal, $name:ident, $old:ident, $new:ident $(, $pointee_conflict:expr)?) => {
+        if $old.is_constant() != $new.is_constant() {
+            return Err($parser.error_here(format!("conflicting const qualifiers for {} `{}`", $kind, $name)));
+        }
+        $(if $pointee_conflict {
+            return Err($parser.error_here(format!("conflicting pointee const qualifiers for {} `{}`", $kind, $name)));
+        })?
+        if $old.is_file_static() != $new.is_file_static() {
+            return Err($parser.error_here(format!("conflicting linkage declarations for {} `{}`", $kind, $name)));
+        }
+        if $old.is_initialized_definition() && $new.is_initialized_definition() {
+            return Err($parser.error_here(format!("duplicate definition of {} `{}`", $kind, $name)));
+        }
+    };
+}
+
+// Array declarations have separate precedence for incomplete shapes.
+macro_rules! keep_definition {
+    ($old:ident, $new:ident $(, $fallback:expr)?) => {
+        $old.is_initialized_definition()
+            || (!$new.is_initialized_definition() && ($old.is_tentative() $(|| $fallback)?))
+    };
+}
+
 impl Parser {
     pub(super) fn global_declaration_ahead(&mut self) -> Result<bool, CSyntaxError> {
         let saved_position = self.position;
@@ -909,33 +936,19 @@ impl Parser {
                     "conflicting volatile qualifiers for global `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(
-                    self.error_here(format!("conflicting const qualifiers for global `{name}`"))
-                );
-            }
-            if previous.pointee_is_constant() != declaration.pointee_is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting pointee const qualifiers for global `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for global `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(self.error_here(format!("duplicate definition of global `{name}`")));
+            check_redeclaration!(
+                self,
+                "global",
+                name,
+                previous,
+                declaration,
+                previous.pointee_is_constant() != declaration.pointee_is_constant()
+            );
+            if keep_definition!(previous, declaration, previous.hosted_stdout) {
+                return Ok(());
             }
         }
-        let merged = match self.globals.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            Some(previous) if previous.hosted_stdout => previous.clone(),
-            _ => declaration,
-        };
-        self.globals.insert(name, merged);
+        self.globals.insert(name, declaration);
         Ok(())
     }
 
@@ -954,7 +967,8 @@ impl Parser {
                 "global `{name}` conflicts with a function or scalar global declaration"
             )));
         }
-        if let Some(previous) = self.global_arrays.get(&name) {
+        let previous = self.global_arrays.get(&name);
+        if let Some(previous) = previous {
             if previous.element_type != element_type
                 || !array_shapes_compatible(previous, &declaration)
             {
@@ -962,23 +976,9 @@ impl Parser {
                     "conflicting declarations for global array `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for global array `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for global array `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(
-                    self.error_here(format!("duplicate definition of global array `{name}`"))
-                );
-            }
+            check_redeclaration!(self, "global array", name, previous, declaration);
         }
-        let merged = merge_global_array_declarations(self.global_arrays.get(&name), declaration);
+        let merged = merge_global_array_declarations(previous, declaration);
         self.global_arrays.insert(name, merged);
         Ok(())
     }
@@ -1005,29 +1005,12 @@ impl Parser {
                     "conflicting declarations for aggregate global `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for aggregate global `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for aggregate global `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(
-                    self.error_here(format!("duplicate definition of aggregate global `{name}`"))
-                );
+            check_redeclaration!(self, "aggregate global", name, previous, declaration);
+            if keep_definition!(previous, declaration) {
+                return Ok(());
             }
         }
-        let merged = match self.global_aggregates.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            _ => declaration,
-        };
-        self.global_aggregates.insert(name, merged);
+        self.global_aggregates.insert(name, declaration);
         Ok(())
     }
 
@@ -1054,29 +1037,12 @@ impl Parser {
                     "conflicting declarations for aggregate global array `{name}`"
                 )));
             }
-            if previous.is_constant() != declaration.is_constant() {
-                return Err(self.error_here(format!(
-                    "conflicting const qualifiers for aggregate global array `{name}`"
-                )));
-            }
-            if previous.is_file_static() != declaration.is_file_static() {
-                return Err(self.error_here(format!(
-                    "conflicting linkage declarations for aggregate global array `{name}`"
-                )));
-            }
-            if previous.is_initialized_definition() && declaration.is_initialized_definition() {
-                return Err(self.error_here(format!(
-                    "duplicate definition of aggregate global array `{name}`"
-                )));
+            check_redeclaration!(self, "aggregate global array", name, previous, declaration);
+            if keep_definition!(previous, declaration) {
+                return Ok(());
             }
         }
-        let merged = match self.global_aggregate_arrays.get(&name) {
-            Some(previous) if previous.is_initialized_definition() => previous.clone(),
-            Some(_) if declaration.is_initialized_definition() => declaration,
-            Some(previous) if previous.is_tentative() => previous.clone(),
-            _ => declaration,
-        };
-        self.global_aggregate_arrays.insert(name, merged);
+        self.global_aggregate_arrays.insert(name, declaration);
         Ok(())
     }
 }
