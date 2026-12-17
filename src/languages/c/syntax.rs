@@ -14755,69 +14755,24 @@ impl Parser {
                 return true;
             }
             match expression {
-                CExpression::VariableArguments(arguments) => {
-                    expressions.extend(arguments.iter().map(|(_, argument)| argument));
-                }
                 CExpression::BuiltinConstantP { .. }
                 | CExpression::Call { .. }
                 | CExpression::IndirectCall { .. }
                 | CExpression::Assignment { .. }
                 | CExpression::ScalarUpdate { .. }
-                | CExpression::StatementExpression { .. } => return true,
-                CExpression::Cast { expression, .. }
-                | CExpression::FloatNegate(expression)
-                | CExpression::FloatClassification { expression, .. }
-                | CExpression::AddressOf(expression)
-                | CExpression::PointerOffsetBytes {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Subobject {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Not(expression)
-                | CExpression::BitwiseNot(expression)
-                | CExpression::Load(expression, _) => expressions.push(expression),
-                CExpression::SequentialRead { target, .. } => expressions.push(target),
-                CExpression::SequentialWrite { .. } => return true,
-                CExpression::AggregateAddress { pointer, .. }
-                | CExpression::UnionAddress { pointer, .. }
-                | CExpression::Field { pointer, .. }
-                | CExpression::UnionField { pointer, .. } => expressions.push(pointer),
+                | CExpression::StatementExpression { .. }
+                | CExpression::SequentialWrite { .. } => return true,
                 CExpression::CheckedArrayIndex { .. } => {
                     if matches!(mode, ExpressionScan::Lowering) {
                         return true;
                     }
                 }
-                CExpression::Ternary {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    expressions.push(condition);
-                    expressions.push(then_branch);
-                    expressions.push(else_branch);
-                }
-                crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                    expressions.push(left);
-                    expressions.push(right);
-                }
-                CExpression::StringLiteral(_)
-                | CExpression::Void
-                | CExpression::Variable(_)
-                | CExpression::StepResult { .. }
-                | CExpression::FunctionAddress(_)
-                | CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::Int64Literal(_)
-                | CExpression::UInt64Literal(_)
-                | CExpression::Float32Literal(_)
-                | CExpression::Float64Literal(_)
-                | CExpression::SizeOfStruct { .. }
-                | CExpression::SizeOfUnion { .. }
-                | CExpression::SizeOfType { .. } => {}
+                // Statement expressions already stop the scan above.
+                _ => super::address_taken::child_expressions(
+                    expression,
+                    &mut expressions,
+                    &mut Vec::new(),
+                ),
             }
         }
         false
