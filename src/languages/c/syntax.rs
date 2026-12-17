@@ -6080,11 +6080,12 @@ fn evaluate_static_integer_binary(
 }
 
 fn evaluate_static_integer_comparison(
-    left: StaticIntegerValue,
-    right: StaticIntegerValue,
-    signed_operation: fn(i128, i128) -> bool,
-    unsigned_operation: fn(u128, u128) -> bool,
+    left: &CExpression,
+    right: &CExpression,
+    predicate: fn(std::cmp::Ordering) -> bool,
 ) -> Result<StaticIntegerValue, StaticIntegerEvaluationError> {
+    let left = evaluate_static_integer_expression(left)?;
+    let right = evaluate_static_integer_expression(right)?;
     let (kind, bits) = static_integer_common_kind(left, right);
     let left = convert_static_integer_for_comparison(left, kind, bits)?;
     let right = convert_static_integer_for_comparison(right, kind, bits)?;
@@ -6093,12 +6094,12 @@ fn evaluate_static_integer_comparison(
             StaticIntegerKind::Signed,
             StaticIntegerValue::Signed { value: left, .. },
             StaticIntegerValue::Signed { value: right, .. },
-        ) => signed_operation(left, right),
+        ) => predicate(left.cmp(&right)),
         (
             StaticIntegerKind::Unsigned,
             StaticIntegerValue::Unsigned { value: left, .. },
             StaticIntegerValue::Unsigned { value: right, .. },
-        ) => unsigned_operation(left, right),
+        ) => predicate(left.cmp(&right)),
         _ => unreachable!("static integer conversion preserves the common kind"),
     };
     checked_static_signed(i128::from(result), 32)
@@ -6212,7 +6213,7 @@ fn evaluate_static_integer_expression(
             i128::checked_mul,
             |left, right| Some(left.wrapping_mul(right)),
         ),
-        CExpression::Divide(left, right) => {
+        CExpression::Divide(left, right) | CExpression::Remainder(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             let right = evaluate_static_integer_expression(right)?;
             if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
@@ -6220,19 +6221,13 @@ fn evaluate_static_integer_expression(
             {
                 return Err(StaticIntegerEvaluationError::DivisionByZero);
             }
-            evaluate_static_integer_binary(left, right, i128::checked_div, u128::checked_div)
-        }
-        CExpression::Remainder(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
-            if matches!(right, StaticIntegerValue::Signed { value: 0, .. })
-                || matches!(right, StaticIntegerValue::Unsigned { value: 0, .. })
-            {
-                return Err(StaticIntegerEvaluationError::DivisionByZero);
+            if matches!(expression, CExpression::Divide(..)) {
+                evaluate_static_integer_binary(left, right, i128::checked_div, u128::checked_div)
+            } else {
+                evaluate_static_integer_binary(left, right, i128::checked_rem, u128::checked_rem)
             }
-            evaluate_static_integer_binary(left, right, i128::checked_rem, u128::checked_rem)
         }
-        CExpression::ShiftLeft(left, right) => {
+        CExpression::ShiftLeft(left, right) | CExpression::ShiftRight(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             let right = evaluate_static_integer_expression(right)?;
             let shift =
@@ -6246,7 +6241,14 @@ fn evaluate_static_integer_expression(
             if shift >= bits {
                 return Err(StaticIntegerEvaluationError::InvalidShift);
             }
+            let right_shift = matches!(expression, CExpression::ShiftRight(..));
             match left {
+                StaticIntegerValue::Signed { value, .. } if right_shift => {
+                    checked_static_signed(value >> shift, bits)
+                }
+                StaticIntegerValue::Unsigned { value, .. } if right_shift => {
+                    checked_static_unsigned(value >> shift, bits)
+                }
                 StaticIntegerValue::Signed { value, .. } => {
                     if value < 0 {
                         return Err(StaticIntegerEvaluationError::InvalidShift);
@@ -6267,29 +6269,6 @@ fn evaluate_static_integer_expression(
                 ),
             }
         }
-        CExpression::ShiftRight(left, right) => {
-            let left = evaluate_static_integer_expression(left)?;
-            let right = evaluate_static_integer_expression(right)?;
-            let shift =
-                match right {
-                    StaticIntegerValue::Signed { value, .. } => u32::try_from(value)
-                        .map_err(|_| StaticIntegerEvaluationError::InvalidShift)?,
-                    StaticIntegerValue::Unsigned { value, .. } => u32::try_from(value)
-                        .map_err(|_| StaticIntegerEvaluationError::InvalidShift)?,
-                };
-            let bits = static_integer_value_bits(left);
-            if shift >= bits {
-                return Err(StaticIntegerEvaluationError::InvalidShift);
-            }
-            match left {
-                StaticIntegerValue::Signed { value, .. } => {
-                    checked_static_signed(value >> shift, bits)
-                }
-                StaticIntegerValue::Unsigned { value, .. } => {
-                    checked_static_unsigned(value >> shift, bits)
-                }
-            }
-        }
         CExpression::BitwiseAnd(left, right) => evaluate_static_integer_binary(
             evaluate_static_integer_expression(left)?,
             evaluate_static_integer_expression(right)?,
@@ -6308,42 +6287,24 @@ fn evaluate_static_integer_expression(
             |left, right| Some(left ^ right),
             |left, right| Some(left ^ right),
         ),
-        CExpression::LessThan(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left < right,
-            |left, right| left < right,
-        ),
-        CExpression::LessEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left <= right,
-            |left, right| left <= right,
-        ),
-        CExpression::GreaterThan(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left > right,
-            |left, right| left > right,
-        ),
-        CExpression::GreaterEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left >= right,
-            |left, right| left >= right,
-        ),
-        CExpression::Equal(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left == right,
-            |left, right| left == right,
-        ),
-        CExpression::NotEqual(left, right) => evaluate_static_integer_comparison(
-            evaluate_static_integer_expression(left)?,
-            evaluate_static_integer_expression(right)?,
-            |left, right| left != right,
-            |left, right| left != right,
-        ),
+        CExpression::LessThan(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_lt)
+        }
+        CExpression::LessEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_le)
+        }
+        CExpression::GreaterThan(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_gt)
+        }
+        CExpression::GreaterEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_ge)
+        }
+        CExpression::Equal(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_eq)
+        }
+        CExpression::NotEqual(left, right) => {
+            evaluate_static_integer_comparison(left, right, std::cmp::Ordering::is_ne)
+        }
         CExpression::And(left, right) => {
             let left = evaluate_static_integer_expression(left)?;
             if !static_integer_is_true(left) {
