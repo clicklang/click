@@ -634,14 +634,8 @@ impl Parser {
                     self.expect(Token::RBracket)?;
                     dimensions.push(length);
                 }
-                let element_count = dimensions.iter().try_fold(1u32, |count, length| {
-                    count.checked_mul(*length).ok_or_else(|| {
-                        self.error_here(format!("struct `{struct_name}` layout is too large"))
-                    })
-                })?;
-                let field_size = nested_layout
-                    .size_bytes()
-                    .checked_mul(element_count)
+                let field_size = array_shape_element_count(&dimensions)
+                    .and_then(|count| nested_layout.size_bytes().checked_mul(count))
                     .ok_or_else(|| {
                         self.error_here(format!("struct `{struct_name}` layout is too large"))
                     })?;

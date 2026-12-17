@@ -4,8 +4,8 @@ use crate::kernel::{
     BindingDeclaration, BindingName, LocalBindingId, LocalFunctionId, StaticBindingId,
     StaticBindingMetadata, StaticBindingOwner,
 };
-use crate::languages::interface::integer_array_element;
 use crate::languages::interface::record_value_type;
+use crate::languages::interface::{array_shape_element_count, integer_array_element};
 
 pub use crate::languages::interface::{
     CallbackInterface, CallbackParameter, ImportedFunction, ImportedParameter, InterfaceType,
@@ -6534,7 +6534,7 @@ fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     }
 }
 
-fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
+pub fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
     if offset_bytes == 0 {
         return base;
     }
@@ -6830,9 +6830,7 @@ fn flatten_aggregate_layout(
             let nested_layout = structs
                 .get(nested_name)
                 .expect("embedded struct array field has a parsed layout");
-            let element_count = shape
-                .iter()
-                .try_fold(1u32, |count, length| count.checked_mul(*length))
+            let element_count = array_shape_element_count(shape)
                 .expect("validated embedded struct array field element count");
             for flat_index in 0..element_count {
                 let element_offset = field
@@ -7207,10 +7205,6 @@ enum GlobalArrayLength {
     Complete(Vec<u32>),
     /// The outer bound is omitted; the vector contains any known inner bounds.
     Incomplete(Vec<u32>),
-}
-
-fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
-    shape.iter().copied().try_fold(1u32, u32::checked_mul)
 }
 
 pub fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
@@ -13070,9 +13064,7 @@ impl Parser {
                     .expect("static scalar array suffix");
                 let (shape, initializer) = match dimensions {
                     GlobalArrayLength::Complete(shape) => {
-                        let length = shape
-                            .iter()
-                            .try_fold(1u32, |n, d| n.checked_mul(*d))
+                        let length = array_shape_element_count(&shape)
                             .ok_or_else(|| self.error_here("static array size overflows"))?;
                         let initializer = if self.peek() == Some(&Token::Equal) {
                             self.position += 1;
@@ -13121,9 +13113,7 @@ impl Parser {
                         }
                     }
                 };
-                let length = shape
-                    .iter()
-                    .try_fold(1u32, |n, d| n.checked_mul(*d))
+                let length = array_shape_element_count(&shape)
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
                 self.variable_array_shapes
                     .insert(kernel_name.clone(), shape.clone());

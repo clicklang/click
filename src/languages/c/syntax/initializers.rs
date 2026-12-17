@@ -254,9 +254,7 @@ impl Parser {
             .size_bytes();
         let zero_fill = compact
             .then(|| {
-                let count = array_shape
-                    .iter()
-                    .try_fold(1u32, |count, dimension| count.checked_mul(*dimension))?;
+                let count = array_shape_element_count(array_shape)?;
                 CZeroFill::from_element_stores(
                     name,
                     element_width,

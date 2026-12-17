@@ -2256,23 +2256,9 @@ impl InterfaceType {
 
     /// The length of an array type; `None` for any other type.
     pub fn array_length(self) -> Option<u32> {
-        match self {
-            Self::CharArray(_, length)
-            | Self::Int32Array(length)
-            | Self::UInt8Array(length)
-            | Self::Int8Array(length)
-            | Self::Int16Array(length)
-            | Self::UInt16Array(length)
-            | Self::UInt32Array(length)
-            | Self::Int64Array(_, length)
-            | Self::Int128Array(length)
-            | Self::UInt64Array(_, length)
-            | Self::UInt128Array(length)
-            | Self::Float32Array(length)
-            | Self::Float64Array(length)
-            | Self::PointerArray(_, _, length) => Some(length),
-            _ => None,
-        }
+        self.to_kernel_type()
+            .array_elements()
+            .map(|(_, length)| length)
     }
 
     /// Field representations shared by the C and Click struct-by-value rules.
@@ -2590,9 +2576,11 @@ impl InterfaceType {
     }
 }
 
-pub(crate) fn integer_array_element(
-    ty: crate::kernel::ProgramType,
-) -> Option<crate::kernel::ProgramType> {
+pub fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
+    shape.iter().copied().try_fold(1u32, u32::checked_mul)
+}
+
+pub fn integer_array_element(ty: crate::kernel::ProgramType) -> Option<crate::kernel::ProgramType> {
     ty.array_element_type()
         .filter(|&element| crate::kernel::MachineIntegerType::from_program_type(element).is_some())
 }

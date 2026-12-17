@@ -10458,11 +10458,7 @@ fn scalar_array_field_element_type(
     {
         return None;
     }
-    field
-        .interface_type()
-        .to_kernel_type()
-        .array_element_type()
-        .filter(|ty| !ty.is_pointer() && !matches!(ty, ProgramType::Float32 | ProgramType::Float64))
+    crate::languages::interface::integer_array_element(field.interface_type().to_kernel_type())
 }
 
 fn scalar_array_member_place(

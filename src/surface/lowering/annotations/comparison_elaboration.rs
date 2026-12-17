@@ -4,6 +4,7 @@
 //! (`design/typed-surface.md`); lowering then reads the kind and lowers each
 //! operand the way the kind says, without inspecting the operands again.
 use super::*;
+use crate::languages::interface::array_shape_element_count;
 use crate::surface::typed_surface::RangeElementWidth;
 
 /// Lowering's refusal of a cast to `uint8 *` of an operand that is no
@@ -1054,9 +1055,7 @@ impl AnnotationLowerer<'_> {
                 let pointer = self.lower_surface_native(base, environment)?;
                 let mut offset = None;
                 for (position, index) in indexes.iter().enumerate() {
-                    let stride = dimensions[position + 1..]
-                        .iter()
-                        .try_fold(1u32, |stride, dimension| stride.checked_mul(*dimension))
+                    let stride = array_shape_element_count(&dimensions[position + 1..])
                         .ok_or_else(|| "array stride overflow".to_string())?;
                     let mut term = self.lower_surface_native(index, environment)?;
                     if stride != 1 {
