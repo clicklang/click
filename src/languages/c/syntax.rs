@@ -21354,39 +21354,70 @@ fn prefix_has_non_assertion(prefix: &[CStatement]) -> bool {
 }
 
 fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePosition> {
+    first_effect_position(expression, ExpressionEffect::Call)
+}
+
+fn first_assignment_position(expression: &CExpression) -> Option<SourcePosition> {
+    first_effect_position(expression, ExpressionEffect::Assignment)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpressionEffect {
+    Call,
+    Assignment,
+}
+
+fn first_effect_position(
+    expression: &CExpression,
+    effect: ExpressionEffect,
+) -> Option<SourcePosition> {
+    use ExpressionEffect::{Assignment, Call};
+    let search = |child: &CExpression| first_effect_position(child, effect);
+    let position_for = |kind, position: &Option<SourcePosition>| {
+        if effect == kind {
+            position.clone()
+        } else {
+            None
+        }
+    };
     match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .find_map(|(_, argument)| first_embedded_call_position(argument)),
-        CExpression::ScalarUpdate { .. } => None,
-        CExpression::BuiltinConstantP { position } => position.clone(),
+        CExpression::VariableArguments(arguments) => {
+            arguments.iter().find_map(|(_, argument)| search(argument))
+        }
+        CExpression::ScalarUpdate { position, .. } => position_for(Assignment, position),
+        CExpression::BuiltinConstantP { position } => position_for(Call, position),
         CExpression::Call {
             position,
             arguments,
             ..
-        } => position
-            .clone()
-            .or_else(|| arguments.iter().find_map(first_embedded_call_position)),
+        } => position_for(Call, position).or_else(|| arguments.iter().find_map(search)),
         CExpression::IndirectCall {
             function,
             position,
             arguments,
             ..
-        } => position
-            .clone()
-            .or_else(|| first_embedded_call_position(function))
-            .or_else(|| arguments.iter().find_map(first_embedded_call_position)),
+        } => position_for(Call, position)
+            .or_else(|| search(function))
+            .or_else(|| arguments.iter().find_map(search)),
         CExpression::StatementExpression {
             initializer_call,
+            initializer_assignment,
             value,
             ..
-        } => initializer_call
-            .clone()
-            .or_else(|| first_embedded_call_position(value)),
-        CExpression::Assignment { target, value, .. } => target
-            .pointer()
-            .and_then(first_embedded_call_position)
-            .or_else(|| first_embedded_call_position(value)),
+        } => match effect {
+            Call => initializer_call,
+            Assignment => initializer_assignment,
+        }
+        .clone()
+        .or_else(|| search(value)),
+        CExpression::Assignment {
+            position,
+            target,
+            value,
+            ..
+        } => position_for(Assignment, position)
+            .or_else(|| target.pointer().and_then(search))
+            .or_else(|| search(value)),
         CExpression::Cast { expression, .. }
         | CExpression::FloatNegate(expression)
         | CExpression::FloatClassification { expression, .. }
@@ -21401,26 +21432,26 @@ fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePositi
         }
         | CExpression::Not(expression)
         | CExpression::BitwiseNot(expression)
-        | CExpression::Load(expression, _) => first_embedded_call_position(expression),
-        CExpression::SequentialRead { target, .. } => first_embedded_call_position(target),
+        | CExpression::Load(expression, _) => search(expression),
+        CExpression::SequentialRead { target, .. } => search(target),
         CExpression::SequentialWrite { target, value, .. } => {
-            first_embedded_call_position(target).or_else(|| first_embedded_call_position(value))
+            search(target).or_else(|| search(value))
         }
         CExpression::AggregateAddress { pointer, .. }
         | CExpression::Field { pointer, .. }
         | CExpression::UnionField { pointer, .. }
-        | CExpression::UnionAddress { pointer, .. } => first_embedded_call_position(pointer),
+        | CExpression::UnionAddress { pointer, .. } => search(pointer),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => first_embedded_call_position(condition)
-            .or_else(|| first_embedded_call_position(then_branch))
-            .or_else(|| first_embedded_call_position(else_branch)),
+        } => search(condition)
+            .or_else(|| search(then_branch))
+            .or_else(|| search(else_branch)),
         crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            first_embedded_call_position(left).or_else(|| first_embedded_call_position(right))
+            search(left).or_else(|| search(right))
         }
-        CExpression::CheckedArrayIndex { index, .. } => first_embedded_call_position(index),
+        CExpression::CheckedArrayIndex { index, .. } => search(index),
         CExpression::StringLiteral(_)
         | CExpression::Void
         | CExpression::Variable(_)
@@ -21469,86 +21500,6 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
         current = value;
     }
     (!targets.is_empty() && first_assignment_position(current).is_none()).then_some(targets)
-}
-
-fn first_assignment_position(expression: &CExpression) -> Option<SourcePosition> {
-    match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .find_map(|(_, argument)| first_assignment_position(argument)),
-        CExpression::ScalarUpdate { position, .. } => position.clone(),
-        CExpression::Assignment {
-            position,
-            target,
-            value,
-            ..
-        } => position
-            .clone()
-            .or_else(|| target.pointer().and_then(first_assignment_position))
-            .or_else(|| first_assignment_position(value)),
-        CExpression::Call { arguments, .. } => arguments.iter().find_map(first_assignment_position),
-        CExpression::IndirectCall {
-            function,
-            arguments,
-            ..
-        } => first_assignment_position(function)
-            .or_else(|| arguments.iter().find_map(first_assignment_position)),
-        CExpression::StatementExpression {
-            initializer_assignment,
-            value,
-            ..
-        } => initializer_assignment
-            .clone()
-            .or_else(|| first_assignment_position(value)),
-        CExpression::Cast {
-            expression: value, ..
-        }
-        | CExpression::FloatNegate(value)
-        | CExpression::FloatClassification {
-            expression: value, ..
-        }
-        | CExpression::AddressOf(value)
-        | CExpression::PointerOffsetBytes { pointer: value, .. }
-        | CExpression::Subobject { pointer: value, .. }
-        | CExpression::Not(value)
-        | CExpression::BitwiseNot(value)
-        | CExpression::Load(value, _)
-        | CExpression::SequentialRead { target: value, .. }
-        | CExpression::AggregateAddress { pointer: value, .. }
-        | CExpression::Field { pointer: value, .. }
-        | CExpression::UnionField { pointer: value, .. }
-        | CExpression::UnionAddress { pointer: value, .. }
-        | CExpression::CheckedArrayIndex { index: value, .. } => first_assignment_position(value),
-        CExpression::SequentialWrite { target, value, .. } => {
-            first_assignment_position(target).or_else(|| first_assignment_position(value))
-        }
-        CExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => first_assignment_position(condition)
-            .or_else(|| first_assignment_position(then_branch))
-            .or_else(|| first_assignment_position(else_branch)),
-        crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            first_assignment_position(left).or_else(|| first_assignment_position(right))
-        }
-        CExpression::StringLiteral(_)
-        | CExpression::Void
-        | CExpression::Variable(_)
-        | CExpression::BuiltinConstantP { .. }
-        | CExpression::StepResult { .. }
-        | CExpression::FunctionAddress(_)
-        | CExpression::Int32Literal(_)
-        | CExpression::UInt8Literal(_)
-        | CExpression::UInt32Literal(_)
-        | CExpression::Int64Literal(_)
-        | CExpression::UInt64Literal(_)
-        | CExpression::Float32Literal(_)
-        | CExpression::Float64Literal(_)
-        | CExpression::SizeOfStruct { .. }
-        | CExpression::SizeOfUnion { .. }
-        | CExpression::SizeOfType { .. } => None,
-    }
 }
 
 /// A deliberately conservative companion to assignment lowering. If a

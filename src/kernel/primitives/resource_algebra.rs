@@ -513,6 +513,24 @@ pub(super) fn nominal_ownership_block(block: &AddressBase) -> bool {
     )
 }
 
+fn mutex_authority_key(resource: &Resource) -> Option<(ResourceFamily, Address)> {
+    Some(match resource {
+        Resource::MutexGuard(identity) => (ResourceFamily::MutexGuard, identity.mutex.clone()),
+        Resource::MutexUse(identity) => (ResourceFamily::MutexUse, identity.mutex.clone()),
+        Resource::MutexLive(identity) => (ResourceFamily::MutexLive, identity.mutex.clone()),
+        Resource::Publication(right) => (ResourceFamily::Publication, right.flag.clone()),
+        _ => return None,
+    })
+}
+
+fn indexed_instance_identity(resource: &Resource) -> Option<InstanceId> {
+    match resource {
+        Resource::ConditionalMutexGuard(carrier) => Some(carrier.identity),
+        Resource::Instance(instance) => Some(instance.identity),
+        _ => None,
+    }
+}
+
 impl ResourceContextIndex {
     /// Files or withdraws one identity as able to fail instance validity:
     /// held twice, or held once with other than one owned unit.
@@ -544,6 +562,26 @@ impl ResourceContextIndex {
         }
     }
 
+    fn invalidate_boundary_for_change(&mut self, fact: &ResourceFact) {
+        if fact.is_own()
+            && !fact
+                .memory_own_range()
+                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
+        {
+            self.boundary_frame_revision = std::sync::Arc::new(());
+        }
+
+        let registry = super::never_address_taken_locals_key();
+        if self
+            .boundary_private_registry
+            .as_ref()
+            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
+        {
+            self.boundary_private_registry = Some(registry);
+            self.boundary_private_entries = ResourceEntryIds::default();
+        }
+    }
+
     fn with_inserted(
         &self,
         entry: ResourceEntryId,
@@ -563,23 +601,7 @@ impl ResourceContextIndex {
             result.heap_anchored_composite_counts.insert(key, count + 1);
         }
         result.written_normalization.insert(entry, fact);
-        if fact.is_own()
-            && !fact
-                .memory_own_range()
-                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
-        {
-            result.boundary_frame_revision = std::sync::Arc::new(());
-        }
-
-        let registry = super::never_address_taken_locals_key();
-        if result
-            .boundary_private_registry
-            .as_ref()
-            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
-        {
-            result.boundary_private_registry = Some(registry);
-            result.boundary_private_entries = ResourceEntryIds::default();
-        }
+        result.invalidate_boundary_for_change(fact);
 
         let mut new_memory_range = false;
         if fact.memory_range().is_some() && !self.exact.contains_key(fact) {
@@ -634,67 +656,31 @@ impl ResourceContextIndex {
                 );
             }
         }
-        if let Resource::MutexGuard(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexGuard, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexUse(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexUse, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexLive(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexLive, identity.mutex.clone()),
-                entry,
-            );
+        if let Some(key) = mutex_authority_key(fact.resource()) {
+            result.mutex_authorities =
+                insert_resource_index_entry(&result.mutex_authorities, key, entry);
         }
         if let Resource::Publication(right) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::Publication, right.flag.clone()),
-                entry,
-            );
             if right.observed.is_some() {
                 result.observed_publications =
                     insert_resource_index_entry(&result.observed_publications, (), entry);
             }
         }
-        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
-            result.instances =
-                insert_resource_index_entry(&result.instances, carrier.identity, entry);
+        if let Some(identity) = indexed_instance_identity(fact.resource()) {
+            result.instances = insert_resource_index_entry(&result.instances, identity, entry);
             if !fact.has_valid_exclusive_access() {
                 let count = result
                     .invalid_instance_access
-                    .get(&carrier.identity)
+                    .get(&identity)
                     .copied()
                     .unwrap_or(0);
                 result.invalid_instance_access = result
                     .invalid_instance_access
-                    .with_inserted(carrier.identity, count + 1);
+                    .with_inserted(identity, count + 1);
             }
-            result.refresh_suspect_instance(carrier.identity);
+            result.refresh_suspect_instance(identity);
         }
         if let Resource::Instance(instance) = fact.resource() {
-            result.instances =
-                insert_resource_index_entry(&result.instances, instance.identity, entry);
-            if !fact.has_valid_exclusive_access() {
-                let count = result
-                    .invalid_instance_access
-                    .get(&instance.identity)
-                    .copied()
-                    .unwrap_or(0);
-                result.invalid_instance_access = result
-                    .invalid_instance_access
-                    .with_inserted(instance.identity, count + 1);
-            }
-            result.refresh_suspect_instance(instance.identity);
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
@@ -976,23 +962,7 @@ impl ResourceContextIndex {
             }
         }
         result.written_normalization.remove(entry, fact);
-        if fact.is_own()
-            && !fact
-                .memory_own_range()
-                .is_some_and(|range| super::block_is_never_address_taken_local(&range.base().base))
-        {
-            result.boundary_frame_revision = std::sync::Arc::new(());
-        }
-
-        let registry = super::never_address_taken_locals_key();
-        if result
-            .boundary_private_registry
-            .as_ref()
-            .is_none_or(|prior| !std::sync::Arc::ptr_eq(prior, &registry))
-        {
-            result.boundary_private_registry = Some(registry);
-            result.boundary_private_entries = ResourceEntryIds::default();
-        }
+        result.invalidate_boundary_for_change(fact);
 
         let mut last_memory_range = false;
         if fact.memory_range().is_some()
@@ -1070,78 +1040,38 @@ impl ResourceContextIndex {
                 );
             }
         }
-        if let Resource::MutexGuard(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexGuard, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexUse(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexUse, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexLive(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexLive, identity.mutex.clone()),
-                entry,
-            );
+        if let Some(key) = mutex_authority_key(fact.resource()) {
+            result.mutex_authorities =
+                remove_resource_index_entry(&result.mutex_authorities, &key, entry);
         }
         if let Resource::Publication(right) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::Publication, right.flag.clone()),
-                entry,
-            );
             if right.observed.is_some() {
                 result.observed_publications =
                     remove_resource_index_entry(&result.observed_publications, &(), entry);
             }
         }
-        if let Resource::ConditionalMutexGuard(carrier) = fact.resource() {
-            result.instances =
-                remove_resource_index_entry(&result.instances, &carrier.identity, entry);
-            if !fact.has_valid_exclusive_access() {
-                let count = *result
-                    .invalid_instance_access
-                    .get(&carrier.identity)
-                    .expect("indexed invalid access");
-                result.invalid_instance_access = if count == 1 {
-                    result
-                        .invalid_instance_access
-                        .without_key(&carrier.identity)
-                } else {
-                    result
-                        .invalid_instance_access
-                        .with_inserted(carrier.identity, count - 1)
-                };
-            }
-            result.refresh_suspect_instance(carrier.identity);
-        }
-        if let Resource::Instance(instance) = fact.resource() {
-            result.instances =
-                remove_resource_index_entry(&result.instances, &instance.identity, entry);
+        if let Some(identity) = indexed_instance_identity(fact.resource()) {
+            result.instances = remove_resource_index_entry(&result.instances, &identity, entry);
             if !fact.has_valid_exclusive_access() {
                 let count = result
                     .invalid_instance_access
-                    .get(&instance.identity)
+                    .get(&identity)
                     .copied()
-                    .expect("invalid instance access count exists");
+                    .expect(match fact.resource() {
+                        Resource::ConditionalMutexGuard(_) => "indexed invalid access",
+                        _ => "invalid instance access count exists",
+                    });
                 result.invalid_instance_access = if count == 1 {
-                    result
-                        .invalid_instance_access
-                        .without_key(&instance.identity)
+                    result.invalid_instance_access.without_key(&identity)
                 } else {
                     result
                         .invalid_instance_access
-                        .with_inserted(instance.identity, count - 1)
+                        .with_inserted(identity, count - 1)
                 };
             }
-            result.refresh_suspect_instance(instance.identity);
+            result.refresh_suspect_instance(identity);
+        }
+        if let Resource::Instance(instance) = fact.resource() {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
