@@ -304,55 +304,15 @@ pub(in crate::surface) enum SourceStatementKind {
     },
 }
 
-/// The operands `expression` evaluates, in evaluation order, each marked
-/// with whether its value is read (`false` for a place whose address is
-/// taken).
-fn expression_operands(expression: &ProgramExpression) -> Vec<(&ProgramExpression, bool)> {
-    match expression {
-        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
-            vec![(pointer, true)]
-        }
-        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
-            vec![(place, false)]
-        }
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => vec![(expression, true)],
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            fields.iter().map(|field| (field, true)).collect()
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => vec![(pointer, true)],
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => vec![
-            (condition.as_ref(), true),
-            (then_branch.as_ref(), true),
-            (else_branch.as_ref(), true),
-        ],
-        crate::kernel::binary_c_expression!(a, b)
-        | ProgramExpression::SliceFromRawParts { data: a, count: b } => {
-            vec![(a.as_ref(), true), (b.as_ref(), true)]
-        }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => Vec::new(),
-    }
+fn for_each_operand<'a>(
+    expression: &'a ProgramExpression,
+    mut visit: impl FnMut(&'a ProgramExpression, bool),
+) {
+    let value = !matches!(
+        expression,
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)
+    );
+    crate::kernel::program_expression::for_each_child(expression, |child| visit(child, value));
 }
 
 // Inspect only expressions owned by this statement, never descendant bodies.
@@ -372,7 +332,7 @@ fn expression_reads(expression: &ProgramExpression) -> bool {
         {
             return true;
         }
-        pending.extend(expression_operands(expression));
+        for_each_operand(expression, |child, value| pending.push((child, value)));
     }
     false
 }
@@ -402,12 +362,10 @@ fn volatile_load_types<'e>(
                 continue;
             }
             pending.push((expression, value, true));
-            pending.extend(
-                expression_operands(expression)
-                    .into_iter()
-                    .rev()
-                    .map(|(operand, value)| (operand, value, false)),
-            );
+            let first = pending.len();
+            for_each_operand(expression, |child, value| pending.push((child, value, false)));
+            // Pop this node's operands in evaluation order.
+            pending[first..].reverse();
         }
     }
     types
