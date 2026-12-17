@@ -30,6 +30,11 @@ impl<S, E> ArmResult<S, E> {
         }
     }
 
+    pub(in crate::surface::proof) fn after(mut self, earlier: Departures) -> Self {
+        self.departures |= earlier;
+        self
+    }
+
     pub(in crate::surface::proof) fn finish(mut self) -> Self {
         self.departures.finished |= self.continuation.take().is_some();
         self
@@ -95,35 +100,59 @@ pub(in crate::surface::proof) enum PairRoute {
     Complete { all_refuted: bool },
 }
 
-pub(in crate::surface::proof) fn interpret_pair<A, X>(
+pub(in crate::surface::proof) enum Survivors<S> {
+    One(S),
+    Both(S, S),
+}
+
+/// Retain each live frontier until the owner can check its join interface.
+/// Infeasible arms have neither a continuation nor a checked departure.
+pub(in crate::surface::proof) fn interpret_binary<A, S, X>(
     [first, second]: [A; 2],
+    mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<S, ()>>, X>,
+) -> Result<ArmResult<Survivors<S>, ()>, X> {
+    fold_arms(
+        [(true, first), (false, second)],
+        |(side, arm)| {
+            Ok::<_, X>(check(side, arm)?.unwrap_or(ArmResult {
+                continuation: None,
+                evidence: (),
+                departures: Departures::default(),
+            }))
+        },
+        |previous, state| {
+            Ok(match previous {
+                None => Survivors::One(state),
+                Some(Survivors::One(first)) => Survivors::Both(first, state),
+                Some(Survivors::Both(..)) => unreachable!("binary split"),
+            })
+        },
+    )
+    .map(|result| result.map(|_| ()))
+}
+
+pub(in crate::surface::proof) fn interpret_pair<A, X>(
+    arms: [A; 2],
     mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<(), ()>>, X>,
 ) -> Result<PairRoute, X> {
     let mut whole_arm_left = false;
-    let result = fold_arms(
-        [(true, first), (false, second)],
-        |(side, arm)| {
-            let checked = check(side, arm)?;
-            // A nested split can retain private exits and still rejoin.
-            whole_arm_left |= checked
-                .as_ref()
-                .is_some_and(|arm| arm.continuation.is_none());
-            Ok::<_, X>(ArmResult {
-                continuation: checked
-                    .as_ref()
-                    .and_then(|arm| arm.continuation)
-                    .map(|()| side),
-                evidence: (),
-                departures: checked.map(|arm| arm.departures).unwrap_or_default(),
-            })
-        },
-        |_, side| Ok(side),
-    )?;
+    let result = interpret_binary(arms, |side, arm| {
+        let Some(checked) = check(side, arm)? else {
+            return Ok::<_, X>(None);
+        };
+        // A nested split can retain private exits and still rejoin.
+        whole_arm_left |= checked.continuation.is_none();
+        Ok(Some(ArmResult {
+            continuation: checked.continuation.map(|()| side),
+            evidence: (),
+            departures: checked.departures,
+        }))
+    })?;
     Ok(match result.continuation {
         None => PairRoute::Complete {
             all_refuted: !result.departures.finished,
         },
-        Some(side) if whole_arm_left => PairRoute::Resume(side),
+        Some(Survivors::One(side)) if whole_arm_left => PairRoute::Resume(side),
         Some(_) => PairRoute::Join,
     })
 }

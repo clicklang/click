@@ -420,6 +420,14 @@ When expansion places a generated return selector into an existing
 to the discarded selector. Only its body goes into the execution arm.
 An explicit `finish()` stays at its written position.
 
+Inside `maintain`, the same binary interpreter handles `if`, `cases`,
+the balanced groups of a `match`, two-way `branch` and `outcomes`. Each arm
+extends the checked iteration proof. The interpreter saves the live
+frontiers separately, so a second arm that finishes cannot overwrite the
+first arm’s continuation. With one survivor the driver resumes that arm.
+With two it checks the join interface. When neither survives, the iteration
+proof still records the private exits and refutations.
+
 Pure proposition proofs use the same arm and sequence interpreter as
 post-return proofs. For `if`, `cases` and `match`, each arm retains the
 kernel proof needed to focus its sibling and build the split certificate.
