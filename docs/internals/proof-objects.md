@@ -448,8 +448,13 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
-Live function proofs and nested execution arms use the same sequence
-interpreter. A checked node normally advances to its next sibling.
+Live function proofs and nested execution arms share one node dispatcher
+and sequence interpreter. The function scope retains unconsumed outcome
+tactics for the final contract check. An arm carries its enclosing split
+and the destination of a written `finish()`. When a nested tactic rejoins,
+it restores the enclosing arm’s diagnostic context.
+
+A checked node normally advances to its next sibling.
 A split that already ran the suffix ends the sequence. When a remaining
 arm takes over, its nodes replace the pending sequence at the same stack
 depth. Completed siblings are resolved from the innermost split outwards

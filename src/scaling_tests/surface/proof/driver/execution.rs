@@ -611,3 +611,43 @@ fn execution_forks_visit_the_shared_suffix_once() {
         }
     }
 }
+
+/// The same live split can appear directly in the function or inside a
+/// surviving arm. Only the x != 0 path reaches the shared assertion.
+#[test]
+fn live_dispatch_preserves_the_survivor_in_both_scopes() {
+    let body = r#"
+        cases {
+            x == 0 => { finish(); step(); close(); }
+            x != 0 => {}
+        }
+        have x != 0 by close();
+    "#;
+    for script in [
+        body.to_owned(),
+        format!("if y == 0 {{ finish(); step(); close(); }} else {{ {body} }}"),
+    ] {
+        let source = format!(
+            r#"verifying "id.c";
+            int32 id(int32 x, int32 y) {{
+                requires x == 0 or x != 0;
+                ensures result == x;
+            }} by {{
+                {script}
+                step();
+                close();
+            }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("id.c", "int id(int x, int y) { return x; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("{script}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "{script}");
+    }
+}
