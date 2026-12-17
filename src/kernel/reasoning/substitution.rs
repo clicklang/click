@@ -8205,6 +8205,11 @@ fn substitute_pointer_variable_in_spec_expression(
     from: Variable,
     to: &Address,
 ) -> SpecExpression {
+    let boxed_expression = |child: &SpecExpression| {
+        Box::new(substitute_pointer_variable_in_spec_expression(
+            child, from, to,
+        ))
+    };
     match expression {
         SpecExpression::ObjectAddress(address) => {
             SpecExpression::ObjectAddress(Box::new(address.with_base(
@@ -8252,12 +8257,8 @@ fn substitute_pointer_variable_in_spec_expression(
             }
         }
         crate::kernel::binary_spec_expression!(left, right) => {
-            let left = Box::new(substitute_pointer_variable_in_spec_expression(
-                left, from, to,
-            ));
-            let right = Box::new(substitute_pointer_variable_in_spec_expression(
-                right, from, to,
-            ));
+            let left = boxed_expression(left);
+            let right = boxed_expression(right);
             match expression {
                 SpecExpression::Add(_, _) => SpecExpression::Add(left, right),
                 SpecExpression::Subtract(_, _) => SpecExpression::Subtract(left, right),
@@ -8274,54 +8275,29 @@ fn substitute_pointer_variable_in_spec_expression(
                 _ => unreachable!("the combined spec binary arm is exhaustive"),
             }
         }
-        SpecExpression::Negate(expression) => SpecExpression::Negate(Box::new(
-            substitute_pointer_variable_in_spec_expression(expression, from, to),
-        )),
-        SpecExpression::BitwiseNot(expression) => SpecExpression::BitwiseNot(Box::new(
-            substitute_pointer_variable_in_spec_expression(expression, from, to),
-        )),
-        SpecExpression::Cast(expression, target_type) => SpecExpression::Cast(
-            Box::new(substitute_pointer_variable_in_spec_expression(
-                expression, from, to,
-            )),
-            *target_type,
-        ),
-        SpecExpression::NarrowArithmetic(expression, format) => SpecExpression::NarrowArithmetic(
-            Box::new(substitute_pointer_variable_in_spec_expression(
-                expression, from, to,
-            )),
-            *format,
-        ),
-        SpecExpression::PointerCoercion(expression, target_type) => {
-            SpecExpression::PointerCoercion(
-                Box::new(substitute_pointer_variable_in_spec_expression(
-                    expression, from, to,
-                )),
-                *target_type,
-            )
+        SpecExpression::Negate(expression) => SpecExpression::Negate(boxed_expression(expression)),
+        SpecExpression::BitwiseNot(expression) => {
+            SpecExpression::BitwiseNot(boxed_expression(expression))
         }
-        SpecExpression::SliceLength(slice) => SpecExpression::SliceLength(Box::new(
-            substitute_pointer_variable_in_spec_expression(slice, from, to),
-        )),
-        SpecExpression::SliceData(slice) => SpecExpression::SliceData(Box::new(
-            substitute_pointer_variable_in_spec_expression(slice, from, to),
-        )),
+        SpecExpression::Cast(expression, target_type) => {
+            SpecExpression::Cast(boxed_expression(expression), *target_type)
+        }
+        SpecExpression::NarrowArithmetic(expression, format) => {
+            SpecExpression::NarrowArithmetic(boxed_expression(expression), *format)
+        }
+        SpecExpression::PointerCoercion(expression, target_type) => {
+            SpecExpression::PointerCoercion(boxed_expression(expression), *target_type)
+        }
+        SpecExpression::SliceLength(slice) => SpecExpression::SliceLength(boxed_expression(slice)),
+        SpecExpression::SliceData(slice) => SpecExpression::SliceData(boxed_expression(slice)),
         SpecExpression::SliceFromRawParts { data, count } => SpecExpression::SliceFromRawParts {
-            data: Box::new(substitute_pointer_variable_in_spec_expression(
-                data, from, to,
-            )),
-            count: Box::new(substitute_pointer_variable_in_spec_expression(
-                count, from, to,
-            )),
+            data: boxed_expression(data),
+            count: boxed_expression(count),
         },
         SpecExpression::PointerWithAddress { pointer, address } => {
             SpecExpression::PointerWithAddress {
-                pointer: Box::new(substitute_pointer_variable_in_spec_expression(
-                    pointer, from, to,
-                )),
-                address: Box::new(substitute_pointer_variable_in_spec_expression(
-                    address, from, to,
-                )),
+                pointer: boxed_expression(pointer),
+                address: boxed_expression(address),
             }
         }
         SpecExpression::If {
@@ -8332,16 +8308,8 @@ fn substitute_pointer_variable_in_spec_expression(
             condition: Box::new(substitute_pointer_variable_in_spec_proposition(
                 condition, from, to,
             )),
-            then_branch: Box::new(substitute_pointer_variable_in_spec_expression(
-                then_branch,
-                from,
-                to,
-            )),
-            else_branch: Box::new(substitute_pointer_variable_in_spec_expression(
-                else_branch,
-                from,
-                to,
-            )),
+            then_branch: boxed_expression(then_branch),
+            else_branch: boxed_expression(else_branch),
         },
         SpecExpression::Requires { requirement, value } => SpecExpression::Requires {
             requirement: Box::new(substitute_pointer_variable_in_spec_proposition(
@@ -8349,9 +8317,7 @@ fn substitute_pointer_variable_in_spec_expression(
                 from,
                 to,
             )),
-            value: Box::new(substitute_pointer_variable_in_spec_expression(
-                value, from, to,
-            )),
+            value: boxed_expression(value),
         },
         SpecExpression::RangeFold {
             start,
@@ -8361,29 +8327,17 @@ fn substitute_pointer_variable_in_spec_expression(
             item,
             body,
         } => SpecExpression::RangeFold {
-            start: Box::new(substitute_pointer_variable_in_spec_expression(
-                start, from, to,
-            )),
-            end: Box::new(substitute_pointer_variable_in_spec_expression(
-                end, from, to,
-            )),
-            initial: Box::new(substitute_pointer_variable_in_spec_expression(
-                initial, from, to,
-            )),
+            start: boxed_expression(start),
+            end: boxed_expression(end),
+            initial: boxed_expression(initial),
             accumulator: accumulator.clone(),
             item: item.clone(),
-            body: Box::new(substitute_pointer_variable_in_spec_expression(
-                body, from, to,
-            )),
+            body: boxed_expression(body),
         },
         SpecExpression::Let { name, value, body } => SpecExpression::Let {
             name: name.clone(),
-            value: Box::new(substitute_pointer_variable_in_spec_expression(
-                value, from, to,
-            )),
-            body: Box::new(substitute_pointer_variable_in_spec_expression(
-                body, from, to,
-            )),
+            value: boxed_expression(value),
+            body: boxed_expression(body),
         },
         SpecExpression::PureFunctionApplication {
             name,
@@ -8403,13 +8357,11 @@ fn substitute_pointer_variable_in_spec_expression(
             pointer_result: pointer_result.clone(),
             result_object_class: result_object_class.clone(),
         },
-        SpecExpression::LoopEntryState(expression) => SpecExpression::LoopEntryState(Box::new(
-            substitute_pointer_variable_in_spec_expression(expression, from, to),
-        )),
+        SpecExpression::LoopEntryState(expression) => {
+            SpecExpression::LoopEntryState(boxed_expression(expression))
+        }
         SpecExpression::Subobject { pointer, width } => SpecExpression::Subobject {
-            pointer: Box::new(substitute_pointer_variable_in_spec_expression(
-                pointer, from, to,
-            )),
+            pointer: boxed_expression(pointer),
             width: *width,
         },
         SpecExpression::PointerOffset {
@@ -8417,12 +8369,8 @@ fn substitute_pointer_variable_in_spec_expression(
             elements,
             byte_width,
         } => SpecExpression::PointerOffset {
-            pointer: Box::new(substitute_pointer_variable_in_spec_expression(
-                pointer, from, to,
-            )),
-            elements: Box::new(substitute_pointer_variable_in_spec_expression(
-                elements, from, to,
-            )),
+            pointer: boxed_expression(pointer),
+            elements: boxed_expression(elements),
             byte_width: *byte_width,
         },
         SpecExpression::AggregateFieldValue {
@@ -8431,9 +8379,7 @@ fn substitute_pointer_variable_in_spec_expression(
             value_type,
         } => SpecExpression::AggregateFieldValue {
             parameter: parameter.clone(),
-            pointer: Box::new(substitute_pointer_variable_in_spec_expression(
-                pointer, from, to,
-            )),
+            pointer: boxed_expression(pointer),
             value_type: *value_type,
         },
         SpecExpression::MemoryLoad {
@@ -8443,9 +8389,7 @@ fn substitute_pointer_variable_in_spec_expression(
             exact,
         } => SpecExpression::MemoryLoad {
             point: substitute_pointer_variable_in_spec_point(memory, from, to),
-            pointer: Box::new(substitute_pointer_variable_in_spec_expression(
-                pointer, from, to,
-            )),
+            pointer: boxed_expression(pointer),
             value_type: *value_type,
             exact: *exact,
         },
@@ -8495,6 +8439,14 @@ fn substitute_pointer_variable_in_spec_integer(
     from: Variable,
     to: &Address,
 ) -> SpecIntegerExpression {
+    let boxed_expression = |child: &SpecExpression| {
+        Box::new(substitute_pointer_variable_in_spec_expression(
+            child, from, to,
+        ))
+    };
+    let boxed_integer = |child: &SpecIntegerExpression| {
+        Box::new(substitute_pointer_variable_in_spec_integer(child, from, to))
+    };
     match expression {
         SpecIntegerExpression::ResourceField(_) => expression.clone(),
         SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
@@ -8509,9 +8461,7 @@ fn substitute_pointer_variable_in_spec_integer(
                         bindings: arm.bindings.clone(),
                         binding_types: arm.binding_types.clone(),
                         binding_variables: arm.binding_variables.clone(),
-                        body: Box::new(substitute_pointer_variable_in_spec_integer(
-                            &arm.body, from, to,
-                        )),
+                        body: boxed_integer(&arm.body),
                     })
                     .collect(),
             }
@@ -8544,47 +8494,28 @@ fn substitute_pointer_variable_in_spec_integer(
             condition: Box::new(substitute_pointer_variable_in_spec_proposition(
                 condition, from, to,
             )),
-            then_branch: Box::new(substitute_pointer_variable_in_spec_integer(
-                then_branch,
-                from,
-                to,
-            )),
-            else_branch: Box::new(substitute_pointer_variable_in_spec_integer(
-                else_branch,
-                from,
-                to,
-            )),
+            then_branch: boxed_integer(then_branch),
+            else_branch: boxed_integer(else_branch),
         },
-        SpecIntegerExpression::FromMachine(value) => SpecIntegerExpression::FromMachine(Box::new(
-            substitute_pointer_variable_in_spec_expression(value, from, to),
-        )),
-        SpecIntegerExpression::Negate(value) => SpecIntegerExpression::Negate(Box::new(
-            substitute_pointer_variable_in_spec_integer(value, from, to),
-        )),
-        SpecIntegerExpression::Add(left, right) => SpecIntegerExpression::Add(
-            Box::new(substitute_pointer_variable_in_spec_integer(left, from, to)),
-            Box::new(substitute_pointer_variable_in_spec_integer(right, from, to)),
-        ),
-        SpecIntegerExpression::Subtract(left, right) => SpecIntegerExpression::Subtract(
-            Box::new(substitute_pointer_variable_in_spec_integer(left, from, to)),
-            Box::new(substitute_pointer_variable_in_spec_integer(right, from, to)),
-        ),
+        SpecIntegerExpression::FromMachine(value) => {
+            SpecIntegerExpression::FromMachine(boxed_expression(value))
+        }
+        SpecIntegerExpression::Negate(value) => SpecIntegerExpression::Negate(boxed_integer(value)),
+        SpecIntegerExpression::Add(left, right) => {
+            SpecIntegerExpression::Add(boxed_integer(left), boxed_integer(right))
+        }
+        SpecIntegerExpression::Subtract(left, right) => {
+            SpecIntegerExpression::Subtract(boxed_integer(left), boxed_integer(right))
+        }
         SpecIntegerExpression::TruncatingQuotient(left, right) => {
-            SpecIntegerExpression::TruncatingQuotient(
-                Box::new(substitute_pointer_variable_in_spec_integer(left, from, to)),
-                Box::new(substitute_pointer_variable_in_spec_integer(right, from, to)),
-            )
+            SpecIntegerExpression::TruncatingQuotient(boxed_integer(left), boxed_integer(right))
         }
         SpecIntegerExpression::TruncatingRemainder(left, right) => {
-            SpecIntegerExpression::TruncatingRemainder(
-                Box::new(substitute_pointer_variable_in_spec_integer(left, from, to)),
-                Box::new(substitute_pointer_variable_in_spec_integer(right, from, to)),
-            )
+            SpecIntegerExpression::TruncatingRemainder(boxed_integer(left), boxed_integer(right))
         }
-        SpecIntegerExpression::Multiply(left, right) => SpecIntegerExpression::Multiply(
-            Box::new(substitute_pointer_variable_in_spec_integer(left, from, to)),
-            Box::new(substitute_pointer_variable_in_spec_integer(right, from, to)),
-        ),
+        SpecIntegerExpression::Multiply(left, right) => {
+            SpecIntegerExpression::Multiply(boxed_integer(left), boxed_integer(right))
+        }
         SpecIntegerExpression::RangeFold {
             index,
             initial,
@@ -8596,41 +8527,29 @@ fn substitute_pointer_variable_in_spec_integer(
             let index = match index {
                 SpecIntegerRangeFoldIndex::Int32 { start, end } => {
                     SpecIntegerRangeFoldIndex::Int32 {
-                        start: Box::new(substitute_pointer_variable_in_spec_expression(
-                            start, from, to,
-                        )),
-                        end: Box::new(substitute_pointer_variable_in_spec_expression(
-                            end, from, to,
-                        )),
+                        start: boxed_expression(start),
+                        end: boxed_expression(end),
                     }
                 }
                 SpecIntegerRangeFoldIndex::UInt64 { start, end } => {
                     SpecIntegerRangeFoldIndex::UInt64 {
-                        start: Box::new(substitute_pointer_variable_in_spec_expression(
-                            start, from, to,
-                        )),
-                        end: Box::new(substitute_pointer_variable_in_spec_expression(
-                            end, from, to,
-                        )),
+                        start: boxed_expression(start),
+                        end: boxed_expression(end),
                     }
                 }
                 SpecIntegerRangeFoldIndex::Integer { start, end } => {
                     SpecIntegerRangeFoldIndex::Integer {
-                        start: Box::new(substitute_pointer_variable_in_spec_integer(
-                            start, from, to,
-                        )),
-                        end: Box::new(substitute_pointer_variable_in_spec_integer(end, from, to)),
+                        start: boxed_integer(start),
+                        end: boxed_integer(end),
                     }
                 }
             };
             SpecIntegerExpression::RangeFold {
                 index,
-                initial: Box::new(substitute_pointer_variable_in_spec_integer(
-                    initial, from, to,
-                )),
+                initial: boxed_integer(initial),
                 accumulator: *accumulator,
                 item: *item,
-                body: Box::new(substitute_pointer_variable_in_spec_integer(body, from, to)),
+                body: boxed_integer(body),
                 names: names.clone(),
             }
         }
@@ -8642,6 +8561,11 @@ fn substitute_pointer_variable_in_spec_proposition(
     from: Variable,
     to: &Address,
 ) -> SpecProposition {
+    let boxed_proposition = |child: &SpecProposition| {
+        Box::new(substitute_pointer_variable_in_spec_proposition(
+            child, from, to,
+        ))
+    };
     match proposition {
         SpecProposition::Truth(value) => SpecProposition::Truth(*value),
         SpecProposition::ForAllInteger {
@@ -8651,9 +8575,7 @@ fn substitute_pointer_variable_in_spec_proposition(
         } => SpecProposition::ForAllInteger {
             name: name.clone(),
             variable: *variable,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ForAllAlgebraic {
             name,
@@ -8664,9 +8586,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             algebraic_type: algebraic_type.clone(),
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::IntegerComparison {
             left,
@@ -8713,33 +8633,16 @@ fn substitute_pointer_variable_in_spec_proposition(
             expression: substitute_pointer_variable_in_spec_expression(expression, from, to),
             classification: *classification,
         },
-        SpecProposition::And(left, right) => SpecProposition::And(
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                left, from, to,
-            )),
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                right, from, to,
-            )),
-        ),
-        SpecProposition::Or(left, right) => SpecProposition::Or(
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                left, from, to,
-            )),
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                right, from, to,
-            )),
-        ),
-        SpecProposition::Not(body) => SpecProposition::Not(Box::new(
-            substitute_pointer_variable_in_spec_proposition(body, from, to),
-        )),
-        SpecProposition::Implies(left, right) => SpecProposition::Implies(
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                left, from, to,
-            )),
-            Box::new(substitute_pointer_variable_in_spec_proposition(
-                right, from, to,
-            )),
-        ),
+        SpecProposition::And(left, right) => {
+            SpecProposition::And(boxed_proposition(left), boxed_proposition(right))
+        }
+        SpecProposition::Or(left, right) => {
+            SpecProposition::Or(boxed_proposition(left), boxed_proposition(right))
+        }
+        SpecProposition::Not(body) => SpecProposition::Not(boxed_proposition(body)),
+        SpecProposition::Implies(left, right) => {
+            SpecProposition::Implies(boxed_proposition(left), boxed_proposition(right))
+        }
         SpecProposition::ForAllMachineInteger {
             name,
             variable,
@@ -8749,9 +8652,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             integer_type: *integer_type,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ForAllInt32 {
             name,
@@ -8760,9 +8661,7 @@ fn substitute_pointer_variable_in_spec_proposition(
         } => SpecProposition::ForAllInt32 {
             name: name.clone(),
             variable: *variable,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ForAllPointer {
             name,
@@ -8773,9 +8672,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             program_type: *program_type,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ExistsInteger {
             name,
@@ -8784,9 +8681,7 @@ fn substitute_pointer_variable_in_spec_proposition(
         } => SpecProposition::ExistsInteger {
             name: name.clone(),
             variable: *variable,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ExistsAlgebraic {
             name,
@@ -8797,9 +8692,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             algebraic_type: algebraic_type.clone(),
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ExistsMachineInteger {
             name,
@@ -8810,9 +8703,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             integer_type: *integer_type,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ExistsInt32 {
             name,
@@ -8821,9 +8712,7 @@ fn substitute_pointer_variable_in_spec_proposition(
         } => SpecProposition::ExistsInt32 {
             name: name.clone(),
             variable: *variable,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::ExistsPointer {
             name,
@@ -8834,9 +8723,7 @@ fn substitute_pointer_variable_in_spec_proposition(
             name: name.clone(),
             variable: *variable,
             program_type: *program_type,
-            body: Box::new(substitute_pointer_variable_in_spec_proposition(
-                body, from, to,
-            )),
+            body: boxed_proposition(body),
         },
         SpecProposition::Predicate {
             name,
@@ -8932,6 +8819,11 @@ fn substitute_pointer_variable_in_spec_resource(
     from: Variable,
     to: &Address,
 ) -> SpecResource {
+    let boxed_expression = |child: &SpecExpression| {
+        Box::new(substitute_pointer_variable_in_spec_expression(
+            child, from, to,
+        ))
+    };
     match resource {
         SpecResource::Star(a, b) => SpecResource::Star(
             Box::new(substitute_pointer_variable_in_spec_resource(a, from, to)),
@@ -8976,15 +8868,11 @@ fn substitute_pointer_variable_in_spec_resource(
             point: point.clone(),
         },
         SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
-            mutex: Box::new(substitute_pointer_variable_in_spec_expression(
-                mutex, from, to,
-            )),
+            mutex: boxed_expression(mutex),
             at_entry: *at_entry,
         },
         SpecResource::MutexLive { mutex, at_entry } => SpecResource::MutexLive {
-            mutex: Box::new(substitute_pointer_variable_in_spec_expression(
-                mutex, from, to,
-            )),
+            mutex: boxed_expression(mutex),
             at_entry: *at_entry,
         },
         SpecResource::PopulationAuthority {
@@ -8994,9 +8882,7 @@ fn substitute_pointer_variable_in_spec_resource(
             population_arity,
         } => SpecResource::PopulationAuthority {
             family: family.clone(),
-            anchor: Box::new(substitute_pointer_variable_in_spec_expression(
-                anchor, from, to,
-            )),
+            anchor: boxed_expression(anchor),
             schema: schema.clone(),
             population_arity: *population_arity,
         },
