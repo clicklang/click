@@ -8659,6 +8659,7 @@ fn loop_written_automatic_objects(
                     length,
                     slot,
                     constant: false,
+                    ..
                 } => (slot, length.saturating_mul(element_type.byte_width())),
                 _ => return None,
             };

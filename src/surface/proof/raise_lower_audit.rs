@@ -4586,6 +4586,41 @@ int32 lookup() {
     }
 
     #[test]
+    fn an_element_of_a_global_scalar_array_raises_by_its_index() {
+        let records = raised_round_trips(
+            "global_scalar_array_element.md",
+            r#"
+```c filename=table.c
+int table[8];
+void put(void) { table[1] = 7; }
+```
+```click
+verifying "table.c";
+
+void put() {
+    owns table[0..2];
+    requires table[0] == 3;
+    ensures table[1] == 7;
+    ensures table[0] == old(table[0]);
+}
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|(outcome, raised)| outcome == "same" && raised.contains("table[1]")),
+            "{records:#?}"
+        );
+        assert!(
+            records
+                .iter()
+                .all(|(_, raised)| !raised.contains("byte_offset(table")),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_pointer_rewritten_to_null_raises_as_a_null_test() {
         let records = round_trip_records(
             "rewritten_null.md",

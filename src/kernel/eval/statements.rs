@@ -6767,6 +6767,7 @@ pub(in crate::kernel) fn declare_local(
             length,
             pointer,
             constant,
+            name.struct_name().is_some(),
         );
         return Ok(state);
     }

@@ -9473,6 +9473,10 @@ pub(super) enum LocalBinding {
         length: u32,
         slot: Address,
         constant: bool,
+        /// Set when the array's elements are structs: `element_type` is
+        /// then a byte, the binding names their storage, and an index into
+        /// the declared array names a whole struct.
+        struct_elements: bool,
     },
     AggregateObject {
         layout: AggregateLayout,
