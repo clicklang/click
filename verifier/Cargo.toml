@@ -1,0 +1,22 @@
+[package]
+name = "click-verifier"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "../src/verifier_lib.rs"
+test = false
+doctest = false
+
+[features]
+fast-gate = []
+
+[dependencies]
+click-kernel.workspace = true
+click-program = { path = "../program" }
+imbl.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
+sha2.workspace = true

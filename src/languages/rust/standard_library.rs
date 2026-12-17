@@ -32,7 +32,7 @@ pub(super) const VEC: &str = "Vec::";
 const CORE_LIBRARY: &str = include_str!("../../../library/rust/core.interface.click");
 
 /// The library text declaring the Rust core types' type resources.
-pub(crate) fn type_resource_library() -> &'static str {
+pub fn type_resource_library() -> &'static str {
     CORE_LIBRARY
 }
 
@@ -109,7 +109,7 @@ pub(super) fn library_generic(function: &super::schema::Function) -> Option<Stri
 /// Whether `generic`, a function's importer name, is a Click library
 /// generic function: no import has it, only the instances its calls name,
 /// so its block is dropped once they are written out.
-pub(crate) fn is_library_generic(generic: &str) -> bool {
+pub fn is_library_generic(generic: &str) -> bool {
     LIBRARY_FUNCTIONS
         .iter()
         .any(|(path, _)| super::names::path_name(path) == generic)

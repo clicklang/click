@@ -32,7 +32,7 @@ impl TerminationSourceNames {
                 .unwrap_or_else(|| key.to_owned());
             crate::instrumentation::record_deterministic_work(1);
             let source = if is_declaration_key(key) {
-                let Some(signature) = &function.cpp_source_signature else {
+                let Some(signature) = function.cpp_source_signature() else {
                     continue;
                 };
                 signature.to_string()

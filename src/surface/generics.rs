@@ -423,79 +423,9 @@ pub(super) fn instantiate_algebraic_type(
     })
 }
 
-/// The instances of Click library primitive types the kernel has been
-/// given, by their kernel name: each is a rigid kernel type, and this is how
-/// its kernel name reads back as the Surface application `Vec<uint32>`.
-/// Each name is a function of its parts alone, so one table serves the
-/// whole process.
-static PRIMITIVE_INSTANCES: std::sync::LazyLock<
-    std::sync::RwLock<BTreeMap<String, (String, Vec<AlgebraicValueType>)>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// The kernel type of an instance of a Click library primitive type,
-/// `Vec<uint32>`: a rigid type named by `primitive_kernel_type_name`,
-/// recorded so the name reads back as its Surface application.
-pub(crate) fn primitive_instance_type(
-    name: &str,
-    arguments: &[AlgebraicValueType],
-) -> crate::kernel::AlgebraicType {
-    let kernel_name = primitive_kernel_type_name(name, arguments);
-    let known = PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .contains_key(&kernel_name);
-    if !known {
-        PRIMITIVE_INSTANCES
-            .write()
-            .expect("primitive instance table")
-            .insert(kernel_name.clone(), (name.to_string(), arguments.to_vec()));
-        crate::kernel::TypeParameterName::declare_library_instance(&kernel_name);
-    }
-    crate::kernel::AlgebraicType::parameter(kernel_name)
-}
-
-/// The kernel's name for an instance of a Click library primitive type,
-/// `Vec<uint32>`. The kernel reads each instance as a rigid type of its own:
-/// it has no constructors to case on and no structure to induct over, and
-/// two instances are one type exactly when their arguments are equal.
-fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> String {
-    fn argument_name(argument: &AlgebraicValueType) -> String {
-        match argument {
-            AlgebraicValueType::Algebraic { name, arguments } if !arguments.is_empty() => {
-                primitive_kernel_type_name(name, arguments)
-            }
-            AlgebraicValueType::Algebraic { name, .. } => name.clone(),
-            AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
-            AlgebraicValueType::Integer => "Integer".to_string(),
-            AlgebraicValueType::Program(interface_type) => validation::describe_click_type(
-                &ClickType::Program(interface_type_from_program_type(*interface_type)),
-            ),
-            AlgebraicValueType::ObjectPointer(interface_type, class) => {
-                format!("{interface_type:?} [{class:?}]")
-            }
-        }
-    }
-    format!(
-        "{name}<{}>",
-        arguments
-            .iter()
-            .map(argument_name)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
-}
-
-/// The primitive type and arguments the kernel type `kernel_name` is an
-/// instance of, `("Vec", [uint32])`.
-pub(crate) fn primitive_instance_of(
-    kernel_name: &str,
-) -> Option<(String, Vec<AlgebraicValueType>)> {
-    PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .get(kernel_name)
-        .cloned()
-}
+pub(crate) use crate::program_types::{
+    interface_type_from_program_type, primitive_instance_of, primitive_instance_type,
+};
 
 /// The Surface type of a value whose type names an instance of a
 /// primitive type: a C value of the kernel's rigid `Vec<uint32>`, or the
@@ -526,11 +456,7 @@ pub(super) fn is_primitive_instance(
 
 pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueType) -> ClickType {
     let primitive = match value_type {
-        AlgebraicValueType::Parameter(name) => PRIMITIVE_INSTANCES
-            .read()
-            .expect("primitive instance table")
-            .get(name)
-            .cloned(),
+        AlgebraicValueType::Parameter(name) => primitive_instance_of(name),
         _ => None,
     };
     if let Some((name, arguments)) = primitive {
@@ -569,71 +495,6 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
                     .collect(),
             })
         }
-    }
-}
-
-pub(crate) fn interface_type_from_program_type(interface_type: ProgramType) -> InterfaceType {
-    match interface_type {
-        ProgramType::Parameter(name) => InterfaceType::Parameter(name),
-        ProgramType::ParameterPointer(name) => InterfaceType::ParameterPointer(name),
-        ProgramType::Void => InterfaceType::Void,
-        ProgramType::Bool => InterfaceType::Bool,
-        ProgramType::VoidPointer => InterfaceType::VoidPointer,
-        ProgramType::VoidPointerPointer => InterfaceType::VoidPointerPointer,
-        ProgramType::Pointer => InterfaceType::Pointer,
-        ProgramType::Int8 => InterfaceType::Int8,
-        ProgramType::Int16 => InterfaceType::Int16,
-        ProgramType::Int32 => InterfaceType::Int32,
-        ProgramType::UInt8 => InterfaceType::UInt8,
-        ProgramType::UInt16 => InterfaceType::UInt16,
-        ProgramType::UInt32 => InterfaceType::UInt32,
-        ProgramType::Int64 => InterfaceType::Int64(LongRank::Long),
-        ProgramType::UInt64 => InterfaceType::UInt64(LongRank::Long),
-        ProgramType::Int128 => InterfaceType::Int128,
-        ProgramType::UInt128 => InterfaceType::UInt128,
-        ProgramType::Float32 => InterfaceType::Float32,
-        ProgramType::Float64 => InterfaceType::Float64,
-        ProgramType::Int8Pointer => InterfaceType::Int8Pointer,
-        ProgramType::Int16Pointer => InterfaceType::Int16Pointer,
-        ProgramType::UInt16Pointer => InterfaceType::UInt16Pointer,
-        ProgramType::Int32Pointer => InterfaceType::Int32Pointer,
-        ProgramType::UInt8Pointer => InterfaceType::UInt8Pointer,
-        ProgramType::UInt32Pointer => InterfaceType::UInt32Pointer,
-        ProgramType::Int64Pointer => InterfaceType::Int64Pointer(LongRank::Long),
-        ProgramType::Int128Pointer => InterfaceType::Int128Pointer,
-        ProgramType::UInt64Pointer => InterfaceType::UInt64Pointer(LongRank::Long),
-        ProgramType::UInt128Pointer => InterfaceType::UInt128Pointer,
-        ProgramType::Float32Pointer => InterfaceType::Float32Pointer,
-        ProgramType::Float64Pointer => InterfaceType::Float64Pointer,
-        ProgramType::Int8PointerPointer => InterfaceType::Int8PointerPointer,
-        ProgramType::Int16PointerPointer => InterfaceType::Int16PointerPointer,
-        ProgramType::UInt16PointerPointer => InterfaceType::UInt16PointerPointer,
-        ProgramType::Int32PointerPointer => InterfaceType::Int32PointerPointer,
-        ProgramType::UInt8PointerPointer => InterfaceType::UInt8PointerPointer,
-        ProgramType::UInt32PointerPointer => InterfaceType::UInt32PointerPointer,
-        ProgramType::Int64PointerPointer => InterfaceType::Int64PointerPointer(LongRank::Long),
-        ProgramType::Int128PointerPointer => InterfaceType::Int128PointerPointer,
-        ProgramType::UInt64PointerPointer => InterfaceType::UInt64PointerPointer(LongRank::Long),
-        ProgramType::UInt128PointerPointer => InterfaceType::UInt128PointerPointer,
-        ProgramType::Float32PointerPointer => InterfaceType::Float32PointerPointer,
-        ProgramType::Float64PointerPointer => InterfaceType::Float64PointerPointer,
-        ProgramType::FunctionPointer(signature) => InterfaceType::FunctionPointer(signature),
-        ProgramType::Int8Array(length) => InterfaceType::Int8Array(length),
-        ProgramType::Int16Array(length) => InterfaceType::Int16Array(length),
-        ProgramType::UInt16Array(length) => InterfaceType::UInt16Array(length),
-        ProgramType::Int32Array(length) => InterfaceType::Int32Array(length),
-        ProgramType::UInt8Array(length) => InterfaceType::UInt8Array(length),
-        ProgramType::UInt32Array(length) => InterfaceType::UInt32Array(length),
-        ProgramType::Int64Array(length) => InterfaceType::Int64Array(LongRank::Long, length),
-        ProgramType::Int128Array(length) => InterfaceType::Int128Array(length),
-        ProgramType::UInt64Array(length) => InterfaceType::UInt64Array(LongRank::Long, length),
-        ProgramType::UInt128Array(length) => InterfaceType::UInt128Array(length),
-        ProgramType::Float32Array(length) => InterfaceType::Float32Array(length),
-        ProgramType::Float64Array(length) => InterfaceType::Float64Array(length),
-        ProgramType::PointerArray(element, length) => {
-            InterfaceType::PointerArray(element, LongRank::Long, length)
-        }
-        ProgramType::SlicePointer(element) => InterfaceType::Slice(element),
     }
 }
 

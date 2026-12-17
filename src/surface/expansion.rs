@@ -206,7 +206,7 @@ pub fn click_import_sites(click_source: &str) -> Result<Vec<ClickImportSite>, Cl
     click_import_sites_in_container(click_source, None)
 }
 
-pub(crate) fn click_import_sites_in_container(
+pub fn click_import_sites_in_container(
     click_source: &str,
     container: Option<&crate::source::SourceContainer>,
 ) -> Result<Vec<ClickImportSite>, ClickError> {

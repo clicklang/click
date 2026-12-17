@@ -16,7 +16,9 @@ autobins = false
 
 [features]
 # Both library test targets omit nightly-only tests together.
-fast-gate = ["click-kernel/fast-gate"]
+# Keep the package-only prebuild and workspace nextest build on the same
+# features so the kernel tests never overlap a rebuild of the verifier.
+fast-gate = ["click-kernel/fast-gate", "click-program/fast-gate", "click-verifier/fast-gate"]
 # Count conversions from kernel terms to native carriers (`scripts/omt-census.sh`).
 omt-census = ["click-kernel/omt-census"]
 
@@ -33,24 +35,15 @@ name = "cargo-click"
 path = "src/bin/cargo-click.rs"
 
 [dependencies]
-click-kernel = { path = "kernel" }
-charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
-flate2 = "1"
-imbl = "7"
-libc = "0.2"
-num-bigint = "0.4"
-num-traits = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-# The Rust frontend reads a function body's statements as written, for
-# `statement(i)` paths, from the source file; `span-locations` gives their
-# lines and columns.
-proc-macro2 = { version = "1", features = ["span-locations"] }
-syn = { version = "2", features = ["full", "visit"] }
-tar = "0.4.45"
-tempfile = "3"
-toml = "0.8"
+click-program = { path = "program" }
+click-verifier = { path = "verifier" }
+click-kernel.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 
 # Line tables alone made test executables about 60% larger before the
 # workspace split. Panic and assertion messages still name their file and
@@ -89,9 +82,29 @@ strip = false
 inherits = "release"
 lto = "thin"
 
+[workspace.dependencies]
+click-kernel = { path = "kernel" }
+charon = { git = "https://github.com/AeneasVerif/charon", rev = "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb", default-features = false }
+flate2 = "1"
+imbl = "7"
+libc = "0.2"
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# The Rust frontend reads a function body's statements as written, for
+# `statement(i)` paths, from the source file; `span-locations` gives their
+# lines and columns.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }
+tar = "0.4.45"
+tempfile = "3"
+toml = "0.8"
+
 [workspace]
-members = ["kernel"]
-default-members = [".", "kernel"]
+members = ["kernel", "program", "verifier"]
+default-members = [".", "kernel", "program", "verifier"]
 resolver = "3"
 
 # Config for 'dist'
@@ -138,5 +151,11 @@ proc-macro2 = "1"
 
 [dev-dependencies]
 click-kernel = { path = "kernel", features = ["test-support"] }
-syn = { version = "2", features = ["full", "visit"] }
-proc-macro2 = "1"
+charon.workspace = true
+imbl.workspace = true
+libc.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
+proc-macro2.workspace = true
+syn.workspace = true
+toml.workspace = true

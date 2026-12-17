@@ -672,6 +672,40 @@ pub(in crate::surface::proof) fn try_interpret_sequence<S, T, E, X>(
     })
 }
 
+/// Drive a single arm with the same interface dispatch as a suspended
+/// sequence. Hand the checked goal back at the next outcome operation or
+/// at the join. A terminal child prevents even opening the next goal.
+pub(in crate::surface::proof) fn interpret_block<T, S, G>(
+    state: S,
+    steps: &[T],
+    mut check: impl FnMut(&mut S, &mut Option<G>, &T) -> Result<bool, ClickError>,
+    mut advance: impl FnMut(S, Option<G>, Option<&T>) -> Result<ArmResult<S, ()>, ClickError>,
+) -> Result<ArmResult<S, ()>, ClickError> {
+    let mut stack = SequenceStack::new(std::iter::empty(), (), |_| false, None);
+    stack.enter(steps, (), Some(()), None);
+    try_interpret_sequence(
+        state,
+        (),
+        |state| {
+            let mut goal = None;
+            stack
+                .next_with_interface(|_, step| check(state, &mut goal, step))
+                .transpose()
+                .map(|event| (event, goal))
+        },
+        |state, (), (event, goal)| {
+            let step = match event? {
+                SequenceEvent::Step(step, _, _) => Some(step),
+                SequenceEvent::End((), _) => None,
+                SequenceEvent::Restore(..) | SequenceEvent::Interface(..) => {
+                    unreachable!("the block has no registered exits")
+                }
+            };
+            advance(state, goal, step)
+        },
+    )
+}
+
 /// A fixed sequence takes the next operation from its source iterator.
 pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
     state: S,
@@ -840,6 +874,37 @@ mod tests {
             assert!(matches!(stack.next(), Some(SequenceEvent::Restore(n, _)) if *n == expected));
         }
         assert!(stack.next().is_none());
+    }
+
+    #[test]
+    fn a_joining_goal_yields_to_outcome_steps_and_stops_at_a_private_exit() {
+        let mut checked = Vec::new();
+        let mut yielded = Vec::new();
+        let result = interpret_block(
+            (),
+            &[1, 2, 3, 4, 5],
+            |_, active, &step| {
+                checked.push(step);
+                if step % 2 == 0 {
+                    return Ok(false);
+                }
+                *active = Some(step);
+                Ok(true)
+            },
+            |(), goal, step| {
+                yielded.push((goal, step.copied()));
+                let result = ArmResult::continuing((), ());
+                Ok(if step == Some(&4) {
+                    result.finish()
+                } else {
+                    result
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(checked, [1, 2, 3, 4]);
+        assert_eq!(yielded, [(Some(1), Some(2)), (Some(3), Some(4))]);
+        assert!(result.departures.finished);
     }
 
     #[test]

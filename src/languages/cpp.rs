@@ -12,10 +12,11 @@ mod lifetime;
 mod link;
 mod lowering;
 pub mod names;
-pub(crate) mod runtime;
+mod runtime;
+pub use runtime::resolve_exporter;
 mod scalar;
 mod schema;
-pub(crate) mod standard_library;
+pub mod standard_library;
 mod validity;
 
 pub use import::PreparedCppImport;

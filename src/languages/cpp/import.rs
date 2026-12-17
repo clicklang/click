@@ -17,12 +17,12 @@ use super::schema::{
     CppExceptionBehavior, CppExport, CppLibraryAssertion, CppPreprocessorFile, CppProfile,
     CppStatement, LANGUAGE, MAX_PREPROCESSOR_FILES, STANDARD, TARGET,
 };
-use crate::cli::write_file_atomically;
 use crate::languages::c::target::COptimization;
 use crate::languages::compiler_process::{CompilerLimits, run_compiler};
 use crate::languages::envelope::{self, Entry, SourceParts};
 use crate::languages::inputs::{Leaf, hex_digest};
 use crate::languages::portable_paths::PathLabels;
+use crate::source::write_file_atomically;
 
 const CONFIG_SCHEMA: u32 = 6;
 const MAX_COMPILATION_DATABASE_BYTES: usize = 16 << 20;

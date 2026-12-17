@@ -111,13 +111,13 @@ impl Prototype {
 
 // These operations are lowered to heap effects. Use the same names when
 // recognizing the calls and reporting their model assumptions.
-pub(crate) mod allocator {
+pub mod allocator {
     use super::{LibraryType::*, Prototype, function};
 
-    pub(crate) const MALLOC: &str = "malloc";
-    pub(crate) const CALLOC: &str = "calloc";
+    pub const MALLOC: &str = "malloc";
+    pub const CALLOC: &str = "calloc";
     pub(crate) const REALLOC: &str = "realloc";
-    pub(crate) const FREE: &str = "free";
+    pub const FREE: &str = "free";
 
     pub(super) const FUNCTIONS: &[Prototype] = &[
         function(MALLOC, "void *malloc(size_t size)", VoidPointer, &[SizeT]),
@@ -136,7 +136,7 @@ pub(crate) mod allocator {
         function(FREE, "void free(void *pointer)", Void, &[VoidPointer]),
     ];
 
-    pub(crate) fn named(name: &str) -> Option<&'static str> {
+    pub fn named(name: &str) -> Option<&'static str> {
         FUNCTIONS.iter().find(|f| f.name == name).map(|f| f.name)
     }
 }
@@ -246,11 +246,11 @@ pub(super) fn declared(header: &CFunctionHeader) -> Option<(&'static Library, &'
     lookup(|name| name == header.linkage_name() || name == header.source_name)
 }
 
-pub(crate) fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
+pub fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
     declared(header)?.0.module
 }
 
-pub(crate) fn library_contract_module_named(name: &str) -> Option<&'static str> {
+pub fn library_contract_module_named(name: &str) -> Option<&'static str> {
     lookup(|candidate| candidate == name)?.0.module
 }
 

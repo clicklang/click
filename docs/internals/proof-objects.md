@@ -452,12 +452,16 @@ context covering every case of that arm, since a nested split may have
 established facts only for its survivors. A refutation must cover the
 whole arm before it can retire that goal.
 
-For a selected post-return arm, the sequence stack owns the entire block.
+The sequence stack owns each post-return arm, both when the outcome
+selects one arm and when several paths share a continuation.
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
 continues with the contract goal. Later resource operations cannot change
 which goal an earlier step saw. An arm that rejoins checks the interface
-before its continuation runs.
+before its continuation runs. A resource operation returns control to
+the outcome checker at its own source position. The next goal-directed
+step can resume work on the interface. A nested private exit reuses the
+evidence already checked for its shared prefix.
 
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,

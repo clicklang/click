@@ -60,7 +60,9 @@ pub(super) fn tuple_type(components: &[Type]) -> Result<TypeParameterName, Strin
 
 /// The type of the tuple of values of the kernel types `components`.
 pub(super) fn program_tuple_type(components: &[ProgramType]) -> TypeParameterName {
-    TypeParameterName::of(&crate::surface::tuples::program_kernel_type(components))
+    TypeParameterName::of(&crate::program_types::tuples::program_kernel_type(
+        components,
+    ))
 }
 
 impl Context<'_> {
@@ -108,7 +110,7 @@ pub(super) fn tuple_field(
     }
     Ok(ProgramExpression::EnumField {
         value: Box::new(base),
-        variant: crate::surface::tuples::type_name(components.len()),
+        variant: crate::program_types::tuples::type_name(components.len()),
         index,
     })
 }
@@ -121,7 +123,7 @@ pub(super) fn tuple_value(
 ) -> ProgramExpression {
     ProgramExpression::EnumConstruct {
         enum_type: tuple_type,
-        variant: crate::surface::tuples::type_name(arity),
+        variant: crate::program_types::tuples::type_name(arity),
         fields: values,
     }
 }

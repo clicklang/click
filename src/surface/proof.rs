@@ -1910,9 +1910,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
     caller_owner: Option<&CallerSourceOwnerId>,
 ) -> Result<InitialClaimContext, ClickError> {
     let (mut state, arguments, entry_assumptions) =
-        if let Some(startup) = &parsed_function.program_entry_state {
+        if let Some(startup) = parsed_function.program_entry_state() {
             let state = crate::kernel::initialize_program_function_globals(
-                &startup.as_ref().clone().with_population_creation_tracking(),
+                &startup.clone().with_population_creation_tracking(),
                 &parsed_function.to_kernel_function(),
             );
             // Program startup is where this proof's memory history begins.

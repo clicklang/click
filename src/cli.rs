@@ -739,54 +739,7 @@ pub fn structured_tactic_budget_violations(events: &[VerificationEvent]) -> Vec<
         .collect()
 }
 
-/// The directory that holds `path`, which is `.` for a bare relative file name.
-///
-/// `Path::parent` returns an empty path for `a.click`, and an empty path names
-/// no directory: it cannot be canonicalized, joined as a project root, or
-/// handed to `git -C`. Every sidecar-relative lookup goes through here so a
-/// bare name and `./a.click` select the same directory.
-pub fn containing_directory(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
-/// Replaces `path` with `bytes` so readers see the old file or the new one,
-/// never a partial write: the bytes go to a fresh temporary file beside it,
-/// are synced, and are renamed over it. Creates the parent directory.
-pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let parent = containing_directory(path);
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("create directory `{}`: {error}", parent.display()))?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary = parent.join(format!(
-        ".{name}.tmp-{}-{}-{nanos}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| format!("create `{}`: {error}", temporary.display()))?;
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("write `{}`: {error}", temporary.display()))?;
-        fs::rename(&temporary, path)
-            .map_err(|error| format!("replace `{}`: {error}", path.display()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
-}
+pub use crate::source::{containing_directory, write_file_atomically};
 
 /// Reads the C sources a sidecar declares with `verifying`, relative to the
 /// sidecar's directory.
@@ -2018,7 +1971,7 @@ fn prepare_mdtest_inputs_with_policy(
         .filter(|directory| directory.join(crate::project::LOCK_NAME).is_file());
     if let Some(checked_in) = checked_in {
         copy_cpp_import(checked_in, &fixture.directory)?;
-    } else if !locked && let Ok(exporter) = crate::languages::cpp::runtime::resolve_exporter() {
+    } else if !locked && let Ok(exporter) = crate::languages::cpp::resolve_exporter() {
         // A fixture written outside the corpus, as a command test writes one,
         // has nothing checked in; the pinned exporter imports it directly.
         fixture.project.lock_with_cpp_exporter(Some(&exporter))?;

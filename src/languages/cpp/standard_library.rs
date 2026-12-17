@@ -64,7 +64,7 @@ const BINDINGS: &[AccessorBinding] = &[
 /// path; a library whose layout matches no binding binds none, and records
 /// that match more than one binding of an accessor bind it to neither, so an
 /// accessor is never misbound.
-pub(crate) fn model_accessors(
+pub fn model_accessors(
     layouts: &BTreeMap<String, RecordLayout>,
 ) -> BTreeMap<&'static str, &'static [&'static str]> {
     let mut accessors = BTreeMap::new();
@@ -421,7 +421,7 @@ pub(super) fn library_generic(axiom: &super::schema::CppAxiom) -> Option<String>
 /// Whether `generic`, a method's importer name, is a Click library
 /// template's method: such a template has no generic method in the import,
 /// only the instances its axioms are.
-pub(crate) fn is_library_generic(generic: &str) -> bool {
+pub fn is_library_generic(generic: &str) -> bool {
     super::names::path_name(&["std", "span<T>", "span<T *>"]) == generic
         || LIBRARY_FUNCTIONS
             .iter()

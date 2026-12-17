@@ -1,5 +1,6 @@
 use super::driver::branching::{SequenceEvent, SequenceStack};
 use super::proof_object::ProofCheckpoint;
+use super::smart_closures::ReturnInterface;
 use super::*;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
@@ -613,6 +614,38 @@ pub(in crate::surface::proof) struct ReturnCoverage {
     pub(in crate::surface::proof) matches: BTreeMap<usize, super::proof_object::OutcomeMatchCases>,
 }
 
+/// Selected and shared arms dispatch the same source operations. A
+/// nested private path can inherit a shared prefix, in which case the
+/// outcome cursor publishes its evidence instead of running it again.
+fn check_return_interface_step<'a>(
+    state: &Proof<'a>,
+    active: &mut Option<ReturnInterface<'a>>,
+    goal: impl FnOnce() -> SyntaxProposition,
+    step: &DeferredPostExecutionTactic,
+    prefix: Option<&mut ReturnPrefix<'a>>,
+) -> Result<bool, ClickError> {
+    let Some(tactic) = return_arm_source_step(step) else {
+        return Ok(false);
+    };
+    if prefix.is_none() && state.has_checked_sequence_step(step.source_index) {
+        return Ok(false);
+    }
+    let active = match active {
+        Some(active) => active,
+        None => active.insert(ReturnInterface::open(state, goal())?),
+    };
+    let marker = prefix.as_ref().map(|_| active.current().checkpoint());
+    active.step(&tactic, step.source_index)?;
+    if let (Some(prefix), Some(marker)) = (prefix, marker) {
+        let checked = active.current().certificate_since(&marker)?;
+        prefix.steps.insert(
+            step.source_index,
+            super::proof_object::ReturnStepEvidence::new(active.current(), checked),
+        );
+    }
+    Ok(true)
+}
+
 fn interpret_return_split<'a>(
     root: Proof<'a>,
     step: &DeferredPostExecutionTactic,
@@ -622,7 +655,7 @@ fn interpret_return_split<'a>(
     prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
 ) -> Result<crate::surface::proof::driver::branching::ArmResult<Proof<'a>, ()>, ClickError> {
     use super::smart_closures::ReturnJoinFacts;
-    use crate::surface::proof::driver::branching::{ArmResult, interpret_arms, interpret_sequence};
+    use crate::surface::proof::driver::branching::{ArmResult, interpret_arms, interpret_block};
     let (root, name, assertions, written, arms, cases) = match &step.tactic {
         PostExecutionTactic::Match { source, arms, .. } => {
             let partition = coverage
@@ -757,7 +790,6 @@ fn interpret_return_split<'a>(
         |(index, ((arm, steps), group))| {
             let (mut paths, slots): (Vec<_>, Vec<_>) = group.into_iter().unzip();
             let private = !paths.iter().any(|cursor| cursor.continues);
-            let mut prefix = inherited.clone();
             let mut binds_locals = false;
             // A private contract cursor takes over at the last fork on
             // its route. Everything up to that point belongs to this block.
@@ -769,95 +801,89 @@ fn interpret_return_split<'a>(
                     !private && items.iter().any(|a| matches!(a, ProofAssertion::Fact(_)))
                 })
                 .map(super::checked_drivers::return_interface_facts);
-            // A goal-directed operation starts the ordinary proposition
-            // proof of the interface. Its preceding operations still run on
-            // the arm's outcome, including resource changes and nested forks.
-            let operations = steps.iter().take_while(|child| {
-                interface.is_none()
-                    || matches!(
+            let interface_error = |error: ClickError| match &interface {
+                Some(goal) => error.with_context(format!(
+                    "`{name} ensuring` did not establish fact `{}`",
+                    crate::surface::printing::source_click_proposition(goal)
+                )),
+                None => error,
+            };
+            let mut sequence = interpret_block(
+                (arm, inherited.clone()),
+                steps,
+                |(state, prefix), active: &mut Option<ReturnInterface<'a>>, child| {
+                    if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
+                        binds_locals |= deferred_value_binders(tactic).next().is_some();
+                    }
+                    let Some(goal) = &interface else {
+                        return Ok(false);
+                    };
+                    if active.is_none() && state.facts().holds_false() {
+                        return Ok(false);
+                    }
+                    check_return_interface_step(state, active, || goal.clone(), child, Some(prefix))
+                        .map_err(interface_error)
+                },
+                |(mut state, mut prefix), active, child| {
+                    let joining = child.is_none();
+                    let active = match (active, &interface) {
+                        (None, Some(goal)) if joining && !state.facts().holds_false() => Some(
+                            ReturnInterface::open(&state, goal.clone()).map_err(interface_error)?,
+                        ),
+                        (active, _) => active,
+                    };
+                    if let Some(active) = active {
+                        let (next, certificate) =
+                            active.resume(joining).map_err(interface_error)?;
+                        state = next;
+                        for path in &mut paths {
+                            path.body.extend_from_slice(certificate.steps());
+                        }
+                    }
+                    let Some(child) = child else {
+                        return Ok(ArmResult::continuing((state, prefix), ()));
+                    };
+                    if private
+                        && (paths.iter().all(|cursor| cursor.edges.len() == 0)
+                            || matches!(
+                                child.tactic,
+                                PostExecutionTactic::Leaf(ProofTactic::Finish)
+                            ))
+                    {
+                        // The private cursor owns the remaining contract proof.
+                        return Ok(ArmResult::continuing((state, prefix), ()).finish());
+                    }
+                    let state = state.at_source_tactic(child.source_index);
+                    if matches!(
                         child.tactic,
                         PostExecutionTactic::If { .. }
                             | PostExecutionTactic::Match {
                                 exclusions: None,
                                 ..
                             }
-                    )
-                    || (!child.tactic.enters_contract_cursor()
-                        && !matches!(
-                            child.tactic,
-                            PostExecutionTactic::Leaf(ProofTactic::Rewrite(_))
-                        ))
-            });
-            let mut sequence = interpret_sequence(arm, operations, |state, child| {
-                if private
-                    && (paths.iter().all(|cursor| cursor.edges.len() == 0)
-                        || matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
-                {
-                    // The private cursor owns the remaining contract proof.
-                    return Ok(ArmResult::continuing(state, ()).finish());
-                }
-                let state = state.at_source_tactic(child.source_index);
-                if matches!(
-                    child.tactic,
-                    PostExecutionTactic::If { .. }
-                        | PostExecutionTactic::Match {
-                            exclusions: None,
-                            ..
-                        }
-                ) {
-                    prefix.end = Some(state.clone());
-                    prefixes.insert(child.source_index, prefix.clone());
-                    return interpret_return_split(
-                        state, child, &mut paths, &prefix, coverage, prefixes,
+                    ) {
+                        prefix.end = Some(state.clone());
+                        prefixes.insert(child.source_index, prefix.clone());
+                        return interpret_return_split(
+                            state, child, &mut paths, &prefix, coverage, prefixes,
+                        )?
+                        .try_map_state(|next| Ok((next, prefix)));
+                    }
+                    let (next, certificate) = check_return_operation(state, child)?;
+                    prefix.steps.insert(
+                        child.source_index,
+                        super::proof_object::ReturnStepEvidence::new(&next, certificate.clone()),
                     );
-                }
-                if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
-                    binds_locals |= deferred_value_binders(tactic).next().is_some();
-                }
-                let (next, certificate) = check_return_operation(state, child)?;
-                prefix.steps.insert(
-                    child.source_index,
-                    super::proof_object::ReturnStepEvidence::new(&next, certificate.clone()),
-                );
-                for path in &mut paths {
-                    path.body.extend_from_slice(certificate.steps());
-                }
-                let closed = matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Close))
-                    && next.facts().holds_false();
-                let result = ArmResult::continuing(next, ());
-                Ok(if closed { result.refute() } else { result })
-            })?;
-            if let Some(end) = sequence.continuation.as_mut()
-                && let Some(goal) = interface
-                && !end.facts().holds_false()
-            {
-                let tail = &steps[sequence.evidence.len()..];
-                let tactics = tail
-                    .iter()
-                    .map(|step| {
-                        return_arm_source_step(step).ok_or_else(|| {
-                            end.step_error(format!("expected a proof of the {name} interface"))
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let sites = tail
-                    .iter()
-                    .map(|step| end.site().at_source_tactic(step.source_index))
-                    .collect::<Vec<_>>();
-                let (proved, certificate) = end
-                    .driver()
-                    .check_interface_arm(goal.clone(), &tactics, &sites, !implicit_solve_disabled())
-                    .map_err(|error| {
-                        error.with_context(format!(
-                            "`{name} ensuring` did not establish fact `{}`",
-                            crate::surface::printing::source_click_proposition(&goal)
-                        ))
-                    })?;
-                *end = proved;
-                for path in &mut paths {
-                    path.body.extend_from_slice(certificate.steps());
-                }
-            }
+                    for path in &mut paths {
+                        path.body.extend_from_slice(certificate.steps());
+                    }
+                    let closed =
+                        matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Close))
+                            && next.facts().holds_false();
+                    let result = ArmResult::continuing((next, prefix), ());
+                    Ok(if closed { result.refute() } else { result })
+                },
+            )?;
             for (path, slot) in paths.iter_mut().zip(slots) {
                 let count = if matches!(step.tactic, PostExecutionTactic::Match { .. }) {
                     1
@@ -878,11 +904,11 @@ fn interpret_return_split<'a>(
             } else if sequence
                 .continuation
                 .as_ref()
-                .is_some_and(|end| end.facts().holds_false())
+                .is_some_and(|(end, _)| end.facts().holds_false())
             {
                 sequence = sequence.refute();
             }
-            sequence.map(|_| ()).try_map_state(|mut end| {
+            sequence.try_map_state(|(mut end, _)| {
                 let mut facts = ReturnJoinFacts::default();
                 end.check_return_restoration(&root, name)?;
                 if let Some(assertions) = &assertions
@@ -1065,7 +1091,7 @@ fn next_checked_post_execution_tactic<'a>(
     path_index: usize,
     routed_by_arm: bool,
 ) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
-    let mut goal: Option<super::smart_closures::ReturnInterface<'_>> = None;
+    let mut goal = None;
     while let Some(event) = pending.next_with_interface(|boundary, step| {
         let assertions = match boundary {
             ReturnBoundary::EndMatchArm { assertions, .. } => *assertions,
@@ -1078,20 +1104,13 @@ fn next_checked_post_execution_tactic<'a>(
         let Some(assertions) = assertions else {
             return Ok(false);
         };
-        let Some(tactic) = return_arm_source_step(step) else {
-            return Ok(false);
-        };
-        let active = match &mut goal {
-            Some(active) => active,
-            None => {
-                let scope = required_outcome(proof)?
-                    .driver()
-                    .open_have(super::checked_drivers::return_interface_facts(assertions))?;
-                goal.insert(super::smart_closures::ReturnInterface::new(scope))
-            }
-        };
-        active.step(&tactic, step.source_index)?;
-        Ok::<_, ClickError>(true)
+        check_return_interface_step(
+            required_outcome(proof)?,
+            &mut goal,
+            || super::checked_drivers::return_interface_facts(assertions),
+            step,
+            None,
+        )
     })? {
         if let Some(active) = goal.take() {
             let joining = matches!(

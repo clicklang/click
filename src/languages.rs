@@ -119,7 +119,7 @@ pub enum PreparedProgram {
     Rust(rust::PreparedRustImport),
 }
 impl PreparedProgram {
-    pub(crate) fn prepare_execution(&self) -> Result<std::sync::Arc<PreparedExecution>, String> {
+    pub fn prepare_execution(&self) -> Result<std::sync::Arc<PreparedExecution>, String> {
         match self {
             Self::Cpp(import) => import.prepared_execution(),
             Self::CppLinked(program) => program.prepared_execution(),
@@ -136,7 +136,7 @@ impl PreparedProgram {
         }
     }
     /// The source a function of the program belongs to.
-    pub(crate) fn source_of(&self, function: &str) -> &str {
+    pub fn source_of(&self, function: &str) -> &str {
         match self {
             Self::Cpp(p) => p.logical_source(),
             Self::CppLinked(p) => p.source_of(function).unwrap_or_default(),
@@ -209,7 +209,7 @@ impl ExecutionCache {
 /// A frontend's checked execution and contract-facing metadata. Language-specific
 /// interpretation is complete before the shared verifier consumes this package.
 #[derive(Clone, Debug)]
-pub(crate) struct PreparedExecution {
+pub struct PreparedExecution {
     pub functions: Vec<crate::languages::interface::ImportedFunction>,
     pub layouts: std::collections::BTreeMap<String, crate::languages::interface::RecordLayout>,
     /// Click `extern` contracts the frontend supplies for library functions

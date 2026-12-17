@@ -8790,9 +8790,9 @@ fn program_entry_collects_data_only_private_and_uncalled_local_storage() {
     let parsed =
         crate::surface::verification::parse_verified_sources(&file, &sources.into_iter().collect())
             .unwrap();
-    let startup = parsed["main"].1.program_entry_state.as_ref().unwrap();
+    let startup = parsed["main"].1.program_entry_state().unwrap();
     assert_eq!(startup.resources().facts().len(), 3);
-    assert!(parsed["unused"].1.program_entry_state.is_none());
+    assert!(parsed["unused"].1.program_entry_state().is_none());
     verify_c_sources(click_source, &sources).unwrap();
 }
 
@@ -19787,7 +19787,7 @@ fn qualified_static_struct_startup_and_expansion() {
         super::super::verification::parse_click_file_with_c_sources(source, &sources).unwrap();
     let map = sources.iter().copied().collect();
     let parsed = super::super::verification::parse_verified_sources(&file, &map).unwrap();
-    let state = parsed["main"].1.program_entry_state.as_ref().unwrap();
+    let state = parsed["main"].1.program_entry_state().unwrap();
     assert_eq!(
         state.memory().load(&SymbolicMemory::global_pointer(
             crate::kernel::BindingName::Static(crate::kernel::StaticBindingId::new(

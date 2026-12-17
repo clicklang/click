@@ -318,13 +318,21 @@ pub(in crate::surface::proof) struct ReturnInterface<'a> {
 }
 
 impl<'a> ReturnInterface<'a> {
-    pub(in crate::surface::proof) fn new(scope: ProofScope<'a>) -> Self {
-        Self {
+    pub(in crate::surface::proof) fn open(
+        state: &Proof<'a>,
+        goal: SyntaxProposition,
+    ) -> Result<Self, ClickError> {
+        let scope = state.driver().open_have(goal)?;
+        Ok(Self {
             progress: ArmProgress::new(scope.body()),
             current: scope.body().clone(),
             scope,
             closer: None,
-        }
+        })
+    }
+
+    pub(in crate::surface::proof) fn current(&self) -> &Proof<'a> {
+        &self.current
     }
 
     pub(in crate::surface::proof) fn step(
@@ -652,31 +660,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
         }
         Ok(checked)
-    }
-
-    pub(in crate::surface::proof) fn check_interface_arm(
-        &self,
-        proposition: SyntaxProposition,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        implicit_tail: bool,
-    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
-        let scope = self.open_have(proposition)?;
-        let entry = scope.body();
-        let mut end = ArmProgress::new(entry);
-        let mut pending = None;
-        let completed = entry.driver().run_linear_script(
-            tactics,
-            sites,
-            &mut None,
-            Some(&mut pending),
-            implicit_tail,
-            false,
-            None,
-            Some(&mut end),
-            None,
-        )?;
-        Self::join_interface(scope, completed, pending, end)
     }
 
     fn join_interface(
