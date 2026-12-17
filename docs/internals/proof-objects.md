@@ -429,6 +429,14 @@ first arm’s continuation. With one survivor the driver resumes that arm.
 With two it checks the join interface. When neither survives, the iteration
 proof still records the private exits and refutations.
 
+A live arm carries its enclosing goal through nested splits. At sequence
+end the interpreter either hands a live frontier to the join or calls the
+goal's completion operation. A finishing function arm runs to function
+exit. A finishing maintenance arm completes one iteration. Switch dispatch
+checks the selected label before starting each arm certificate. The
+iteration proof reserves a block for each label, so a private back edge
+or early return receives its own closer even when other labels rejoin.
+
 Pure proposition proofs use the same arm and sequence interpreter as
 post-return proofs. For `if`, `cases` and `match`, each arm retains the
 kernel proof needed to focus its sibling and build the split certificate.

@@ -29,6 +29,7 @@ pub(in crate::surface::proof) enum IterationSplit {
     Logical(ProofCaseCondition, Option<Vec<ProofAssertion>>),
     Match(Arc<ProofMatch>),
     Branch(Option<Vec<ProofAssertion>>),
+    Switch(Vec<Option<i64>>, Option<Vec<ProofAssertion>>),
     Outcomes(Option<Vec<ProofAssertion>>, [Option<String>; 2]),
     Otherwise,
 }
@@ -148,6 +149,7 @@ impl IterationProof {
         self.capture(proof)?;
         let width = match &kind {
             IterationSplit::Match(source) => source.arms.len(),
+            IterationSplit::Switch(labels, _) => labels.len(),
             IterationSplit::Otherwise => 1,
             _ => 2,
         };
@@ -221,6 +223,13 @@ impl IterationProof {
                             IterationSplit::Logical(condition, ensuring) => {
                                 condition.step(ensuring, child(0), child(1))
                             }
+                            IterationSplit::Switch(labels, ensuring) => ProofStep::Dispatch {
+                                arms: (0..labels.len()).map(&mut child).collect(),
+                                labels: DispatchLabels::Switch(labels),
+                                ensuring,
+                                finished: Vec::new(),
+                                continuation: None,
+                            },
                             IterationSplit::Branch(ensuring) => ProofStep::Branch {
                                 ensuring,
                                 then_proof: Box::new(child(0)),

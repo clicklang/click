@@ -2524,6 +2524,43 @@ fn maintenance_pair<'a, A>(
     })
 }
 
+/// Check the implicit C tail only after the interpreter hands this path
+/// to the iteration goal. Its leaves reserve independent back-edge proofs.
+fn complete_iteration<'a>(
+    mut proof: Proof<'a>,
+    last_tactic: MaintenanceLocation,
+    claim_label: &crate::surface::ClaimId,
+    leaves: &mut Vec<Proof<'a>>,
+    tree: &mut IterationProof,
+    unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
+) -> Result<MaintenanceResult<'a>, ClickError> {
+    if proof.is_at_region_boundary() {
+        tree.leaf(&proof, leaves.len())?;
+        leaves.push(proof.clone());
+    } else if proof.execution_view().is_ok_and(|view| {
+        matches!(
+            view.frontier.position,
+            FrontierPosition::StatementEntry { .. }
+        )
+    }) {
+        proof = proof.restore_maintenance_scopes()?;
+        match walk_loop_body(proof.clone(), tree, leaves.len()) {
+            Ok(completed) => leaves.extend(completed),
+            // Preserve diagnostics until the other paths have checked their back edges.
+            Err(error) => unfinished.push(UnfinishedPreservationPath {
+                proof: proof.clone(),
+                last_tactic,
+                walk_failure: Some(error.raw_summary().to_string()),
+            }),
+        }
+    } else {
+        return Err(ClickError::new(format!(
+            "`{claim_label}` must execute exactly one complete loop-body iteration, ending at the body's end, a `continue`, a `break`, or the loop's test when it is false"
+        )));
+    }
+    Ok(ArmResult::continuing(None, proof).finish())
+}
+
 /// Run a maintenance block once. Nested arms return their live frontier
 /// to the split that owns them. Only the parent runs the shared suffix.
 #[allow(clippy::too_many_arguments)]
@@ -2688,54 +2725,22 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 }
                 let transferred = proof.is_at_region_boundary()
                     && proof.execution_view()?.frontier.loop_control != LoopControlExit::BodyEnd;
-                match cursor.end(transferred) {
-                    std::ops::ControlFlow::Continue(()) => {
+                match cursor.end(proof, transferred, |proof, owner| {
+                    complete_iteration(
+                        leave_bounded_arm(proof, owner)?,
+                        last_tactic,
+                        claim_label,
+                        leaves,
+                        tree,
+                        unfinished,
+                    )
+                }) {
+                    std::ops::ControlFlow::Continue(proof) => {
                         tree.capture(&proof)?;
-                        return Ok(ArmResult::continuing(last_tactic, proof));
+                        Ok(ArmResult::continuing(last_tactic, proof))
                     }
-                    std::ops::ControlFlow::Break(owner) => {
-                        proof = leave_bounded_arm(proof, owner)?;
-                    }
+                    std::ops::ControlFlow::Break(completed) => completed,
                 }
-                if !proof.is_at_region_boundary() {
-                    // One certified iteration is a path that reaches the
-                    // body's end, a `continue`, or a `break`. A path that
-                    // stops anywhere else has not been proved at all. A
-                    // script still being written stops inside the body; it
-                    // is set aside so the region's other paths still run
-                    // and the finished ones still close their back edges,
-                    // and the frontier it reached is reported after that
-                    // (`describe_unfinished_preservation`). Anything else is
-                    // a complete-but-wrong body.
-                    if proof.execution_view().is_ok_and(|view| {
-                        matches!(
-                            view.frontier.position,
-                            FrontierPosition::StatementEntry { .. }
-                        )
-                    }) {
-                        // The script ran out before the body did: the rest
-                        // of the body runs as the automatic closer runs a
-                        // whole one, and each path it reaches closes its
-                        // back edge like a written one. A rest that does not
-                        // run reports the frontier the script reached.
-                        proof = proof.restore_maintenance_scopes()?;
-                        match walk_loop_body(proof.clone(), tree, leaves.len()) {
-                            Ok(completed) => leaves.extend(completed),
-                            Err(error) => unfinished.push(UnfinishedPreservationPath {
-                                proof: proof.clone(),
-                                last_tactic,
-                                walk_failure: Some(error.raw_summary().to_string()),
-                            }),
-                        }
-                        return Ok(ArmResult::continuing(None, proof).finish());
-                    }
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` must execute exactly one complete loop-body iteration, ending at the body's end, a `continue`, a `break`, or the loop's test when it is false"
-                    )));
-                }
-                tree.leaf(&proof, leaves.len())?;
-                leaves.push(proof.clone());
-                return Ok(ArmResult::continuing(None, proof).finish());
             }
             InternalProofNode::Linear {
                 tactics,
@@ -2936,7 +2941,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 let finished = advance_preservation_region(
                                     guard.proof,
                                     &region,
-                                    LiveArm::new(None, None),
+                                    LiveArm::iteration(None, None),
                                     expansion_capture.as_deref_mut(),
                                     proof_site,
                                     owning_source_index,
@@ -3116,29 +3121,89 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 branch,
                 continuation,
             } => {
-                let (advanced, progress) = advance_switch_branch(
+                let SwitchPlan {
                     proof,
-                    branch,
-                    *index,
-                    *source_index,
-                    continuation,
-                    None,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    0,
-                    None,
-                )?
-                .map_err(|_| {
-                    ClickError::new("switch `branch` arms did not complete their loop proof")
-                })?;
-                proof = advanced;
-                if progress.consumed() {
-                    tree.leaf(&proof, leaves.len())?;
-                    leaves.push(proof.clone());
-                    return Ok(ArmResult::continuing(None, proof).finish());
-                }
-                Ok(ArmResult::continuing(Some((*index, "branch")), proof))
+                    labels,
+                    partition,
+                    conditions,
+                    bodies,
+                } = prepare_switch(proof, branch, *index, *source_index)?;
+                let slots = tree.split(
+                    &proof,
+                    IterationSplit::Switch(labels, branch.ensuring.clone()),
+                )?;
+                let dispatch = Dispatch {
+                    partition: partition.as_ref(),
+                    conditions: &conditions,
+                    switch_index: Some(*index),
+                };
+                let mut departures = Departures::default();
+                let checked = interpret_partition(
+                    bodies.iter().enumerate(),
+                    |(slot, body)| {
+                        let Some(entered) = dispatch.enter(
+                            &proof,
+                            slot,
+                            body,
+                            expansion_capture.as_deref_mut(),
+                            proof_site,
+                        )?
+                        else {
+                            return Ok::<_, ClickError>(None);
+                        };
+                        tree.enter(slots, slot, &entered)?;
+                        let result = advance_preservation_region(
+                            entered,
+                            body,
+                            cursor.child(()),
+                            expansion_capture.as_deref_mut(),
+                            proof_site,
+                            owning_source_index,
+                            claim_label,
+                            leaves,
+                            tree,
+                            unfinished,
+                            Some((*index, "branch")),
+                        )?;
+                        departures |= result.departures;
+                        Ok(Some((slot, result)))
+                    },
+                    |(_, arm)| arm.continuation.is_none(),
+                )?;
+                let live = match checked {
+                    Partition::Complete(_) => {
+                        if !ends_after_split(continuation) {
+                            return Err(proof.no_split_continuation("branch"));
+                        }
+                        return Ok(ArmResult {
+                            continuation: None,
+                            evidence: proof,
+                            departures,
+                        });
+                    }
+                    Partition::Continue(live) | Partition::Mixed { live, .. } => live,
+                };
+                let live = live
+                    .into_iter()
+                    .map(|(slot, arm)| {
+                        Ok(CheckedCaseGroup {
+                            indices: vec![slot],
+                            proof: arm
+                                .evidence
+                                .restore_execution_tactic_attribution(&proof)?
+                                .restore_branch_local_scope_from(&proof),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, ClickError>>()?;
+                let joined = join_live_cases(
+                    &proof,
+                    live,
+                    "branch",
+                    &|indices| dispatch_condition(&conditions, indices),
+                    branch.ensuring.as_deref(),
+                )?;
+                tree.resume(slots, &joined.proof)?;
+                Ok(ArmResult::continuing(Some((*index, "branch")), joined.proof).after(departures))
             }
             InternalProofNode::Branch {
                 index,
@@ -3357,7 +3422,7 @@ fn advance_maintenance_branch<'a>(
             let checked = advance_preservation_region(
                 focused,
                 arm,
-                LiveArm::new(Some(EnclosingArm::bounded(&record, take_then)), Some(())),
+                LiveArm::iteration(Some(EnclosingArm::bounded(&record, take_then)), Some(())),
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
@@ -4597,7 +4662,7 @@ fn advance_live_region<'a, 'n>(
             Ok(checked)
         }
     };
-    let mut cursor = LiveArm::new(enclosing_arm, finish_evidence);
+    let mut cursor = LiveArm::function(enclosing_arm, finish_evidence);
     let mut siblings = Vec::new();
     let advance = |mut proof: Proof<'a>, region: &'n InternalProofNode| {
         let enclosing_arm = cursor.owner();
@@ -4673,9 +4738,11 @@ fn advance_live_region<'a, 'n>(
                 branch_continuation = None;
             }
             InternalProofNode::Done => {
-                if cursor.finishing() {
-                    proof = driven!(finish_terminal_if_arm(proof));
-                }
+                let proof = match cursor.end(proof, false, |proof, _| finish_terminal_if_arm(proof))
+                {
+                    std::ops::ControlFlow::Continue(proof) => proof,
+                    std::ops::ControlFlow::Break(completed) => driven!(completed),
+                };
                 return Ok(Ok((proof, ExecutionNext::Complete)));
             }
             InternalProofNode::Linear {
@@ -5181,7 +5248,7 @@ fn advance_live_region<'a, 'n>(
                     CaseProgress::Tail(right) => {
                         siblings.push((record, owner));
                         proof = right;
-                        cursor = LiveArm::new(enclosing_arm, Some(FinishEvidence::Written));
+                        cursor = LiveArm::function(enclosing_arm, Some(FinishEvidence::Written));
                         skip_first = consumed_leading_steps;
                         return Ok(Ok((proof, ExecutionNext::Enter(else_branch))));
                     }
@@ -5325,19 +5392,7 @@ fn interpret_execution_partition<'a>(
         Ok(Partition::Continue(live)) => (live, None),
         Ok(Partition::Mixed { live, finished }) => (live, Some(finished)),
     };
-    if live
-        .iter()
-        .skip(1)
-        .any(|arm| !same_live_execution_point(&live[0].proof, &arm.proof))
-    {
-        return Err(owner.step_error(format!("the arms of this proof `{tactic}` end at different program points, so they cannot rejoin")));
-    }
-    let mut continuing = reduce_checked_cases(owner, live, &condition, ensuring)?;
-    if continuing.indices.len() == 1
-        && let Some(assertions) = ensuring
-    {
-        continuing.proof = continuing.proof.check_sole_arm_interface(assertions)?;
-    }
+    let continuing = join_live_cases(owner, live, tactic, &condition, ensuring)?;
     let Some(mut finished) = finished else {
         return Ok(Ok(CheckedPartition {
             proof: continuing.proof,
@@ -5397,6 +5452,29 @@ fn interpret_execution_partition<'a>(
     }))
 }
 
+fn join_live_cases<'a>(
+    owner: &Proof<'a>,
+    live: Vec<CheckedCaseGroup<'a>>,
+    tactic: &'static str,
+    condition: &impl Fn(&[usize]) -> SyntaxProposition,
+    ensuring: Option<&[ProofAssertion]>,
+) -> Result<CheckedCaseGroup<'a>, ClickError> {
+    if live
+        .iter()
+        .skip(1)
+        .any(|arm| !same_live_execution_point(&live[0].proof, &arm.proof))
+    {
+        return Err(owner.step_error(format!("the arms of this proof `{tactic}` end at different program points, so they cannot rejoin")));
+    }
+    let mut continuing = reduce_checked_cases(owner, live, condition, ensuring)?;
+    if continuing.indices.len() == 1
+        && let Some(assertions) = ensuring
+    {
+        continuing.proof = continuing.proof.check_sole_arm_interface(assertions)?;
+    }
+    Ok(continuing)
+}
+
 /// Resolve the labels at the checked C frontier. The generated proof split
 /// supplies the dispatch conditions and each leaf runs the ordinary checked
 /// switch dispatch once, before any tactic written in that arm.
@@ -5450,14 +5528,6 @@ fn switch_branch_region(
     for arm in &branch.arms {
         let body = build_internal_proof_at(&arm.tactics, index + 1, next_source)?;
         next_source += source_tactic_count(&arm.tactics);
-        let body = InternalProofNode::Linear {
-            tactics: vec![IndexedTactic {
-                index,
-                source_index: SWITCH_DISPATCH_SITE,
-                tactic: ProofTactic::Step,
-            }],
-            continuation: ProofContinuation::new(body),
-        };
         let Some(label) = arm.label else {
             default = Some(body);
             continue;
@@ -5491,20 +5561,20 @@ fn switch_branch_region(
     Ok((conditions, bodies))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn advance_switch_branch<'a>(
+struct SwitchPlan<'a> {
+    proof: Proof<'a>,
+    labels: Vec<Option<i64>>,
+    partition: Option<Arc<crate::kernel::proof::CheckedProofCasePartition>>,
+    conditions: Vec<SyntaxProposition>,
+    bodies: Vec<InternalProofNode>,
+}
+
+fn prepare_switch<'a>(
     proof: Proof<'a>,
     branch: &ProofSwitchBranch,
     index: usize,
     source_index: usize,
-    continuation: &InternalProofNode,
-    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
-) -> Driven<(Proof<'a>, PartitionProgress)> {
+) -> Result<SwitchPlan<'a>, ClickError> {
     let proof = proof
         .at_source_tactic(source_index)
         .with_execution_tactic_index(index)?;
@@ -5530,9 +5600,93 @@ fn advance_switch_branch<'a>(
         .filter_map(|arm| arm.label.map(Some))
         .chain([None])
         .collect();
+    Ok(SwitchPlan {
+        proof,
+        labels,
+        partition,
+        conditions,
+        bodies,
+    })
+}
+
+fn dispatch_condition(conditions: &[SyntaxProposition], indices: &[usize]) -> SyntaxProposition {
+    indices
+        .iter()
+        .map(|&index| conditions[index].clone())
+        .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
+        .expect("nonempty case group")
+}
+
+/// A C selector is checked once on entry, before either goal starts its
+/// arm certificate. Logical cases start directly in the checked case.
+struct Dispatch<'s> {
+    partition: Option<&'s Arc<crate::kernel::proof::CheckedProofCasePartition>>,
+    conditions: &'s [SyntaxProposition],
+    switch_index: Option<usize>,
+}
+
+impl Dispatch<'_> {
+    fn enter<'a>(
+        &self,
+        proof: &Proof<'a>,
+        slot: usize,
+        body: &InternalProofNode,
+        capture: Option<&mut ExpansionCapture>,
+        proof_site: Option<&ProofSite>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        let entered = if let Some(partition) = self.partition {
+            if partition.case_is_excluded(slot) {
+                note_dropped_execution_region(capture, proof_site, body);
+                return Ok(None);
+            }
+            proof.enter_dispatch_case(partition.clone(), slot, &self.conditions[slot])?
+        } else {
+            proof.clone()
+        };
+        if let Some(index) = self.switch_index {
+            let selection = IndexedTactic {
+                index,
+                source_index: SWITCH_DISPATCH_SITE,
+                tactic: ProofTactic::Step,
+            };
+            return advance_focused_execution_arm(
+                entered,
+                &[selection],
+                None,
+                None,
+                SWITCH_DISPATCH_SITE,
+            )?
+            .map(Some)
+            .map_err(|_| proof.step_error("could not enter the selected switch label"));
+        }
+        Ok(Some(entered))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_switch_branch<'a>(
+    proof: Proof<'a>,
+    branch: &ProofSwitchBranch,
+    index: usize,
+    source_index: usize,
+    continuation: &InternalProofNode,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
+    expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
+    scope_exit: Option<ScopeExit<'_, 'a>>,
+) -> Driven<(Proof<'a>, PartitionProgress)> {
+    let SwitchPlan {
+        proof,
+        labels,
+        partition,
+        conditions,
+        bodies,
+    } = prepare_switch(proof, branch, index, source_index)?;
     advance_dispatch_arms(
         proof,
-        Some(labels),
+        Some((index, labels)),
         partition,
         conditions,
         bodies.iter().collect(),
@@ -5622,7 +5776,7 @@ fn advance_execution_cases<'a>(
 #[allow(clippy::too_many_arguments)]
 fn advance_dispatch_arms<'a>(
     proof: Proof<'a>,
-    switch: Option<Vec<Option<i64>>>,
+    switch: Option<(usize, Vec<Option<i64>>)>,
     partition: Option<Arc<crate::kernel::proof::CheckedProofCasePartition>>,
     conditions: Vec<SyntaxProposition>,
     bodies: Vec<&InternalProofNode>,
@@ -5637,6 +5791,11 @@ fn advance_dispatch_arms<'a>(
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let tactic = if switch.is_some() { "branch" } else { "cases" };
     let (marker, parent) = proof.dispatch_checkpoint();
+    let dispatch = Dispatch {
+        partition: partition.as_ref(),
+        conditions: &conditions,
+        switch_index: switch.as_ref().map(|(index, _)| *index),
+    };
     let mut certificates = Vec::new();
     let CheckedPartition {
         proof: mut joined,
@@ -5648,16 +5807,13 @@ fn advance_dispatch_arms<'a>(
         0..bodies.len(),
         |slot, mut capture| {
             let body = bodies[slot];
-            let entered = if let Some(partition) = &partition {
-                if partition.case_is_excluded(slot) {
-                    note_dropped_execution_region(capture.as_deref_mut(), proof_site, body);
-                    certificates.push(ProofCertificate::from_steps(Vec::new())?);
-                    return Ok(Ok(None));
-                }
-                proof.enter_dispatch_case(partition.clone(), slot, &conditions[slot])?
-            } else {
-                proof.clone()
+            let Some(entered) =
+                dispatch.enter(&proof, slot, body, capture.as_deref_mut(), proof_site)?
+            else {
+                certificates.push(ProofCertificate::from_steps(Vec::new())?);
+                return Ok(Ok(None));
             };
+            let arm_marker = entered.checkpoint();
             let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
                 entered,
                 enclosing_arm,
@@ -5670,21 +5826,11 @@ fn advance_dispatch_arms<'a>(
                 Some(FinishEvidence::Written),
                 false
             ));
-            let mut certificate = advanced.execution_match_arm_certificate(&marker)?;
-            if switch.is_some() && matches!(certificate.steps().first(), Some(ProofStep::Step)) {
-                certificate.steps_mut().remove(0);
-            }
-            certificates.push(certificate);
+            certificates.push(advanced.execution_match_arm_certificate(&arm_marker)?);
             Ok(Ok(Some(advanced.restore_branch_local_scope_from(&proof))))
         },
         tactic,
-        |indices| {
-            indices
-                .iter()
-                .map(|&index| conditions[index].clone())
-                .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
-                .expect("nonempty case group")
-        },
+        |indices| dispatch_condition(&conditions, indices),
         ensuring,
         continuation,
         expansion_capture,
@@ -5697,7 +5843,7 @@ fn advance_dispatch_arms<'a>(
         (&marker, parent),
         ProofStep::Dispatch {
             labels: match switch {
-                Some(labels) => DispatchLabels::Switch(labels),
+                Some((_, labels)) => DispatchLabels::Switch(labels),
                 None => DispatchLabels::Cases(conditions),
             },
             ensuring: ensuring.map(<[_]>::to_vec),

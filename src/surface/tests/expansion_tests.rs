@@ -469,6 +469,14 @@ fn nested_logical_finishes_replay_inside_a_c_branch() {
         ("mdtests/finish_nested_c_branch.md", result),
         ("mdtests/finish_nested_c_dispatch.md", result),
         (
+            "mdtests/switch_finish_maintenance.md",
+            "ensures result == 0;",
+        ),
+        (
+            "mdtests/switch_mixed_maintenance.md",
+            "ensures result == 0;",
+        ),
+        (
             "mdtests/finish_nested_maintenance.md",
             "ensures result == 0;",
         ),
