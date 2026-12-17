@@ -9,7 +9,7 @@ use crate::kernel::proof::{
     PropositionIdentityKey, proposition_identity_key, proposition_with_canonical_binders,
     propositions_are_alpha_equal,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum ConjunctKey {
@@ -187,7 +187,6 @@ impl ReturnJoinFacts {
 struct ConjunctArms<'proof, 'a, 'source> {
     parent: &'proof Proof<'a>,
     arms: &'source [ProofAllArm],
-    written: HashMap<&'source SyntaxProposition, VecDeque<usize>>,
     lowered: Option<BTreeMap<ConjunctKey, VecDeque<(usize, Proposition)>>>,
     used: Vec<bool>,
     grouped: usize,
@@ -205,20 +204,14 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
     }
 
     fn new(parent: &'proof Proof<'a>, arms: &'source [ProofAllArm]) -> Self {
-        let mut written = HashMap::<_, VecDeque<_>>::new();
         let mut grouped = 0;
-        for (index, arm) in arms.iter().enumerate() {
+        for arm in arms {
             crate::instrumentation::record_deterministic_work(1);
-            written
-                .entry(&arm.proposition)
-                .or_default()
-                .push_back(index);
             grouped += usize::from(Self::may_group(parent.fact_spelling(&arm.proposition)));
         }
         Self {
             parent,
             arms,
-            written,
             lowered: None,
             used: vec![false; arms.len()],
             grouped,
@@ -226,19 +219,8 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
         }
     }
 
-    fn take(
-        &mut self,
-        proof: &Proof<'a>,
-        goal: &Proposition,
-    ) -> Option<(usize, &'source ProofAllArm)> {
-        let written = proof.surface_goal().and_then(|surface| {
-            let candidates = self.written.get_mut(surface)?;
-            while candidates.front().is_some_and(|&index| self.used[index]) {
-                candidates.pop_front();
-            }
-            candidates.pop_front()
-        });
-        let index = written.or_else(|| self.take_lowered(goal))?;
+    fn take(&mut self, goal: &Proposition) -> Option<(usize, &'source ProofAllArm)> {
+        let index = self.take_lowered(goal)?;
         self.used[index] = true;
         let arm = &self.arms[index];
         self.grouped -= usize::from(Self::may_group(self.parent.fact_spelling(&arm.proposition)));
@@ -267,7 +249,6 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                         .entry(ConjunctKey::of(&label))
                         .or_default()
                         .push_back((index, label)),
-                    // A later exact written match may need no lowering.
                     Err(error) => self.label_errors.push((index, error)),
                 }
             }
@@ -900,7 +881,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let Some(goal) = proof.goal() else {
             return Err(proof.step_error("`all` requires a conjunction goal"));
         };
-        if !at_root && let Some((index, arm)) = arms.take(proof, goal) {
+        if !at_root && let Some((index, arm)) = arms.take(goal) {
             let sites = (0..arm.tactics.len())
                 .map(|position| site.in_arm(index, "conjunct", position))
                 .collect::<Vec<_>>();

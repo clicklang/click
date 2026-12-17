@@ -1136,28 +1136,22 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // Introduce the guard prefix before spelling a leaf's `have` so a
         // guarded member does not re-lower all earlier invariants inside
         // `open_have(g1 implies ... implies body)` only to strip them again.
-        let declared = || {
-            driver_proof
-                .written_bundle_member_surfaces(false)
-                .unwrap_or_default()
-        };
-        let mut declared_members = None;
+        // A member is recognized by its kernel goal: the bundle's declared
+        // clauses, lowered once, compared up to binder names.
+        let mut local_forms = None;
         let mut is_declared_member = |proof: &Proof<'a>| {
-            if let Some(surface) = proof.surface_goal() {
-                let declared = declared_members.get_or_insert_with(declared);
-                return declared.contains(surface);
-            }
             let Some(goal) = proof.goal() else {
                 return false;
             };
             BUNDLE_WRITTEN_FORMS.with(|cell| {
                 let mut slot = cell.borrow_mut();
-                if let Some(cached) = slot.as_mut() {
-                    let written = cached.get_or_insert_with(|| proof.bundle_written_forms(false));
-                    written.contains_implication_member(goal)
-                } else {
-                    false
-                }
+                let written = match slot.as_mut() {
+                    Some(cached) => cached,
+                    None => &mut local_forms,
+                };
+                written
+                    .get_or_insert_with(|| proof.bundle_written_forms(false))
+                    .contains_implication_member(goal)
             })
         };
         if matches!(goal, Proposition::Implies(_, _)) && !is_declared_member(driver_proof) {

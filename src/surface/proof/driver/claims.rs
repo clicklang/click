@@ -3484,7 +3484,7 @@ fn apply_post_execution_arithmetic_using<'a>(
         let goal = focused.goal().ok_or_else(|| {
             focused.step_error("post-execution arithmetic requires a proposition goal")
         })?;
-        let surface_goal = focused.surface_goal().ok_or_else(|| {
+        let surface_goal = &focused.goal_spelling().ok_or_else(|| {
             focused.step_error("post-execution arithmetic requires a source goal")
         })?;
         let pairs = kernels

@@ -419,12 +419,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 
     /// Apply an ordinary derivation to its named target. Auxiliary transports
     /// use the same `have` scope as a written proof; no transport node remains.
+    /// A target that is the focused goal, as search names it by raising the
+    /// goal, is proved in place.
     pub(in crate::surface::proof) fn apply_ordinary_transport_steps(
         &self,
         target: &SyntaxProposition,
         steps: Vec<ProofStep>,
     ) -> Result<Proof<'a>, ClickError> {
-        if self.proof.surface_goal() == Some(target) {
+        if self.proof.goal_spelling().as_ref() == Some(target) {
             let mut current = self.proof.clone();
             for step in steps {
                 if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {

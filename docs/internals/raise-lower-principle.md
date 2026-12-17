@@ -1051,8 +1051,13 @@ by Surface substitution (witnesses and instantiation in
 `proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
 copy: it decides from the kernel goal and spells what it emits from the goal
 it raises on demand (`Proof::goal_spelling`) or from one raised operand
-(`Proof::machine_operand_spelling`). The remaining `surface_goal()` readers
-are goal-refining steps, driver bookkeeping and diagnostic text. The copy is why expansion can print a
+(`Proof::machine_operand_spelling`). The driver matches a goal to a written
+proof arm or loop-invariant member by lowering the written form and comparing
+kernel goals, and recognizes a search target as the goal by its raised
+spelling. The remaining `surface_goal()` readers are goal-refining steps,
+written range binders, frame-rule field selection and diagnostic text. A
+diagnostic names a goal as its author wrote it when there is written text,
+and by its raised form otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has
 these problems:
 
