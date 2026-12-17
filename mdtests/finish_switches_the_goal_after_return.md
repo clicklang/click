@@ -1,7 +1,8 @@
 # Finish switches from a return arm's interface to the contract goal
 
 The first rewrite uses the interface. The second rewrite uses the returned
-function's postcondition. The continuing arm still owes the interface.
+function's postcondition. Resource steps after `finish()` must not change
+which goal the first rewrite sees. The continuing arm still owes the interface.
 
 ```c filename=finish_return_interface.c
 int by_if(int n, int m) { return n; }
@@ -11,16 +12,20 @@ int by_match(int n, int m) { return n; }
 
 ```click
 verifying "finish_return_interface.c";
+resource box() { field value: int32; }
 
 int by_if(int n, int m) {
     requires n == m;
     requires n == 0 or n == 1;
     ensures result == n;
+    owns r: box();
 } by {
     step_until(function.exit);
     if n == 0 ensuring { fact m == 1; } then {
         rewrite(m, n);
         finish();
+        unfold(r);
+        fold(r);
         rewrite(n, m);
         close();
     } else {
@@ -34,12 +39,15 @@ int by_cases(int n, int m) {
     requires n == m;
     requires n == 0 or n == 1 or n == 2;
     ensures result == n;
+    owns r: box();
 } by {
     step_until(function.exit);
     cases ensuring { fact m != 0; } {
         n == 0 => {
             rewrite(m, n);
             finish();
+            unfold(r);
+            fold(r);
             rewrite(n, m);
             close();
         },
@@ -59,12 +67,15 @@ int by_match(int n, int m) {
     requires n == m;
     requires n == 0 or n == 1 or n == 2;
     ensures result == n;
+    owns r: box();
 } by {
     step_until(function.exit);
     match side(n) ensuring { fact m != 0; } {
         Side::Left => {
             rewrite(m, n);
             finish();
+            unfold(r);
+            fold(r);
             rewrite(n, m);
             close();
         },

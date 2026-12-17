@@ -206,8 +206,7 @@ impl<E> LiveArm<(), E> {
 }
 
 /// An interface can close before its enclosing arm. Keep the same source
-/// iterator while switching to the private goal. A checker handing control
-/// back to a deferred outcome stops at the transition itself.
+/// iterator while switching to the private goal.
 pub(in crate::surface::proof) fn interpret_script<T, E>(
     mut arm: Option<&mut LiveArm<(), E>>,
     steps: impl IntoIterator<Item = T>,
@@ -269,6 +268,7 @@ enum SequenceSteps<'a, T> {
 
 pub(in crate::surface::proof) enum SequenceEvent<'a, T, C, B> {
     Step(&'a T, C, bool),
+    Interface(&'a T, C),
     Restore(&'a T, C),
     End(B, bool),
 }
@@ -338,6 +338,27 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
         }
     }
 
+    /// Dispatch the current joining arm's goal steps as the cursor reaches
+    /// them. Yield the first operation belonging to the enclosing checker
+    /// exactly once, including a finish or the interface check itself.
+    pub(in crate::surface::proof) fn next_with_interface<X>(
+        &mut self,
+        mut check: impl FnMut(&B, &'a T) -> Result<bool, X>,
+    ) -> Result<Option<SequenceEvent<'a, T, C, B>>, X> {
+        while let Some(event) = self.next() {
+            if let SequenceEvent::Step(step, _, _) = &event
+                && let Some(frame) = self.frames.last()
+                && frame.flow == Flow::Running
+                && let Some((boundary, _)) = frame.boundary.as_ref()
+                && check(boundary, step)?
+            {
+                continue;
+            }
+            return Ok(Some(event));
+        }
+        Ok(None)
+    }
+
     pub(in crate::surface::proof) fn finish(&mut self) -> bool {
         let Some(arm) = self.arm else { return false };
         self.frames[arm].flow = Flow::Finishing;
@@ -350,20 +371,25 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
             let exits = frame.restores.len();
             let action = frame.flow.next(
                 || match &mut frame.steps {
-                    SequenceSteps::Root(steps) => steps.next().map(|step| (step, false)),
+                    SequenceSteps::Root(steps) => steps
+                        .next()
+                        .map(|step| SequenceEvent::Step(step, frame.context.clone(), false)),
                     SequenceSteps::Block(steps) => steps.split_first().map(|(step, rest)| {
                         *steps = rest;
                         // Count remaining operations without inspecting their syntax.
-                        (step, rest.len() > exits)
+                        SequenceEvent::Step(step, frame.context.clone(), rest.len() > exits)
                     }),
                 },
-                || frame.interface.take().map(|check| (check, false)),
+                || {
+                    frame
+                        .interface
+                        .take()
+                        .map(|check| SequenceEvent::Interface(check, frame.context.clone()))
+                },
                 || frame.restores.pop().or_else(|| frame.tail.take()),
             );
             match action {
-                Some(Action::Run((step, has_suffix))) => {
-                    return Some(SequenceEvent::Step(step, frame.context.clone(), has_suffix));
-                }
+                Some(Action::Run(event)) => return Some(event),
                 Some(Action::Restore(step)) => {
                     return Some(SequenceEvent::Restore(step, frame.context.clone()));
                 }
@@ -817,11 +843,35 @@ mod tests {
     }
 
     #[test]
+    fn a_private_suffix_never_reenters_the_interface_checker() {
+        let mut stack = SequenceStack::new([].iter(), (), |_| false, None);
+        stack.enter(&[1, 2, 3], (), Some("arm"), Some(&4));
+        let mut visited = Vec::new();
+        let event = stack
+            .next_with_interface(|_, step| {
+                visited.push(*step);
+                Ok::<_, ()>(*step == 1)
+            })
+            .unwrap();
+        assert_eq!(visited, [1, 2]);
+        assert!(matches!(event, Some(SequenceEvent::Step(2, _, _))));
+        assert!(stack.finish());
+        let event = stack
+            .next_with_interface::<()>(|_, _| unreachable!())
+            .unwrap();
+        assert!(matches!(event, Some(SequenceEvent::Step(3, _, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("arm", true))
+        ));
+    }
+
+    #[test]
     fn continuing_sequence_checks_interface_and_resumes_once() {
         let mut stack = SequenceStack::new([4].iter(), (), |_| false, None);
         stack.enter(&[1], (), Some("arm"), Some(&2));
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(1, _, _))));
-        assert!(matches!(stack.next(), Some(SequenceEvent::Step(2, _, _))));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Interface(2, _))));
         assert!(matches!(
             stack.next(),
             Some(SequenceEvent::End("arm", false))

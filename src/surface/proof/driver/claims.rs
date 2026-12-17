@@ -574,10 +574,7 @@ fn return_arm_source_step(step: &DeferredPostExecutionTactic) -> Option<ProofTac
     match &step.tactic {
         PostExecutionTactic::Leaf(tactic)
             if SourceContext::PureGoal.leaf_step(tactic).is_some()
-                || matches!(
-                    tactic,
-                    ProofTactic::Close | ProofTactic::Finish | ProofTactic::IntroBlock { .. }
-                ) =>
+                || matches!(tactic, ProofTactic::Close | ProofTactic::IntroBlock { .. }) =>
         {
             Some(tactic.clone())
         }
@@ -590,38 +587,6 @@ fn return_arm_source_step(step: &DeferredPostExecutionTactic) -> Option<ProofTac
         PostExecutionTactic::Solve => Some(ProofTactic::Solve),
         _ => None,
     }
-}
-
-fn check_selected_return_arm_interface<'a>(
-    proof: &mut Option<Proof<'a>>,
-    assertions: Option<&[ProofAssertion]>,
-    arm: &[DeferredPostExecutionTactic],
-    surface_tactics: &mut Vec<ProofTactic>,
-) -> Result<usize, ClickError> {
-    let Some(assertions) = assertions else {
-        return Ok(0);
-    };
-    let source: Vec<_> = arm.iter().map_while(return_arm_source_step).collect();
-    if source.is_empty() || matches!(source.first(), Some(ProofTactic::Finish)) {
-        return Ok(0);
-    }
-    if source.len() != arm.len() {
-        return Ok(0);
-    }
-    let root = required_outcome(proof)?;
-    let sites = arm
-        .iter()
-        .take(source.len())
-        .map(|step| root.site().at_source_tactic(step.source_index))
-        .collect::<Vec<_>>();
-    let (root, checked, consumed) = root.driver().run_return_interface_arm(
-        super::checked_drivers::return_interface_facts(assertions),
-        &source,
-        &sites,
-    )?;
-    *proof = Some(root);
-    surface_tactics.extend(checked);
-    Ok(consumed)
 }
 
 /// One cursor per piece of expansion evidence. All cursors at the same
@@ -879,7 +844,7 @@ fn interpret_return_split<'a>(
                     .iter()
                     .map(|step| end.site().at_source_tactic(step.source_index))
                     .collect::<Vec<_>>();
-                let (proved, certificate, finish) = end
+                let (proved, certificate) = end
                     .driver()
                     .check_interface_arm(goal.clone(), &tactics, &sites, !implicit_solve_disabled())
                     .map_err(|error| {
@@ -888,9 +853,6 @@ fn interpret_return_split<'a>(
                             crate::surface::printing::source_click_proposition(&goal)
                         ))
                     })?;
-                if finish.is_some() {
-                    return Err(end.step_error("a finishing arm cannot rejoin"));
-                }
                 *end = proved;
                 for path in &mut paths {
                     path.body.extend_from_slice(certificate.steps());
@@ -1103,7 +1065,44 @@ fn next_checked_post_execution_tactic<'a>(
     path_index: usize,
     routed_by_arm: bool,
 ) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
-    while let Some(event) = pending.next() {
+    let mut goal: Option<super::smart_closures::ReturnInterface<'_>> = None;
+    while let Some(event) = pending.next_with_interface(|boundary, step| {
+        let assertions = match boundary {
+            ReturnBoundary::EndMatchArm { assertions, .. } => *assertions,
+            ReturnBoundary::EndPropositionArm { choice, .. } => match &choices[*choice].selector {
+                SurfacePathSelector::IfEnsuring(_, items)
+                | SurfacePathSelector::Disjunction(_, Some(items)) => Some(items.as_ref()),
+                _ => None,
+            },
+        };
+        let Some(assertions) = assertions else {
+            return Ok(false);
+        };
+        let Some(tactic) = return_arm_source_step(step) else {
+            return Ok(false);
+        };
+        let active = match &mut goal {
+            Some(active) => active,
+            None => {
+                let scope = required_outcome(proof)?
+                    .driver()
+                    .open_have(super::checked_drivers::return_interface_facts(assertions))?;
+                goal.insert(super::smart_closures::ReturnInterface::new(scope))
+            }
+        };
+        active.step(&tactic, step.source_index)?;
+        Ok::<_, ClickError>(true)
+    })? {
+        if let Some(active) = goal.take() {
+            let joining = matches!(
+                &event,
+                SequenceEvent::End(_, false) | SequenceEvent::Interface(..)
+            );
+            let (resumed, certificate) = active.resume(joining)?;
+            *proof = Some(resumed);
+            surface_tactics.extend(certificate.to_proof_tactics());
+        }
+
         let mut has_continuation = false;
         let (deferred, call_depth, arm_scope) = match event {
             SequenceEvent::Step(step, (depth, scope), has_suffix) => {
@@ -1116,7 +1115,8 @@ fn next_checked_post_execution_tactic<'a>(
                 }
                 (step, depth, scope)
             }
-            SequenceEvent::Restore(step, (depth, scope)) => (step, depth, scope),
+            SequenceEvent::Interface(step, (depth, scope))
+            | SequenceEvent::Restore(step, (depth, scope)) => (step, depth, scope),
             SequenceEvent::End(
                 ReturnBoundary::EndPropositionArm {
                     continuation,
@@ -1276,18 +1276,7 @@ fn next_checked_post_execution_tactic<'a>(
                 ClickError::new("a post-execution `match` path names an arm it does not have")
             })?;
             locals.enter(proof, deferred.source_index, Some(&bindings));
-            let consumed = check_selected_return_arm_interface(
-                proof,
-                source.ensuring.as_deref(),
-                tactics,
-                surface_tactics,
-            )?;
-            pending.enter(
-                &tactics[consumed..],
-                (call_depth, Some(bindings)),
-                Some(boundary),
-                None,
-            );
+            pending.enter(tactics, (call_depth, Some(bindings)), Some(boundary), None);
             continue;
         }
         let scope = deferred
@@ -1474,18 +1463,10 @@ fn next_checked_post_execution_tactic<'a>(
             PostExecutionTactic::If { ensuring, .. } => ensuring.as_deref(),
             _ => None,
         };
-        let assertions = match &choices.last().expect("selected arm").selector {
-            SurfacePathSelector::IfEnsuring(_, assertions)
-            | SurfacePathSelector::Disjunction(_, Some(assertions)) => Some(assertions.as_ref()),
-            _ => None,
-        };
-        let consumed = if assertions.is_some() {
+        if interface.is_some() {
             locals.enter(proof, deferred.source_index, scope.as_ref());
-            check_selected_return_arm_interface(proof, assertions, arm, surface_tactics)?
-        } else {
-            0
-        };
-        pending.enter(&arm[consumed..], (child_depth, scope), boundary, interface);
+        }
+        pending.enter(arm, (child_depth, scope), boundary, interface);
     }
     Ok(None)
 }
