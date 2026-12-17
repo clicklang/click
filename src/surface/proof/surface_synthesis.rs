@@ -11375,6 +11375,39 @@ fn synthesize_cell_place(
     } else {
         value_type
     };
+    // An element of a global or static array read at the array's element
+    // type is `array[index]`, as the source spells it.
+    if pointer.base.is_static_storage_block()
+        && let OffsetView::Constant(at) = pointer.offset.view()
+        && let Some(read) = state
+            .locals()
+            .array_objects_with_slot_in(&pointer.base)
+            .into_iter()
+            .find_map(|(name, element_type, slot)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let OffsetView::Constant(start) = slot.offset.view() else {
+                    return None;
+                };
+                let bytes = at.checked_sub(start)?;
+                let width = i64::from(element_type.byte_width());
+                if !state.locals().declares_scalar_array(name)
+                    || element_type != load_type
+                    || width == 0
+                    || bytes < 0
+                    || bytes % width != 0
+                {
+                    return None;
+                }
+                Some(SyntaxTerm::Index(
+                    Box::new(program_operand(ProgramExpression::Variable(
+                        surface_local_name(name),
+                    ))),
+                    Box::new(SyntaxTerm::IntegerLiteral((bytes / width).to_string())),
+                ))
+            })
+    {
+        return Some((read, load_type));
+    }
     // A direct pure call already names the pointer used by the typed
     // load. A C byte-view cast would require a C object expression here.
     let address = if value_type == ProgramType::UInt8 && !matches!(address, SyntaxTerm::Call { .. })
@@ -14146,7 +14179,7 @@ fn synthesize_surface_pointer_in_frame(
             .locals()
             .array_objects_with_slot_in(&pointer.base)
             .into_iter()
-            .find_map(|(name, _, slot)| {
+            .find_map(|(name, element_type, slot)| {
                 crate::instrumentation::record_deterministic_work(1);
                 let (OffsetView::Constant(at), OffsetView::Constant(start)) =
                     (pointer.offset.view(), slot.offset.view())
@@ -14155,8 +14188,19 @@ fn synthesize_surface_pointer_in_frame(
                 };
                 let bytes = u32::try_from(at.checked_sub(start)?).ok()?;
                 let base = ProgramExpression::Variable(surface_local_name(name));
+                // A whole element past the array's start is that element's
+                // index past the array name, as the source spells it.
+                let width = element_type.byte_width();
                 Some(if bytes == 0 {
                     base
+                } else if width > 0
+                    && bytes % width == 0
+                    && state.locals().declares_scalar_array(name)
+                {
+                    ProgramExpression::Add(
+                        Box::new(base),
+                        Box::new(ProgramExpression::value(int32(bytes / width))),
+                    )
                 } else {
                     ProgramExpression::PointerOffsetBytes {
                         pointer: Box::new(base),

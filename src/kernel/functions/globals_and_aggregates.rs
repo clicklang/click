@@ -10,6 +10,7 @@ fn bind_array_object(
     length: u32,
     slot: Address,
     constant: bool,
+    struct_elements: bool,
 ) {
     state.locals.set_array_object_at_with_constant(
         kernel_name.clone(),
@@ -17,6 +18,7 @@ fn bind_array_object(
         length,
         slot.clone(),
         constant,
+        struct_elements,
     );
     if kernel_name.named() != Some(source_name) && !state.locals.contains_name(source_name) {
         state.locals.set_array_object_at_with_constant(
@@ -25,6 +27,7 @@ fn bind_array_object(
             length,
             slot,
             constant,
+            struct_elements,
         );
     }
 }
@@ -189,6 +192,7 @@ fn install_static_object(
             values.length(),
             slot,
             constant,
+            false,
         ),
         AggregateArray(..) => bind_array_object(
             state,
@@ -198,6 +202,7 @@ fn install_static_object(
             bytes,
             slot,
             constant,
+            true,
         ),
         Aggregate(layout, _) => {
             state.locals.set_aggregate_object_at_with_constant(

@@ -1252,11 +1252,13 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                     length,
                     slot,
                     constant,
+                    struct_elements,
                 } => LocalBinding::ArrayObject {
                     element_type: *element_type,
                     length: *length,
                     slot: s.local_slot(slot),
                     constant: *constant,
+                    struct_elements: *struct_elements,
                 },
                 LocalBinding::AggregateObject {
                     layout,

@@ -2070,7 +2070,7 @@ impl LocalEnvironment {
         slot: Address,
     ) {
         let name = self.resolve_binding(&name.into());
-        self.set_array_object_at_with_constant(name, element_type, length, slot, false);
+        self.set_array_object_at_with_constant(name, element_type, length, slot, false, false);
     }
 
     pub(in crate::kernel) fn set_array_object_at_with_constant(
@@ -2080,6 +2080,7 @@ impl LocalEnvironment {
         length: u32,
         slot: Address,
         constant: bool,
+        struct_elements: bool,
     ) {
         let name = self.resolve_binding(&name.into());
         self.insert_binding(
@@ -2089,6 +2090,7 @@ impl LocalEnvironment {
                 length,
                 slot,
                 constant,
+                struct_elements,
             },
         );
     }
@@ -2506,6 +2508,19 @@ impl LocalEnvironment {
 
     pub(crate) fn name_for_slot(&self, pointer: &Address) -> Option<&BindingName> {
         self.slots.get(pointer)
+    }
+
+    /// Whether `name` is an array of scalars: its recorded element type is
+    /// the declared one, so `name[i]` reads one of them. An array of structs
+    /// records its byte storage instead.
+    pub(crate) fn declares_scalar_array(&self, name: &BindingName) -> bool {
+        matches!(
+            self.binding(name),
+            Some(LocalBinding::ArrayObject {
+                struct_elements: false,
+                ..
+            })
+        )
     }
 
     /// The array objects whose slots lie in `block`, with their element
