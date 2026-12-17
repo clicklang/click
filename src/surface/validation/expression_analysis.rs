@@ -461,13 +461,7 @@ pub(in crate::surface) fn collect_click_function_calls(
     expression: &SyntaxTerm,
     calls: &mut BTreeSet<String>,
 ) {
-    let mut depth = 0;
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, _) = current {
-        depth += 1;
-        current = left;
-    }
-    if depth > 128 {
+    if deep_add_operands(expression).is_some() {
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             match expression {

@@ -2,7 +2,7 @@ use super::*;
 
 /// Visit right operands from the outside in, then the leftmost operand.
 /// Check the depth before parsing literals on the ordinary shallow path.
-pub(super) fn deep_add_operands(
+pub(in crate::surface) fn deep_add_operands(
     expression: &SyntaxTerm,
 ) -> Option<impl Iterator<Item = &SyntaxTerm>> {
     let spine = std::iter::successors(Some(expression), |term| match term {

@@ -2491,13 +2491,7 @@ pub(in crate::surface) fn collect_contract_expression_referenced_bindings<N: Ref
         }
         return;
     }
-    let mut depth = 0;
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, _) = current {
-        depth += 1;
-        current = left;
-    }
-    if depth > 128 {
+    if crate::surface::validation::deep_add_operands(expression).is_some() {
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             match expression {
