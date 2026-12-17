@@ -111,29 +111,7 @@ fn thread_recovery_work_depends_on_one_child_not_the_outstanding_registry() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn joining_one_of_many_shared_readers_touches_only_its_share_branch() {
-    let function = program_function(
-        ProgramType::Int32,
-        "thread_reader",
-        vec![program_parameter("p", ProgramType::Int32Pointer)],
-        program_return(crate::kernel::program_expression::load(
-            crate::kernel::program_expression::variable("p"),
-        )),
-    )
-    .with_resource_summary(
-        vec![ResourceSpec::viewed_memory(MemorySegment::new(
-            crate::kernel::program_expression::variable("p"),
-            crate::kernel::program_expression::int32_literal(0),
-            crate::kernel::program_expression::int32_literal(1),
-        ))],
-        vec![],
-    )
-    .with_contract(
-        vec![],
-        vec![],
-        vec![],
-        vec![FunctionContractClaim::body_safety()],
-        true,
-    );
+    let function = thread_reader_function();
     let (reader, termination) = certify_worker(function.clone());
     let view = ResourceFact::view_memory(range(0, 0, 1));
     let state = execution_state_with_borrowed_contract_inputs(
