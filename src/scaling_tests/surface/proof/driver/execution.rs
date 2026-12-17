@@ -559,3 +559,55 @@ fn wide_live_splits_check_the_suffix_once() {
         }
     }
 }
+
+/// Each fork has one exit and one continuation. A longer chain must still
+/// execute the final shared tactic once, even with private throw proofs.
+#[test]
+fn execution_forks_visit_the_shared_suffix_once() {
+    for count in [1, 3, 6] {
+        for calls in [false, true] {
+            let mut c = String::from("int helper(int x) { return x; } int caller(int x) {");
+            let mut body = String::new();
+            for i in 0..count {
+                if calls {
+                    c.push_str(&format!("int y{i} = helper(x);"));
+                    body.push_str("step(); outcomes { returned => {} threw => { finish(); close(); } } step();");
+                } else {
+                    c.push_str(&format!("if (x == {i}) return x;"));
+                    body.push_str("branch { true => { step(); close(); } false => {} }");
+                }
+            }
+            c.push_str("return x; }");
+            let exceptional = if calls { "throws int32" } else { "" };
+            let claim = if calls {
+                "exceptional ensures exception == 7;"
+            } else {
+                ""
+            };
+            let source = format!(
+                r#"verifying "fork.c";
+                int32 helper(int32 x) throws int32 {{
+                    ensures result == x;
+                    exceptional ensures exception == 7;
+                }}
+                int32 caller(int32 x) {exceptional} {{
+                    ensures result == x;
+                    {claim}
+                }} by {{
+                    {body}
+                    have x == x by close();
+                    step();
+                    close();
+                }}"#
+            );
+            let (checked, events) = crate::instrumentation::collect(|| {
+                crate::surface::verify_c_sources(&source, &[("fork.c", &c)])
+            });
+            checked.unwrap_or_else(|error| panic!("{source}: {}", error.report()));
+            let visits = events.iter().filter(|event| {
+                matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+            }).count();
+            assert_eq!(visits, 1, "{source}");
+        }
+    }
+}
