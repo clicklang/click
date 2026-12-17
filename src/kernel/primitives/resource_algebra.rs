@@ -513,6 +513,16 @@ pub(super) fn nominal_ownership_block(block: &AddressBase) -> bool {
     )
 }
 
+fn mutex_authority_key(resource: &Resource) -> Option<(ResourceFamily, Address)> {
+    Some(match resource {
+        Resource::MutexGuard(identity) => (ResourceFamily::MutexGuard, identity.mutex.clone()),
+        Resource::MutexUse(identity) => (ResourceFamily::MutexUse, identity.mutex.clone()),
+        Resource::MutexLive(identity) => (ResourceFamily::MutexLive, identity.mutex.clone()),
+        Resource::Publication(right) => (ResourceFamily::Publication, right.flag.clone()),
+        _ => return None,
+    })
+}
+
 impl ResourceContextIndex {
     /// Files or withdraws one identity as able to fail instance validity:
     /// held twice, or held once with other than one owned unit.
@@ -634,33 +644,11 @@ impl ResourceContextIndex {
                 );
             }
         }
-        if let Resource::MutexGuard(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexGuard, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexUse(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexUse, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexLive(identity) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::MutexLive, identity.mutex.clone()),
-                entry,
-            );
+        if let Some(key) = mutex_authority_key(fact.resource()) {
+            result.mutex_authorities =
+                insert_resource_index_entry(&result.mutex_authorities, key, entry);
         }
         if let Resource::Publication(right) = fact.resource() {
-            result.mutex_authorities = insert_resource_index_entry(
-                &result.mutex_authorities,
-                (ResourceFamily::Publication, right.flag.clone()),
-                entry,
-            );
             if right.observed.is_some() {
                 result.observed_publications =
                     insert_resource_index_entry(&result.observed_publications, (), entry);
@@ -1070,33 +1058,11 @@ impl ResourceContextIndex {
                 );
             }
         }
-        if let Resource::MutexGuard(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexGuard, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexUse(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexUse, identity.mutex.clone()),
-                entry,
-            );
-        }
-        if let Resource::MutexLive(identity) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::MutexLive, identity.mutex.clone()),
-                entry,
-            );
+        if let Some(key) = mutex_authority_key(fact.resource()) {
+            result.mutex_authorities =
+                remove_resource_index_entry(&result.mutex_authorities, &key, entry);
         }
         if let Resource::Publication(right) = fact.resource() {
-            result.mutex_authorities = remove_resource_index_entry(
-                &result.mutex_authorities,
-                &(ResourceFamily::Publication, right.flag.clone()),
-                entry,
-            );
             if right.observed.is_some() {
                 result.observed_publications =
                     remove_resource_index_entry(&result.observed_publications, &(), entry);
