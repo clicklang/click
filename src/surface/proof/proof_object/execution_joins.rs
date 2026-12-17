@@ -4020,14 +4020,7 @@ impl<'a> Proof<'a> {
     ) -> Result<Self, ClickError> {
         self.finish_bounded_arm(record, self.focused_branch_id())
     }
-    pub(in crate::surface::proof) fn finish_nested_arm(
-        &self,
-        record: &ExecutionSplit<'a>,
-        inner: &ExecutionProofCaseSplit<'a>,
-    ) -> Result<Self, ClickError> {
-        self.finish_bounded_arm(record, inner.marker.node.focused_branch)
-    }
-    fn finish_bounded_arm(
+    pub(in crate::surface::proof) fn finish_bounded_arm(
         &self,
         record: &ExecutionSplit<'a>,
         owner_id: BranchId,

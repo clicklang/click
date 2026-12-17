@@ -825,10 +825,10 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         } = step
             && selected == disjunction
         {
-            for next in selected_left.steps() {
+            for next in selector_body(selected_left) {
                 append_surface_step_to_certificate(left_proof, next);
             }
-            for next in selected_right.steps() {
+            for next in selector_body(selected_right) {
                 append_surface_step_to_certificate(right_proof, next);
             }
             return;

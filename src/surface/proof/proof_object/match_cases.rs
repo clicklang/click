@@ -1426,21 +1426,33 @@ impl<'a> Proof<'a> {
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
     ) -> Result<Self, ClickError> {
-        self.finish_execution_match_with_continuation(marker, source, proofs, trace, None, &[])
+        self.finish_execution_match_with_continuation(
+            (marker, marker.node.focused_branch),
+            source,
+            proofs,
+            trace,
+            None,
+            &[],
+        )
+    }
+
+    /// At live dispatch entry the kernel cursor can have changed without
+    /// appending a certificate step. Capture that parent alongside the
+    /// lineage checkpoint. A pre-split match already has a parent marker.
+    pub(in crate::surface::proof) fn dispatch_checkpoint(&self) -> (ProofCheckpoint<'a>, BranchId) {
+        (self.checkpoint(), self.focused_branch_id())
     }
 
     pub(in crate::surface::proof) fn finish_execution_match_with_continuation(
         &self,
-        marker: &ProofCheckpoint<'a>,
+        (marker, parent): (&ProofCheckpoint<'a>, BranchId),
         source: &ProofMatch,
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
         continuation: Option<ProofCertificate>,
         finished: &[usize],
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != marker.node.focused_branch
-            || proofs.len() != source.arms.len()
-        {
+        if self.focused_branch_id() != parent || proofs.len() != source.arms.len() {
             return Err(
                 self.step_error("match did not rejoin its exact parent and constructor family")
             );
@@ -1457,7 +1469,7 @@ impl<'a> Proof<'a> {
                 arms[index].leaves_join = true;
             }
         }
-        let successor = self.record_checked_dispatch(marker, step)?;
+        let successor = self.record_checked_dispatch((marker, parent), step)?;
         if let Some(trace) = trace {
             crate::surface::proof_trace::record_match(
                 crate::surface::proof_trace::trace_node_key(&successor.node),
@@ -1537,10 +1549,10 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn record_checked_dispatch(
         &self,
-        marker: &ProofCheckpoint<'a>,
+        (marker, parent): (&ProofCheckpoint<'a>, BranchId),
         step: ProofStep,
     ) -> Result<Self, ClickError> {
-        if self.focused_branch_id() != marker.node.focused_branch {
+        if self.focused_branch_id() != parent {
             return Err(self.step_error("dispatch lost its parent branch"));
         }
         Ok(Self {
