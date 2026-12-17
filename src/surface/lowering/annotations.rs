@@ -4148,85 +4148,27 @@ pub(crate) fn typed_loop_source_bindings(
                     }
                 }
             }
-            ProgramStatement::Loop {
-                test, update, body, ..
-            } => {
+            ProgramStatement::Loop { .. } => {
                 let index = *next_loop;
                 *next_loop += 1;
                 result.insert(index, visible.clone());
+                // A loop's test, body and update share a nested scope.
                 let mut nested = visible.clone();
                 let mut nested_previous = previous.clone();
-                let source_test = test.source_region();
-                if let Some(test) = source_test
-                    .as_ref()
-                    .filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
-                {
-                    visit(
-                        &test.statement,
-                        &mut nested,
-                        &mut nested_previous,
-                        next_loop,
-                        result,
-                    );
-                }
-                visit(body, &mut nested, &mut nested_previous, next_loop, result);
-                if let Some(update) = update {
-                    visit(update, &mut nested, &mut nested_previous, next_loop, result);
-                }
-                if let Some(test) = source_test
-                    .as_ref()
-                    .filter(|test| test.position == crate::kernel::LoopTestPosition::AfterBody)
-                {
-                    visit(
-                        &test.statement,
-                        &mut nested,
-                        &mut nested_previous,
-                        next_loop,
-                        result,
-                    );
-                }
+                crate::kernel::for_each_numbered_child(statement, |child| {
+                    visit(child, &mut nested, &mut nested_previous, next_loop, result);
+                });
             }
-            ProgramStatement::If {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | ProgramStatement::TryCatchInt32 {
-                try_body: then_branch,
-                handler: else_branch,
-                ..
-            }
-            | ProgramStatement::UnwindCleanup {
-                body: then_branch,
-                cleanup: else_branch,
-            } => {
+            // Branches and handlers each start with the incoming bindings.
+            _ => crate::kernel::for_each_numbered_child(statement, |child| {
                 visit(
-                    then_branch,
+                    child,
                     &mut visible.clone(),
                     &mut previous.clone(),
                     next_loop,
                     result,
                 );
-                visit(
-                    else_branch,
-                    &mut visible.clone(),
-                    &mut previous.clone(),
-                    next_loop,
-                    result,
-                );
-            }
-            ProgramStatement::Switch { cases, .. } => {
-                for case in cases {
-                    visit(
-                        &case.body,
-                        &mut visible.clone(),
-                        &mut previous.clone(),
-                        next_loop,
-                        result,
-                    );
-                }
-            }
-            _ => {}
+            }),
         }
     }
 
