@@ -4750,6 +4750,38 @@ mod tests;
 pub(in crate::surface::proof) use fact_index::collect_surface_conjunct_leaves;
 pub(in crate::surface::proof) use outcomes_and_focus::frontier_premise_anchor;
 
+/// Return only changes to the variable's binding. Read annotations do
+/// not participate in the exact key, and ambiguity is permanent.
+pub(super) fn generated_load_update<'a>(
+    binding: &crate::kernel::GeneratedLoadBinding,
+    previous: impl FnOnce(&Variable) -> Option<&'a crate::kernel::GeneratedLoadBinding>,
+) -> Option<(Variable, crate::kernel::GeneratedLoadBinding)> {
+    use crate::kernel::GeneratedLoadBinding::{Ambiguous, Exact};
+    let variable = match binding {
+        Exact { variable, .. } | Ambiguous { variable } => *variable,
+    };
+    let merged = match (previous(&variable), binding) {
+        (None, _) => binding.clone(),
+        (Some(Ambiguous { .. }), _) => return None,
+        (
+            Some(Exact {
+                retained_state,
+                pointer,
+                load,
+                ..
+            }),
+            Exact {
+                retained_state: state,
+                pointer: address,
+                load: read,
+                ..
+            },
+        ) if retained_state == state && pointer == address && load == read => return None,
+        _ => Ambiguous { variable },
+    };
+    Some((variable, merged))
+}
+
 impl ExecutionProofPresentation {
     pub(in crate::surface::proof) fn record_generated_load_bindings(
         &mut self,
@@ -4760,32 +4792,10 @@ impl ExecutionProofPresentation {
         }
         let mut by_variable = self.generated_load_bindings.clone();
         for binding in incoming {
-            let variable = match binding {
-                crate::kernel::GeneratedLoadBinding::Exact { variable, .. }
-                | crate::kernel::GeneratedLoadBinding::Ambiguous { variable } => *variable,
-            };
-            let merged = match by_variable.get(&variable) {
-                Some(crate::kernel::GeneratedLoadBinding::Ambiguous { .. }) => continue,
-                Some(crate::kernel::GeneratedLoadBinding::Exact {
-                    retained_state,
-                    pointer,
-                    load,
-                    ..
-                }) => match binding {
-                    crate::kernel::GeneratedLoadBinding::Exact {
-                        retained_state: next_state,
-                        pointer: next_pointer,
-                        load: next_load,
-                        ..
-                    } if retained_state == next_state
-                        && pointer == next_pointer
-                        && load == next_load =>
-                    {
-                        continue;
-                    }
-                    _ => crate::kernel::GeneratedLoadBinding::Ambiguous { variable },
-                },
-                None => binding.clone(),
+            let Some((variable, merged)) =
+                generated_load_update(binding, |key| by_variable.get(key))
+            else {
+                continue;
             };
             by_variable = by_variable.with_inserted(variable, merged);
             self.generated_load_binding_events.push(binding.clone());
