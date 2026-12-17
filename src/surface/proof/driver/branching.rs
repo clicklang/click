@@ -76,9 +76,75 @@ pub(in crate::surface::proof) fn interpret_arms<A, S, E>(
 /// Either stops the traversal immediately, without manufacturing an arm.
 pub(in crate::surface::proof) fn try_interpret_arms<A, S, E, X>(
     arms: impl IntoIterator<Item = A>,
-    mut check: impl FnMut(A) -> Result<ArmResult<S, E>, X>,
+    check: impl FnMut(A) -> Result<ArmResult<S, E>, X>,
     mut join: impl FnMut(S, S) -> Result<S, X>,
 ) -> Result<ArmResult<S, Vec<E>>, X> {
+    fold_arms(arms, check, |previous, state| match previous {
+        Some(previous) => join(previous, state),
+        None => Ok(state),
+    })
+}
+
+/// A wide split needs the whole surviving set for a balanced join. Only a
+/// mixed split owns the shared suffix inside the split certificate.
+pub(in crate::surface::proof) enum Partition<S> {
+    Continue(Vec<S>),
+    Complete(Vec<S>),
+    Mixed { live: Vec<S>, finished: Vec<S> },
+}
+
+pub(in crate::surface::proof) fn interpret_partition<A, S, X>(
+    arms: impl IntoIterator<Item = A>,
+    mut check: impl FnMut(A) -> Result<Option<S>, X>,
+    is_finished: impl Fn(&S) -> bool,
+) -> Result<Partition<S>, X> {
+    // An excluded arm has checked coverage but no outcome. A finished arm
+    // contributes its outcome to the certificate and leaves the live join.
+    let mut finished = Vec::new();
+    let result = fold_arms(
+        arms,
+        |arm| {
+            Ok::<_, X>(match check(arm)? {
+                None => ArmResult {
+                    continuation: None,
+                    evidence: (),
+                    departures: Departures {
+                        refuted: true,
+                        ..Departures::default()
+                    },
+                },
+                Some(state) if is_finished(&state) => {
+                    finished.push(state);
+                    ArmResult {
+                        continuation: None,
+                        evidence: (),
+                        departures: Departures {
+                            finished: true,
+                            ..Departures::default()
+                        },
+                    }
+                }
+                Some(state) => ArmResult::continuing(state, ()),
+            })
+        },
+        |previous: Option<Vec<S>>, state| {
+            let mut live = previous.unwrap_or_default();
+            live.push(state);
+            Ok(live)
+        },
+    )?;
+    Ok(match result.continuation {
+        None => Partition::Complete(finished),
+        Some(live) if finished.is_empty() => Partition::Continue(live),
+        Some(live) => Partition::Mixed { live, finished },
+    })
+}
+
+fn fold_arms<A, S, T, E, X>(
+    arms: impl IntoIterator<Item = A>,
+    mut check: impl FnMut(A) -> Result<ArmResult<S, E>, X>,
+    mut include: impl FnMut(Option<T>, S) -> Result<T, X>,
+) -> Result<ArmResult<T, Vec<E>>, X> {
     let mut continuation = None;
     let mut evidence = Vec::new();
     let mut departures = Departures::default();
@@ -87,10 +153,7 @@ pub(in crate::surface::proof) fn try_interpret_arms<A, S, E, X>(
         evidence.push(checked.evidence);
         departures |= checked.departures;
         if let Some(state) = checked.continuation {
-            continuation = Some(match continuation {
-                Some(previous) => join(previous, state)?,
-                None => state,
-            });
+            continuation = Some(include(continuation, state)?);
         }
     }
     Ok(ArmResult {
@@ -169,6 +232,26 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_partition_excludes_impossible_arms_and_preserves_each_groups_order() {
+        let mut visited = Vec::new();
+        let result = interpret_partition(
+            [5, 2, 3, 4, 1, 0],
+            |arm| {
+                visited.push(arm);
+                Ok::<_, ()>((arm != 3).then_some(arm))
+            },
+            |arm| arm % 2 == 1,
+        )
+        .unwrap();
+        assert_eq!(visited, [5, 2, 3, 4, 1, 0]);
+        let Partition::Mixed { live, finished } = result else {
+            panic!("expected both exits and survivors");
+        };
+        assert_eq!(live, [2, 4, 0]);
+        assert_eq!(finished, [5, 1]);
+    }
 
     #[test]
     fn sequence_stops_at_last_departure_and_retains_the_terminator() {

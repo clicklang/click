@@ -387,6 +387,16 @@ program points agree. With one survivor, the driver restores the scope
 and checks the interface on that arm. With no survivors, the split
 retains its exit proofs and has no shared continuation.
 
+Wide `cases`, live `match`, and `branch` on a C switch use the same
+arm interpreter. It collects the live states before joining them so the
+kernel can merge them in a balanced tree. An excluded alternative keeps
+its place in the certificate and contributes no execution outcome.
+
+If every possible arm continues, the enclosing sequence runs the suffix.
+If every arm finishes, there is no suffix to run. In a mixed split, the
+survivors rejoin first and run the suffix once. The split certificate
+retains that suffix separately from the arms that finished privately.
+
 A contradiction proved at the split point can supply evidence to the
 other arm, so the driver checks that refutation first. For a chain of
 early returns the driver can keep the completed sibling's split record
