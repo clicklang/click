@@ -105,75 +105,9 @@ fn declare(
     }
 }
 
-/// Whether an object of this type is read and written as a value rather than
-/// through its address. Listed exhaustively on purpose: a type added later
-/// lands in the `false` arm, which refuses the name.
-fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
-    match interface_type {
-        // A value of a type parameter has no fixed size; a pointer to one is
-        // a pointer like any other.
-        InterfaceType::Parameter(_) => false,
-        InterfaceType::ParameterPointer(_) => true,
-        InterfaceType::Int128 | InterfaceType::UInt128 => false,
-        InterfaceType::Int8 | InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
-            true
-        }
-        InterfaceType::Char(_)
-        | InterfaceType::Bool
-        | InterfaceType::Int16
-        | InterfaceType::Int32
-        | InterfaceType::UInt8
-        | InterfaceType::UInt16
-        | InterfaceType::UInt32
-        | InterfaceType::Int64(_)
-        | InterfaceType::UInt64(_)
-        | InterfaceType::Float32
-        | InterfaceType::Float64
-        | InterfaceType::VoidPointer
-        | InterfaceType::VoidPointerPointer
-        | InterfaceType::Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::Int16Pointer
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::Int32Pointer
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer
-        | InterfaceType::FunctionPointer(_) => true,
-        InterfaceType::Int8Array(_) => false,
-        InterfaceType::PointerArray(_, _, _) => false,
-        InterfaceType::Slice(_) => false,
-        InterfaceType::Void
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::UInt8Array(_)
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Array(_)
-        | InterfaceType::UInt32Array(_)
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::UInt128Array(_)
-        | InterfaceType::UInt64Array(_, _)
-        | InterfaceType::Float32Array(_)
-        | InterfaceType::Float64Array(_) => false,
-    }
+/// A type parameter has no fixed size, but a pointer to one is a value.
+fn scalar_or_pointer(ty: InterfaceType) -> bool {
+    ty.is_c_arithmetic() || ty.is_pointer() || matches!(ty, InterfaceType::ParameterPointer(_))
 }
 
 /// Walks one statement, recording declarations and address-forming nodes.

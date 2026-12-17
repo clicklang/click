@@ -2,7 +2,85 @@
 
 use super::*;
 
+// Explicit initializers and implicit zero stores use the same field layout.
+// Only explicit initializers require a matching brace group.
+enum FieldShape<'a> {
+    StructArray(&'a str, &'a [u32], u32),
+    Struct(&'a str),
+    ScalarArray(InterfaceType, &'a [u32]),
+    Scalar,
+}
+
+fn field_shape(field: &RecordField) -> FieldShape<'_> {
+    if let Some(width) = field.array_element_width {
+        return FieldShape::StructArray(
+            field
+                .struct_name
+                .as_deref()
+                .expect("embedded struct array has a struct name"),
+            field
+                .array_shape
+                .as_deref()
+                .expect("embedded struct array has a shape"),
+            width,
+        );
+    }
+    if let Some(name) = field.struct_name.as_deref() {
+        if field.interface_type == InterfaceType::Int32 {
+            return FieldShape::Struct(name);
+        }
+        if !matches!(field.interface_type, InterfaceType::PointerArray(..)) {
+            return FieldShape::Scalar;
+        }
+    }
+    let length = match &field.interface_type {
+        InterfaceType::Int32Array(n)
+        | InterfaceType::UInt32Array(n)
+        | InterfaceType::Int64Array(_, n)
+        | InterfaceType::Int128Array(n)
+        | InterfaceType::UInt64Array(_, n)
+        | InterfaceType::UInt128Array(n)
+        | InterfaceType::CharArray(_, n)
+        | InterfaceType::UInt8Array(n)
+        | InterfaceType::PointerArray(_, _, n) => n,
+        _ => return FieldShape::Scalar,
+    };
+    FieldShape::ScalarArray(
+        field
+            .interface_type
+            .pointee_type()
+            .expect("array element type"),
+        field
+            .array_shape
+            .as_deref()
+            .unwrap_or(std::slice::from_ref(length)),
+    )
+}
+
 impl Parser {
+    fn initializer_shape<'a>(
+        &self,
+        field: &'a RecordField,
+    ) -> Result<FieldShape<'a>, CSyntaxError> {
+        let shape = field_shape(field);
+        if self.peek() != Some(&Token::LBrace) {
+            let message = match shape {
+                FieldShape::StructArray(..) => {
+                    "embedded struct array initializers require nested `{...}` groups"
+                }
+                FieldShape::Struct(_) => {
+                    "embedded struct initializers require a nested `{...}` group"
+                }
+                FieldShape::ScalarArray(..) => {
+                    "inline scalar array initializers require a nested `{...}` group"
+                }
+                FieldShape::Scalar => return Ok(shape),
+            };
+            return Err(self.error_here(message));
+        }
+        Ok(shape)
+    }
+
     /// The stores of an automatic scalar array's initializer. When `compact`
     /// (the object is not volatile), the declaration can zero-fill the
     /// array instead of one store per element: the zero fill is returned
@@ -566,72 +644,52 @@ impl Parser {
         let field_offset = base_offset
             .checked_add(field.offset_bytes())
             .expect("validated aggregate initializer field offset");
-        if let Some(element_width) = field.array_element_width {
-            let nested_name = field
-                .struct_name
-                .as_deref()
-                .expect("embedded struct array has a struct name");
-            let dimensions = field
-                .array_shape
-                .as_deref()
-                .expect("embedded struct array has a shape");
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "embedded struct array initializers require nested `{...}` groups",
-                ));
-            }
-            return self.parse_embedded_struct_array_aggregate_initializer_level(
-                object_name,
-                nested_name,
-                dimensions,
-                0,
-                0,
-                field_offset,
-                element_width,
-            );
-        }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(nested_name) = field.struct_name.as_deref()
-        {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(
-                    self.error_here("embedded struct initializers require a nested `{...}` group")
+        match self.initializer_shape(field)? {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                return self.parse_embedded_struct_array_aggregate_initializer_level(
+                    object_name,
+                    struct_name,
+                    dimensions,
+                    0,
+                    0,
+                    field_offset,
+                    element_width,
                 );
             }
-            return self.parse_aggregate_initializer_level(object_name, nested_name, field_offset);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "inline scalar array initializers require a nested `{...}` group",
-                ));
+            FieldShape::Struct(struct_name) => {
+                return self.parse_aggregate_initializer_level(
+                    object_name,
+                    struct_name,
+                    field_offset,
+                );
             }
-            let zero = zero_initializer(element_type);
-            let mut values = Vec::new();
-            self.parse_array_initializer_level(
-                "aggregate field",
-                &dimensions,
-                0,
-                &mut values,
-                &zero,
-            )?;
-            let mut initializers = Vec::with_capacity(values.len());
-            for (index, value) in values.into_iter().enumerate() {
-                validate_aggregate_initializer(self, element_type, &value)?;
-                let offset = field_offset
-                    .checked_add(
-                        u32::try_from(index)
-                            .expect("validated aggregate initializer index")
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated aggregate initializer offset"),
-                    )
-                    .expect("validated aggregate initializer offset");
-                initializers.push(CAggregateInitializer::new(offset, element_type, value));
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let zero = zero_initializer(element_type);
+                let mut values = Vec::new();
+                self.parse_array_initializer_level(
+                    "aggregate field",
+                    dimensions,
+                    0,
+                    &mut values,
+                    &zero,
+                )?;
+                let mut initializers = Vec::with_capacity(values.len());
+                for (index, value) in values.into_iter().enumerate() {
+                    validate_aggregate_initializer(self, element_type, &value)?;
+                    let offset = field_offset
+                        .checked_add(
+                            u32::try_from(index)
+                                .expect("validated aggregate initializer index")
+                                .checked_mul(element_type.abi_size_bytes())
+                                .expect("validated aggregate initializer offset"),
+                        )
+                        .expect("validated aggregate initializer offset");
+                    initializers.push(CAggregateInitializer::new(offset, element_type, value));
+                }
+                return Ok(initializers);
             }
-            return Ok(initializers);
+            FieldShape::Scalar => {}
         }
-
         let mut value = self.parse_expression()?;
         // A callback field takes a function address or the null pointer. The
         // field's own signature is the expected one, so the check is the same
@@ -906,71 +964,53 @@ impl Parser {
         field: &RecordField,
     ) -> Result<Vec<CStatement>, CSyntaxError> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width {
-            let struct_name = field
-                .struct_name
-                .as_deref()
-                .expect("embedded struct array has a struct name");
-            let shape = field
-                .array_shape
-                .as_deref()
-                .expect("embedded struct array has a shape");
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "embedded struct array initializers require nested `{...}` groups",
-                ));
-            }
-            return self.parse_embedded_struct_array_initializer_level(
-                field_pointer,
-                struct_name,
-                shape,
-                0,
-                0,
-                element_width,
-                true,
-            );
-        }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(struct_name) = field.struct_name.as_deref()
-        {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(
-                    self.error_here("embedded struct initializers require a nested `{...}` group")
+        match self.initializer_shape(field)? {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                return self.parse_embedded_struct_array_initializer_level(
+                    field_pointer,
+                    struct_name,
+                    dimensions,
+                    0,
+                    0,
+                    element_width,
+                    true,
                 );
             }
-            return self.parse_struct_initializer_level(field_pointer, struct_name);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            if self.peek() != Some(&Token::LBrace) {
-                return Err(self.error_here(
-                    "inline scalar array initializers require a nested `{...}` group",
-                ));
+            FieldShape::Struct(struct_name) => {
+                return self.parse_struct_initializer_level(field_pointer, struct_name);
             }
-            let mut values = Vec::new();
-            let zero = zero_initializer(element_type);
-            self.parse_array_initializer_level("struct field", &dimensions, 0, &mut values, &zero)?;
-            return Ok(values
-                .into_iter()
-                .enumerate()
-                .map(|(index, value)| CStatement::Store {
-                    pointer: offset_field_pointer(
-                        field_pointer.clone(),
-                        u32::try_from(index)
-                            .expect("validated struct array initializer index")
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated struct array initializer offset"),
-                    ),
-                    value,
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: false,
-                    site: CSite::NONE,
-                })
-                .collect());
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let mut values = Vec::new();
+                let zero = zero_initializer(element_type);
+                self.parse_array_initializer_level(
+                    "struct field",
+                    dimensions,
+                    0,
+                    &mut values,
+                    &zero,
+                )?;
+                return Ok(values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| CStatement::Store {
+                        pointer: offset_field_pointer(
+                            field_pointer.clone(),
+                            u32::try_from(index)
+                                .expect("validated struct array initializer index")
+                                .checked_mul(element_type.abi_size_bytes())
+                                .expect("validated struct array initializer offset"),
+                        ),
+                        value,
+                        value_type: Some(element_type),
+                        lvalue_class: None,
+                        volatile: false,
+                        pointee_constant: false,
+                        site: CSite::NONE,
+                    })
+                    .collect());
+            }
+            FieldShape::Scalar => {}
         }
-
         let mut value = self.parse_expression()?;
         self.reject_discarded_const_pointer(
             field.interface_type,
@@ -1030,7 +1070,9 @@ impl Parser {
                         self.error_here("too many initializers for an embedded struct array")
                     );
                 }
-                initialized_children.insert(child_index);
+                if zero_omitted {
+                    initialized_children.insert(child_index);
+                }
                 let flat_index = flat_prefix
                     .checked_mul(child_count)
                     .and_then(|index| index.checked_add(child_index))
@@ -1130,53 +1172,44 @@ impl Parser {
         field: &RecordField,
     ) -> Vec<CStatement> {
         let field_pointer = offset_field_pointer(target_pointer, field.offset_bytes());
-        if let Some(element_width) = field.array_element_width {
-            let struct_name = field
-                .struct_name
-                .as_deref()
-                .expect("embedded struct array has a struct name");
-            let shape = field
-                .array_shape
-                .as_deref()
-                .expect("embedded struct array has a shape");
-            let mut stores = Vec::new();
-            self.zero_embedded_struct_array_initializer_level(
-                &field_pointer,
-                struct_name,
-                shape,
-                0,
-                element_width,
-                &BTreeSet::new(),
-                &mut stores,
-            );
-            return stores;
+        match field_shape(field) {
+            FieldShape::StructArray(struct_name, dimensions, element_width) => {
+                let mut stores = Vec::new();
+                self.zero_embedded_struct_array_initializer_level(
+                    &field_pointer,
+                    struct_name,
+                    dimensions,
+                    0,
+                    element_width,
+                    &BTreeSet::new(),
+                    &mut stores,
+                );
+                return stores;
+            }
+            FieldShape::Struct(struct_name) => {
+                return self.zero_struct_initializer_level(field_pointer, struct_name);
+            }
+            FieldShape::ScalarArray(element_type, dimensions) => {
+                let element_count = dimensions.iter().product::<u32>();
+                return (0..element_count)
+                    .map(|index| CStatement::Store {
+                        pointer: offset_field_pointer(
+                            field_pointer.clone(),
+                            index
+                                .checked_mul(element_type.abi_size_bytes())
+                                .expect("validated struct array initializer offset"),
+                        ),
+                        value: zero_initializer_value(element_type),
+                        value_type: Some(element_type),
+                        lvalue_class: None,
+                        volatile: false,
+                        pointee_constant: false,
+                        site: CSite::NONE,
+                    })
+                    .collect();
+            }
+            FieldShape::Scalar => {}
         }
-        if field.interface_type == InterfaceType::Int32
-            && let Some(struct_name) = field.struct_name.as_deref()
-        {
-            return self.zero_struct_initializer_level(field_pointer, struct_name);
-        }
-
-        if let Some((element_type, dimensions)) = struct_scalar_array_shape(field) {
-            let element_count = dimensions.iter().product::<u32>();
-            return (0..element_count)
-                .map(|index| CStatement::Store {
-                    pointer: offset_field_pointer(
-                        field_pointer.clone(),
-                        index
-                            .checked_mul(element_type.abi_size_bytes())
-                            .expect("validated struct array initializer offset"),
-                    ),
-                    value: zero_initializer_value(element_type),
-                    value_type: Some(element_type),
-                    lvalue_class: None,
-                    volatile: false,
-                    pointee_constant: false,
-                    site: CSite::NONE,
-                })
-                .collect();
-        }
-
         vec![CStatement::Store {
             pointer: field_pointer,
             value: zero_initializer_value(field.interface_type),

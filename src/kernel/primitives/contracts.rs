@@ -3,6 +3,46 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
+macro_rules! qualifier_methods {
+    () => {
+        pub fn is_volatile(&self) -> bool {
+            self.volatile
+        }
+
+        pub fn with_volatile(mut self, volatile: bool) -> Self {
+            self.volatile = volatile;
+            self
+        }
+
+        pub fn pointee_is_volatile(&self) -> bool {
+            self.pointee_volatile
+        }
+
+        pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
+            self.pointee_volatile = pointee_volatile;
+            self
+        }
+
+        pub fn is_constant(&self) -> bool {
+            self.constant
+        }
+
+        pub fn with_constant(mut self, constant: bool) -> Self {
+            self.constant = constant;
+            self
+        }
+
+        pub fn pointee_is_constant(&self) -> bool {
+            self.pointee_constant
+        }
+
+        pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
+            self.pointee_constant = pointee_constant;
+            self
+        }
+    };
+}
+
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
         let name: BindingName = name.into();
@@ -39,41 +79,7 @@ impl ProgramParameter {
         self.aggregate_layout.as_ref()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 
     /// The class of the object a pointer parameter designates
     /// (`design/effective-types.md`).
@@ -196,41 +202,7 @@ impl Global {
         self.retained_initializer().old_form()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 }
 
 fn checked_array_contents(
@@ -557,41 +529,7 @@ impl StaticLocal {
         self.retained_initializer().old_form()
     }
 
-    pub fn is_volatile(&self) -> bool {
-        self.volatile
-    }
-
-    pub fn with_volatile(mut self, volatile: bool) -> Self {
-        self.volatile = volatile;
-        self
-    }
-
-    pub fn pointee_is_volatile(&self) -> bool {
-        self.pointee_volatile
-    }
-
-    pub fn with_pointee_volatile(mut self, pointee_volatile: bool) -> Self {
-        self.pointee_volatile = pointee_volatile;
-        self
-    }
-
-    pub fn is_constant(&self) -> bool {
-        self.constant
-    }
-
-    pub fn with_constant(mut self, constant: bool) -> Self {
-        self.constant = constant;
-        self
-    }
-
-    pub fn pointee_is_constant(&self) -> bool {
-        self.pointee_constant
-    }
-
-    pub fn with_pointee_constant(mut self, pointee_constant: bool) -> Self {
-        self.pointee_constant = pointee_constant;
-        self
-    }
+    qualifier_methods!();
 }
 
 impl StaticArray {

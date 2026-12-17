@@ -133,38 +133,24 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
         })
         .collect::<BTreeMap<_, _>>();
     let polymorphism = Polymorphism::new(import, &records);
-    let functions = import
-        .export()
-        .functions
-        .iter()
-        .map(|source| {
-            lower_function(
-                import,
-                source,
-                &names,
-                &records,
-                &constants,
-                &layouts,
-                &polymorphism,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let reachable_functions = import
-        .export()
-        .reachable_functions
-        .iter()
-        .map(|source| {
-            lower_function(
-                import,
-                source,
-                &names,
-                &records,
-                &constants,
-                &layouts,
-                &polymorphism,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let lower = |functions: &[CppFunction]| {
+        functions
+            .iter()
+            .map(|source| {
+                lower_function(
+                    import,
+                    source,
+                    &names,
+                    &records,
+                    &constants,
+                    &layouts,
+                    &polymorphism,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let functions = lower(&import.export().functions)?;
+    let reachable_functions = lower(&import.export().reachable_functions)?;
     let (library_contracts, library_models) =
         super::standard_library::contracts(import.export(), &names)?;
     // An overload's head at its shared path selects it by signature.

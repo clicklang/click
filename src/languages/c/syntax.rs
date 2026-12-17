@@ -6759,32 +6759,6 @@ fn is_plain_struct_type(parsed_type: &ParsedType) -> bool {
     parsed_type.struct_name.is_some() && parsed_type.interface_type == InterfaceType::Int32
 }
 
-fn struct_scalar_array_shape(field: &RecordField) -> Option<(InterfaceType, Vec<u32>)> {
-    let (element_type, length) = match field.interface_type {
-        InterfaceType::Int32Array(length) => (InterfaceType::Int32, length),
-        InterfaceType::UInt32Array(length) => (InterfaceType::UInt32, length),
-        InterfaceType::Int64Array(rank, length) => (InterfaceType::Int64(rank), length),
-        InterfaceType::Int128Array(length) => (InterfaceType::Int128, length),
-        InterfaceType::UInt64Array(rank, length) => (InterfaceType::UInt64(rank), length),
-        InterfaceType::UInt128Array(length) => (InterfaceType::UInt128, length),
-        InterfaceType::CharArray(plain, length) => (InterfaceType::Char(plain), length),
-        InterfaceType::UInt8Array(length) => (InterfaceType::UInt8, length),
-        InterfaceType::PointerArray(element, rank, length) => {
-            (pointer_array_element_type(element, rank), length)
-        }
-        _ => return None,
-    };
-    if field.struct_name.is_some()
-        && !matches!(field.interface_type, InterfaceType::PointerArray(_, _, _))
-    {
-        return None;
-    }
-    Some((
-        element_type,
-        field.array_shape.clone().unwrap_or_else(|| vec![length]),
-    ))
-}
-
 fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
     match interface_type {
         InterfaceType::Float32 => CExpression::Float32Literal(0),
