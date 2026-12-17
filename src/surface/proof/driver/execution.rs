@@ -1,9 +1,9 @@
 use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
-    ArmResult, ContinuationStack, Departures, PairRoute, Partition, Survivors, interpret_binary,
-    interpret_pair, interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
-    try_interpret_sequence,
+    ArmResult, ContinuationStack, Departures, LiveArm, PairRoute, Partition, Survivors,
+    interpret_binary, interpret_pair, interpret_partition, interpret_sequence_with_evidence,
+    try_interpret_arms, try_interpret_sequence,
 };
 
 #[cfg(test)]
@@ -1761,14 +1761,28 @@ fn finish_terminal_if_arm(proof: Proof<'_>) -> Driven<Proof<'_>> {
     apply_frontier_source_tactic(proof, &execute, None, None, 0, None)
 }
 
-enum FinishRoute<'r, 'a> {
-    Branch(&'r ExecutionSplit<'a>),
-    Nested(
-        &'r ExecutionSplit<'a>,
-        &'r super::super::proof_object::ExecutionProofCaseSplit<'a>,
-    ),
-    Dispatch,
-    Scoped,
+/// Only a bounded C arm needs to splice the parent's remaining statements
+/// into the private path. The split also supplies context for loop steps
+/// in call outcomes and in continuations that already crossed the boundary.
+#[derive(Clone, Copy)]
+struct EnclosingArm<'r, 'a> {
+    record: &'r ExecutionSplit<'a>,
+    owner: Option<crate::kernel::proof::BranchId>,
+}
+
+impl<'r, 'a> EnclosingArm<'r, 'a> {
+    fn context(record: &'r ExecutionSplit<'a>) -> Self {
+        Self {
+            record,
+            owner: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FinishEvidence {
+    Written,
+    EnclosingScope,
 }
 
 /// The false-guard cursor already left the loop. Run the private suffix
@@ -1850,7 +1864,7 @@ fn advance_case_split_arms<'a>(
     else_branch: &InternalProofNode,
     consumed_leading_steps: bool,
     function_continuation: Option<&InternalProofNode>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -1864,7 +1878,7 @@ fn advance_case_split_arms<'a>(
         else_branch,
         consumed_leading_steps,
         function_continuation,
-        enclosing_record,
+        enclosing_arm,
         expansion_capture,
         proof_site,
         owning_source_index,
@@ -1889,7 +1903,7 @@ fn interpret_execution_cases<'a>(
     else_branch: &InternalProofNode,
     consumed_leading_steps: bool,
     function_continuation: Option<&InternalProofNode>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -1932,9 +1946,9 @@ fn interpret_execution_cases<'a>(
                 refuted = Some(evidence);
                 return Ok(ArmResult::continuing((Some(i), advanced.clone()), ()).refute());
             }
-            let route = if let Some(evidence) = &refuted {
+            let finish_evidence = if let Some(evidence) = &refuted {
                 focused = focused.retain_case_after_sibling_refutation(record, evidence)?;
-                FinishRoute::Dispatch
+                FinishEvidence::Written
             } else {
                 if allow_tail
                     && i == 1
@@ -1944,23 +1958,21 @@ fn interpret_execution_cases<'a>(
                     return Err(CaseStop::Tail(focused));
                 }
                 if mode == CaseMode::OpenScope {
-                    FinishRoute::Scoped
+                    FinishEvidence::EnclosingScope
                 } else {
-                    enclosing_record.map_or(FinishRoute::Dispatch, |outer| {
-                        FinishRoute::Nested(outer, record)
-                    })
+                    FinishEvidence::Written
                 }
             };
             advanced = advance_focused_execution_region_with_branch_continuation(
                 focused,
-                enclosing_record,
+                enclosing_arm,
                 branches[i],
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
                 None,
-                Some(route),
+                Some(finish_evidence),
                 consumed_leading_steps,
             )?
             .map_err(CaseStop::Declined)?;
@@ -3870,6 +3882,7 @@ fn record_source_successor_smart_expansions(
 /// enclosing split record remains only the checked stop boundary for linear
 /// source steps.
 fn advance_execution_match<'a>(
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
     index: usize,
@@ -3883,6 +3896,7 @@ fn advance_execution_match<'a>(
 ) -> Driven<(Proof<'a>, bool)> {
     let proof = proof.prepare_execution_match(source_index)?;
     let (proof, progress) = driven!(advance_prepared_execution_match(
+        enclosing_arm,
         proof,
         source,
         index,
@@ -3938,6 +3952,7 @@ fn refuting_arm_prefix(
 /// Checks the existing model-match rule from its exact prepared marker.
 /// Both ordinary execution and resource scopes use this same driver.
 fn advance_prepared_execution_match<'a>(
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
     tactic_index: usize,
@@ -3951,7 +3966,7 @@ fn advance_prepared_execution_match<'a>(
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let starts_at_exit = proof.is_at_function_exit();
-    let marker = proof.checkpoint();
+    let (marker, parent) = proof.dispatch_checkpoint();
     let mut plan = proof.plan_execution_match(source)?;
     // A terminal closer can exclude a constructor before executing C.
     // Run the arm's proof prefix so it can establish the refutation in
@@ -4064,6 +4079,7 @@ fn advance_prepared_execution_match<'a>(
             live,
             |index, capture| {
                 let advanced = driven!(advance_execution_match_arm(
+                    enclosing_arm,
                     proof.clone(),
                     &plan,
                     arms,
@@ -4097,7 +4113,7 @@ fn advance_prepared_execution_match<'a>(
             written.ensuring = None;
         }
         let joined = joined.finish_execution_match_with_continuation(
-            &marker,
+            (&marker, parent),
             &written,
             certificates,
             plan.take_trace(),
@@ -4158,6 +4174,7 @@ fn advance_returned_match_group<'a>(
     }
     if let [index] = live {
         return advance_execution_match_arm(
+            None,
             proof,
             plan,
             arms,
@@ -4193,6 +4210,7 @@ fn advance_returned_match_group<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn advance_execution_match_arm<'a>(
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     proof: Proof<'a>,
     plan: &super::super::proof_object::ExecutionMatchPlan,
     arms: &[InternalProofNode],
@@ -4211,14 +4229,14 @@ fn advance_execution_match_arm<'a>(
     let marker = proof.checkpoint();
     let proof = driven!(advance_focused_execution_region_with_branch_continuation(
         proof,
-        None,
+        enclosing_arm,
         &arms[index],
         expansion_capture,
         proof_site,
         owning_source_index,
         depth + 1,
         None,
-        allow_finish.then_some(FinishRoute::Dispatch),
+        allow_finish.then_some(FinishEvidence::Written),
         false
     ));
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
@@ -4233,7 +4251,7 @@ fn advance_execution_match_arm<'a>(
 
 fn advance_focused_execution_region<'a>(
     proof: Proof<'a>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     region: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -4242,7 +4260,7 @@ fn advance_focused_execution_region<'a>(
 ) -> Driven<Proof<'a>> {
     advance_focused_execution_region_with_branch_continuation(
         proof,
-        enclosing_record,
+        enclosing_arm,
         region,
         expansion_capture,
         proof_site,
@@ -4312,14 +4330,14 @@ fn advance_call_outcome_arms<'a>(
             let focused = cursor.focus_call_outcome_arm(record, returned, owner)?;
             let next = driven!(advance_focused_execution_region_with_branch_continuation(
                 focused,
-                Some(record),
+                Some(EnclosingArm::context(record)),
                 arm,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
                 None,
-                Some(FinishRoute::Dispatch),
+                Some(FinishEvidence::Written),
                 false
             ));
             let next = next.leave_call_outcome_arm(owner);
@@ -4380,7 +4398,7 @@ fn advance_execution_outcomes<'a>(
     arms: [&InternalProofNode; 2],
     ensuring: Option<&[ProofAssertion]>,
     continuation: &InternalProofNode,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     branch_continuation: Option<&InternalProofNode>,
     unplaced: Decline,
     mut capture: Option<&mut ExpansionCapture>,
@@ -4405,26 +4423,26 @@ fn advance_execution_outcomes<'a>(
         OutcomeProgress::Completed(joined) => (joined, true),
         OutcomeProgress::Apart => return Ok(Err(unplaced)),
         OutcomeProgress::Resume(advanced, first) => {
-            if enclosing_record.is_some() && branch_continuation.is_none() {
+            if enclosing_arm.is_some() && branch_continuation.is_none() {
                 return Ok(Err(unplaced));
             }
             let continuing = continuing_outcome(&advanced, record, first, owner, ensuring)?;
             let mut continued = driven!(advance_focused_execution_region(
                 continuing,
-                enclosing_record,
+                enclosing_arm,
                 continuation,
                 capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
             ));
-            if let (Some(outer), Some(tail)) = (enclosing_record, branch_continuation) {
+            if let (Some(outer), Some(tail)) = (enclosing_arm, branch_continuation) {
                 if !continued.is_at_region_boundary() {
                     return Ok(Err(unplaced));
                 }
                 continued = driven!(advance_focused_execution_region(
-                    continued.continue_arm_into_parent_frontier(outer)?,
-                    Some(outer),
+                    continued.continue_arm_into_parent_frontier(outer.record)?,
+                    Some(EnclosingArm::context(outer.record)),
                     tail,
                     capture,
                     proof_site,
@@ -4480,14 +4498,14 @@ fn resolve_completed_siblings<'a>(
 /// record, so a sequence of early returns does not grow the Rust stack.
 fn advance_focused_execution_region_with_branch_continuation<'a, 'n>(
     proof: Proof<'a>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     region: &'n InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
     branch_continuation: Option<&InternalProofNode>,
-    route: Option<FinishRoute<'_, 'a>>,
+    finish_evidence: Option<FinishEvidence>,
     skip_first: bool,
 ) -> Driven<Proof<'a>> {
     #[cfg(test)]
@@ -4503,9 +4521,9 @@ fn advance_focused_execution_region_with_branch_continuation<'a, 'n>(
         owning_source_index,
         LiveScope::Arm(ArmExecution {
             depth,
-            enclosing_record,
+            enclosing_arm,
             branch_continuation,
-            route,
+            finish_evidence,
             skip_first,
         }),
     )
@@ -4528,9 +4546,9 @@ enum LiveScope<'r, 'a, 's> {
 #[derive(Default)]
 struct ArmExecution<'r, 'a> {
     depth: usize,
-    enclosing_record: Option<&'r ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'r, 'a>>,
     branch_continuation: Option<&'r InternalProofNode>,
-    route: Option<FinishRoute<'r, 'a>>,
+    finish_evidence: Option<FinishEvidence>,
     skip_first: bool,
 }
 
@@ -4556,9 +4574,9 @@ fn advance_live_region<'a, 'n>(
     };
     let ArmExecution {
         depth,
-        mut enclosing_record,
+        enclosing_arm,
         mut branch_continuation,
-        mut route,
+        finish_evidence,
         mut skip_first,
     } = arm;
     let nested = function.is_none();
@@ -4569,9 +4587,10 @@ fn advance_live_region<'a, 'n>(
             Ok(checked)
         }
     };
-    let mut departed = false;
+    let mut cursor = LiveArm::new(enclosing_arm, finish_evidence);
     let mut siblings = Vec::new();
     let advance = |mut proof: Proof<'a>, region: &'n InternalProofNode| {
+        let enclosing_arm = cursor.owner();
         if proof.ends_with_frontier_close() {
             return Ok(Ok((proof, ExecutionNext::Complete)));
         }
@@ -4622,8 +4641,9 @@ fn advance_live_region<'a, 'n>(
                 // A constructor can return without a written finish(). The
                 // checked partition decides whether it needs the suffix.
                 let function_continuation =
-                    enclosing_record.is_none().then_some(continuation.as_ref());
+                    enclosing_arm.is_none().then_some(continuation.as_ref());
                 let (matched, consumed) = driven!(advance_execution_match(
+                    enclosing_arm,
                     at_match,
                     proof_match,
                     *index,
@@ -4643,7 +4663,7 @@ fn advance_live_region<'a, 'n>(
                 branch_continuation = None;
             }
             InternalProofNode::Done => {
-                if departed {
+                if cursor.finishing() {
                     proof = driven!(finish_terminal_if_arm(proof));
                 }
                 return Ok(Ok((proof, ExecutionNext::Complete)));
@@ -4683,7 +4703,7 @@ fn advance_live_region<'a, 'n>(
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 // Consume the transition at the written position. A nested
-                // split owns a separate route and cannot change this one.
+                // arm consumes its own copy of the enclosing owner.
                 let start = usize::from(std::mem::take(&mut skip_first));
                 let Some(tactics) = tactics.get(start..) else {
                     return decline();
@@ -4701,30 +4721,27 @@ fn advance_live_region<'a, 'n>(
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
-                            enclosing_record
+                            cursor.owner().map(|arm| arm.record)
                         ));
                     }
                     if finish {
                         let at = last.source_index;
-                        proof = match route.take() {
-                            Some(FinishRoute::Branch(record)) => proof
+                        let Some((owner, evidence)) = cursor.finish() else {
+                            return Err(proof
                                 .at_source_tactic(at)
-                                .finish_source_branch_arm(record)?,
-                            Some(FinishRoute::Nested(record, case)) => proof
-                                .at_source_tactic(at)
-                                .finish_nested_arm(record, case)?
-                                .retain_proposition_arm_finish(),
-                            Some(FinishRoute::Dispatch) => proof.retain_proposition_arm_finish(),
-                            Some(FinishRoute::Scoped) => proof,
-                            None => {
-                                return Err(proof
-                                    .at_source_tactic(at)
-                                    .step_error("`finish()` requires a split arm")
-                                    .with_failed_tactic("finish"));
-                            }
+                                .step_error("`finish()` requires a split arm")
+                                .with_failed_tactic("finish"));
                         };
-                        departed = true;
-                        enclosing_record = None;
+                        if let Some(EnclosingArm {
+                            record,
+                            owner: Some(id),
+                        }) = owner
+                        {
+                            proof = proof.at_source_tactic(at).finish_bounded_arm(record, id)?;
+                        }
+                        if matches!(evidence, FinishEvidence::Written) {
+                            proof = proof.retain_proposition_arm_finish();
+                        }
                         branch_continuation = None;
                     }
                 }
@@ -4742,7 +4759,7 @@ fn advance_live_region<'a, 'n>(
                     *index,
                     *source_index,
                     continuation,
-                    enclosing_record,
+                    enclosing_arm,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
@@ -4844,7 +4861,7 @@ fn advance_live_region<'a, 'n>(
                     Some((boundary, outer)) => outer.push(boundary, continuation.as_ref()),
                     None => ContinuationStack::outer(continuation.as_ref()),
                 };
-                let outside = enclosing_record.is_none().then_some(&stack);
+                let outside = enclosing_arm.is_none().then_some(&stack);
                 let scope = match driven!(advance_open_region(
                     scope,
                     body,
@@ -4901,7 +4918,7 @@ fn advance_live_region<'a, 'n>(
                     [returned_branch, threw_branch],
                     ensuring.as_deref(),
                     continuation,
-                    enclosing_record,
+                    enclosing_arm,
                     branch_continuation,
                     unplaced,
                     expansion_capture.as_deref_mut(),
@@ -4952,8 +4969,8 @@ fn advance_live_region<'a, 'n>(
                     ensuring.as_deref(),
                     then_branch,
                     else_branch,
-                    enclosing_record.is_none().then_some(continuation.as_ref()),
-                    enclosing_record,
+                    enclosing_arm.is_none().then_some(continuation.as_ref()),
+                    enclosing_arm,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
@@ -5134,7 +5151,7 @@ fn advance_live_region<'a, 'n>(
                 } else {
                     proof_at_if.split_focused_execution_if(condition.clone())?
                 };
-                let tail = nested && arm_steps.is_some() && enclosing_record.is_none();
+                let tail = nested && arm_steps.is_some() && enclosing_arm.is_none();
                 let result = driven!(interpret_execution_cases(
                     split,
                     &record,
@@ -5143,7 +5160,7 @@ fn advance_live_region<'a, 'n>(
                     else_branch,
                     consumed_leading_steps,
                     Some(continuation),
-                    enclosing_record,
+                    enclosing_arm,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
@@ -5165,7 +5182,7 @@ fn advance_live_region<'a, 'n>(
                     CaseProgress::Tail(right) => {
                         siblings.push((record, owner));
                         proof = right;
-                        route = Some(FinishRoute::Dispatch);
+                        cursor = LiveArm::new(enclosing_arm, Some(FinishEvidence::Written));
                         skip_first = consumed_leading_steps;
                         return Ok(Ok((proof, ExecutionNext::Enter(else_branch))));
                     }
@@ -5482,7 +5499,7 @@ fn advance_switch_branch<'a>(
     index: usize,
     source_index: usize,
     continuation: &InternalProofNode,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -5522,7 +5539,7 @@ fn advance_switch_branch<'a>(
         bodies.iter().collect(),
         branch.ensuring.as_deref(),
         Some(continuation),
-        enclosing_record,
+        enclosing_arm,
         expansion_capture,
         proof_site,
         owning_source_index,
@@ -5539,7 +5556,7 @@ fn advance_execution_cases<'a>(
     mut earlier: &InternalProofNode,
     last: &InternalProofNode,
     continuation: Option<&InternalProofNode>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -5568,7 +5585,7 @@ fn advance_execution_cases<'a>(
             last,
             false,
             continuation,
-            enclosing_record,
+            enclosing_arm,
             expansion_capture,
             proof_site,
             owning_source_index,
@@ -5594,7 +5611,7 @@ fn advance_execution_cases<'a>(
         bodies,
         ensuring,
         continuation,
-        enclosing_record,
+        enclosing_arm,
         expansion_capture,
         proof_site,
         owning_source_index,
@@ -5612,7 +5629,7 @@ fn advance_dispatch_arms<'a>(
     bodies: Vec<&InternalProofNode>,
     ensuring: Option<&[ProofAssertion]>,
     continuation: Option<&InternalProofNode>,
-    enclosing_record: Option<&ExecutionSplit<'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -5620,7 +5637,7 @@ fn advance_dispatch_arms<'a>(
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let tactic = if switch.is_some() { "branch" } else { "cases" };
-    let marker = proof.checkpoint();
+    let (marker, parent) = proof.dispatch_checkpoint();
     let mut certificates = Vec::new();
     let CheckedPartition {
         proof: mut joined,
@@ -5644,14 +5661,14 @@ fn advance_dispatch_arms<'a>(
             };
             let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
                 entered,
-                enclosing_record,
+                enclosing_arm,
                 body,
                 capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
                 None,
-                Some(FinishRoute::Dispatch),
+                Some(FinishEvidence::Written),
                 false
             ));
             let mut certificate = advanced.execution_match_arm_certificate(&marker)?;
@@ -5678,7 +5695,7 @@ fn advance_dispatch_arms<'a>(
         scope_exit,
     ));
     joined = joined.record_checked_dispatch(
-        &marker,
+        (&marker, parent),
         ProofStep::Dispatch {
             labels: match switch {
                 Some(labels) => DispatchLabels::Switch(labels),
@@ -5815,14 +5832,17 @@ fn advance_checked_branch_arms<'a>(
             };
             let next = driven!(advance_focused_execution_region_with_branch_continuation(
                 focused,
-                Some(record),
+                Some(EnclosingArm {
+                    record,
+                    owner: Some(record.arm_id(take_then).expect("focused branch has an arm"))
+                }),
                 body,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
                 Some(continuation),
-                Some(FinishRoute::Branch(record)),
+                Some(FinishEvidence::EnclosingScope),
                 false,
             ));
             Ok(Ok(Some(next)))
@@ -5891,7 +5911,7 @@ fn advance_checked_branch_arms<'a>(
         } else {
             driven!(advance_focused_execution_region(
                 continuing,
-                Some(record),
+                Some(EnclosingArm::context(record)),
                 continuation,
                 expansion_capture,
                 proof_site,
@@ -6514,6 +6534,7 @@ fn advance_open_node<'a>(
         let scope_exit = outside.map(|tail| (&scope, tail));
         let scope = driven!(scope.try_execution_match(*source_index, |proof| {
             let (proof, checked) = driven!(advance_prepared_execution_match(
+                None,
                 proof,
                 proof_match,
                 *index,

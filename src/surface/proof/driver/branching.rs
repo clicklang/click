@@ -111,6 +111,39 @@ impl Flow {
     }
 }
 
+/// A live arm may inherit a bounded execution owner across logical splits.
+/// Each child has its own finish permission. Transferring the owner once
+/// lets the private suffix execute outside the original join.
+pub(in crate::surface::proof) struct LiveArm<O, E> {
+    owner: Option<O>,
+    evidence: Option<E>,
+    flow: Flow,
+}
+
+impl<O: Copy, E> LiveArm<O, E> {
+    pub(in crate::surface::proof) fn new(owner: Option<O>, evidence: Option<E>) -> Self {
+        Self {
+            owner,
+            evidence,
+            flow: Flow::Running,
+        }
+    }
+
+    pub(in crate::surface::proof) fn owner(&self) -> Option<O> {
+        self.owner
+    }
+
+    pub(in crate::surface::proof) fn finish(&mut self) -> Option<(Option<O>, E)> {
+        let evidence = self.evidence.take()?;
+        self.flow = Flow::Finishing;
+        Some((self.owner.take(), evidence))
+    }
+
+    pub(in crate::surface::proof) fn finishing(&self) -> bool {
+        self.flow == Flow::Finishing
+    }
+}
+
 /// A resumable sequence for drivers that must yield each operation to a
 /// separate checker. The current arm owns its private suffix. On departure
 /// each enclosing sequence drops its remaining operations and runs just
@@ -581,6 +614,21 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_live_arms_inherit_independent_finish_permissions() {
+        let mut parent = LiveArm::new(Some(7), None::<()>);
+        let mut left = LiveArm::new(parent.owner(), Some("left"));
+        let mut right = LiveArm::new(parent.owner(), Some("right"));
+        assert_eq!(left.finish(), Some((Some(7), "left")));
+        assert!(left.finishing());
+        assert_eq!(left.owner(), None);
+        assert_eq!(left.finish(), None);
+        assert_eq!(right.finish(), Some((Some(7), "right")));
+        assert_eq!(parent.finish(), None);
+        assert!(!parent.finishing());
+        assert_eq!(parent.owner(), Some(7));
+    }
 
     #[test]
     fn private_suffix_runs_before_inner_and_outer_restorations() {
