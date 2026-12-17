@@ -8616,7 +8616,7 @@ fn loop_written_automatic_objects(
 }
 
 #[derive(Clone, Copy)]
-enum IndirectCallees {
+pub(super) enum IndirectCallees {
     Include,
     Skip,
 }
@@ -8624,6 +8624,19 @@ enum IndirectCallees {
 /// Calls `visit` on each expression `statement` and its nested statements
 /// evaluate.
 fn for_each_statement_expression<'a>(
+    statement: &'a ProgramStatement,
+    callees: IndirectCallees,
+    visit: &mut impl FnMut(&'a ProgramExpression),
+) {
+    visit_direct_expressions(statement, callees, visit);
+    for_each_statement_child(statement, |child| {
+        for_each_statement_expression(child, callees, visit)
+    });
+}
+
+/// Visit expressions owned by this statement before descending into its bodies.
+/// Loop analyses skip allocation sizes. Termination inspects them separately.
+pub(super) fn visit_direct_expressions<'a>(
     statement: &'a ProgramStatement,
     callees: IndirectCallees,
     visit: &mut impl FnMut(&'a ProgramExpression),
@@ -8699,56 +8712,16 @@ fn for_each_statement_expression<'a>(
             visit(target);
             visit(operand);
         }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                for_each_statement_expression(statement, callees, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            for_each_statement_expression(try_body, callees, visit);
-            for_each_statement_expression(handler, callees, visit);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            for_each_statement_expression(then_branch, callees, visit);
-            for_each_statement_expression(else_branch, callees, visit);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
+        ProgramStatement::If { condition, .. } => visit(condition),
+        ProgramStatement::Loop { test, .. } => {
+            if let Some(condition) = test.source_condition() {
                 visit(condition);
             }
-            for_each_statement_expression(body, callees, visit);
-            if let Some(test) = test {
-                for_each_statement_expression(&test.statement, callees, visit);
-            }
-            if let Some(update) = update {
-                for_each_statement_expression(update, callees, visit);
-            }
         }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                for_each_statement_expression(&case.body, callees, visit);
-            }
-        }
+        ProgramStatement::Switch { expression, .. } => visit(expression),
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. } => {}
     }
 }
 

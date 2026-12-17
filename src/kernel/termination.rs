@@ -1296,112 +1296,11 @@ fn visit_statement_expressions(
 ) {
     charge_termination_work(1);
     match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                visit(expression);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => visit(expression),
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(visit),
+        ProgramStatement::Seq(items) => charge_seq_spine(items),
         ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        ProgramStatement::HeapFree { pointer } => visit(pointer),
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => visit(condition),
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            visit(pointer);
-            visit(value);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            visit(target);
-            visit(source);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            visit(target);
-            visit(operand);
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                visit_statement_expressions(statement, visit);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            visit_statement_expressions(try_body, visit);
-            visit_statement_expressions(handler, visit);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            visit_statement_expressions(then_branch, visit);
-            visit_statement_expressions(else_branch, visit);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                visit(condition);
-            }
-            visit_statement_expressions(body, visit);
-            if let Some(test) = test {
-                visit_statement_expressions(&test.statement, visit);
-            }
-            if let Some(update) = update {
-                visit_statement_expressions(update, visit);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                visit_statement_expressions(&case.body, visit);
-            }
-        }
+        _ => visit_direct_expressions(statement, IndirectCallees::Skip, visit),
     }
+    for_each_statement_child(statement, |child| visit_statement_expressions(child, visit));
 }
 
 /// The ranking checkers below are syntactic over assignments by name, so a
