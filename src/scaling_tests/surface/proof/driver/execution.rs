@@ -500,3 +500,62 @@ fn live_if_checks_the_shared_suffix_once() {
         assert_eq!(visits, 1, "depth {depth}");
     }
 }
+
+/// A full departure and a nested private exit can coexist in a wide split.
+/// Neither changes how often we check the shared suffix.
+#[test]
+fn wide_live_splits_check_the_suffix_once() {
+    for width in [3, 6, 12] {
+        let variants = (0..width)
+            .map(|i| format!("V{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cover = (0..width)
+            .map(|i| format!("x == {i}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        let mut cases = String::new();
+        let mut constructors = String::new();
+        for i in 0..width {
+            let body = match i {
+                0 => "if y == 0 { finish(); step(); close(); } else {}",
+                i if i % 2 == 1 => "finish(); step(); close();",
+                _ => "",
+            };
+            let variant = width - i - 1;
+            cases.push_str(&format!("x == {i} => {{ {body} }},"));
+            constructors.push_str(&format!("Choice::V{variant} => {{ {body} }},"));
+        }
+        for split in [
+            format!("cases {{ {cases} }}"),
+            format!("match c.model {{ {constructors} }}"),
+        ] {
+            let source = format!(
+                r#"verifying "id.c";
+                spec enum Choice {{ {variants} }}
+                resource choice() {{ field model: Choice; }}
+                int32 id(int32 x, int32 y) {{
+                    requires {cover};
+                    owns c: choice();
+                    ensures result == x;
+                }} by {{
+                    {split}
+                    have x == x by close();
+                    step();
+                    close();
+                }}"#
+            );
+            let (checked, events) = crate::instrumentation::collect(|| {
+                crate::surface::verify_c_sources(
+                    &source,
+                    &[("id.c", "int id(int x, int y) { return x; }")],
+                )
+            });
+            checked.unwrap_or_else(|error| panic!("{split}: {}", error.report()));
+            let visits = events.iter().filter(|event| {
+                matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+            }).count();
+            assert_eq!(visits, 1, "{split}");
+        }
+    }
+}

@@ -1,6 +1,8 @@
 use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
-use crate::surface::proof::driver::branching::{ArmResult, try_interpret_arms};
+use crate::surface::proof::driver::branching::{
+    ArmResult, Partition, interpret_partition, try_interpret_arms,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -2033,7 +2035,6 @@ fn try_check_structural_function_proof_inner<'a>(
                     *source_index,
                     arms,
                     Some(continuation),
-                    false,
                     staged_expansion_capture.as_mut(),
                     proof_site.as_ref(),
                     owning_source_index,
@@ -4191,7 +4192,6 @@ fn advance_execution_match<'a>(
     source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
-    require_join: bool,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4205,7 +4205,6 @@ fn advance_execution_match<'a>(
         source_index,
         arms,
         function_continuation,
-        require_join,
         expansion_capture,
         proof_site,
         owning_source_index,
@@ -4259,7 +4258,6 @@ fn advance_prepared_execution_match<'a>(
     source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
-    require_join: bool,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4275,8 +4273,7 @@ fn advance_prepared_execution_match<'a>(
         if plan.excluded_certificate(index).is_some() {
             continue;
         }
-        let Some((bridge, last)) = refuting_arm_prefix(arm, !starts_at_exit && !require_join)
-        else {
+        let Some((bridge, last)) = refuting_arm_prefix(arm, !starts_at_exit) else {
             continue;
         };
         // An arm can establish its own contradiction by opening a resource.
@@ -4370,36 +4367,25 @@ fn advance_prepared_execution_match<'a>(
             false,
         )));
     }
-    if !starts_at_exit && !require_join {
-        let mut checked = Vec::with_capacity(live.len());
-        let mut finished = Vec::new();
-        for &index in &live {
-            let advanced = driven!(advance_execution_match_group(
-                proof.clone(),
-                &plan,
-                arms,
-                &[index],
-                &mut certificates,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth,
-                0,
-                None,
-                true,
-                false,
-            ));
-            if advanced.is_at_function_exit() {
-                finished.push(index);
-            }
-            checked.push(CheckedCaseGroup {
-                indices: vec![index],
-                proof: advanced,
-            });
-        }
-        let (joined, suffix) = driven!(join_checked_cases(
+    if !starts_at_exit {
+        let (joined, suffix, finished) = driven!(interpret_execution_partition(
             &proof,
-            checked,
+            live,
+            |index, capture| {
+                let advanced = driven!(advance_execution_match_arm(
+                    proof.clone(),
+                    &plan,
+                    arms,
+                    index,
+                    &mut certificates,
+                    capture,
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    true,
+                ));
+                Ok(Ok(Some(advanced)))
+            },
             "match",
             |indices| plan.condition(indices),
             source.ensuring.as_deref(),
@@ -4432,7 +4418,7 @@ fn advance_prepared_execution_match<'a>(
             Ok(Ok((joined, false)))
         };
     }
-    let proof = driven!(advance_execution_match_group(
+    let proof = driven!(advance_returned_match_group(
         proof,
         &plan,
         arms,
@@ -4443,34 +4429,13 @@ fn advance_prepared_execution_match<'a>(
         owning_source_index,
         depth,
         0,
-        source.ensuring.as_deref(),
-        false,
-        require_join,
     ));
     let Some(certificates) = certificates.into_iter().collect::<Option<Vec<_>>>() else {
         return Err(ClickError::new(
             "proof `match` left a constructor without a checked arm certificate",
         ));
     };
-    let returns = !starts_at_exit && proof.is_at_function_exit();
-    if returns
-        && let Some(continuation) = function_continuation
-        && !ends_after_split(continuation)
-    {
-        return Err(proof.no_split_continuation("match"));
-    }
-    let mut terminal_source;
-    let source = if returns {
-        terminal_source = (**source).clone();
-        terminal_source.ensuring = None;
-        &terminal_source
-    } else {
-        source
-    };
     let proof = proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
-    if returns {
-        return Ok(Ok((proof.finish_execution_split("match")?, true)));
-    }
     if plan.has_sole_live_case()
         && let Some(assertions) = source.ensuring.as_deref()
     {
@@ -4480,7 +4445,7 @@ fn advance_prepared_execution_match<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn advance_execution_match_group<'a>(
+fn advance_returned_match_group<'a>(
     proof: Proof<'a>,
     plan: &super::super::proof_object::ExecutionMatchPlan,
     arms: &[InternalProofNode],
@@ -4491,82 +4456,61 @@ fn advance_execution_match_group<'a>(
     owning_source_index: usize,
     depth: usize,
     split_depth: usize,
-    ensuring: Option<&[ProofAssertion]>,
+) -> Driven<Proof<'a>> {
+    if split_depth >= MAX_CHECKED_EXECUTION_SPLIT_DEPTH {
+        return decline();
+    }
+    if let [index] = live {
+        return advance_execution_match_arm(
+            proof,
+            plan,
+            arms,
+            *index,
+            certificates,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+            depth,
+            false,
+        );
+    }
+    // Multi-arm returned matches with an interface were deferred above.
+    let (left, right) = live.split_at(live.len() / 2);
+    let (mut proof, record) = proof.split_execution_match_group(plan.condition(left))?;
+    for (take_left, group) in [(true, left), (false, right)] {
+        let focused = proof.focus_execution_if_arm(&record, take_left)?;
+        proof = driven!(advance_returned_match_group(
+            focused,
+            plan,
+            arms,
+            group,
+            certificates,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            depth,
+            split_depth + 1,
+        ));
+    }
+    Ok(Ok(proof.join_focused_execution_if_terminal(&record)?))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_execution_match_arm<'a>(
+    proof: Proof<'a>,
+    plan: &super::super::proof_object::ExecutionMatchPlan,
+    arms: &[InternalProofNode],
+    index: usize,
+    certificates: &mut [Option<ProofCertificate>],
+    expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
     allow_finish: bool,
-    require_join: bool,
 ) -> Driven<Proof<'a>> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return decline_region_depth();
     }
-    if split_depth >= MAX_CHECKED_EXECUTION_SPLIT_DEPTH {
-        return decline();
-    }
-    let [index] = live else {
-        let (left, right) = live.split_at(live.len() / 2);
-        if left.is_empty() {
-            return Err(ClickError::new(
-                "proof `match` needs at least one live constructor arm",
-            ));
-        }
-        let starts_at_exit = proof.is_at_function_exit();
-        let (mut proof, record) = proof.split_execution_match_group(plan.condition(left))?;
-        let mut first_arm = None;
-        for (side, (take_left, group)) in [(true, left), (false, right)].into_iter().enumerate() {
-            let focused = proof.focus_execution_if_arm(&record, take_left)?;
-            let next = driven!(advance_execution_match_group(
-                focused,
-                plan,
-                arms,
-                group,
-                certificates,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth,
-                split_depth + 1,
-                ensuring,
-                allow_finish,
-                require_join,
-            ));
-            if side == 0 {
-                first_arm = Some(next.clone());
-            }
-            proof = next;
-        }
-        let first_arm = first_arm.expect("a partitioned match checks its first group");
-        if same_live_execution_point(&first_arm, &proof) {
-            return Ok(Ok(proof.join_focused_execution_if_interface(
-                &record,
-                ensuring.unwrap_or_default().to_vec(),
-            )?));
-        }
-        if require_join {
-            return decline();
-        }
-        let at_exit = [first_arm.is_at_function_exit(), proof.is_at_function_exit()];
-        if at_exit == [true, true] && (ensuring.is_none() || allow_finish || !starts_at_exit) {
-            return Ok(Ok(proof.join_focused_execution_if_terminal(&record)?));
-        }
-        // With an interface, each split of the constructor family rejoins
-        // through it: the halves of a wider `match` are joined pairwise, and
-        // a half that was itself joined already holds the interface's state.
-        if let Some(assertions) = ensuring {
-            if at_exit != [false, false] {
-                return Err(ClickError::new(
-                    "an arm of this proof `match` reached function exit, so its `ensuring` interface has nothing to rejoin",
-                ));
-            }
-            return Ok(Ok(proof.join_focused_execution_if_interface(
-                &record,
-                assertions.to_vec(),
-            )?));
-        }
-        return Err(proof
-            .step_error("each proof `match` arm must reach function exit")
-            .with_failed_tactic("match")
-            .with_proof_refusal(ProofRefusal::IncompleteProof));
-    };
-    let index = *index;
     let proof = proof.enter_execution_match_arm(plan, index)?;
     let marker = proof.checkpoint();
     let proof = driven!(advance_focused_execution_region_with_branch_continuation(
@@ -4581,9 +4525,6 @@ fn advance_execution_match_group<'a>(
         allow_finish.then_some(FinishRoute::Dispatch),
         false
     ));
-    if require_join && (proof.is_at_function_exit() || proof.is_at_region_boundary()) {
-        return decline();
-    }
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
     proof.record_execution_match_arm_trace(plan, index, &marker);
     // An arm that finished the function leaves its binders to the closers
@@ -4755,7 +4696,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     *source_index,
                     arms,
                     function_continuation,
-                    false,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
@@ -5340,28 +5280,47 @@ fn reduce_checked_cases<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn join_checked_cases<'a>(
+fn interpret_execution_partition<'a>(
     owner: &Proof<'a>,
-    arms: Vec<CheckedCaseGroup<'a>>,
+    slots: impl IntoIterator<Item = usize>,
+    mut check: impl FnMut(usize, Option<&mut ExpansionCapture>) -> Driven<Option<Proof<'a>>>,
     tactic: &'static str,
     condition: impl Fn(&[usize]) -> SyntaxProposition,
     ensuring: Option<&[ProofAssertion]>,
     continuation: Option<&InternalProofNode>,
-    expansion_capture: Option<&mut ExpansionCapture>,
+    mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-) -> Driven<(Proof<'a>, Option<ProofCertificate>)> {
-    let (finished, live): (Vec<_>, Vec<_>) = arms
-        .into_iter()
-        .partition(|arm| arm.proof.is_at_function_exit());
-    if live.is_empty() {
-        if continuation.is_some_and(|tail| !ends_after_split(tail)) {
-            return Err(owner.no_split_continuation(tactic));
+) -> Driven<(Proof<'a>, Option<ProofCertificate>, Vec<usize>)> {
+    let partition = interpret_partition(
+        slots,
+        |index| match check(index, expansion_capture.as_deref_mut()) {
+            Ok(Ok(arm)) => Ok(arm.map(|proof| CheckedCaseGroup {
+                indices: vec![index],
+                proof,
+            })),
+            Ok(Err(decline)) => Err(Ok(decline)),
+            Err(error) => Err(Err(error)),
+        },
+        |arm| arm.proof.is_at_function_exit(),
+    );
+    let (live, finished) = match partition {
+        Err(Ok(reason)) => return Ok(Err(reason)),
+        Err(Err(error)) => return Err(error),
+        Ok(Partition::Complete(finished)) => {
+            if continuation.is_some_and(|tail| !ends_after_split(tail)) {
+                return Err(owner.no_split_continuation(tactic));
+            }
+            if finished.is_empty() {
+                return Err(owner.step_error(format!("no checked arm covers this `{tactic}`")));
+            }
+            let joined = reduce_checked_cases(owner, finished, &condition, None)?;
+            return Ok(Ok((joined.proof, None, joined.indices)));
         }
-        let joined = reduce_checked_cases(owner, finished, &condition, None)?;
-        return Ok(Ok((joined.proof, None)));
-    }
+        Ok(Partition::Continue(live)) => (live, None),
+        Ok(Partition::Mixed { live, finished }) => (live, Some(finished)),
+    };
     if live
         .iter()
         .skip(1)
@@ -5375,9 +5334,9 @@ fn join_checked_cases<'a>(
     {
         continuing.proof = continuing.proof.check_sole_arm_interface(assertions)?;
     }
-    if finished.is_empty() {
-        return Ok(Ok((continuing.proof, None)));
-    }
+    let Some(finished) = finished else {
+        return Ok(Ok((continuing.proof, None, Vec::new())));
+    };
     let Some(tail) = continuation else {
         return decline();
     };
@@ -5399,7 +5358,7 @@ fn join_checked_cases<'a>(
         condition(&finished.indices),
         None,
     )?;
-    Ok(Ok((joined, Some(suffix))))
+    Ok(Ok((joined, Some(suffix), finished.indices)))
 }
 
 /// Resolve the labels at the checked C frontier. The generated proof split
@@ -5637,48 +5596,40 @@ fn advance_dispatch_arms<'a>(
     let tactic = if switch.is_some() { "branch" } else { "cases" };
     let marker = proof.checkpoint();
     let mut certificates = Vec::new();
-    let mut finished = Vec::new();
-    let mut checked = Vec::with_capacity(bodies.len());
-    let mut capture = expansion_capture;
-    for (slot, body) in bodies.iter().enumerate() {
-        let entered = if let Some(partition) = &partition {
-            if partition.case_is_excluded(slot) {
-                note_dropped_execution_region(capture.as_deref_mut(), proof_site, body);
-                certificates.push(ProofCertificate::from_steps(Vec::new())?);
-                continue;
-            }
-            proof.enter_dispatch_case(partition.clone(), slot, &conditions[slot])?
-        } else {
-            proof.clone()
-        };
-        let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
-            entered,
-            enclosing_record,
-            body,
-            capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            depth + 1,
-            None,
-            Some(FinishRoute::Dispatch),
-            false
-        ));
-        let mut certificate = advanced.execution_match_arm_certificate(&marker)?;
-        if switch.is_some() && matches!(certificate.steps().first(), Some(ProofStep::Step)) {
-            certificate.steps_mut().remove(0);
-        }
-        if advanced.is_at_function_exit() {
-            finished.push(slot);
-        }
-        certificates.push(certificate);
-        checked.push(CheckedCaseGroup {
-            indices: vec![slot],
-            proof: advanced.restore_branch_local_scope_from(&proof),
-        });
-    }
-    let (mut joined, suffix) = driven!(join_checked_cases(
+    let (mut joined, suffix, finished) = driven!(interpret_execution_partition(
         &proof,
-        checked,
+        0..bodies.len(),
+        |slot, mut capture| {
+            let body = bodies[slot];
+            let entered = if let Some(partition) = &partition {
+                if partition.case_is_excluded(slot) {
+                    note_dropped_execution_region(capture.as_deref_mut(), proof_site, body);
+                    certificates.push(ProofCertificate::from_steps(Vec::new())?);
+                    return Ok(Ok(None));
+                }
+                proof.enter_dispatch_case(partition.clone(), slot, &conditions[slot])?
+            } else {
+                proof.clone()
+            };
+            let advanced = driven!(advance_focused_execution_region_with_branch_continuation(
+                entered,
+                enclosing_record,
+                body,
+                capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                depth + 1,
+                None,
+                Some(FinishRoute::Dispatch),
+                false
+            ));
+            let mut certificate = advanced.execution_match_arm_certificate(&marker)?;
+            if switch.is_some() && matches!(certificate.steps().first(), Some(ProofStep::Step)) {
+                certificate.steps_mut().remove(0);
+            }
+            certificates.push(certificate);
+            Ok(Ok(Some(advanced.restore_branch_local_scope_from(&proof))))
+        },
         tactic,
         |indices| {
             indices
@@ -5689,7 +5640,7 @@ fn advance_dispatch_arms<'a>(
         },
         ensuring,
         continuation,
-        capture,
+        expansion_capture,
         proof_site,
         owning_source_index,
         depth
@@ -6771,7 +6722,6 @@ fn advance_checked_open_scope<'a>(
                 *source_index,
                 arms,
                 function_continuation,
-                false,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
