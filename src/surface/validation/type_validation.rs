@@ -4920,81 +4920,33 @@ fn validate_proposition_calls(
 ) -> Result<(), ClickError> {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::Value(expression) => {
-                validate_contract_expression_calls(expression, click_functions, context)
-            }
-
-            SyntaxProposition::Comparison { left, right, .. } => {
-                validate_contract_expression_calls(left, click_functions, context)?;
-                validate_contract_expression_calls(right, click_functions, context)
-            }
-            SyntaxProposition::FloatClassification { expression, .. } => {
-                validate_contract_expression_calls(expression, click_functions, context)
-            }
-            SyntaxProposition::Separate { left, right } => {
-                validate_resource_subject_calls(left, click_functions, context)?;
-                validate_resource_subject_calls(right, click_functions, context)
-            }
-            SyntaxProposition::ResourceViewable { resource } => {
-                validate_resource_subject_calls(resource, click_functions, context)
-            }
-            SyntaxProposition::Contains { parent, child } => {
-                validate_resource_subject_calls(parent, click_functions, context)?;
-                validate_resource_subject_calls(child, click_functions, context)
-            }
-            // Lowered program expressions cannot contain Click calls.
-            SyntaxProposition::Loadable { .. } => Ok(()),
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            } => validate_contract_expression_calls(expression, click_functions, context),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-                Ok(())
-            }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::At {
-                proposition: body, ..
-            }
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. } => {
-                pending.push(body);
-                Ok(())
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                validate_contract_expression_calls(start, click_functions, context)?;
-                validate_contract_expression_calls(end, click_functions, context)?;
-                pending.push(body);
-                Ok(())
-            }
-            SyntaxProposition::PredicateCall { name, arguments } => {
-                match policy {
-                    PredicateCalls::IfCondition if name != "ieee_eq" => {
-                        return Err(ClickError::new(format!(
-                            "predicate call `{name}` is not supported in `if` expression condition in {context}"
-                        )));
-                    }
-                    PredicateCalls::Declared(predicates) => {
-                        validate_predicate_arity(name, arguments.len(), predicates, context)?
-                    }
-                    PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
+        if let SyntaxProposition::PredicateCall { name, arguments } = proposition {
+            match policy {
+                PredicateCalls::IfCondition if name != "ieee_eq" => {
+                    return Err(ClickError::new(format!(
+                        "predicate call `{name}` is not supported in `if` expression condition in {context}"
+                    )));
                 }
-                for argument in arguments {
-                    validate_contract_expression_calls(argument, click_functions, context)?;
+                PredicateCalls::Declared(predicates) => {
+                    validate_predicate_arity(name, arguments.len(), predicates, context)?
                 }
+                PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
+            }
+        }
+        let first = pending.len();
+        AnalysisInput::Proposition(proposition).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => {
+                validate_contract_expression_calls(term, click_functions, context)
+            }
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+            AnalysisInput::Proposition(prop) => {
+                pending.push(prop);
                 Ok(())
             }
-        }?;
+        })?;
+        pending[first..].reverse();
     }
     Ok(())
 }
@@ -5133,56 +5085,8 @@ fn validate_contract_expression_calls(
         return validate(&reduced);
     }
     match expression {
-        SyntaxTerm::IntegerContext(value) => validate(value),
-
-        SyntaxTerm::Proposition(proposition) => validate_proposition_calls(
-            proposition,
-            click_functions,
-            context,
-            PredicateCalls::ArgumentsOnly,
-        ),
-        SyntaxTerm::Resource(subject) => {
-            validate_resource_subject_calls(subject, click_functions, context)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => validate(body),
         SyntaxTerm::Apply { .. } => Err(ClickError::new("application needs a concrete lambda")),
 
-        SyntaxTerm::IntegerLiteral(_) => Ok(()),
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => validate(inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => Ok(()),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                validate(argument)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            validate(scrutinee)?;
-            for arm in arms {
-                validate(&arm.body)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                validate(element)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            validate(left)?;
-            validate(right)
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_) => Ok(()),
         SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
             ResourceClause::Declared { arguments, .. } => {
                 for argument in arguments {
@@ -5197,18 +5101,6 @@ fn validate_contract_expression_calls(
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
             "`_` is only valid inside a `count(...)` resource pattern",
         )),
-        SyntaxTerm::Field { base, .. } => validate(base),
-        SyntaxTerm::ArrayIndex { base, .. } => {
-            validate(base)?;
-            Ok(())
-        }
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => validate(body),
-        SyntaxTerm::At { expression, .. } => validate(expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            validate(left)?;
-            validate(right)
-        }
-        SyntaxTerm::BitwiseNot(expression) => validate(expression),
         SyntaxTerm::If {
             condition,
             then_branch,
@@ -5217,22 +5109,6 @@ fn validate_contract_expression_calls(
             validate_if_condition_proposition(condition, click_functions, context)?;
             validate(then_branch)?;
             validate(else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            validate(start)?;
-            validate(end)?;
-            validate(initial)?;
-            validate(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            validate(value)?;
-            validate(body)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(
             "the method `{method}` was not resolved by its receiver's type"
@@ -5256,11 +5132,20 @@ fn validate_contract_expression_calls(
                     arguments.len()
                 )));
             }
-            for argument in arguments {
-                validate(argument)?;
-            }
-            Ok(())
+            arguments.iter().try_for_each(validate)
         }
+        _ => AnalysisInput::Term(expression).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => validate(term),
+            AnalysisInput::Proposition(prop) => validate_proposition_calls(
+                prop,
+                click_functions,
+                context,
+                PredicateCalls::ArgumentsOnly,
+            ),
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+        }),
     }
 }
 

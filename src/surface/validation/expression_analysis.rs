@@ -59,6 +59,19 @@ impl<'a> AnalysisInput<'a> {
         });
     }
 
+    /// Visit inputs in order, stopping at the first error.
+    pub(super) fn try_for_each_child<E>(
+        self,
+        mut visit: impl FnMut(Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut result = Ok(());
+        self.any_child(|child| {
+            result = visit(child);
+            result.is_err()
+        });
+        result
+    }
+
     pub(in crate::surface) fn any_child(self, mut visit: impl FnMut(Self) -> bool) -> bool {
         match self {
             Self::Term(term) => Self::term_inputs(term, visit),
