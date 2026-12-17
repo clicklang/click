@@ -584,6 +584,12 @@ pub(super) fn record_post_execution_surface_tactic(
     path_tactics.push(tactic);
 }
 
+fn selector_body(arm: &ProofCertificate) -> &[ProofStep] {
+    arm.steps()
+        .strip_prefix(&[ProofStep::Finish])
+        .unwrap_or(arm.steps())
+}
+
 fn append_surface_step_to_certificate(proof: &mut ProofCertificate, step: &ProofStep) {
     if !proof.is_pruned_execution_arm() {
         append_surface_step_to_leaves_ref(proof.steps_mut(), step);
@@ -792,11 +798,13 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
         } = step
             && condition == existing_condition
         {
-            for next in selected_then.steps() {
-                append_surface_step_to_certificate(then_proof, next);
-            }
-            for next in selected_else.steps() {
-                append_surface_step_to_certificate(else_proof, next);
+            // The selector's private exit belongs to the generated split.
+            // The execution arm already reached its own exit and retains
+            // any explicitly written finish at its original position.
+            for (arm, selected) in [(then_proof, selected_then), (else_proof, selected_else)] {
+                for next in selector_body(selected) {
+                    append_surface_step_to_certificate(arm, next);
+                }
             }
             return;
         }
@@ -888,11 +896,7 @@ fn match_arm_suffix(
     let mut suffix = Vec::with_capacity(side.steps().len());
     // The generated selector owns its finish marker. When the enclosing
     // constructor already selects this path, only its body belongs here.
-    let body = side
-        .steps()
-        .strip_prefix(&[ProofStep::Finish])
-        .unwrap_or(side.steps());
-    for next in body {
+    for next in selector_body(side) {
         match match_arm_suffix(next, scrutinee, arms, index) {
             Some(nested) => suffix.extend(nested),
             None => suffix.push(next.clone()),
