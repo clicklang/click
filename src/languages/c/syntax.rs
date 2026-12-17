@@ -14834,93 +14834,7 @@ impl Parser {
     /// scalar cells whose address is never formed are stable; memory loads,
     /// static-storage scalars, and address-exposed automatic scalars are not.
     fn expression_reads_potentially_changed_value(&self, expression: &CExpression) -> bool {
-        match expression {
-            CExpression::VariableArguments(arguments) => arguments
-                .iter()
-                .any(|(_, argument)| self.expression_reads_potentially_changed_value(argument)),
-            // A call's result is the term the call returned: nothing the
-            // statement does afterwards changes it.
-            CExpression::StepResult { .. } => false,
-            CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::StatementExpression { .. }
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
-            | CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. } => false,
-            CExpression::ScalarUpdate { .. } => true,
-            CExpression::Assignment { target, value, .. } => {
-                target
-                    .pointer()
-                    .is_some_and(|pointer| self.expression_reads_potentially_changed_value(pointer))
-                    || self.expression_reads_potentially_changed_value(value)
-            }
-            CExpression::Variable(name) => {
-                if self.variable_is_constant(name) {
-                    return false;
-                }
-                if self.variable_struct_values.contains_key(name) {
-                    return true;
-                }
-                let is_array = self
-                    .variable_types
-                    .get(name)
-                    .is_some_and(|ty| ty.is_non_pointer_array());
-                !is_array
-                    && (self.address_taken_variables.contains(name)
-                        || self.variable_has_static_storage(name))
-            }
-            CExpression::AddressOf(target) => {
-                self.lvalue_address_reads_potentially_changed_value(target)
-            }
-            CExpression::Load(_, _)
-            | CExpression::SequentialRead { .. }
-            | CExpression::SequentialWrite { .. }
-            | CExpression::Field { .. }
-            | CExpression::UnionField { .. }
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. }
-            | CExpression::Index(_, _, _) => true,
-            CExpression::Cast { expression, .. }
-            | CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Not(expression)
-            | CExpression::BitwiseNot(expression)
-            | CExpression::CheckedArrayIndex {
-                index: expression, ..
-            } => self.expression_reads_potentially_changed_value(expression),
-            CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.expression_reads_potentially_changed_value(condition)
-                    || self.expression_reads_potentially_changed_value(then_branch)
-                    || self.expression_reads_potentially_changed_value(else_branch)
-            }
-            crate::languages::c::syntax::binary_c_operation!(left, right) => {
-                self.expression_reads_potentially_changed_value(left)
-                    || self.expression_reads_potentially_changed_value(right)
-            }
-        }
+        expression_reads_value(expression, ValueRead::PotentiallyChanged(self))
     }
 
     /// Address formation does not read the designated object, but it can read
@@ -21488,10 +21402,21 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
 /// unsequenced modification/read into defined behavior), so that shape is
 /// refused rather than guessed.
 fn expression_reads_runtime_value(expression: &CExpression) -> bool {
+    expression_reads_value(expression, ValueRead::Runtime)
+}
+
+#[derive(Clone, Copy)]
+enum ValueRead<'a> {
+    Runtime,
+    PotentiallyChanged(&'a Parser),
+}
+
+fn expression_reads_value(expression: &CExpression, kind: ValueRead<'_>) -> bool {
+    let reads = |child: &CExpression| expression_reads_value(child, kind);
     match expression {
-        CExpression::VariableArguments(arguments) => arguments
-            .iter()
-            .any(|(_, argument)| expression_reads_runtime_value(argument)),
+        CExpression::VariableArguments(arguments) => {
+            arguments.iter().any(|(_, argument)| reads(argument))
+        }
         CExpression::ScalarUpdate { .. } => true,
         CExpression::StringLiteral(_)
         | CExpression::Void
@@ -21506,14 +21431,37 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::SizeOfStruct { .. }
         | CExpression::SizeOfUnion { .. }
         | CExpression::SizeOfType { .. } => false,
-        CExpression::Variable(_)
-        | CExpression::StepResult { .. }
+        CExpression::Variable(name) => {
+            let ValueRead::PotentiallyChanged(parser) = kind else {
+                return true;
+            };
+            if parser.variable_is_constant(name) {
+                return false;
+            }
+            if parser.variable_struct_values.contains_key(name) {
+                return true;
+            }
+            let is_array = parser
+                .variable_types
+                .get(name)
+                .is_some_and(|ty| ty.is_non_pointer_array());
+            !is_array
+                && (parser.address_taken_variables.contains(name)
+                    || parser.variable_has_static_storage(name))
+        }
+        CExpression::AddressOf(target) => match kind {
+            ValueRead::Runtime => true,
+            ValueRead::PotentiallyChanged(parser) => {
+                parser.lvalue_address_reads_potentially_changed_value(target)
+            }
+        },
+        // A call result is a runtime value, but later effects cannot change it.
+        CExpression::StepResult { .. }
         | CExpression::BuiltinConstantP { .. }
         | CExpression::Call { .. }
         | CExpression::IndirectCall { .. }
-        | CExpression::StatementExpression { .. }
-        | CExpression::AddressOf(_)
-        | CExpression::Load(_, _)
+        | CExpression::StatementExpression { .. } => matches!(kind, ValueRead::Runtime),
+        CExpression::Load(_, _)
         | CExpression::SequentialRead { .. }
         | CExpression::SequentialWrite { .. }
         | CExpression::AggregateAddress { .. }
@@ -21522,8 +21470,7 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::UnionAddress { .. }
         | CExpression::Index(_, _, _) => true,
         CExpression::Assignment { target, value, .. } => {
-            target.pointer().is_some_and(expression_reads_runtime_value)
-                || expression_reads_runtime_value(value)
+            target.pointer().is_some_and(reads) || reads(value)
         }
         CExpression::Cast {
             expression: value, ..
@@ -21536,20 +21483,14 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::Subobject { pointer: value, .. }
         | CExpression::Not(value)
         | CExpression::BitwiseNot(value)
-        | CExpression::CheckedArrayIndex { index: value, .. } => {
-            expression_reads_runtime_value(value)
-        }
+        | CExpression::CheckedArrayIndex { index: value, .. } => reads(value),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            expression_reads_runtime_value(condition)
-                || expression_reads_runtime_value(then_branch)
-                || expression_reads_runtime_value(else_branch)
-        }
+        } => reads(condition) || reads(then_branch) || reads(else_branch),
         crate::languages::c::syntax::binary_c_operation!(left, right) => {
-            expression_reads_runtime_value(left) || expression_reads_runtime_value(right)
+            reads(left) || reads(right)
         }
     }
 }
