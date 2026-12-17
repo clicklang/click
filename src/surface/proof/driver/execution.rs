@@ -4520,9 +4520,10 @@ fn advance_live_region<'a, 'n>(
                 }
                 let owner = proof.clone();
                 let at_match = proof.with_execution_tactic_index(*index)?;
-                let function_continuation = (!nested
-                    || (enclosing_record.is_none() && arms.iter().any(|arm| arm.effect().direct)))
-                .then_some(continuation.as_ref());
+                // A constructor can return without a written finish(). The
+                // checked partition decides whether it needs the suffix.
+                let function_continuation =
+                    enclosing_record.is_none().then_some(continuation.as_ref());
                 let (matched, consumed) = driven!(advance_execution_match(
                     at_match,
                     proof_match,
@@ -4742,7 +4743,9 @@ fn advance_live_region<'a, 'n>(
                 let owner = proof.clone();
                 let opened = proof.with_execution_tactic_index(*index)?;
                 let scope = opened.begin_open(resource.clone(), *source_index)?;
-                let split = if nested {
+                // A bounded C arm must return to its own join. A logical
+                // arm at the function frontier can finish the contract.
+                let split = if enclosing_record.is_some() {
                     None
                 } else {
                     driven!(advance_named_open_split(
@@ -4751,12 +4754,13 @@ fn advance_live_region<'a, 'n>(
                         continuation,
                         expansion_capture.as_deref_mut(),
                         proof_site,
-                        owning_source_index
+                        owning_source_index,
+                        depth,
                     ))
                 };
                 let scope = match split {
                     Some(ScopedSplitAdvance::Terminal(terminal)) => {
-                        return Ok(Ok((terminal, ExecutionNext::Complete)));
+                        return Ok(Ok((restore(terminal, &owner)?, ExecutionNext::Complete)));
                     }
                     Some(ScopedSplitAdvance::Scope(scope)) => scope,
                     None => driven!(advance_checked_open_scope(
@@ -4902,18 +4906,12 @@ fn advance_live_region<'a, 'n>(
                     // The split's trace and refusals name the `if` itself, so
                     // `--trace-to` a line in one arm finds that arm.
                     .at_source_tactic(*source_index);
-                if nested && ensuring.is_some() {
+                if ensuring.is_some() {
                     proof_at_if = proof_at_if.prepare_entry_interface()?;
                 }
-                let branch_prefix = expanded_execution_if_has_branch_prefix(
-                    then_branch,
-                    else_branch,
-                    ensuring.is_none(),
-                ) && if nested {
-                    matches!(continuation.as_ref(), InternalProofNode::Done)
-                } else {
-                    ends_after_split(continuation)
-                };
+                let branch_prefix =
+                    expanded_execution_if_has_branch_prefix(then_branch, else_branch)
+                        && ends_after_split(continuation);
                 let expanded_steps = if branch_prefix || ensuring.is_none() {
                     match expanded_execution_if_steps(then_branch, else_branch) {
                         Ok(steps) => steps,
@@ -4998,7 +4996,9 @@ fn advance_live_region<'a, 'n>(
                     branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
-                let proof_at_if = proof_at_if.prepare_entry_interface()?;
+                if ensuring.is_none() {
+                    proof_at_if = proof_at_if.prepare_entry_interface()?;
+                }
                 let arm_steps = match (
                     execution_region_leading_tactic(then_branch),
                     execution_region_leading_tactic(else_branch),
@@ -5816,7 +5816,6 @@ fn steps_advance_execution(steps: &[ProofStep]) -> bool {
 fn expanded_execution_if_has_branch_prefix(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-    _allow_two_live_arms: bool,
 ) -> bool {
     let starts_with_step = |arm| {
         execution_region_leading_tactic(arm)
@@ -6048,6 +6047,7 @@ fn advance_named_open_split<'a>(
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
+    depth: usize,
 ) -> Driven<Option<ScopedSplitAdvance<'a>>> {
     if !scope.has_named_restoration() {
         return Ok(Ok(None));
@@ -6075,6 +6075,7 @@ fn advance_named_open_split<'a>(
             capture.as_deref_mut(),
             proof_site,
             owning_source_index,
+            depth,
         ));
         if let Some(terminal) = terminal {
             return Ok(Ok(Some(ScopedSplitAdvance::Terminal(terminal))));
@@ -6191,7 +6192,7 @@ fn advance_named_open_split<'a>(
         capture.as_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
         None,
         Some(branch.map_or(FinishRoute::Scoped, FinishRoute::Branch)),
         false
@@ -6204,7 +6205,7 @@ fn advance_named_open_split<'a>(
         capture.as_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
     ));
     let continuing = if let Some(assertions) = ensuring {
         continuing.check_sole_arm_interface(assertions)?
@@ -6226,7 +6227,7 @@ fn advance_named_open_split<'a>(
         capture.as_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
     ));
     if continuing.is_at_function_exit() {
         return Ok(Ok(None));
@@ -6239,7 +6240,7 @@ fn advance_named_open_split<'a>(
         capture.as_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
     ));
     let terminal = driven!(finish_terminal_if_arm(continuing));
     let closed = match record {
@@ -6318,6 +6319,7 @@ fn advance_open_call_outcomes<'a>(
     mut capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
+    depth: usize,
 ) -> Driven<(ProofScope<'a>, Option<Proof<'a>>)> {
     let InternalProofNode::CallOutcomes {
         index,
@@ -6353,7 +6355,7 @@ fn advance_open_call_outcomes<'a>(
         capture.as_deref_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth,
     ));
     let (advanced, first, outside) = match (outcomes, outside) {
         (OutcomeProgress::Joined(joined) | OutcomeProgress::Completed(joined), _) => {
@@ -6379,7 +6381,7 @@ fn advance_open_call_outcomes<'a>(
         capture.as_deref_mut(),
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
     ));
     let emit_fold = !continuing.is_at_function_exit();
     let continuing = scope.restore_open_split_arm(continuing, emit_fold)?;
@@ -6390,7 +6392,7 @@ fn advance_open_call_outcomes<'a>(
         capture,
         proof_site,
         owning_source_index,
-        0,
+        depth + 1,
     ));
     let terminal = driven!(finish_terminal_if_arm(continuing));
     let closed = scope.finish_open_call_outcomes(&record, terminal)?;
@@ -6448,6 +6450,7 @@ fn advance_checked_open_scope<'a>(
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
+            0,
         ));
         return advance_checked_open_scope(
             scope,
@@ -6500,9 +6503,7 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
-        let function_continuation = (can_finish_function
-            && arms.iter().any(|arm| arm.effect().direct))
-        .then_some(continuation.as_ref());
+        let function_continuation = can_finish_function.then_some(continuation.as_ref());
         let mut consumed = false;
         let scope = scope.with_execution_tactic_index(*index)?;
         let scope = driven!(scope.try_execution_match(*source_index, |proof| {

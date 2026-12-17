@@ -454,6 +454,14 @@ tactics for the final contract check. An arm carries its enclosing split
 and the destination of a written `finish()`. When a nested tactic rejoins,
 it restores the enclosing arm’s diagnostic context.
 
+At a function frontier, a nested `match` gets the same local continuation
+as a top-level `match`, including inside `with`. An arm can reach a C return
+by stepping alone. The checked outcomes determine which constructors still
+need the suffix. If every live constructor returns, a written suffix is an
+error. A named `with` in a logical arm can restore the resource separately
+on a private exit and on the path that continues outside the scope.
+An enclosing C branch still owns its execution boundary.
+
 A checked node normally advances to its next sibling.
 A split that already ran the suffix ends the sequence. When a remaining
 arm takes over, its nodes replace the pending sequence at the same stack
