@@ -300,7 +300,7 @@ fn positive_interval(
     Some(steps)
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_division_bound_using(
         input: &Proof<'a>,
         premises: &[crate::surface::proof::smart_closures::CitedPremise],

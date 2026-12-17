@@ -6,8 +6,8 @@ use super::*;
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelAlgebraicCall {
     pub(crate) algebraic_type: AlgebraicType,
-    pub(crate) name: String,
-    pub(crate) arguments: Vec<KernelTerm>,
+    pub name: String,
+    pub arguments: Vec<KernelTerm>,
     pub(crate) shared_machine_arguments: Vec<Option<SharedMachineIntegerTerm>>,
 }
 
@@ -20,7 +20,7 @@ impl KernelAlgebraicCall {
     }
 }
 impl KernelTerm {
-    pub(crate) fn algebraic_call(
+    pub fn algebraic_call(
         ty: AlgebraicType,
         name: String,
         arguments: Vec<(KernelTerm, Option<SharedMachineIntegerTerm>)>,

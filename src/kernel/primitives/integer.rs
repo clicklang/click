@@ -11,18 +11,19 @@ mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
+pub use machine_view::{MachineCallWords, MachineOperandView, WrittenMachineLeaf};
 pub(crate) use machine_view::{
-    MachineCallWords, MachineOperandView, WrittenMachineLeaf, clear_shared_machine_variable_cache,
-    shared_machine_conversion_leaves, shared_machine_read_leaves, shared_machine_read_uses,
-    shared_machine_syntax_variables,
+    clear_shared_machine_variable_cache, shared_machine_conversion_leaves,
+    shared_machine_read_leaves, shared_machine_read_uses, shared_machine_syntax_variables,
 };
 use num_bigint::BigInt;
 #[cfg(test)]
 use num_traits::ToPrimitive;
 use num_traits::{One, Zero};
+pub use operand_correspondence::machine_operand_syntax_cmp;
 pub(crate) use operand_correspondence::{
-    machine_operand_syntax_cmp, shared_condition_operand_leaf_pairs, shared_machine_syntax_equal,
-    shared_operand_leaf_pairs, shared_state_read_pairs,
+    shared_condition_operand_leaf_pairs, shared_machine_syntax_equal, shared_operand_leaf_pairs,
+    shared_state_read_pairs,
 };
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -173,7 +174,7 @@ pub(in crate::kernel) enum ApplicationSlotRewrite {
 
 /// One argument from the selected application, in its original slot.
 /// Reading a slot never assembles the native argument or the complete call.
-pub(crate) enum ApplicationArgumentView<'a> {
+pub enum ApplicationArgumentView<'a> {
     Scalar(&'a crate::kernel::RetainedProgramValue),
     Descriptor(&'a PureFunctionArgument),
 }
@@ -219,7 +220,7 @@ pub(in crate::kernel) enum ApplicationSlot {
 }
 
 impl ApplicationSlot {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn scalar_fixture(value: ProgramValue) -> Self {
         Self::Scalar {
             producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
@@ -773,14 +774,14 @@ impl SharedPureApplication {
             })
             .clone()
     }
-    pub(crate) fn intern(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
+    pub fn intern(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
         Self::intern_declared(name, arguments, crate::kernel::DeclaredResultType::none())
     }
 
     /// Intern an application with the result type its callee declares,
     /// taken from the declaration (or a carrier that retains it), never from
     /// the format a context reads the result at.
-    pub(crate) fn intern_declared(
+    pub fn intern_declared(
         name: String,
         arguments: Vec<PureFunctionArgument>,
         declared: crate::kernel::DeclaredResultType,
@@ -790,15 +791,15 @@ impl SharedPureApplication {
     }
 
     /// A test fixture's application, of a callee declared at `int32`.
-    #[cfg(test)]
-    pub(crate) fn intern_fixture(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn intern_fixture(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
         Self::intern_declared(name, arguments, crate::kernel::DeclaredResultType::int32())
     }
 
     /// Re-intern a Click call with its original result declaration. Every
     /// producer must preserve that declaration.
     #[track_caller]
-    pub(crate) fn intern_carried(
+    pub fn intern_carried(
         name: String,
         arguments: Vec<PureFunctionArgument>,
         declared: crate::kernel::DeclaredResultType,
@@ -812,7 +813,7 @@ impl SharedPureApplication {
 
     /// The result type the callee declares, where the application's maker
     /// had its declaration.
-    pub(crate) fn declared(&self) -> &crate::kernel::DeclaredResultType {
+    pub fn declared(&self) -> &crate::kernel::DeclaredResultType {
         &self.0.declared
     }
 
@@ -823,7 +824,7 @@ impl SharedPureApplication {
         Self::intern_identity(name, application_argument_keys(arguments))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn slot_fixture(name: String, slots: &[ApplicationSlot]) -> Self {
         Self::from_written_slots(name, slots, crate::kernel::DeclaredResultType::int32())
     }
@@ -838,7 +839,7 @@ impl SharedPureApplication {
         Self::retained_slots(name, slots, declared)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn retained_slot_fixture(
         name: String,
         slots: &[ApplicationSlot],
@@ -978,7 +979,7 @@ impl SharedPureApplication {
     }
     /// Exact producer payload identity, distinct from semantic application identity.
     /// A retained application keeps this allocation alive while its key is used.
-    pub(crate) fn payload_id(&self) -> usize {
+    pub fn payload_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
     /// The payload's creation number: what a content fingerprint hashes to
@@ -986,7 +987,7 @@ impl SharedPureApplication {
     pub(crate) fn payload_creation(&self) -> u64 {
         self.0.creation
     }
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.0.name
     }
     fn inputs(&self) -> ApplicationInputs<'_> {
@@ -997,13 +998,13 @@ impl SharedPureApplication {
             }
         }
     }
-    pub(crate) fn arity(&self) -> usize {
+    pub fn arity(&self) -> usize {
         self.inputs().len()
     }
     pub(crate) fn argument_slot(&self, index: usize) -> Option<ApplicationArgumentView<'_>> {
         self.inputs().get(index)
     }
-    pub(crate) fn argument_views(
+    pub fn argument_views(
         &self,
     ) -> impl ExactSizeIterator<Item = ApplicationArgumentView<'_>> + DoubleEndedIterator {
         self.inputs().iter()
@@ -1028,7 +1029,7 @@ impl SharedPureApplication {
         slots[index].machine_producer()
     }
 
-    pub(crate) fn retained_compound_machine_argument(&self, index: usize) -> Option<&KernelTerm> {
+    pub fn retained_compound_machine_argument(&self, index: usize) -> Option<&KernelTerm> {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return None;
         };
@@ -1050,13 +1051,13 @@ impl SharedPureApplication {
         (0..slots.len()).any(|index| self.written_machine_argument(index).is_some())
     }
 
-    pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
+    pub fn argument(&self, index: usize) -> &PureFunctionArgument {
         match &self.0.arguments {
             ApplicationArguments::Slots { slots, .. } => slots[index].written(),
             ApplicationArguments::Descriptors(arguments) => &arguments[index],
         }
     }
-    pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
+    pub fn arguments(&self) -> &[PureFunctionArgument] {
         match &self.0.arguments {
             ApplicationArguments::Descriptors(arguments) => arguments,
             ApplicationArguments::Slots { slots, written, .. } => written.get_or_init(|| {
@@ -1065,16 +1066,16 @@ impl SharedPureApplication {
             }),
         }
     }
-    #[cfg(test)]
-    pub(crate) fn has_native_call_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_native_call_output(&self) -> bool {
         matches!(
             &self.0.arguments,
             ApplicationArguments::Slots { written, .. } if written.get().is_some()
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_written_scalar_argument_output(&self, index: usize) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_written_scalar_argument_output(&self, index: usize) -> bool {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return false;
         };
@@ -1183,7 +1184,7 @@ impl Hash for SharedIntegerRangeEndpoint {
 }
 
 impl SharedIntegerRangeEndpoint {
-    pub(crate) fn from_shared(root: KernelTerm) -> Option<Self> {
+    pub fn from_shared(root: KernelTerm) -> Option<Self> {
         if let Some(node) = root.retained_range_endpoint() {
             return Some(Self { node });
         }
@@ -1516,7 +1517,7 @@ impl std::hash::Hash for SharedMachineIntegerTerm {
     }
 }
 
-pub(crate) fn clear_machine_observation_memo() {
+pub fn clear_machine_observation_memo() {
     observation_identity::clear();
 }
 
@@ -1982,7 +1983,7 @@ impl SharedMachineIntegerTerm {
     /// under the call's normalized observation identity. The same call
     /// observed on its own (`to_integer(f(x))`) has that identity, so an
     /// operation over the call and the call alone share one Integer term.
-    pub(crate) fn observe_call_root(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
+    pub fn observe_call_root(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         let producer = Self::from_shared(ty, term.clone())?;
         let identity = Self::observe_shared(ty, term)?;
         if identity.id() == producer.id() {
@@ -2102,7 +2103,7 @@ impl SharedMachineIntegerTerm {
         Self::from_shared(ty, KernelTerm::machine_word(ty, bits)).expect("typed machine literal")
     }
 
-    pub(crate) fn from_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
+    pub fn from_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         if term.ty() != &KernelType::Program(ty.program_type()) || !term.is_shared_machine_operand()
         {
             return None;
@@ -2166,7 +2167,7 @@ impl SharedMachineIntegerTerm {
     }
 
     /// The address this observation retains for a written `p as uint64`.
-    pub(crate) fn written_address(&self) -> Option<Address> {
+    pub fn written_address(&self) -> Option<Address> {
         match &self.0.operand {
             MachineIntegerOperand::Selected {
                 producer: WrittenObservation::Address(address, _),
@@ -2179,7 +2180,7 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    pub(crate) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+    pub fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match &self.0.operand {
             MachineIntegerOperand::ExactShared { producer, .. } => {
                 producer.captured_machine_application()
@@ -2217,7 +2218,7 @@ impl SharedMachineIntegerTerm {
             .filter(|slot| matches!(slot, WrittenWordSlot::Call(_)))
     }
 
-    pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+    pub fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
         if let MachineIntegerOperand::Selected {
             producer: WrittenObservation::Root(root),
             ..
@@ -2233,7 +2234,7 @@ impl SharedMachineIntegerTerm {
 
     /// The retained library call this observation was written as, when its
     /// arguments mix retained forms ([`WrittenWordSlot::MixedCall`]).
-    pub(crate) fn written_mixed_call(&self) -> Option<&super::kernel_term::WrittenMixedCall> {
+    pub fn written_mixed_call(&self) -> Option<&super::kernel_term::WrittenMixedCall> {
         match self.written_slot()? {
             WrittenWordSlot::MixedCall(call) => Some(call),
             _ => None,
@@ -2276,7 +2277,7 @@ impl SharedMachineIntegerTerm {
 
     /// The exact selected producer. A written call borrows the same slot
     /// across traversals without opening its arguments or constructing output.
-    pub(crate) fn producer(&self) -> &KernelTerm {
+    pub fn producer(&self) -> &KernelTerm {
         match &self.0.operand {
             MachineIntegerOperand::ExactWritten { root, .. } => root,
             MachineIntegerOperand::Selected { producer, root, .. } => {
@@ -2294,7 +2295,7 @@ impl SharedMachineIntegerTerm {
         }
     }
 
-    pub(crate) fn shared_operand(&self) -> Option<&KernelTerm> {
+    pub fn shared_operand(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Selected { identity, .. } => {
                 identity.as_ref().and_then(Self::shared_operand)
@@ -2312,8 +2313,8 @@ impl SharedMachineIntegerTerm {
         matches!(&self.0.operand, MachineIntegerOperand::Shared { root, .. } if root.typed.get().is_some())
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_boxed_operand(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_boxed_operand(&self) -> bool {
         // Do not prepare a selected operand or a same-width reading to
         // inspect its cache.
         match &self.0.operand {
@@ -2358,7 +2359,7 @@ impl SharedMachineIntegerTerm {
 
     /// The occurrence supplied by this argument. A selected read may have an
     /// arithmetic identity from another spelling of the same load.
-    pub(crate) fn written_producer(&self) -> &KernelTerm {
+    pub fn written_producer(&self) -> &KernelTerm {
         self.supplied_root().unwrap_or_else(|| self.producer())
     }
 
@@ -2380,7 +2381,7 @@ impl SharedMachineIntegerTerm {
         self.shared_operand()
     }
 
-    pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
+    pub fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
         let (destination, value) = MachineOperandView::Shared(self.conversion_operand()?)
             .checked_literal_integer_conversion()?;
         (destination == self.ty()).then_some(value)
@@ -2674,7 +2675,7 @@ impl SharedIntegerTerm {
         Self(root)
     }
 
-    pub(crate) fn root(&self) -> &KernelTerm {
+    pub fn root(&self) -> &KernelTerm {
         &self.0
     }
 
@@ -2695,7 +2696,7 @@ impl SharedIntegerTerm {
     /// it reads as something other than itself: the observation's own
     /// memoized [`SharedMachineIntegerTerm::value_reading`]. The Integer's
     /// compatibility output is not built.
-    pub(crate) fn observation_value_reading(&self) -> Option<SharedIntegerTerm> {
+    pub fn observation_value_reading(&self) -> Option<SharedIntegerTerm> {
         self.0
             .exact_shared_integer_observation()?
             .value_reading()
@@ -2706,7 +2707,7 @@ impl SharedIntegerTerm {
     /// This term as a stored rewrite input, as its native form would store:
     /// a mathematical root is stored as itself. Any other root still crosses
     /// the native boundary here until the stored form admits it directly.
-    pub(crate) fn to_stored(&self) -> StoredIntegerTerm {
+    pub fn to_stored(&self) -> StoredIntegerTerm {
         match self.mathematical_root() {
             Some(root) => StoredIntegerTerm::from_root(root.clone()).expect("Integer root"),
             None => StoredIntegerTerm::from(self.as_ref().clone()),
@@ -2714,7 +2715,7 @@ impl SharedIntegerTerm {
     }
 
     /// The variable this term is, read from its root.
-    pub(crate) fn as_variable(&self) -> Option<Variable> {
+    pub fn as_variable(&self) -> Option<Variable> {
         match self.0.node() {
             KernelTermNode::Variable(variable) => Some(*variable),
             _ => None,
@@ -2722,7 +2723,7 @@ impl SharedIntegerTerm {
     }
 
     /// The constant this term is, read from its root.
-    pub(crate) fn as_constant(&self) -> Option<&BigInt> {
+    pub fn as_constant(&self) -> Option<&BigInt> {
         match self.0.node() {
             KernelTermNode::IntegerLiteral(value) => Some(value),
             _ => None,
@@ -2733,7 +2734,7 @@ impl SharedIntegerTerm {
         (1 << 63) | root.id()
     }
 
-    pub(crate) fn id(&self) -> u64 {
+    pub fn id(&self) -> u64 {
         self.0
             .retained_integer_exact_id()
             .expect("Integer identity")
@@ -2753,7 +2754,7 @@ impl SharedIntegerTerm {
 
     /// Read arithmetic through its observations' value relations (rule W).
     /// The retained reading is memoized on each node of the selected DAG.
-    pub(crate) fn read_through(&self) -> SharedIntegerTerm {
+    pub fn read_through(&self) -> SharedIntegerTerm {
         self.read_through_ref().clone()
     }
 
@@ -2831,7 +2832,7 @@ impl SharedIntegerTerm {
         }
     }
 
-    pub(crate) fn intern(term: IntegerTerm) -> Self {
+    pub fn intern(term: IntegerTerm) -> Self {
         if let Some(root) = term.mathematical_root() {
             return Self::from_root(root);
         }
@@ -2915,11 +2916,11 @@ impl SpecIntegerTerm {
         self.0.root().integer_exact_key().expect("Integer key")
     }
 
-    pub(crate) fn shared(&self) -> &SharedIntegerTerm {
+    pub fn shared(&self) -> &SharedIntegerTerm {
         &self.0
     }
 
-    pub(crate) fn into_shared(self) -> SharedIntegerTerm {
+    pub fn into_shared(self) -> SharedIntegerTerm {
         self.0
     }
 }
@@ -3188,7 +3189,7 @@ impl IntegerTerm {
     /// value, and any other operand its observation
     /// ([`MachineOperandView::observe`]).
     #[track_caller]
-    pub(crate) fn from_machine(
+    pub fn from_machine(
         ty: MachineIntegerType,
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<Self> {
@@ -3648,7 +3649,9 @@ impl IntegerTerm {
         }
     }
 
-    pub(crate) fn add(left: Self, right: Self) -> Self {
+    // This is a folding term constructor alongside the other named operations.
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(left: Self, right: Self) -> Self {
         if let (Self::Constant(left), Self::Constant(right)) = (&left, &right) {
             charge_binary_bits(left, right);
             return Self::Constant(left + right);
@@ -3665,7 +3668,7 @@ impl IntegerTerm {
         )
     }
 
-    pub(crate) fn subtract(left: Self, right: Self) -> Self {
+    pub fn subtract(left: Self, right: Self) -> Self {
         if let (Self::Constant(left), Self::Constant(right)) = (&left, &right) {
             charge_binary_bits(left, right);
             return Self::Constant(left - right);
@@ -3730,7 +3733,7 @@ impl IntegerTerm {
         }
     }
 
-    pub(crate) fn multiply(left: Self, right: Self) -> Self {
+    pub fn multiply(left: Self, right: Self) -> Self {
         if let (Self::Constant(left), Self::Constant(right)) = (&left, &right) {
             charge_multiply_bits(left, right);
             return Self::Constant(left * right);
@@ -3873,7 +3876,7 @@ fn fmt_integer_shared(
 }
 
 impl IntegerComparisonOperator {
-    pub(crate) fn condition(self, left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
+    pub fn condition(self, left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
         if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
             return StoredConditionTerm::constant(self.compare_literals(a, b));
         }
@@ -3882,7 +3885,7 @@ impl IntegerComparisonOperator {
 
     /// Build a lookup key in the requested direction. A previously interned
     /// comparison can retain a different producer's written spelling.
-    pub(crate) fn written_lookup(
+    pub fn written_lookup(
         self,
         left: &SharedIntegerTerm,
         right: &SharedIntegerTerm,
@@ -3891,11 +3894,7 @@ impl IntegerComparisonOperator {
     }
 
     /// Keep the comparison spelling, including when both operands are literals.
-    pub(crate) fn written(
-        self,
-        left: SharedIntegerTerm,
-        right: SharedIntegerTerm,
-    ) -> StoredConditionTerm {
+    pub fn written(self, left: SharedIntegerTerm, right: SharedIntegerTerm) -> StoredConditionTerm {
         let root =
             KernelTerm::integer_comparison(self, [left.0, right.0]).expect("Integer operands");
         StoredConditionTerm::from_root(root).expect("Integer comparison")
@@ -3903,7 +3902,7 @@ impl IntegerComparisonOperator {
 }
 
 impl StoredConditionTerm {
-    pub(crate) fn integer_comparison(
+    pub fn integer_comparison(
         operator: IntegerComparisonOperator,
         left: SharedIntegerTerm,
         right: SharedIntegerTerm,

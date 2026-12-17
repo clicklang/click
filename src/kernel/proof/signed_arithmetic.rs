@@ -27,7 +27,7 @@ const SIGNED_MAX: i64 = i32::MAX as i64;
     dead_code,
     reason = "planned carriers are part of the typed boundary before their checkers exist"
 )]
-pub(crate) enum SignedArithmeticCarrier {
+pub enum SignedArithmeticCarrier {
     SignedInt32,
     SignedInt64,
     UnsignedInt32,
@@ -35,7 +35,7 @@ pub(crate) enum SignedArithmeticCarrier {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SignedArithmeticRelation {
+pub enum SignedArithmeticRelation {
     LessEqual,
     Equal,
     Disequal,
@@ -45,7 +45,7 @@ pub(crate) enum SignedArithmeticRelation {
 /// The common term interner retains arithmetic sharing; claim maps compare
 /// handles rather than repeatedly hashing expanded token sequences.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct SignedArithmeticAtom {
+pub struct SignedArithmeticAtom {
     key: crate::kernel::KernelTerm,
     opaque_root: bool,
     opaque_parts: bool,
@@ -75,13 +75,11 @@ impl PartialOrd for SignedArithmeticAtom {
 }
 
 impl SignedArithmeticAtom {
-    pub(crate) fn from_operand(value: MachineOperandView<'_>) -> Option<Self> {
+    pub fn from_operand(value: MachineOperandView<'_>) -> Option<Self> {
         atom_keys::from_operand(value)
     }
 
-    pub(crate) fn from_canonical_operand(
-        value: crate::kernel::MachineOperandView<'_>,
-    ) -> Option<Self> {
+    pub fn from_canonical_operand(value: crate::kernel::MachineOperandView<'_>) -> Option<Self> {
         match value {
             MachineOperandView::Shared(root) => {
                 atom_keys::from_observation(root, MachineIntegerType::Int32)
@@ -89,13 +87,13 @@ impl SignedArithmeticAtom {
         }
     }
 
-    pub(crate) fn work(&self) -> usize {
+    pub fn work(&self) -> usize {
         // Construction pays for the selected syntax. A retained map key has
         // constant-size hashing, ordering and equality.
         1
     }
 
-    pub(crate) fn as_variable(&self) -> Option<Variable> {
+    pub fn as_variable(&self) -> Option<Variable> {
         match self.key.node() {
             crate::kernel::KernelTermNode::Variable(variable) => Some(*variable),
             _ => None,
@@ -152,11 +150,11 @@ fn signed_read(term: MachineOperandView<'_>) -> Option<crate::kernel::KernelTerm
 /// one zero-centered convention makes equality-to-order and interval
 /// extraction local checks.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedArithmeticClaim {
-    pub(crate) carrier: SignedArithmeticCarrier,
-    pub(crate) relation: SignedArithmeticRelation,
-    pub(crate) terms: BTreeMap<SignedArithmeticAtom, BigInt>,
-    pub(crate) constant: BigInt,
+pub struct SignedArithmeticClaim {
+    pub carrier: SignedArithmeticCarrier,
+    pub relation: SignedArithmeticRelation,
+    pub terms: BTreeMap<SignedArithmeticAtom, BigInt>,
+    pub constant: BigInt,
 }
 
 /// Claimed endpoints for an interval.  The expression identity is held in
@@ -164,14 +162,14 @@ pub(crate) struct SignedArithmeticClaim {
 /// repeating a deep expression in every result would make a deep certificate
 /// quadratic before checking began.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedArithmeticInterval {
-    pub(crate) carrier: SignedArithmeticCarrier,
-    pub(crate) lower: i64,
-    pub(crate) upper: i64,
+pub struct SignedArithmeticInterval {
+    pub carrier: SignedArithmeticCarrier,
+    pub lower: i64,
+    pub upper: i64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SignedArithmeticComparison {
+pub enum SignedArithmeticComparison {
     LessThan,
     LessEqual,
     Equal,
@@ -189,7 +187,7 @@ pub(crate) enum SignedArithmeticComparison {
 /// An 8- or 16-bit value is a value of its own width, so its 32-bit
 /// observation is its widening, which every one- and two-byte value keeps.
 /// One match on the root.
-pub(crate) fn widened_narrowed_operand(
+pub fn widened_narrowed_operand(
     term: MachineOperandView<'_>,
 ) -> Option<(
     MachineOperandView<'_>,
@@ -231,7 +229,7 @@ pub(crate) fn narrowed_word_cast(
 
 /// One topologically ordered local derivation node.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SignedArithmeticNode {
+pub enum SignedArithmeticNode {
     Premise {
         index: usize,
         result: SignedArithmeticClaim,
@@ -415,9 +413,9 @@ pub(crate) enum SignedArithmeticNode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedArithmeticPlan {
-    pub(crate) nodes: Vec<SignedArithmeticNode>,
-    pub(crate) conclusion: usize,
+pub struct SignedArithmeticPlan {
+    pub nodes: Vec<SignedArithmeticNode>,
+    pub conclusion: usize,
 }
 
 fn btree_log_work(entries: usize) -> usize {
@@ -491,9 +489,7 @@ fn charge_term_work(root: MachineOperandView<'_>) -> bool {
     true
 }
 
-pub(crate) fn canonical_atom_operand(
-    term: MachineOperandView<'_>,
-) -> Option<crate::kernel::KernelTerm> {
+pub fn canonical_atom_operand(term: MachineOperandView<'_>) -> Option<crate::kernel::KernelTerm> {
     if !charge_term_work(term) {
         return None;
     }
@@ -505,7 +501,7 @@ fn signed_atom_work(atom: &SignedArithmeticAtom) -> usize {
     atom.work()
 }
 
-pub(crate) fn add_claim(
+pub fn add_claim(
     left: &SignedArithmeticClaim,
     right: &SignedArithmeticClaim,
 ) -> Option<SignedArithmeticClaim> {
@@ -546,10 +542,7 @@ pub(crate) fn add_claim(
 /// [`SignedArithmeticNode::Int32Range`] checks. The checker accepts any
 /// opaque root; a planner asks only for a variable, the one atom whose
 /// source spelling a printed certificate can always name.
-pub(crate) fn int32_range_bound(
-    atom: SignedArithmeticAtom,
-    upper: bool,
-) -> Option<SignedArithmeticClaim> {
+pub fn int32_range_bound(atom: SignedArithmeticAtom, upper: bool) -> Option<SignedArithmeticClaim> {
     atom.as_variable()?;
     let (coefficient, constant) = if upper {
         (BigInt::one(), BigInt::from(-SIGNED_MAX))
@@ -565,7 +558,7 @@ pub(crate) fn int32_range_bound(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SignedIntervalError {
+pub enum SignedIntervalError {
     Overflow(usize),
     InvalidOperator(usize),
 }
@@ -588,7 +581,7 @@ fn interval_checked(
 /// For nonnegative dividends, C remainder agrees with Euclidean remainder.
 /// Translation by a constant preserves residues. An interval that crosses a
 /// multiple of the divisor cannot be represented by this single interval rule.
-pub(crate) fn interval_remainder_add(
+pub fn interval_remainder_add(
     operand: &SignedArithmeticInterval,
     remainder: &SignedArithmeticInterval,
     addend: i32,
@@ -680,7 +673,7 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     })
 }
 
-pub(crate) fn signed_arithmetic_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
+pub fn signed_arithmetic_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     affine_claim(proposition)
 }
 

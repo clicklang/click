@@ -24,20 +24,13 @@
 // The ordinary configurations still check for dead code and unused imports.
 #![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
-// The verifier allocates and frees persistent-map nodes and terms at a high
-// rate; glibc malloc and free were about a fifth of all verifier time.
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+use click_kernel::{id_hash, persistent};
+pub use click_kernel::{instrumentation, kernel};
 
 pub mod cli;
 pub mod docs;
-mod id_hash;
-pub mod instrumentation;
-pub mod kernel;
 pub mod languages;
 pub mod nightly_report;
-mod omt_census;
-mod persistent;
 pub mod project;
 mod source;
 pub mod surface;
@@ -50,5 +43,5 @@ extern crate self as click;
 #[cfg(all(test, feature = "fast-gate"))]
 mod gate_tests;
 
-// The opaque type is available to checking without importing a planner.
-pub(crate) use kernel::search::SearchPermission;
+#[cfg(test)]
+mod kernel_integration_tests;

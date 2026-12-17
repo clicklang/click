@@ -255,7 +255,7 @@ pub(super) fn normalized_contradiction_condition(
 /// costs one unit plus substitution work; a missing proof stops the caller
 /// without lowering the rest of the numeric domain. Two-index smart proofs
 /// request nearest pairs first so wider spans can cite their neighbours.
-pub(crate) fn finite_forall_goal_instances(
+pub fn finite_forall_goal_instances(
     proposition: &Proposition,
     automatic: bool,
 ) -> Option<impl Iterator<Item = (Vec<i64>, Proposition)> + '_> {
@@ -654,7 +654,7 @@ impl PureFactContext {
                     // loadable facts filed under the base's block, not every
                     // proposition fact.
                     || self.memory_loadable_candidates_for_base(base).any(|fact| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         crate::kernel::memory_history::CARRIED_LOADABLE_VISITS
                             .with(|visits| visits.set(visits.get() + 1));
                         let Proposition::MemoryLoadable {
@@ -2584,7 +2584,7 @@ impl PureFactContext {
     /// its canonical form. Each entry yields the fact's own endpoint first, so
     /// callers can cite the exact fact even when the query reached it through
     /// the canonical form.
-    pub(crate) fn signed_order_bound_views<'a>(
+    pub fn signed_order_bound_views<'a>(
         &'a self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
@@ -2595,7 +2595,7 @@ impl PureFactContext {
 
     /// The `uint32` counterpart of [`Self::signed_order_bound_views`], read
     /// from `uint32_order_bounds`.
-    pub(crate) fn uint32_order_bound_views<'a>(
+    pub fn uint32_order_bound_views<'a>(
         &'a self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
@@ -3048,7 +3048,7 @@ impl PureFactContext {
                 // is commutative, and this avoids a global antecedent proof
                 // for every irrelevant implication in a long call chain.
                 self.proposition_proves_condition(right, condition, value) && {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     CONDITION_IMPLICATION_ANTECEDENT_CHECKS
                         .with(|checks| checks.set(checks.get() + 1));
                     self.proves_without_prop_facts(left)
@@ -4327,7 +4327,7 @@ impl PureFactContext {
         false
     }
 
-    pub(crate) fn is_inconsistent(&self) -> bool {
+    pub fn is_inconsistent(&self) -> bool {
         self.has_retained_contradiction()
             || self
                 .contradictions

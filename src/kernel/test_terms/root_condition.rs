@@ -23,7 +23,7 @@ fn word32(
 
 macro_rules! word32_comparisons {
     ($($name:ident => $format:ident $relation:ident;)*) => {$(
-        pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        pub fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
             word32(MachineIntegerType::$format, CompareRelation::$relation, left, right)
         }
     )*};
@@ -54,7 +54,7 @@ pub(crate) fn uint64_equal(left: KernelTerm, right: KernelTerm) -> StoredConditi
 
 macro_rules! word64_orders {
     ($($name:ident => $constructor:ident $relation:ident;)*) => {$(
-        pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        pub fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
             StoredConditionTerm::$constructor(
                 CompareRelation::$relation,
                 View::Shared(&left),
@@ -77,7 +77,7 @@ word64_orders! {
 
 /// Build the unevaluated comparison for these roots with
 /// `StoredConditionTerm::written_machine_comparison`.
-pub(crate) fn written_comparison(
+pub fn written_comparison(
     format: MachineIntegerType,
     relation: CompareRelation,
     [left, right]: [&KernelTerm; 2],
@@ -128,7 +128,7 @@ int32_overflows! {
 
 /// `left relation right` at `format`, through the view constructor the old
 /// constructor of that width forwards to.
-pub(crate) fn compare(
+pub fn compare(
     format: MachineIntegerType,
     relation: CompareRelation,
     left: &KernelTerm,

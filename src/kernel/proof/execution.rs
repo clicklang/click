@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CHECKED_PATH_EFFECT_ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHECKED_CALL_EVENT_LOOKUP_CANDIDATES: std::cell::Cell<usize> =
@@ -37,7 +37,7 @@ thread_local! {
 
 /// The typed identity of the execution region a frontier executes.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum ExecutionRegionKind {
+pub enum ExecutionRegionKind {
     #[default]
     Function,
     LoopBody,
@@ -52,7 +52,7 @@ pub(crate) enum ExecutionRegionKind {
 /// early, and the loop rule owes each of them a different obligation: a
 /// `break` is an exit, a `continue` is the back edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LoopControlExit {
+pub enum LoopControlExit {
     /// The body ran to its end: the ordinary back edge.
     #[default]
     BodyEnd,
@@ -68,7 +68,7 @@ pub(crate) enum LoopControlExit {
 
 impl LoopControlExit {
     /// Whether this path leaves the loop rather than returning to its head.
-    pub(crate) fn is_exit(self) -> bool {
+    pub fn is_exit(self) -> bool {
         matches!(self, Self::Break | Self::Jump(_) | Self::TestFalse)
     }
 }
@@ -81,7 +81,7 @@ impl LoopControlExit {
 /// function-exit certification check the chosen path without executing the C
 /// body again.
 #[derive(Clone)]
-pub(crate) enum CheckedExecutionEvent {
+pub enum CheckedExecutionEvent {
     Statement(Theorem),
     /// Mark the split in trace ancestry. The loop destinations stay on
     /// the live frontier and do not need to be reconstructed at a join.
@@ -127,7 +127,7 @@ pub(crate) enum CheckedExecutionEvent {
 
 /// Issued by the recorder only after checking a contradiction at this frontier.
 #[derive(Clone)]
-pub(crate) struct CheckedFrontierRefutation {
+pub struct CheckedFrontierRefutation {
     state: SharedValue<ExecutionState>,
     facts: PureFactStore,
 }
@@ -141,7 +141,7 @@ impl CheckedFrontierRefutation {
 /// Append-only evidence with the states its producers most recently constructed.
 /// Cloning or extending a path never searches its history for an endpoint.
 #[derive(Clone, Default)]
-pub(crate) struct ExecutionEvidence {
+pub struct ExecutionEvidence {
     // An exchange shared by a subsequent logical split is part of the
     // input to every successor, including the one with no private guard.
     shared_return_end: usize,
@@ -238,7 +238,7 @@ impl ExecutionEvidence {
 /// The combined stream is still the complete candidate presentation. The delta
 /// is what its producer added beyond the context already retained on the trace.
 #[derive(Clone)]
-pub(crate) enum CompletedExecutionFacts {
+pub enum CompletedExecutionFacts {
     Fresh {
         facts: ExecutionFacts,
         additional: Option<ExecutionFacts>,
@@ -254,7 +254,7 @@ impl CompletedExecutionFacts {
         }
     }
 
-    pub(crate) fn push(&mut self, fact: ExecutionPureFact) {
+    pub fn push(&mut self, fact: ExecutionPureFact) {
         let Self::Fresh { facts, additional } = self else {
             unreachable!("a retained candidate already has its final fact streams");
         };
@@ -264,7 +264,7 @@ impl CompletedExecutionFacts {
         }
     }
 
-    pub(crate) fn into_facts(self) -> ExecutionFacts {
+    pub fn into_facts(self) -> ExecutionFacts {
         let Self::Fresh { facts, .. } = self else {
             unreachable!("a retained candidate keeps its partitioned facts");
         };
@@ -287,7 +287,7 @@ impl CompletedExecutionFacts {
 /// or when the path completes, so a path whose heap operations or
 /// calls restart it at every step does not refold its history each time.
 #[derive(Clone)]
-pub(crate) struct CheckedPathContext {
+pub struct CheckedPathContext {
     /// The last context recorded on the trace.
     recorded: PureFactContext,
     facts: PureFactContext,
@@ -403,7 +403,7 @@ impl CheckedReturnContext {
 /// A completed proposition; its assumptions are checked against the retained
 /// path when the completion is used by a subsequent resource fold.
 #[derive(Clone)]
-pub(crate) struct CheckedReturnProposition {
+pub struct CheckedReturnProposition {
     openings: PersistentSequence<super::object::CheckedOpening>,
     proof: super::CheckedProposition,
     base: PureFactStore,
@@ -412,28 +412,25 @@ pub(crate) struct CheckedReturnProposition {
 
 /// The selected return producer's constructed path and publication, ready
 /// for ordinary contract closing without replaying its C history.
-pub(crate) struct CheckedReturnPath {
+pub struct CheckedReturnPath {
     path: crate::kernel::SymbolicExecutionPath,
     publication: Arc<crate::kernel::PublishedFunctionOutcome>,
 }
 
 impl CheckedReturnPath {
-    pub(crate) fn publication(&self) -> &Arc<crate::kernel::PublishedFunctionOutcome> {
+    pub fn publication(&self) -> &Arc<crate::kernel::PublishedFunctionOutcome> {
         &self.publication
     }
-    pub(crate) fn path(&self) -> &crate::kernel::SymbolicExecutionPath {
+    pub fn path(&self) -> &crate::kernel::SymbolicExecutionPath {
         &self.path
     }
 }
 
 impl crate::kernel::CheckedFunctionExecution {
-    pub(crate) fn published_outcome(
-        &self,
-        index: usize,
-    ) -> &Arc<crate::kernel::PublishedFunctionOutcome> {
+    pub fn published_outcome(&self, index: usize) -> &Arc<crate::kernel::PublishedFunctionOutcome> {
         &self.published_outcomes[index]
     }
-    pub(crate) fn open_outcome(&self, index: usize) -> Option<super::OutcomeProofCore> {
+    pub fn open_outcome(&self, index: usize) -> Option<super::OutcomeProofCore> {
         self.published_outcome(index).open_core()
     }
 }
@@ -441,9 +438,9 @@ impl crate::kernel::CheckedFunctionExecution {
 /// Why [`ExecutionProofCore::checked_return_path`] refused a path: the
 /// kernel's reason and, when a return proof assumed a fact the path does not
 /// justify, that fact, for the diagnostic to name.
-pub(crate) struct ReturnPathRefusal {
-    pub(crate) reason: &'static str,
-    pub(crate) unjustified_fact: Option<Proposition>,
+pub struct ReturnPathRefusal {
+    pub reason: &'static str,
+    pub unjustified_fact: Option<Proposition>,
 }
 
 impl CheckedReturnProposition {
@@ -492,7 +489,7 @@ struct PreparedTacticApplication {
 /// A tactic application admitted to the execution trace after its obligations
 /// were proved at the original frontier.
 #[derive(Clone)]
-pub(crate) struct CheckedTacticApplication {
+pub struct CheckedTacticApplication {
     name: String,
     before_state: ExecutionState,
     after_state: ExecutionState,
@@ -607,7 +604,7 @@ impl CheckedCallEventRegistry {
 /// Opaque identity for one call occurrence. Membership in a proof path is
 /// carried separately by [`CheckedCallEvents`].
 #[derive(Clone)]
-pub(crate) struct CheckedCallEvent {
+pub struct CheckedCallEvent {
     registry: CheckedCallEventRegistry,
     id: u64,
 }
@@ -656,7 +653,7 @@ struct CheckedCallEventGroup {
 /// path-local. Exact-view lookup is therefore proportional to the events
 /// registered for that view, not to the proof's complete call history.
 #[derive(Clone, Default)]
-pub(crate) struct CheckedCallEvents {
+pub struct CheckedCallEvents {
     groups: Vec<CheckedCallEventGroup>,
 }
 
@@ -741,7 +738,7 @@ impl CheckedCallEvents {
         let mut events = Vec::new();
         for group in &self.groups {
             let indexed = group.registry.event_ids_for_view(view);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             CHECKED_CALL_EVENT_LOOKUP_CANDIDATES.with(|count| {
                 count.set(count.get().saturating_add(indexed.len()));
             });
@@ -798,7 +795,7 @@ impl Eq for CheckedCallEvents {}
 /// Kernel-checked evidence for a fold, unfold, or scoped open/close that
 /// changes only the definitional representation of one composite resource.
 #[derive(Clone)]
-pub(crate) struct CheckedResourceRewrite {
+pub struct CheckedResourceRewrite {
     before_state: ExecutionState,
     pub(crate) after_state: ExecutionState,
     pub(crate) before_facts: PureFactStore,
@@ -849,7 +846,7 @@ struct ReturnResourceObservation {
 /// The successor constructed by an authority establishment or retirement on
 /// the execution frontier. The event changes neither memory nor pure facts.
 #[derive(Clone)]
-pub(crate) struct CheckedPopulationAuthorityRewrite {
+pub struct CheckedPopulationAuthorityRewrite {
     before_state: ExecutionState,
     after_state: ExecutionState,
     description: crate::kernel::ResourceDescription,
@@ -860,7 +857,7 @@ pub(crate) struct CheckedPopulationAuthorityRewrite {
 /// A birth or consumption of one field-free member, checked together with
 /// the exact population ledger and the ordinary owned resource exchange.
 #[derive(Clone)]
-pub(crate) struct CheckedPopulationMemberRewrite {
+pub struct CheckedPopulationMemberRewrite {
     before_state: ExecutionState,
     after_state: ExecutionState,
     before_facts: PureFactStore,
@@ -1174,18 +1171,18 @@ fn describe_changed_state_field(
 /// Exact comparison retained at a failed named-resource rewrite. Diagnostic
 /// data only: carrying it grants no fact or resource authority.
 #[derive(Clone, Debug)]
-pub(crate) struct RejectedResourceRewriteFact {
-    pub(crate) rejected: Proposition,
-    pub(crate) allowed: Arc<[Proposition]>,
+pub struct RejectedResourceRewriteFact {
+    pub rejected: Proposition,
+    pub allowed: Arc<[Proposition]>,
 }
 
 #[derive(Debug)]
-pub(crate) struct ResourceRewriteCheckError {
-    pub(crate) message: String,
-    pub(crate) rejected_fact: Option<Arc<RejectedResourceRewriteFact>>,
+pub struct ResourceRewriteCheckError {
+    pub message: String,
+    pub rejected_fact: Option<Arc<RejectedResourceRewriteFact>>,
 }
 
-pub(crate) enum InstanceUnfoldError {
+pub enum InstanceUnfoldError {
     Construction(crate::kernel::ResourceRewriteRefusal),
     Recording(ResourceRewriteCheckError),
 }
@@ -1255,7 +1252,7 @@ fn same_resource_operation_input(input: &ExecutionState, reached: &ExecutionStat
 
 /// The selected private or authority body, opened at the input of the
 /// transition. Surface reads the named cells while lowering body facts.
-pub(crate) struct PreparedResourceOpening {
+pub struct PreparedResourceOpening {
     before: ExecutionState,
     named: ExecutionState,
     definition: CompositeResourceDefinition,
@@ -1265,13 +1262,13 @@ pub(crate) struct PreparedResourceOpening {
     scoped: bool,
 }
 
-pub(crate) enum ReturnCompositeRewrite<'a> {
+pub enum ReturnCompositeRewrite<'a> {
     Opening(&'a PreparedResourceOpening, &'a ResourceContext),
     Rewrite(&'a ExecutionState),
 }
 
 impl PreparedResourceOpening {
-    pub(crate) fn prepare(
+    pub fn prepare(
         function: &ProgramFunction,
         before: &ExecutionState,
         selected: &ResourceFact,
@@ -1317,7 +1314,7 @@ impl PreparedResourceOpening {
         }))
     }
 
-    pub(crate) fn named_state(&self) -> &ExecutionState {
+    pub fn named_state(&self) -> &ExecutionState {
         &self.named
     }
 
@@ -2638,7 +2635,7 @@ fn checked_borrowing_fold_hold(
 /// An exact automatic-storage retirement, retained beside the C transition
 /// that leaves the source scope. Construction is private to the kernel.
 #[derive(Clone)]
-pub(crate) struct CheckedAutomaticLifetimeEnd {
+pub struct CheckedAutomaticLifetimeEnd {
     before_state: ExecutionState,
     after_state: ExecutionState,
     names: Vec<BindingName>,
@@ -2661,7 +2658,7 @@ impl CheckedAutomaticLifetimeEnd {
 
 /// State transition constructed by giving up a selected, held memory view.
 #[derive(Clone)]
-pub(crate) struct CheckedViewRelease {
+pub struct CheckedViewRelease {
     before_state: ExecutionState,
     after_state: ExecutionState,
 }
@@ -2677,7 +2674,7 @@ impl CheckedViewRelease {
 /// private to the kernel: `record_iterated_step` applies the step itself, and
 /// trace checking applies it again from the same input.
 #[derive(Clone)]
-pub(crate) struct CheckedIteratedStep {
+pub struct CheckedIteratedStep {
     before_state: ExecutionState,
 }
 
@@ -2692,7 +2689,7 @@ impl CheckedIteratedStep {
 /// source; it changes only the ghost-resource representation and the exact
 /// facts available to later retained C theorems.
 #[derive(Clone)]
-pub(crate) struct CheckedResourceObservation {
+pub struct CheckedResourceObservation {
     before_state: ExecutionState,
     after_state: ExecutionState,
     definition: Option<CompositeResourceDefinition>,
@@ -2700,7 +2697,7 @@ pub(crate) struct CheckedResourceObservation {
 
 /// The kernel opens the selected body before its Surface facts are lowered.
 /// Finishing the observation consumes this same successor and its premises.
-pub(crate) struct PreparedResourceObservation {
+pub struct PreparedResourceObservation {
     event: CheckedResourceObservation,
     before_facts: PureFactStore,
     allowed: Vec<Proposition>,
@@ -2734,28 +2731,28 @@ fn observed_containment_facts(
 }
 
 impl PreparedResourceObservation {
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.event.after_state
     }
-    pub(crate) fn children(&self) -> Option<&ResourceContext> {
+    pub fn children(&self) -> Option<&ResourceContext> {
         self.body.as_ref().map(|body| &body.declared)
     }
 
-    pub(crate) fn containment_facts(&self) -> &[Proposition] {
+    pub fn containment_facts(&self) -> &[Proposition] {
         self.body
             .as_ref()
             .map_or(&[], |body| body.containment.as_slice())
     }
 
     /// Keep witnesses scoped to the body that supplied a published fact.
-    pub(crate) fn close_body_fact(&self, fact: Proposition) -> Proposition {
+    pub fn close_body_fact(&self, fact: Proposition) -> Proposition {
         match &self.body {
             Some(body) => body.witnesses.close(fact),
             None => fact,
         }
     }
 
-    pub(crate) fn finish(
+    pub fn finish(
         self,
         after_facts: &PureFactStore,
         derivations: &PersistentOrderedSet<Theorem>,
@@ -2791,7 +2788,7 @@ impl PreparedResourceObservation {
 }
 
 impl CheckedResourceObservation {
-    pub(crate) fn into_observed_state(self) -> ExecutionState {
+    pub fn into_observed_state(self) -> ExecutionState {
         self.after_state
     }
 
@@ -2813,7 +2810,7 @@ impl CheckedResourceObservation {
             .finish(after_facts, derivations)
     }
 
-    pub(crate) fn prepare(
+    pub fn prepare(
         function: &ProgramFunction,
         before_state: &ExecutionState,
         before_facts: &PureFactStore,
@@ -3259,13 +3256,13 @@ impl ContractEntryAuthority {
 /// premises and constructs the state and resource transfer together; retaining
 /// it never asks the body proof to reconstruct or authorize its own inputs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OpenedEntryFactSource {
+pub enum OpenedEntryFactSource {
     SourceFact(usize),
     Requirement(usize),
 }
 
 #[derive(Clone)]
-pub(crate) struct OpenedContractEntry {
+pub struct OpenedContractEntry {
     entry: Arc<CheckedFunctionEntry>,
     facts: PureFactStore,
     source_origins: Vec<Option<OpenedEntryFactSource>>,
@@ -3274,7 +3271,7 @@ pub(crate) struct OpenedContractEntry {
 }
 
 impl OpenedContractEntry {
-    pub(crate) fn open(
+    pub fn open(
         caller_state: &ExecutionState,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -3367,18 +3364,18 @@ impl OpenedContractEntry {
         })
     }
 
-    pub(crate) fn caller_state(&self) -> &ExecutionState {
+    pub fn caller_state(&self) -> &ExecutionState {
         self.entry.caller_state()
     }
 
     /// The one annotated function whose binder identities this entry owns.
-    pub(crate) fn function(&self) -> &ProgramFunction {
+    pub fn function(&self) -> &ProgramFunction {
         &self.entry.function
     }
 
     /// Start the parent judgment for a function-proof session. Independent
     /// entry/execution APIs do not acquire whole-contract obligations.
-    pub(crate) fn open_contract_root(
+    pub fn open_contract_root(
         mut self,
         program: Option<&crate::kernel::ProgramContractBodies>,
     ) -> Result<Self, String> {
@@ -3391,29 +3388,29 @@ impl OpenedContractEntry {
         Ok(self)
     }
 
-    pub(crate) fn contract_root(&self) -> Option<&crate::kernel::WholeContractRoot> {
+    pub fn contract_root(&self) -> Option<&crate::kernel::WholeContractRoot> {
         self.contract_root.as_ref()
     }
 
-    pub(crate) fn prepared_cases(&self) -> &Arc<crate::kernel::PreparedContractEntryCases> {
+    pub fn prepared_cases(&self) -> &Arc<crate::kernel::PreparedContractEntryCases> {
         &self.cases
     }
 
-    pub(crate) fn facts(&self) -> &PureFactStore {
+    pub fn facts(&self) -> &PureFactStore {
         &self.facts
     }
 
     /// The selected source occurrence for each admitted fact. Derived facts
     /// carry no source occurrence; Surface retains only their presentation.
-    pub(crate) fn source_origins(&self) -> &[Option<OpenedEntryFactSource>] {
+    pub fn source_origins(&self) -> &[Option<OpenedEntryFactSource>] {
         &self.source_origins
     }
 
-    pub(crate) fn entry_state(&self) -> &ExecutionState {
+    pub fn entry_state(&self) -> &ExecutionState {
         &self.entry.entry_state
     }
 
-    pub(crate) fn into_execution_core_with_environment(
+    pub fn into_execution_core_with_environment(
         self,
         environment: &crate::kernel::ExecutionEnvironment,
     ) -> Result<ExecutionProofCore, String> {
@@ -3512,7 +3509,7 @@ fn matched_value_premise_instances(
 /// parameter or binding list), so an issued binder never coincides with a
 /// written one either. Issuing is one atomic increment: nothing is probed.
 #[derive(Clone, Debug)]
-pub(crate) struct CaseBinderAllocator(Arc<std::sync::atomic::AtomicU64>);
+pub struct CaseBinderAllocator(Arc<std::sync::atomic::AtomicU64>);
 
 impl CaseBinderAllocator {
     /// The first binder a session issues, and the boundary between the two
@@ -3527,7 +3524,7 @@ impl CaseBinderAllocator {
     /// A fresh allocator for one proof session. Every region of the session
     /// must share this one handle: a second allocator in the same session
     /// re-issues the first one's binders.
-    pub(crate) fn for_proof_session() -> Self {
+    pub fn for_proof_session() -> Self {
         Self(Arc::new(std::sync::atomic::AtomicU64::new(
             Self::FIRST_BINDER,
         )))
@@ -3561,7 +3558,7 @@ impl CaseBinderAllocator {
 /// One kernel-issued complementary logical partition over an unchanged C
 /// execution frontier.
 #[derive(Clone)]
-pub(crate) struct CheckedProofCasePartition {
+pub struct CheckedProofCasePartition {
     identity: Arc<()>,
     root_facts: PureFactStore,
     case_facts: Vec<Proposition>,
@@ -3588,7 +3585,7 @@ pub(crate) struct CheckedProofCasePartition {
 /// ([`ExecutionProofCore::fork_outcome_evidence`]): keep a path's trace, or
 /// split it into one trace per live case of a checked partition, each of
 /// which may split again.
-pub(crate) enum OutcomeEvidenceFork {
+pub enum OutcomeEvidenceFork {
     /// Keep the private leaves in order and check the shared continuation
     /// once under the original outcome. Indices are local to this fork.
     Rejoin {
@@ -3605,15 +3602,15 @@ pub(crate) enum OutcomeEvidenceFork {
 
 /// One arm of an outcome-evidence split: the partition case it enters, its
 /// facts, and how its trace continues.
-pub(crate) struct OutcomeForkArm {
-    pub(crate) case: usize,
-    pub(crate) facts: PureFactStore,
-    pub(crate) then: OutcomeEvidenceFork,
+pub struct OutcomeForkArm {
+    pub case: usize,
+    pub facts: PureFactStore,
+    pub then: OutcomeEvidenceFork,
 }
 
 impl OutcomeEvidenceFork {
     /// The split of a two-case partition, such as a proof `if` or `cases`.
-    pub(crate) fn binary(
+    pub fn binary(
         partition: Arc<CheckedProofCasePartition>,
         arm_facts: [PureFactStore; 2],
         then: [OutcomeEvidenceFork; 2],
@@ -3654,7 +3651,7 @@ fn outcome_fork_count(fork: &OutcomeEvidenceFork) -> usize {
 /// One arm of a checked logical partition. This event advances no C source;
 /// it changes only the authoritative fact context for later evidence.
 #[derive(Clone)]
-pub(crate) struct CheckedProofCaseArm {
+pub struct CheckedProofCaseArm {
     partition: Arc<CheckedProofCasePartition>,
     arm_index: usize,
     facts: PureFactStore,
@@ -3679,7 +3676,7 @@ pub(crate) fn proof_cases_are_exhaustive(
 
 impl CheckedProofCasePartition {
     /// The cases this partition does not exclude, in order.
-    pub(crate) fn live_cases(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn live_cases(&self) -> impl Iterator<Item = usize> + '_ {
         self.excluded
             .iter()
             .enumerate()
@@ -3700,7 +3697,7 @@ impl CheckedProofCasePartition {
     /// by its own proof. The arm must hold `false` and its constructor fact, so a
     /// context from another arm, or from before the split, cannot exclude
     /// this one.
-    pub(crate) fn excluding_constructor_case_in(
+    pub fn excluding_constructor_case_in(
         &self,
         index: usize,
         arm_facts: &PureFactStore,
@@ -3720,7 +3717,7 @@ impl CheckedProofCasePartition {
 
     /// An exhaustive partition can refine its root directly when exactly
     /// one case's checked context remains consistent.
-    pub(crate) fn sole_case_at(
+    pub fn sole_case_at(
         &self,
         facts: &PureFactStore,
         state: &SharedValue<ExecutionState>,
@@ -3759,24 +3756,24 @@ impl CheckedProofCasePartition {
         Some((index, self.arm_contexts[index].clone()))
     }
 
-    pub(crate) fn case_fact(&self, index: usize) -> Option<&Proposition> {
+    pub fn case_fact(&self, index: usize) -> Option<&Proposition> {
         self.case_facts.get(index)
     }
 
     /// The facts arm `index` adds beyond its case fact: constructor field
     /// equalities and the instances of premises about the matched value.
-    pub(crate) fn additions_for_case(&self, index: usize) -> &[Proposition] {
+    pub fn additions_for_case(&self, index: usize) -> &[Proposition] {
         self.arm_additions.get(index).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn body_clauses_for_case(
+    pub fn body_clauses_for_case(
         &self,
         index: usize,
     ) -> Option<&[crate::kernel::functions::ResourceBodyClauseRecord]> {
         self.arm_body_clauses.get(index).map(Vec::as_slice)
     }
 
-    pub(crate) fn facts_for_case(&self, index: usize) -> Option<PureFactStore> {
+    pub fn facts_for_case(&self, index: usize) -> Option<PureFactStore> {
         self.arm_contexts.get(index).cloned()
     }
 
@@ -3788,7 +3785,7 @@ impl CheckedProofCasePartition {
     pub(crate) fn root_facts(&self) -> &PureFactStore {
         &self.root_facts
     }
-    pub(crate) fn check(
+    pub fn check(
         root_facts: &PureFactStore,
         then_fact: Proposition,
         else_fact: Proposition,
@@ -3799,7 +3796,7 @@ impl CheckedProofCasePartition {
         Some(Self::from_cases(root_facts, vec![then_fact, else_fact]))
     }
 
-    pub(crate) fn from_disjunction(
+    pub fn from_disjunction(
         root_facts: &PureFactStore,
         mut proposition: Proposition,
         width: usize,
@@ -3820,7 +3817,7 @@ impl CheckedProofCasePartition {
         Some(Self::from_cases(root_facts, cases))
     }
 
-    pub(crate) fn with_default(
+    pub fn with_default(
         root_facts: &PureFactStore,
         mut cases: Vec<Proposition>,
     ) -> Option<Arc<Self>> {
@@ -3851,7 +3848,7 @@ impl CheckedProofCasePartition {
         Some(partition)
     }
 
-    pub(crate) fn case_is_excluded(&self, index: usize) -> bool {
+    pub fn case_is_excluded(&self, index: usize) -> bool {
         self.excluded[index].is_some()
     }
 
@@ -3924,7 +3921,7 @@ impl CheckedProofCaseArm {
 /// Arm events retain the proof for publication. The execution core already
 /// holds the position and state established by each arm.
 #[derive(Clone)]
-pub(crate) struct CheckedProofCaseJoin {
+pub struct CheckedProofCaseJoin {
     partition: Option<Arc<CheckedProofCasePartition>>,
     arms: Vec<CheckedProofCaseJoinArm>,
     start_state: ExecutionState,
@@ -4712,7 +4709,7 @@ fn construct_interface_abstraction(
 /// One exhaustive nonterminal C `if`, checked against its exact source arms
 /// and retained as a nested execution-evidence node.
 #[derive(Clone)]
-pub(crate) struct CheckedExecutionBranch {
+pub struct CheckedExecutionBranch {
     split: CheckedBranchSplit,
     arms: [CheckedExecutionBranchArm; 2],
     joined_state: ExecutionState,
@@ -5221,11 +5218,11 @@ struct CheckedInterfaceLowering {
 /// which interface fact, in which arm, and the goal that was not there, the
 /// fact itself or a condition its terms need to denote a value.
 #[derive(Clone)]
-pub(crate) struct UnestablishedInterfaceGoal {
-    pub(crate) fact: usize,
-    pub(crate) arm: usize,
-    pub(crate) goal: Proposition,
-    pub(crate) side_condition: bool,
+pub struct UnestablishedInterfaceGoal {
+    pub fact: usize,
+    pub arm: usize,
+    pub goal: Proposition,
+    pub side_condition: bool,
 }
 
 thread_local! {
@@ -5235,7 +5232,7 @@ thread_local! {
 
 /// The goal the last refused interface fact was missing, for a diagnostic.
 /// It carries no authority: the refusal stands whatever this says.
-pub(crate) fn take_unestablished_interface_goal() -> Option<UnestablishedInterfaceGoal> {
+pub fn take_unestablished_interface_goal() -> Option<UnestablishedInterfaceGoal> {
     UNESTABLISHED_INTERFACE_GOAL.with(|unestablished| unestablished.borrow_mut().take())
 }
 
@@ -5514,7 +5511,7 @@ impl CheckedInterfaceLoadDefinition {
 
 /// One path retained from a complete kernel C-condition evaluation.
 #[derive(Clone)]
-pub(crate) struct CheckedBranchPath {
+pub struct CheckedBranchPath {
     outcome: ConditionOutcome,
     facts: crate::kernel::ExecutionFacts,
     obligations: Vec<crate::kernel::ProofObligation>,
@@ -5522,19 +5519,19 @@ pub(crate) struct CheckedBranchPath {
 }
 
 impl CheckedBranchPath {
-    pub(crate) fn outcome(&self) -> &ConditionOutcome {
+    pub fn outcome(&self) -> &ConditionOutcome {
         &self.outcome
     }
 
-    pub(crate) fn facts(&self) -> &crate::kernel::ExecutionFacts {
+    pub fn facts(&self) -> &crate::kernel::ExecutionFacts {
         &self.facts
     }
 
-    pub(crate) fn obligations(&self) -> &[crate::kernel::ProofObligation] {
+    pub fn obligations(&self) -> &[crate::kernel::ProofObligation] {
         &self.obligations
     }
 
-    pub(crate) fn theorem(&self) -> &Theorem {
+    pub fn theorem(&self) -> &Theorem {
         &self.theorem
     }
 }
@@ -5547,7 +5544,7 @@ impl CheckedBranchPath {
 /// into arm-coverage authority, after checking the original state, condition,
 /// fact root, path prerequisites, and one-for-one feasible theorem coverage.
 #[derive(Clone)]
-pub(crate) struct CheckedBranchSplit {
+pub struct CheckedBranchSplit {
     state: ExecutionState,
     branch_statement: ProgramStatement,
     continuation: Option<ProgramStatement>,
@@ -5556,7 +5553,7 @@ pub(crate) struct CheckedBranchSplit {
     paths: Vec<CheckedBranchPath>,
 }
 
-pub(crate) enum CheckedBranchSplitError {
+pub enum CheckedBranchSplitError {
     Limit(ExecutionLimit),
     InvalidEvidence,
 }
@@ -5568,7 +5565,7 @@ pub(crate) enum CheckedBranchSplitError {
 /// Its source and fact root are exact, so it cannot authorize a fork at a
 /// different call or after the proof context has changed.
 #[derive(Clone)]
-pub(crate) struct CheckedCallOutcomeSplit {
+pub struct CheckedCallOutcomeSplit {
     state: ExecutionState,
     statement: ProgramStatement,
     root_facts: PureFactStore,
@@ -5577,7 +5574,7 @@ pub(crate) struct CheckedCallOutcomeSplit {
 }
 
 #[derive(Debug)]
-pub(crate) enum CheckedCallOutcomeSplitError {
+pub enum CheckedCallOutcomeSplitError {
     InvalidEvidence,
 }
 
@@ -5588,7 +5585,7 @@ impl CheckedCallOutcomeSplit {
     /// evaluator's complete two-transition result and supplies both checked
     /// theorem conclusions here.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_certified_transitions(
+    pub fn from_certified_transitions(
         state: ExecutionState,
         statement: ProgramStatement,
         root_facts: &PureFactStore,
@@ -5658,7 +5655,7 @@ impl CheckedCallOutcomeSplit {
         })
     }
 
-    pub(crate) fn validates(
+    pub fn validates(
         &self,
         state: &ExecutionState,
         statement: &ProgramStatement,
@@ -5697,11 +5694,11 @@ impl CheckedCallOutcomeSplit {
 }
 
 impl CheckedBranchSplit {
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.state
     }
 
-    pub(crate) fn check(
+    pub fn check(
         state: ExecutionState,
         branch_statement: ProgramStatement,
         continuation: Option<ProgramStatement>,
@@ -5756,7 +5753,7 @@ impl CheckedBranchSplit {
         })
     }
 
-    pub(crate) fn paths(&self) -> &[CheckedBranchPath] {
+    pub fn paths(&self) -> &[CheckedBranchPath] {
         &self.paths
     }
 
@@ -5769,7 +5766,7 @@ impl CheckedBranchSplit {
                 .is_some_and(|delta| delta.is_empty())
     }
 
-    pub(crate) fn validates_exhaustive_join(
+    pub fn validates_exhaustive_join(
         &self,
         state: &ExecutionState,
         condition: &ProgramExpression,
@@ -5819,42 +5816,42 @@ impl CheckedBranchSplit {
 
 /// One checked execution path's current semantic frontier.
 #[derive(Clone, Default)]
-pub(crate) struct ExecutionFrontier {
-    pub(crate) position: FrontierPosition,
-    pub(crate) region: ExecutionRegionKind,
-    pub(crate) execution_start_state: Option<ExecutionState>,
+pub struct ExecutionFrontier {
+    pub position: FrontierPosition,
+    pub region: ExecutionRegionKind,
+    pub execution_start_state: Option<ExecutionState>,
     /// The executable entry is already materialized from the checked opening,
     /// a member exchange, or a proof interface. The first step uses that state.
-    pub(crate) entry_member_prefix: bool,
-    pub(crate) next_statement_index: usize,
-    pub(crate) continuations: PersistentSequence<ProofExecutionContinuation>,
+    pub entry_member_prefix: bool,
+    pub next_statement_index: usize,
+    pub continuations: PersistentSequence<ProofExecutionContinuation>,
     /// Whether this frontier executes inside one loop-body region, directly
     /// or through a bounded branch arm of it. A `break` or `continue` here
     /// belongs to that loop, which no continuation of this frontier holds:
     /// the enclosing loop rule consumes it at the region boundary.
-    pub(crate) in_loop_body: bool,
+    pub in_loop_body: bool,
     /// The loop-owned update, shared by all continuing edges of this region.
-    pub(crate) loop_update: Option<(Arc<ProgramStatement>, usize)>,
+    pub loop_update: Option<(Arc<ProgramStatement>, usize)>,
     /// How this path reached the loop body's boundary, once it has.
-    pub(crate) loop_control: LoopControlExit,
-    pub(crate) loop_phase_source: Option<LoopPhaseSource>,
+    pub loop_control: LoopControlExit,
+    pub loop_phase_source: Option<LoopPhaseSource>,
     /// A proof-only natural cycle's source back edge, when this frontier is
     /// executing that loop body. Matching `goto` evidence reaches the typed
     /// body boundary instead of reopening the source target.
-    pub(crate) natural_backedge_target: Option<crate::kernel::ControlTargetId>,
+    pub natural_backedge_target: Option<crate::kernel::ControlTargetId>,
     /// A proof-only natural cycle's checked forward exit, when this frontier
     /// is executing that loop body.
-    pub(crate) natural_exit_target: Option<crate::kernel::ControlTargetId>,
+    pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
 }
 
 impl ExecutionFrontier {
-    pub(crate) fn in_switch_case(&self) -> bool {
+    pub fn in_switch_case(&self) -> bool {
         self.continuations
             .last()
             .is_some_and(|frame| frame.switch_exit.is_some())
     }
 
-    pub(crate) fn active_loop_phase_source(&self) -> Option<LoopPhaseSource> {
+    pub fn active_loop_phase_source(&self) -> Option<LoopPhaseSource> {
         self.continuations
             .last()
             .and_then(|frame| {
@@ -5869,7 +5866,7 @@ impl ExecutionFrontier {
     /// Whether two frontiers that split from one stand at the same program
     /// point: the same statement to run next, in the same region, with the
     /// same enclosing continuations still owed.
-    pub(crate) fn at_same_program_point(&self, other: &Self) -> bool {
+    pub fn at_same_program_point(&self, other: &Self) -> bool {
         self.region == other.region
             && self.entry_member_prefix == other.entry_member_prefix
             && self.next_statement_index == other.next_statement_index
@@ -5894,7 +5891,7 @@ impl ExecutionFrontier {
 
 /// How an exceptional exit enters the statements that handle it.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ExceptionalEntry {
+pub enum ExceptionalEntry {
     /// A source `try`: the handler starts by binding the int32 payload.
     Catch(BindingName),
     /// An [`ProgramStatement::UnwindCleanup`]: its cleanup runs, then the
@@ -5929,16 +5926,16 @@ pub(crate) struct EvidenceTryFrame {
 
 /// Source coordinates for a semantic phase with no separate source statement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LoopPhaseSource {
-    pub(crate) header_index: usize,
-    pub(crate) test_position: crate::kernel::LoopTestPosition,
+pub struct LoopPhaseSource {
+    pub header_index: usize,
+    pub test_position: crate::kernel::LoopTestPosition,
 }
 
 /// The complete evidence successors issued while entering a source loop.
 /// Unlike the driver's local remainder, these retain every enclosing source
 /// continuation. Only checked source navigation constructs them.
 #[derive(Clone)]
-pub(crate) struct LoopControlSources {
+pub struct LoopControlSources {
     repeat: Arc<ProgramStatement>,
     exit: Option<Arc<ProgramStatement>>,
     continuation: Option<Arc<ProgramStatement>>,
@@ -5954,7 +5951,7 @@ struct LoopControlDestination {
 }
 
 #[derive(Clone)]
-pub(crate) struct LoopControlDestinations {
+pub struct LoopControlDestinations {
     continuing: LoopControlDestination,
     exiting: LoopControlDestination,
     continue_keeps_loop: bool,
@@ -5963,23 +5960,23 @@ pub(crate) struct LoopControlDestinations {
 }
 
 #[derive(Clone)]
-pub(crate) struct ProofExecutionContinuation {
-    pub(crate) loop_control: Option<LoopControlDestinations>,
-    pub(crate) remaining: Option<Arc<ProgramStatement>>,
-    pub(crate) next_statement_index: usize,
+pub struct ProofExecutionContinuation {
+    pub loop_control: Option<LoopControlDestinations>,
+    pub remaining: Option<Arc<ProgramStatement>>,
+    pub next_statement_index: usize,
     /// The exceptional successor of an entered `try` body. A throw abandons
     /// its remaining statements and resumes at this handler entry.
-    pub(crate) exceptional: Option<ExceptionalContinuation>,
+    pub exceptional: Option<ExceptionalContinuation>,
     /// The remaining source after a switch case's `break`, including any
     /// enclosing continuation. An empty source still identifies a switch.
-    pub(crate) switch_exit: Option<SwitchExitSource>,
+    pub switch_exit: Option<SwitchExitSource>,
 }
 
 #[derive(Clone)]
-pub(crate) struct SwitchExitSource(pub(crate) Option<Arc<ProgramStatement>>);
+pub struct SwitchExitSource(pub(crate) Option<Arc<ProgramStatement>>);
 
 impl ProofExecutionContinuation {
-    pub(crate) fn loop_body(
+    pub fn loop_body(
         repeat: Arc<ProgramStatement>,
         repeat_index: usize,
         after_loop: Option<Arc<ProgramStatement>>,
@@ -6029,17 +6026,17 @@ impl ProofExecutionContinuation {
 /// typed C++ frontend produces `TryCatchInt32`, so C execution never
 /// carries one of these.
 #[derive(Clone)]
-pub(crate) struct ExceptionalContinuation {
-    pub(crate) entry: ExceptionalEntry,
-    pub(crate) handler: Arc<ProgramStatement>,
-    pub(crate) handler_first_index: usize,
+pub struct ExceptionalContinuation {
+    pub entry: ExceptionalEntry,
+    pub handler: Arc<ProgramStatement>,
+    pub handler_first_index: usize,
 }
 
 /// Identify the owner of a completed path independently of the live
 /// frontier. The identity is used for routing only. Every path retains
 /// the checked trace, candidate and facts available at its own exit.
 #[derive(Clone, Copy)]
-pub(crate) enum ExitOwner {
+pub enum ExitOwner {
     Loop {
         loop_index: Option<usize>,
         return_index: usize,
@@ -6048,14 +6045,14 @@ pub(crate) enum ExitOwner {
 }
 
 #[derive(Clone)]
-pub(crate) struct PendingReturnPath {
-    pub(crate) owner: ExitOwner,
+pub struct PendingReturnPath {
+    pub owner: ExitOwner,
     trace: ExecutionEvidence,
-    pub(crate) outcome: FunctionOutcome,
-    pub(crate) publication: CompletedExecutionFacts,
-    pub(crate) obligations: Vec<crate::kernel::ProofObligation>,
-    pub(crate) pure_facts: PureFactStore,
-    pub(crate) borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
+    pub outcome: FunctionOutcome,
+    pub publication: CompletedExecutionFacts,
+    pub obligations: Vec<crate::kernel::ProofObligation>,
+    pub pure_facts: PureFactStore,
+    pub borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
 }
 
 /// Surface-independent execution state owned by a checked proof branch.
@@ -6064,10 +6061,10 @@ pub(crate) struct PendingReturnPath {
 /// path-local records. The kernel core contains only C state, checked facts
 /// and rules, typed frontier state, and semantic freshness/region flags.
 #[derive(Clone)]
-pub(crate) struct ExecutionProofCore {
+pub struct ExecutionProofCore {
     descent: Option<crate::kernel::termination::descent_completion::OpenedDescent>,
-    pub(crate) last_footprint: Option<Arc<crate::kernel::RegionFootprint>>,
-    pub(crate) state: SharedValue<ExecutionState>,
+    pub last_footprint: Option<Arc<crate::kernel::RegionFootprint>>,
+    pub state: SharedValue<ExecutionState>,
     initial_match_scope: SharedValue<ExecutionState>,
     /// The admitted case delta, shared by every returned descendant. Retain
     /// it at the split, before terminal joins could copy it into every path.
@@ -6099,8 +6096,8 @@ pub(crate) struct ExecutionProofCore {
     /// Each entry is derived solely from validated theorems and expected
     /// source, never from driver-provided pushes.
     pub(in crate::kernel) evidence_try_stack: Vec<EvidenceTryFrame>,
-    pub(crate) frontier: ExecutionFrontier,
-    pub(crate) effect_facts: ExecutionFacts,
+    pub frontier: ExecutionFrontier,
+    pub effect_facts: ExecutionFacts,
     /// One append-only evidence trace per operational outcome represented by
     /// this frontier. Ordinary in-flight execution has one trace; a single C
     /// operation with several return outcomes can complete several traces at
@@ -6121,7 +6118,7 @@ pub(crate) struct ExecutionProofCore {
     /// Stable-view call evidence retained along the focused execution path.
     /// This is kept beside the checked event trace so loop planning can pass
     /// the exact path evidence into its exit candidates.
-    pub(crate) borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
+    pub borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     /// One kernel publication shared by post-return proofs on each path.
     return_proof_contexts: crate::persistent::PersistentMap<usize, Arc<CheckedReturnContext>>,
     return_openings:
@@ -6149,16 +6146,16 @@ pub(crate) struct ExecutionProofCore {
     /// checked under. A retained return proof's facts descend from it, so
     /// completion checks only what the proof introduced since.
     entry_facts: Option<PureFactStore>,
-    pub(crate) frontier_loop_rules: PersistentSequence<VerifiedLoopRule>,
-    pub(crate) execution_abstraction: bool,
-    pub(crate) concrete_loop_execution: bool,
+    pub frontier_loop_rules: PersistentSequence<VerifiedLoopRule>,
+    pub execution_abstraction: bool,
+    pub concrete_loop_execution: bool,
     /// Kernel theorems whose conclusions justify the facts a resource
     /// observation introduces (its count and quantity witnesses).
-    pub(crate) function_entry_derivations: PersistentOrderedSet<Theorem>,
-    pub(crate) region_invariants_close_requested: bool,
+    pub function_entry_derivations: PersistentOrderedSet<Theorem>,
+    pub region_invariants_close_requested: bool,
     /// Complete lowerings prepared for this exact execution and premise store.
     pub(crate) checked_invariant_lowerings: Option<Arc<CheckedLoopInvariantLowerings>>,
-    pub(crate) next_opaque_call: u64,
+    pub next_opaque_call: u64,
     /// This execution's one fresh-variable counter, as an offset from
     /// [`ExecutionBudget::KERNEL_VARIABLE_BASE`] -- the representation
     /// [`ExecutionBudget::continuing_from`] takes and
@@ -6172,12 +6169,12 @@ pub(crate) struct ExecutionProofCore {
     /// rewound counter re-issues an identity something live still carries,
     /// which is a false-theorem hazard, not merely wasted identities.
     next_kernel_variable: u64,
-    pub(crate) has_empty_execution_branch_leaf: bool,
-    pub(crate) has_structured_branch_history: bool,
+    pub has_empty_execution_branch_leaf: bool,
+    pub has_structured_branch_history: bool,
 }
 
 #[derive(Clone)]
-pub(crate) struct CheckedLoopInvariantLowerings {
+pub struct CheckedLoopInvariantLowerings {
     pub(super) body: Option<super::object::CheckedInvariantBody>,
     pub(super) retained_state: SharedValue<ExecutionState>,
     pub(super) checks: Vec<crate::kernel::LoopInvariantCheck>,
@@ -6201,12 +6198,12 @@ impl CheckedLoopInvariantLowerings {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl CheckedLoopInvariantLowerings {
-    pub(crate) fn checks(&self) -> &[crate::kernel::LoopInvariantCheck] {
+    pub fn checks(&self) -> &[crate::kernel::LoopInvariantCheck] {
         &self.checks
     }
-    pub(crate) fn recorded_state(&self) -> &SharedValue<ExecutionState> {
+    pub fn recorded_state(&self) -> &SharedValue<ExecutionState> {
         &self.retained_state
     }
 }
@@ -6216,13 +6213,13 @@ impl CheckedLoopInvariantLowerings {
 /// frontier without depending on Surface Click data; language code can carry
 /// that data without treating it as evidence.
 #[derive(Clone)]
-pub(crate) struct ProofExecutionState<S> {
-    pub(crate) core: ExecutionProofCore,
-    pub(crate) presentation: S,
+pub struct ProofExecutionState<S> {
+    pub core: ExecutionProofCore,
+    pub presentation: S,
 }
 
 impl<S> ProofExecutionState<S> {
-    pub(crate) fn new(core: ExecutionProofCore, presentation: S) -> Self {
+    pub fn new(core: ExecutionProofCore, presentation: S) -> Self {
         Self { core, presentation }
     }
 }
@@ -6401,7 +6398,7 @@ fn collect_retained_call_events<'e>(
 /// Branch evidence names its exact arm context. Do not derive a missing
 /// prerequisite from other facts at the join. Literal comparisons and
 /// integer reflexivity are context-free rules, not premise search.
-pub(crate) fn checked_branch_fact_is_available(facts: &PureFactStore, fact: &Proposition) -> bool {
+pub fn checked_branch_fact_is_available(facts: &PureFactStore, fact: &Proposition) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     if facts.contains(fact) || facts.assumptions().proves_exact(fact) {
         return true;
@@ -6517,7 +6514,7 @@ fn prepend_shared_source(
 /// The checked dispatch evaluates the original selector with the ordinary
 /// switch rule. Its jumps identify case ordinals, independently of any C
 /// labels in the function. The proof consumes the ordinal at the switch head.
-pub(crate) fn switch_dispatch_statement(statement: &ProgramStatement) -> Option<ProgramStatement> {
+pub fn switch_dispatch_statement(statement: &ProgramStatement) -> Option<ProgramStatement> {
     let ProgramStatement::Switch { expression, cases } = statement else {
         return None;
     };
@@ -7358,14 +7355,14 @@ fn events_use_the_function_definitions<E: std::borrow::Borrow<CheckedExecutionEv
 /// concerned them, let the driver's diagnostic say what the proof object
 /// expected and what it was offered.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct EvidenceRefusal {
-    pub(crate) reason: &'static str,
+pub struct EvidenceRefusal {
+    pub reason: &'static str,
     /// The source statement the evidence had to consume next.
-    pub(crate) expected: Option<ProgramStatement>,
+    pub expected: Option<ProgramStatement>,
     /// The statement the offered theorem proves.
-    pub(crate) proved: Option<ProgramStatement>,
+    pub proved: Option<ProgramStatement>,
     /// The premise the offered theorem assumes that nothing retains.
-    pub(crate) premise: Option<Proposition>,
+    pub premise: Option<Proposition>,
 }
 
 impl From<&'static str> for EvidenceRefusal {
@@ -7499,7 +7496,18 @@ fn validate_checked_event_shapes_after<'e>(
 }
 
 impl ExecutionProofCore {
-    pub(crate) fn checked_call_events(&self) -> CheckedCallEvents {
+    /// The original caller state, before entry resource rewrites.
+    pub fn entry_caller_state(&self) -> Option<&ExecutionState> {
+        self.function_entry
+            .as_deref()
+            .map(CheckedFunctionEntry::caller_state)
+    }
+
+    pub fn checked_invariant_lowerings(&self) -> Option<&Arc<CheckedLoopInvariantLowerings>> {
+        self.checked_invariant_lowerings.as_ref()
+    }
+
+    pub fn checked_call_events(&self) -> CheckedCallEvents {
         self.checked_call_events.clone()
     }
 
@@ -7543,7 +7551,7 @@ impl ExecutionProofCore {
         call_events
     }
 
-    pub(crate) fn at_entry_with_descent(
+    pub fn at_entry_with_descent(
         state: ExecutionState,
         frontier: ExecutionFrontier,
         function: &ProgramFunction,
@@ -7558,7 +7566,7 @@ impl ExecutionProofCore {
         Ok(core)
     }
 
-    pub(crate) fn at_entry(state: ExecutionState, frontier: ExecutionFrontier) -> Self {
+    pub fn at_entry(state: ExecutionState, frontier: ExecutionFrontier) -> Self {
         let state: SharedValue<ExecutionState> = state.into();
         Self {
             descent: None,
@@ -7603,7 +7611,7 @@ impl ExecutionProofCore {
     }
 
     /// The entry facts while the proof has not left its checked entry.
-    pub(crate) fn entry_facts_at_entry(&self) -> Option<&PureFactStore> {
+    pub fn entry_facts_at_entry(&self) -> Option<&PureFactStore> {
         (self.frontier.is_at_function_entry()
             && self.execution_evidence.len() == 1
             && self.execution_evidence[0].is_empty())
@@ -7692,7 +7700,7 @@ impl ExecutionProofCore {
             built.facts = retain_completed_path_fact(built.facts, fact);
         }
         for fact in self.effect_facts.facts_from(built.effects) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             CHECKED_PATH_EFFECT_ADMISSIONS.with(|count| count.set(count.get() + 1));
             built.facts = retain_completed_path_fact(built.facts, fact);
         }
@@ -7720,14 +7728,14 @@ impl ExecutionProofCore {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn take_checked_path_effect_admissions() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_checked_path_effect_admissions() -> usize {
         CHECKED_PATH_EFFECT_ADMISSIONS.with(|count| count.replace(0))
     }
 
     /// Open the facts of this exact completed trace before outcome
     /// publication. The path context already carries its checked effects.
-    pub(crate) fn checked_outcome_facts(
+    pub fn checked_outcome_facts(
         &self,
         candidate: &crate::kernel::FunctionExecutionCandidate,
         entry: &PureFactStore,
@@ -7820,7 +7828,7 @@ impl ExecutionProofCore {
 
     /// Returns the statement footprint's checked containment fact, if it has
     /// a resource bound, for publication in the successor's pure fact store.
-    pub(crate) fn record_statement_transition_with_descent(
+    pub fn record_statement_transition_with_descent(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -8165,7 +8173,7 @@ impl ExecutionProofCore {
         self.record_statement_outcomes_native(function, arguments, outcomes, context)
     }
 
-    pub(crate) fn record_statement_outcomes_with_descent(
+    pub fn record_statement_outcomes_with_descent(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -8235,7 +8243,7 @@ impl ExecutionProofCore {
     /// retained premises. The published outcome is checked again at
     /// completion against the trace, like every other path's.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_pending_loop_return(
+    pub fn record_pending_loop_return(
         &mut self,
         parent: &Self,
         function: &ProgramFunction,
@@ -8316,7 +8324,7 @@ impl ExecutionProofCore {
     /// Retain an outcome reached by the exact checked false-guard cursor.
     /// Its trace includes the loop's normal exit followed by the actual
     /// statements the private proof ran outside the loop.
-    pub(crate) fn retain_finished_loop_guard(
+    pub fn retain_finished_loop_guard(
         &mut self,
         guard: &Self,
         finished: &Self,
@@ -8339,7 +8347,7 @@ impl ExecutionProofCore {
 
     /// A returned sibling is already checked through its exit. Keep that
     /// candidate separate from the frontier which continues past the join.
-    pub(crate) fn retain_completed_path(
+    pub fn retain_completed_path(
         &mut self,
         guard: &Self,
         finished: &Self,
@@ -8381,23 +8389,23 @@ impl ExecutionProofCore {
 
     /// A live join receives only the terminal exits introduced in this arm.
     /// Each retains its original trace and fact store.
-    pub(crate) fn pending_loop_paths_since(&self, parent: &Self) -> Option<Vec<PendingReturnPath>> {
+    pub fn pending_loop_paths_since(&self, parent: &Self) -> Option<Vec<PendingReturnPath>> {
         self.pending_loop_returns
             .suffix_since(&parent.pending_loop_returns)
     }
 
-    pub(crate) fn append_checked_pending_loop_path(&mut self, path: PendingReturnPath) {
+    pub fn append_checked_pending_loop_path(&mut self, path: PendingReturnPath) {
         self.pending_loop_returns.push(path);
     }
 
     /// Already checked returns retained while the continuing path advances.
-    pub(crate) fn pending_loop_returns(&self) -> impl Iterator<Item = &PendingReturnPath> {
+    pub fn pending_loop_returns(&self) -> impl Iterator<Item = &PendingReturnPath> {
         self.pending_loop_returns.iter()
     }
 
     /// Appends each retained returned path once, after the live successor
     /// completes, in the same order as its checked trace.
-    pub(crate) fn complete_pending_loop_returns(&mut self) -> Vec<PendingReturnPath> {
+    pub fn complete_pending_loop_returns(&mut self) -> Vec<PendingReturnPath> {
         if self.pending_loop_returns.is_empty() || self.completed_pending_loop_returns.is_some() {
             return Vec::new();
         }
@@ -8413,10 +8421,7 @@ impl ExecutionProofCore {
     /// The proof's fact base on a completed returned path of a summarized
     /// loop, by its index among this execution's paths; `None` for every
     /// other path, whose base is the proof's own facts.
-    pub(crate) fn pending_loop_return_pure_facts(
-        &self,
-        path_index: usize,
-    ) -> Option<&PureFactStore> {
+    pub fn pending_loop_return_pure_facts(&self, path_index: usize) -> Option<&PureFactStore> {
         let start = self.pending_loop_return_start?;
         path_index
             .checked_sub(start)
@@ -8434,14 +8439,14 @@ impl ExecutionProofCore {
         )
     }
 
-    pub(crate) fn departure_at(&self, path_index: usize) -> Option<usize> {
+    pub fn departure_at(&self, path_index: usize) -> Option<usize> {
         match self.exit_owner(path_index)? {
             ExitOwner::Arm(id) => Some(id),
             _ => None,
         }
     }
 
-    pub(crate) fn pending_loop_return_origin(&self, path_index: usize) -> Option<(usize, usize)> {
+    pub fn pending_loop_return_origin(&self, path_index: usize) -> Option<(usize, usize)> {
         match self.exit_owner(path_index)? {
             ExitOwner::Loop {
                 loop_index: Some(index),
@@ -8451,14 +8456,14 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn pending_loop_return_loop_index(&self, path_index: usize) -> Option<usize> {
+    pub fn pending_loop_return_loop_index(&self, path_index: usize) -> Option<usize> {
         self.pending_loop_return_origin(path_index)
             .map(|(index, _)| index)
     }
 
     /// Forgets retained returned paths: a join that rebuilt this core's paths
     /// from its arms has already carried each arm's completed paths over.
-    pub(crate) fn clear_pending_loop_returns(&mut self) {
+    pub fn clear_pending_loop_returns(&mut self) {
         self.pending_loop_returns = Default::default();
         self.completed_pending_loop_returns = None;
         self.pending_loop_return_start = None;
@@ -8468,7 +8473,7 @@ impl ExecutionProofCore {
     /// returned, read from the theorem that completed it and the state the
     /// evidence reached after it (automatic lifetimes the `return` ended
     /// included). `None` for an open frontier or one completed otherwise.
-    pub(crate) fn completed_return_outcome(
+    pub fn completed_return_outcome(
         &self,
     ) -> Option<(crate::kernel::LoopExitValue, ExecutionState)> {
         if !self.evidence_completed || self.execution_evidence.len() != 1 {
@@ -8636,20 +8641,17 @@ impl ExecutionProofCore {
         Ok([retain(0)?, retain(1)?])
     }
 
-    pub(crate) fn evidence_completed(&self) -> bool {
+    pub fn evidence_completed(&self) -> bool {
         self.evidence_completed
     }
 
-    pub(crate) fn execution_evidence(&self) -> &super::PersistentVector<ExecutionEvidence> {
+    pub fn execution_evidence(&self) -> &super::PersistentVector<ExecutionEvidence> {
         &self.execution_evidence
     }
 
     /// Terminal paths have no open cursor. Install the paths and close
     /// the cursor together so they cannot replace a continuing arm's trace.
-    pub(crate) fn finish_terminal_join(
-        &mut self,
-        evidence: super::PersistentVector<ExecutionEvidence>,
-    ) {
+    pub fn finish_terminal_join(&mut self, evidence: super::PersistentVector<ExecutionEvidence>) {
         self.execution_evidence = evidence;
         self.evidence_completed = true;
         self.evidence_state = None;
@@ -8663,16 +8665,13 @@ impl ExecutionProofCore {
             .push(ExecutionPureFact::new(fact));
     }
 
-    pub(crate) fn publication_case_prefix(&self) -> ExecutionFacts {
+    pub fn publication_case_prefix(&self) -> ExecutionFacts {
         self.publication_case_facts.clone()
     }
 
     /// Keep the completing statement's explicit delta beside its full
     /// publication. Completion already has the trace's cases and effects.
-    pub(crate) fn completed_execution_facts(
-        &self,
-        delta: &ExecutionFacts,
-    ) -> CompletedExecutionFacts {
+    pub fn completed_execution_facts(&self, delta: &ExecutionFacts) -> CompletedExecutionFacts {
         let facts = self
             .completed_path_facts_with_effects(delta)
             .unwrap_or_else(|| {
@@ -8732,13 +8731,11 @@ impl ExecutionProofCore {
 
     /// The state the retained evidence has reached, or the core's state
     /// before any evidence is recorded.
-    pub(crate) fn reached_state(&self) -> &ExecutionState {
+    pub fn reached_state(&self) -> &ExecutionState {
         self.evidence_state.as_ref().unwrap_or(&self.state)
     }
 
-    pub(crate) fn borrow_evidence(
-        &self,
-    ) -> &crate::kernel::borrows::CheckedBorrowCallEvidenceSequence {
+    pub fn borrow_evidence(&self) -> &crate::kernel::borrows::CheckedBorrowCallEvidenceSequence {
         &self.borrow_evidence
     }
 
@@ -8771,7 +8768,7 @@ impl ExecutionProofCore {
     /// Materialize the already checked function entry before a proof-only
     /// interface split. Its arms and successor must use the same bound state
     /// as the retained trace, even though no C statement has run yet.
-    pub(crate) fn materialize_function_entry(&mut self) -> Result<(), &'static str> {
+    pub fn materialize_function_entry(&mut self) -> Result<(), &'static str> {
         if !self.frontier.is_at_function_entry() || self.frontier.entry_member_prefix {
             return Ok(());
         }
@@ -8804,7 +8801,7 @@ impl ExecutionProofCore {
 
     /// A proof at its original checked entry already owns the argument-bound
     /// state. Start its retained trace there when it opens the C frontier.
-    pub(crate) fn materialize_original_entry(&mut self) {
+    pub fn materialize_original_entry(&mut self) {
         if !self.frontier.is_at_function_entry()
             || self.frontier.entry_member_prefix
             || self.evidence_state.is_some()
@@ -8826,7 +8823,7 @@ impl ExecutionProofCore {
 
     /// Enter the same test/body/update pass for every structured loop.
     /// The retained loop node keeps its original phase placement at backedges.
-    pub(crate) fn enter_loop_phases(
+    pub fn enter_loop_phases(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -9374,7 +9371,7 @@ impl ExecutionProofCore {
     /// (`check_condition_evidence`). `path_facts` are the kernel-issued
     /// facts of the path the decision selects; the theorem may assume
     /// them.
-    pub(crate) fn record_condition_transition(
+    pub fn record_condition_transition(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -9414,7 +9411,7 @@ impl ExecutionProofCore {
         Ok(())
     }
 
-    pub(crate) fn record_switch_dispatch(
+    pub fn record_switch_dispatch(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -9579,7 +9576,7 @@ impl ExecutionProofCore {
         Ok(())
     }
 
-    pub(crate) fn path_is_refuted(&self, path: usize) -> bool {
+    pub fn path_is_refuted(&self, path: usize) -> bool {
         self.execution_evidence.get(path).is_some_and(|trace| {
             trace
                 .recent(2)
@@ -9694,7 +9691,7 @@ impl ExecutionProofCore {
     /// both arms. The kernel recomputes the abstraction, so it installs the
     /// fresh-variable counter the abstraction left.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_interface_proof_case_join(
+    pub fn record_interface_proof_case_join(
         &mut self,
         parent: &ExecutionProofCore,
         root_facts: &PureFactStore,
@@ -9756,7 +9753,7 @@ impl ExecutionProofCore {
 
     /// This execution's fresh-variable counter, execution-relative: the
     /// offset an [`ExecutionBudget`] is built from and reports back.
-    pub(crate) fn kernel_variable_mark(&self) -> u64 {
+    pub fn kernel_variable_mark(&self) -> u64 {
         self.next_kernel_variable
     }
 
@@ -9778,7 +9775,7 @@ impl ExecutionProofCore {
     /// loop havocs, opaque call results, heap allocations, join abstractions
     /// and resource model fields are still using, which is how two unrelated
     /// things come to be the same `Variable`.
-    pub(crate) fn advance_kernel_variable_mark(&mut self, mark: u64) -> Result<(), &'static str> {
+    pub fn advance_kernel_variable_mark(&mut self, mark: u64) -> Result<(), &'static str> {
         if mark < self.next_kernel_variable {
             return Err("an execution's fresh-variable counter cannot move backwards");
         }
@@ -9795,7 +9792,7 @@ impl ExecutionProofCore {
     /// fresh against everything the proof can name by construction: nothing
     /// is probed, and a binder an earlier match issued inside a loop body
     /// cannot come back when the loop's exit state is matched again.
-    pub(crate) fn algebraic_case_partition(
+    pub fn algebraic_case_partition(
         &self,
         facts: &PureFactStore,
         value: &crate::kernel::AlgebraicTerm,
@@ -9817,7 +9814,7 @@ impl ExecutionProofCore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn algebraic_case_partition_at(
+    pub fn algebraic_case_partition_at(
         &self,
         state: &SharedValue<ExecutionState>,
         facts: &PureFactStore,
@@ -10089,7 +10086,7 @@ impl ExecutionProofCore {
     /// zipped with the paths. A plan that does not cover every trace, or an
     /// arm whose facts do not extend the partition's root by exactly that
     /// arm's case fact, is rejected and changes nothing.
-    pub(crate) fn fork_outcome_evidence(
+    pub fn fork_outcome_evidence(
         &mut self,
         plan: &[OutcomeEvidenceFork],
     ) -> Result<(), &'static str> {
@@ -10199,7 +10196,7 @@ impl ExecutionProofCore {
         Ok(())
     }
 
-    pub(crate) fn record_view_release(
+    pub fn record_view_release(
         &mut self,
         segment: &crate::kernel::MemorySegment,
         assumptions: &PureFactContext,
@@ -10236,7 +10233,7 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
-    pub(crate) fn record_automatic_lifetime_end(
+    pub fn record_automatic_lifetime_end(
         &mut self,
         state: &ExecutionState,
         names: &[BindingName],
@@ -10276,7 +10273,7 @@ impl ExecutionProofCore {
     /// Applies one iterated guarded-ownership step to the running state and
     /// records it. The kernel performs the step; the caller supplies only the
     /// step's operands.
-    pub(crate) fn record_iterated_step(
+    pub fn record_iterated_step(
         &mut self,
         before_facts: &PureFactStore,
         step: crate::kernel::IteratedStep,
@@ -10299,7 +10296,7 @@ impl ExecutionProofCore {
         Ok(after_state)
     }
 
-    pub(crate) fn record_named_resource_observation(
+    pub fn record_named_resource_observation(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10321,7 +10318,7 @@ impl ExecutionProofCore {
         Ok((result, observation))
     }
 
-    pub(crate) fn project_named_resource(
+    pub fn project_named_resource(
         function: &ProgramFunction,
         state: &ExecutionState,
         facts: &PureFactStore,
@@ -10352,7 +10349,7 @@ impl ExecutionProofCore {
         Ok((result, observation))
     }
 
-    pub(crate) fn record_checked_resource_observation(
+    pub fn record_checked_resource_observation(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10396,7 +10393,7 @@ impl ExecutionProofCore {
 
     /// Prepare a statement-free call, withhold its trace event, and return
     /// the obligations its transition depends on.
-    pub(crate) fn prepare_tactic_application(
+    pub fn prepare_tactic_application(
         &mut self,
         function: &ProgramFunction,
         function_arguments: &[ProgramExpression],
@@ -10472,11 +10469,11 @@ impl ExecutionProofCore {
         Ok((transition.state, facts, transition.obligations))
     }
 
-    pub(crate) fn has_prepared_tactic_application(&self) -> bool {
+    pub fn has_prepared_tactic_application(&self) -> bool {
         self.prepared_tactic_application.is_some()
     }
 
-    pub(crate) fn has_prepared_return_tactic_application(&self) -> bool {
+    pub fn has_prepared_return_tactic_application(&self) -> bool {
         self.prepared_tactic_application
             .as_ref()
             .is_some_and(|application| application.return_path.is_some())
@@ -10484,7 +10481,7 @@ impl ExecutionProofCore {
 
     /// Publish the retained transition once the driver has proved its
     /// obligations against the unchanged pre-state.
-    pub(crate) fn finish_prepared_tactic_application(&mut self) {
+    pub fn finish_prepared_tactic_application(&mut self) {
         let PreparedTacticApplication {
             name,
             before_state,
@@ -10512,7 +10509,7 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn record_resource_opening(
+    pub fn record_resource_opening(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10547,7 +10544,7 @@ impl ExecutionProofCore {
         Ok(next)
     }
 
-    pub(crate) fn record_resource_rewrite(
+    pub fn record_resource_rewrite(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10569,7 +10566,7 @@ impl ExecutionProofCore {
     }
 
     /// Construct and publish one authority transition at the reached body.
-    pub(crate) fn record_population_authority_rewrite(
+    pub fn record_population_authority_rewrite(
         &mut self,
         before_facts: &PureFactStore,
         selected: &ResourceFact,
@@ -10600,7 +10597,7 @@ impl ExecutionProofCore {
         Ok(successor)
     }
 
-    pub(crate) fn record_population_member_rewrite(
+    pub fn record_population_member_rewrite(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10707,7 +10704,7 @@ impl ExecutionProofCore {
     /// Prepare under the caller's evaluation policy while preserving the
     /// original fact context in the execution record. With retained obligations,
     /// the caller must keep this successor private until its body facts are proved.
-    pub(crate) fn fold_resource_instance_with_children_under(
+    pub fn fold_resource_instance_with_children_under(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -10805,18 +10802,18 @@ impl ExecutionProofCore {
         Ok((result, after_facts))
     }
 
-    pub(crate) fn has_prepared_fold(&self) -> bool {
+    pub fn has_prepared_fold(&self) -> bool {
         self.prepared_instance_fold.is_some() || self.prepared_return_fold.is_some()
     }
 
-    pub(crate) fn has_prepared_return_fold(&self) -> bool {
+    pub fn has_prepared_return_fold(&self) -> bool {
         self.prepared_return_fold.is_some()
     }
 
     /// A definition-law fold changes the selected outcome presentation without
     /// an operational C-state exchange. Its premises are still proved at the
     /// original outcome; completing it retains those proofs on that path.
-    pub(crate) fn prepare_return_definition_fold(
+    pub fn prepare_return_definition_fold(
         &mut self,
         path_index: usize,
         before: &PureFactStore,
@@ -10833,7 +10830,7 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn finish_prepared_return_fold(
+    pub fn finish_prepared_return_fold(
         &mut self,
         proved: &Self,
         proved_facts: &PureFactStore,
@@ -10886,10 +10883,7 @@ impl ExecutionProofCore {
 
     /// The driver has discharged the body obligations at the original
     /// frontier. Attach that context and append only the retained exchange.
-    pub(crate) fn finish_prepared_instance_fold(
-        &mut self,
-        proved: &PureFactStore,
-    ) -> PureFactStore {
+    pub fn finish_prepared_instance_fold(&mut self, proved: &PureFactStore) -> PureFactStore {
         let _timing = crate::instrumentation::OperationTiming::new(
             "fold",
             "resource fold",
@@ -10946,7 +10940,7 @@ impl ExecutionProofCore {
     /// A refuting exit-match arm uses the kernel-produced delta directly.
     /// It needs neither names for later C reads nor an execution event.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn unfold_resource_instance_with_children(
+    pub fn unfold_resource_instance_with_children(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -11061,7 +11055,7 @@ impl ExecutionProofCore {
     /// hold on that borrow's scope. The rewrite check applies that exact hold
     /// transition to the input ledger rather than accepting any ledger change.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_resource_rewrite_with_borrow_holds(
+    pub fn record_resource_rewrite_with_borrow_holds(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -11173,11 +11167,7 @@ impl ExecutionProofCore {
 
     /// A producer accepts the checked goal delta directly. Before publication
     /// retain the existential eliminations for the next proposition event.
-    pub(crate) fn record_return_opening(
-        &mut self,
-        path: usize,
-        opening: super::object::CheckedOpening,
-    ) {
+    pub fn record_return_opening(&mut self, path: usize, opening: super::object::CheckedOpening) {
         if self.evidence_completed && self.return_producers.get(&path).is_none() {
             let mut openings = self.return_openings.get(&path).cloned().unwrap_or_default();
             openings.push(opening);
@@ -11185,7 +11175,7 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn record_return_proposition(
+    pub fn record_return_proposition(
         &mut self,
         path_index: usize,
         proof: super::CheckedProposition,
@@ -11324,7 +11314,7 @@ impl ExecutionProofCore {
     }
 
     /// Return-outcome counterpart of conditional instance preparation.
-    pub(crate) fn rewrite_return_resource_instance_with_children_under(
+    pub fn rewrite_return_resource_instance_with_children_under(
         &mut self,
         function: &ProgramFunction,
         path_index: usize,
@@ -11507,7 +11497,7 @@ impl ExecutionProofCore {
     }
 
     /// Checks and retains an ordinary wrapper exchange on a completed path.
-    pub(crate) fn record_return_composite_resource_rewrite(
+    pub fn record_return_composite_resource_rewrite(
         &mut self,
         function: &ProgramFunction,
         path_index: usize,
@@ -11669,7 +11659,7 @@ impl ExecutionProofCore {
     /// has validated exact source coverage, both persistent arm suffixes,
     /// the common continuation, and the joined state.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_exhaustive_branch_join(
+    pub fn record_exhaustive_branch_join(
         &mut self,
         split: CheckedBranchSplit,
         root_facts: &PureFactStore,
@@ -11711,7 +11701,7 @@ impl ExecutionProofCore {
     /// both arm endpoints, the deterministic abstraction, every retained
     /// interface fact, and whole-context resource availability in both arms.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_interface_branch_join(
+    pub fn record_interface_branch_join(
         &mut self,
         split: CheckedBranchSplit,
         root_facts: &PureFactStore,
@@ -11796,7 +11786,7 @@ impl ExecutionProofCore {
     /// A single traversal collects conservative call dependencies.
     /// `candidates` is the driver's publication of the paths, which must
     /// name the traces' outcomes in order.
-    pub(crate) fn checked_function_execution(
+    pub fn checked_function_execution(
         &self,
         candidates: &FunctionExecutionCandidates,
         checked_function: &ProgramFunction,
@@ -11899,7 +11889,7 @@ impl ExecutionProofCore {
 
     /// Publish the selected producer's current return for ordinary closing.
     /// No C execution evidence is replayed or compared here.
-    pub(crate) fn checked_return_path(
+    pub fn checked_return_path(
         &self,
         path_index: usize,
     ) -> Result<CheckedReturnPath, ReturnPathRefusal> {
@@ -11914,7 +11904,7 @@ impl ExecutionProofCore {
 
     /// Hand off the checked return prefix. A private descendant also
     /// retains the logical case edges from the parent to its exit.
-    pub(crate) fn advance_shared_return(
+    pub fn advance_shared_return(
         &mut self,
         index: usize,
         source: &Self,
@@ -11966,7 +11956,7 @@ impl ExecutionProofCore {
     }
 
     /// Whether this path retains a kernel-checked exchange after its C return.
-    pub(crate) fn has_checked_return_resource_rewrite(&self, path_index: usize) -> bool {
+    pub fn has_checked_return_resource_rewrite(&self, path_index: usize) -> bool {
         self.return_resource_rewrites.get(&path_index).is_some()
     }
 
@@ -12340,7 +12330,7 @@ impl ExecutionProofCore {
             deferred_contract_exits.push(deferred_contract_exit);
             deferred_contract_exit_errors.push(deferred_contract_exit_error);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ExecutionFacts::record_published_storage(
             true,
             paths.len(),
@@ -12360,7 +12350,7 @@ impl ExecutionProofCore {
     /// Checks that every retained event carries the kernel judgment its tag
     /// promises. This is intentionally cheaper than executing any C: it only
     /// inspects the conclusions of already-issued theorem objects.
-    pub(crate) fn validate_execution_evidence_shapes(&self) -> Result<(), &'static str> {
+    pub fn validate_execution_evidence_shapes(&self) -> Result<(), &'static str> {
         // Traces share their prefixes. A shared event was validated with the
         // first trace that reached it; each later trace validates only its own
         // suffix, starting from the call views its validated prefix left open.
@@ -12374,7 +12364,7 @@ impl ExecutionProofCore {
 }
 
 #[derive(Clone, Default)]
-pub(crate) enum FrontierPosition {
+pub enum FrontierPosition {
     #[default]
     FunctionEntry,
     StatementEntry {
@@ -12389,19 +12379,19 @@ pub(crate) enum FrontierPosition {
 }
 
 impl ExecutionFrontier {
-    pub(crate) fn is_at_function_exit(&self) -> bool {
+    pub fn is_at_function_exit(&self) -> bool {
         matches!(self.position, FrontierPosition::FunctionExit { .. })
     }
 
-    pub(crate) fn is_at_function_entry(&self) -> bool {
+    pub fn is_at_function_entry(&self) -> bool {
         matches!(self.position, FrontierPosition::FunctionEntry)
     }
 
-    pub(crate) fn is_at_region_boundary(&self) -> bool {
+    pub fn is_at_region_boundary(&self) -> bool {
         matches!(self.position, FrontierPosition::RegionBoundary)
     }
 
-    pub(crate) fn execution(&self) -> Option<&FunctionExecutionCandidates> {
+    pub fn execution(&self) -> Option<&FunctionExecutionCandidates> {
         match &self.position {
             FrontierPosition::FunctionEntry
             | FrontierPosition::StatementEntry { .. }
@@ -12410,7 +12400,7 @@ impl ExecutionFrontier {
         }
     }
 
-    pub(crate) fn execution_start_state<'a>(
+    pub fn execution_start_state<'a>(
         &'a self,
         current_state: &'a ExecutionState,
     ) -> &'a ExecutionState {
@@ -12420,7 +12410,7 @@ impl ExecutionFrontier {
 
 /// Resolves the named function-entry state used by `old(...)`, falling back
 /// to the current region's start state when the proof has no entry state.
-pub(crate) fn old_reference_state<'a>(
+pub fn old_reference_state<'a>(
     function_entry_state: Option<&'a ExecutionState>,
     frontier: &'a ExecutionFrontier,
     current_state: &'a ExecutionState,
@@ -12467,7 +12457,7 @@ mod loop_destination_tests;
 /// handling statements, and those statements as known before any exception
 /// (an unwind cleanup's cleanup, to which the exception's continuation is
 /// added when one enters it).
-pub(crate) fn exceptional_region(
+pub fn exceptional_region(
     statement: &ProgramStatement,
 ) -> Option<(&ProgramStatement, ExceptionalEntry, Arc<ProgramStatement>)> {
     match statement {

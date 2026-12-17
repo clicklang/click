@@ -108,7 +108,7 @@ impl KernelTerm {
         }
     }
 
-    pub(crate) fn shared_pointer_address_observation(
+    pub fn shared_pointer_address_observation(
         format: MachineIntegerType,
         address: SharedAddress,
         object_class: AddressObjectClass,

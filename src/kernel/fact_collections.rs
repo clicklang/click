@@ -349,7 +349,7 @@ impl<T: Ord> ScanSet<T> {
         self.0.is_empty()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
@@ -423,7 +423,7 @@ mod tests {
         assert!(
             sites
                 .iter()
-                .all(|(site, _)| site.starts_with("src/kernel/fact_collections.rs")),
+                .all(|(site, _)| site.starts_with(concat!(file!(), ":"))),
             "each scan is filed under the line that started it: {sites:?}"
         );
     }

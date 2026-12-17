@@ -112,7 +112,7 @@ impl PopulationAccess {
 }
 impl ExecutionState {
     /// The population whose function-entry count is `variable`, if any.
-    pub(crate) fn population_with_entry_count(
+    pub fn population_with_entry_count(
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<crate::kernel::ResourceDescription> {
@@ -124,7 +124,7 @@ impl ExecutionState {
     }
     /// What `variable` is the function-entry count of in this state, for
     /// spelling a fact about it `old(count(...))`.
-    pub(crate) fn population_entry_count(
+    pub fn population_entry_count(
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
@@ -135,7 +135,7 @@ impl ExecutionState {
     }
     /// Whether this state still counts exactly the imported population
     /// total `variable`.
-    pub(crate) fn population_total_unchanged(&self, variable: crate::kernel::Variable) -> bool {
+    pub fn population_total_unchanged(&self, variable: crate::kernel::Variable) -> bool {
         self.population_effects
             .creation
             .as_ref()
@@ -143,7 +143,7 @@ impl ExecutionState {
     }
     /// For a population total a lock acquired, the program point the lock
     /// started from; `None` for a total that entered with the function.
-    pub(crate) fn population_count_acquired_point(
+    pub fn population_count_acquired_point(
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<crate::kernel::program_point::ProgramPointId> {
@@ -152,7 +152,7 @@ impl ExecutionState {
             .as_ref()?
             .entry_count_acquired_point(variable)
     }
-    pub(crate) fn has_open_resource_bodies(&self) -> bool {
+    pub fn has_open_resource_bodies(&self) -> bool {
         self.population_access.0.is_some()
     }
 
@@ -171,18 +171,14 @@ impl ExecutionState {
         };
         Ok(())
     }
-    pub(crate) fn population_body_is_open(
-        &self,
-        name: &str,
-        arguments: &ResourceArguments,
-    ) -> bool {
+    pub fn population_body_is_open(&self, name: &str, arguments: &ResourceArguments) -> bool {
         if self.population_access.0.is_none() {
             return false;
         }
         let key = Key::Family(name.to_owned(), arguments.clone());
         self.population_access.contains(&key)
     }
-    pub(crate) fn open_population_body(
+    pub fn open_population_body(
         mut self,
         name: String,
         arguments: ResourceArguments,
@@ -190,7 +186,7 @@ impl ExecutionState {
         self.population_access = self.population_access.open(Key::Family(name, arguments))?;
         Ok(self)
     }
-    pub(crate) fn close_population_body(
+    pub fn close_population_body(
         mut self,
         name: String,
         arguments: ResourceArguments,

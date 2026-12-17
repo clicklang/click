@@ -7,20 +7,20 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct ReferenceBorrowSourceId {
-    pub(crate) import_identity: Arc<str>,
-    pub(crate) function: Arc<str>,
-    pub(crate) block: usize,
-    pub(crate) statement: usize,
-    pub(crate) parent: Arc<str>,
-    pub(crate) child: Arc<str>,
+pub struct ReferenceBorrowSourceId {
+    pub import_identity: Arc<str>,
+    pub function: Arc<str>,
+    pub block: usize,
+    pub statement: usize,
+    pub parent: Arc<str>,
+    pub child: Arc<str>,
 }
 
 /// Source observations compare neutrally.
 #[derive(Clone, Debug, Default)]
 pub struct StatementAssignSource(Option<Arc<ReferenceBorrowSourceId>>);
 impl StatementAssignSource {
-    pub(crate) fn new(source: ReferenceBorrowSourceId) -> Self {
+    pub fn new(source: ReferenceBorrowSourceId) -> Self {
         Self(Some(Arc::new(source)))
     }
     pub(super) fn completed(
@@ -85,20 +85,20 @@ struct ReferenceBorrowObservation {
     pointer: Address,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) enum ReferenceAccessKind {
+pub enum ReferenceAccessKind {
     Read,
     Write,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(crate) struct ReferenceAccessSourceId {
-    pub(crate) import_identity: Arc<str>,
-    pub(crate) function: Arc<str>,
-    pub(crate) block: usize,
-    pub(crate) statement: usize,
-    pub(crate) node: usize,
-    pub(crate) reference_local: Arc<str>,
-    pub(crate) kind: ReferenceAccessKind,
+pub struct ReferenceAccessSourceId {
+    pub import_identity: Arc<str>,
+    pub function: Arc<str>,
+    pub block: usize,
+    pub statement: usize,
+    pub node: usize,
+    pub reference_local: Arc<str>,
+    pub kind: ReferenceAccessKind,
 }
 
 /// Store observations compare neutrally and never authorize a store or end.
@@ -106,7 +106,7 @@ pub(crate) struct ReferenceAccessSourceId {
 #[derive(Clone, Debug, Default)]
 pub struct StatementStoreSource(Option<Arc<ReferenceAccessSourceId>>);
 impl StatementStoreSource {
-    pub(crate) fn new(source: ReferenceAccessSourceId) -> Self {
+    pub fn new(source: ReferenceAccessSourceId) -> Self {
         Self(Some(Arc::new(source)))
     }
     pub(crate) fn as_ref(&self) -> Option<&ReferenceAccessSourceId> {
@@ -136,13 +136,13 @@ impl PartialOrd for StatementStoreSource {
 /// Constructed only from a kernel producer's completed read or checked store.
 /// Matching source origin alone never constructs this observation.
 #[derive(Debug)]
-pub(crate) struct ExecutedReferenceAccess<'a> {
+pub struct ExecutedReferenceAccess<'a> {
     source: &'a ReferenceAccessSourceId,
     pointer: &'a Address,
 }
 
 #[derive(Debug)]
-pub(crate) enum ExecutedReferenceBoundary<'a> {
+pub enum ExecutedReferenceBoundary<'a> {
     Borrow {
         source: &'a ReferenceBorrowSourceId,
         pointer: &'a Address,
@@ -224,10 +224,10 @@ impl PartialOrd for ReferenceObservationSource {
     }
 }
 impl ExecutedReferenceAccess<'_> {
-    pub(crate) fn source(&self) -> &ReferenceAccessSourceId {
+    pub fn source(&self) -> &ReferenceAccessSourceId {
         self.source
     }
-    pub(crate) fn address(&self) -> &Address {
+    pub fn address(&self) -> &Address {
         self.pointer
     }
 }
@@ -235,7 +235,7 @@ impl ExecutedReferenceAccess<'_> {
 impl SymbolicExecution {
     /// Selected producer order, grouped by the execution path that actually
     /// completed each operation. A label alone cannot construct a boundary.
-    pub(crate) fn executed_reference_boundaries(
+    pub fn executed_reference_boundaries(
         &self,
     ) -> impl Iterator<Item = (usize, ExecutedReferenceBoundary<'_>)> {
         self.paths
@@ -274,9 +274,7 @@ impl SymbolicExecution {
     }
     /// Walk this selected execution's actual effects, without consulting
     /// ambient proof facts or scanning an environment/history.
-    pub(crate) fn executed_reference_accesses(
-        &self,
-    ) -> impl Iterator<Item = ExecutedReferenceAccess<'_>> {
+    pub fn executed_reference_accesses(&self) -> impl Iterator<Item = ExecutedReferenceAccess<'_>> {
         self.paths
             .iter()
             .flat_map(|path| path.effect_facts.iter().chain(path.facts.iter()))

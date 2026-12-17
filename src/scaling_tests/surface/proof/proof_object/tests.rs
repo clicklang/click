@@ -60,7 +60,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             &[],
         );
         let (spelled, events) = crate::instrumentation::collect(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &missing)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &missing)
         });
         assert!(spelled.is_none(), "no state names the missing variable");
         let walks = events
@@ -77,7 +77,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             "size {size}: a completed history miss must not restart ({walks} walks)"
         );
         let spelled =
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
                 .expect("a named current value remains available");
         assert_eq!(
             root.lower_surface_proposition_direct(&spelled, "named control")
@@ -253,7 +253,7 @@ fn same_block_offset_rewrite_work(
         &[],
     );
     let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-        crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+        crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
     });
     let closed = closed.expect("the offset's k == 4 fact should close the pointer equality");
     assert!(closed.is_complete());
@@ -724,7 +724,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
             .certify_loop_invariant_bundle(&checks, &[])
             .unwrap();
         let execution = certified.execution().unwrap();
-        let record = execution.core.checked_invariant_lowerings.as_ref().unwrap();
+        let record = execution.core.checked_invariant_lowerings().unwrap();
         assert_eq!(record.checks(), checks);
         assert!(matches!(
             prepared.certificate().steps().last(),
@@ -1258,7 +1258,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             &theorem_environment,
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::try_indexed_direct_equality_rewrite(&(root), false)
+            crate::surface::proof::ProofSearch::try_indexed_direct_equality_rewrite(&(root), false)
                 .break_value()
                 .flatten()
         });
@@ -1551,7 +1551,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             })
         });
         assert!(
@@ -1601,7 +1601,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
                 &[],
             );
             assert_eq!(
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
                     .is_some_and(|proof| proof.is_complete()),
                 expected
             );
@@ -1668,7 +1668,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             &[],
         );
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &current)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &current)
         });
         let surface = surface.expect("the current state names this selected fact");
         assert!(!proposition_contains_at_expression(&surface));
@@ -1681,7 +1681,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
         // The same name has another value at entry. Its older fact must keep
         // that state instead of being reinterpreted as the current value.
         let old_surface =
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &old)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &old)
                 .expect("the entry state names the older selected fact");
         assert!(
             proposition_contains_at_expression(&old_surface)
@@ -1779,7 +1779,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             &[],
         );
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &kernel)
+            crate::surface::proof::ProofSearch::available_surface_fact(&(root), &surfaces, &kernel)
         });
         let spelled = spelled.expect("entry and current states together name this fact");
         assert!(proposition_contains_old_expression(&spelled));
@@ -1947,7 +1947,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         );
         let ((closed, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
             })
         });
         assert!(
@@ -1968,7 +1968,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         );
         assert!(facts.iter().all(|fact| root.facts().contains(fact)));
         let (spelled, direct_events) = crate::instrumentation::collect(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
+            crate::surface::proof::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
                 &facts[0],
@@ -2030,7 +2030,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             facts[0]
         );
         assert!(
-            crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&recorded)
+            crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&recorded)
                 .is_some_and(|proof| proof.is_complete()),
             "a retained store source must remain usable"
         );
@@ -2059,7 +2059,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 &[],
             );
             assert_eq!(
-                crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
+                crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(proof))
                     .is_some_and(|proof| proof.is_complete()),
                 expected
             );
@@ -2170,7 +2170,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             &theorems,
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::try_goal_equality_rewrite_closure(&(root))
+            crate::surface::proof::ProofSearch::try_goal_equality_rewrite_closure(&(root))
         });
         assert!(closed.is_none(), "offset equality must remain rejected");
         costs.push(work);
@@ -2194,7 +2194,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             &theorems,
         );
         assert!(
-            crate::kernel::search::ProofSearch::try_solve_closure(&(unreachable))
+            crate::surface::proof::ProofSearch::try_solve_closure(&(unreachable))
                 .ok()
                 .flatten()
                 .is_some_and(|proof| proof.is_complete()),
@@ -2942,7 +2942,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
         );
         let ((spelled, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::available_surface_fact(&root, &surfaces, &fact)
+                crate::surface::proof::ProofSearch::available_surface_fact(&root, &surfaces, &fact)
             })
         });
         let spelled = spelled.expect("the selected conditional equality has a source form");

@@ -36,14 +36,14 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn thread_handle(id: ThreadHandleId) -> Self {
+    pub fn thread_handle(id: ThreadHandleId) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::UInt64),
             KernelTermNode::ThreadHandle(id),
         )
     }
 
-    pub(crate) fn application_count(application: &SharedPureApplication) -> Self {
+    pub fn application_count(application: &SharedPureApplication) -> Self {
         Self::count_for_observation(MachineIntegerType::UInt64, application, false)
     }
 
@@ -94,7 +94,7 @@ impl KernelTerm {
 
     /// Preserve the supplied bits of an unsized word argument. A computed
     /// machine word has already been reduced to the result width.
-    pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
+    pub fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
         // Zero is a recurring operand in arithmetic and proof construction.
         // Keep the two immutable roots so reading either spelling skips the
         // allocation and lookup of another interner key.
@@ -171,7 +171,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn int32_literal(bits: u32) -> Self {
+    pub fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
             KernelTermNode::MachineLiteral(KernelMachineLiteral::Word32(bits)),
@@ -371,7 +371,7 @@ impl KernelTerm {
         MachineOperandView::Shared(self).written_literal()
     }
 
-    pub(crate) fn has_retained_machine_call_input(&self) -> bool {
+    pub fn has_retained_machine_call_input(&self) -> bool {
         self.node().written_word_slots().is_some()
             || matches!(
                 self.node().written_word_slot(),
@@ -383,7 +383,7 @@ impl KernelTerm {
     }
 
     /// Build a word conditional from a Boolean guard and two branch roots.
-    pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
+    pub fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
         debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
         Self::conditional_raw(KernelType::Program(format.program_type()), arguments)
     }
@@ -414,7 +414,7 @@ impl KernelTerm {
         self.call_application_identity().cloned()
     }
 
-    pub(crate) fn machine_binary_shared(
+    pub fn machine_binary_shared(
         format: MachineIntegerType,
         operator: MachineBinaryOp,
         arguments: [Self; 2],
@@ -441,7 +441,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn machine_unary_shared(
+    pub fn machine_unary_shared(
         format: MachineIntegerType,
         operator: MachineUnaryOp,
         operand: Self,
@@ -456,7 +456,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn machine_cast_shared(
+    pub fn machine_cast_shared(
         encoding: MachineCastSpelling,
         source: MachineIntegerType,
         destination: MachineIntegerType,
@@ -505,7 +505,7 @@ impl KernelTerm {
     /// a comparison filed it at a type that cannot read it (`0u64` as an
     /// operand of a sign-agnostic 64-bit equality). A raised value is read
     /// at its own type, so it must be one that reads the literal.
-    pub(crate) fn machine_literal_at_written_type(&self) -> Option<Self> {
+    pub fn machine_literal_at_written_type(&self) -> Option<Self> {
         let KernelTermNode::MachineLiteral(literal) = self.node() else {
             return None;
         };
@@ -523,7 +523,7 @@ impl KernelTerm {
         ))
     }
 
-    pub(crate) fn with_machine_observation_type(&self, format: MachineIntegerType) -> Self {
+    pub fn with_machine_observation_type(&self, format: MachineIntegerType) -> Self {
         if self.ty() == &KernelType::Program(format.program_type()) {
             return self.clone();
         }
@@ -657,7 +657,7 @@ pub enum KernelMachineLiteral {
 impl KernelMachineLiteral {
     /// A typed literal reading admits either 32-bit carrier at either
     /// 32-bit format. Every other width retains its written signedness.
-    pub(crate) fn constant_at(&self, ty: MachineIntegerType) -> Option<MachineIntegerConstant> {
+    pub fn constant_at(&self, ty: MachineIntegerType) -> Option<MachineIntegerConstant> {
         let bits = match (self, ty) {
             (Self::Unmasked(..), _) => return None,
             (_, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
@@ -896,7 +896,7 @@ impl KernelMachineLiteral {
         }
     }
 
-    pub(crate) fn written_bits(&self) -> (MachineIntegerType, u128) {
+    pub fn written_bits(&self) -> (MachineIntegerType, u128) {
         use MachineIntegerType as T;
         match self {
             Self::Word32(v) => (T::Int32, u128::from(*v)),
@@ -1262,7 +1262,7 @@ impl KernelTermImport {
     // `AlgebraicBinder` range with inner quantifier, let and pattern binders;
     // a distinct parameter variable kind would let `mentions_binder` tell them
     // apart.
-    pub(crate) fn click_call_root(
+    pub fn click_call_root(
         result: MachineIntegerType,
         application: &SharedPureApplication,
     ) -> KernelTerm {
@@ -1271,7 +1271,7 @@ impl KernelTermImport {
         root
     }
 
-    pub(crate) fn machine_call(
+    pub fn machine_call(
         &mut self,
         result: MachineIntegerType,
         application: &SharedPureApplication,
@@ -1441,7 +1441,7 @@ mod word_call_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static MACHINE_EXPORT_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1475,13 +1475,13 @@ impl KernelTermExport {
             .collect()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn record_machine_output() {
         MACHINE_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
     }
 
-    #[cfg(test)]
-    pub(crate) fn machine_export_count() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn machine_export_count() -> usize {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 }
@@ -1762,7 +1762,7 @@ impl KernelTerm {
 
     /// Generated premises preserve the native constructor's written inverse
     /// sign-cast pair; comparison readings may compose that pair instead.
-    pub(crate) fn checking_machine_cast_preserving_sign_pairs(
+    pub fn checking_machine_cast_preserving_sign_pairs(
         &self,
         source: MachineIntegerType,
         destination: MachineIntegerType,
@@ -1852,7 +1852,7 @@ impl KernelTerm {
 
     /// The low-word constructor's root arithmetic policy, without exporting
     /// either child. This is used by checking, never Surface lowering.
-    pub(crate) fn checking_low_word(&self) -> Self {
+    pub fn checking_low_word(&self) -> Self {
         assert!(self.is_shared_machine_operand());
         use KernelMachineLiteral as L;
         use MachineIntegerType as Ty;

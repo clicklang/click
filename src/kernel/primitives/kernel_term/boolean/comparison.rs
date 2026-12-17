@@ -20,7 +20,7 @@ impl KernelMachineLiteral {
 }
 
 impl KernelTerm {
-    pub(crate) fn boolean_comparison_raw(
+    pub fn boolean_comparison_raw(
         format: MachineIntegerType,
         relation: CompareRelation,
         arguments: [Self; 2],
@@ -35,7 +35,7 @@ impl KernelTerm {
         )
     }
 
-    pub(crate) fn boolean_comparison(
+    pub fn boolean_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         mut arguments: [Self; 2],

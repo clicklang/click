@@ -7,11 +7,15 @@ pub(super) mod proof_search_boundary;
 #[path = "read_construction.rs"]
 pub(super) mod read_construction;
 
+// Cargo sets cfg(test) on each test target, but its dependencies see only
+// features. Recognize precisely the shared test-support guard as well.
 fn test_only(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().is_ident("test")
             || (a.path().is_ident("cfg")
-                && matches!(&a.meta, syn::Meta::List(m) if m.tokens.to_string() == "test"))
+                && matches!(&a.meta, syn::Meta::List(m)
+                    if matches!(m.tokens.to_string().as_str(),
+                        "test" | r#"any (test , feature = "test-support")"#)))
     })
 }
 

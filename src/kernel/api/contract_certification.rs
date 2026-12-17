@@ -12,7 +12,7 @@ pub use contract_claims::*;
 
 /// The symbolic entry shared by every strategy of a contract proof.
 #[derive(Clone)]
-pub(crate) struct PreparedContractEntryCases {
+pub struct PreparedContractEntryCases {
     identity: Arc<()>,
     pub(super) function: ProgramFunction,
     pub(super) closing_entry: Arc<RetainedClosingEntry>,
@@ -43,7 +43,7 @@ impl PreparedContractEntryCases {
         self.case_count
     }
 
-    pub(crate) fn closing_entry(&self) -> &RetainedClosingEntry {
+    pub fn closing_entry(&self) -> &RetainedClosingEntry {
         &self.closing_entry
     }
 
@@ -1364,7 +1364,7 @@ impl ContractEntry {
 
 /// Why Click could not construct a function's symbolic entry.
 #[derive(Debug)]
-pub(crate) enum ContractEntryRefusal {
+pub enum ContractEntryRefusal {
     InvalidResource(String),
     Internal(String),
     Unsupported(String),
@@ -1397,7 +1397,7 @@ impl ContractEntryRefusal {
         }
     }
 
-    pub(crate) fn from_limit(prefix: &str, limit: ExecutionLimit) -> Self {
+    pub fn from_limit(prefix: &str, limit: ExecutionLimit) -> Self {
         use crate::kernel::ExecutionLimit::*;
         let detail = super::describe_spec_lowering_limit("evaluation", limit);
         let message = format!("{prefix}: {detail}");
@@ -2345,7 +2345,7 @@ pub(super) fn instantiate_contract_predicate_unfolding_with_obligations(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn prove_symbolic_program_function_verification_paths(
     state: ExecutionState,
     function: ProgramFunction,
@@ -2469,7 +2469,7 @@ pub(crate) fn program_function_execution_candidates_from_outcomes_with_borrow_ev
     )
 }
 
-pub(crate) fn program_function_execution_candidates_from_completed_outcomes(
+pub fn program_function_execution_candidates_from_completed_outcomes(
     state: ExecutionState,
     function: ProgramFunction,
     arguments: Vec<ProgramExpression>,
@@ -2513,13 +2513,13 @@ pub(crate) fn program_function_execution_candidates_from_completed_outcomes(
 
 /// Re-publish immutable untrusted candidates without copying their outcome
 /// states or re-classifying their already partitioned fact streams.
-pub(crate) fn program_function_execution_candidates_from_retained_paths(
+pub fn program_function_execution_candidates_from_retained_paths(
     state: ExecutionState,
     function: ProgramFunction,
     arguments: Vec<ProgramExpression>,
     paths: Vec<FunctionExecutionCandidate>,
 ) -> FunctionExecutionCandidates {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ExecutionFacts::record_published_storage(
         false,
         paths.len(),
@@ -2540,7 +2540,7 @@ pub(crate) fn program_function_execution_candidates_from_retained_paths(
 
 /// Retain disjoint, checked arm publications as vector subtrees. This is
 /// still untrusted candidate data; trace completion certifies every outcome.
-pub(crate) fn concat_retained_function_candidates(
+pub fn concat_retained_function_candidates(
     state: ExecutionState,
     arms: [&FunctionExecutionCandidates; 2],
     common_facts: ExecutionFacts,
@@ -2577,7 +2577,7 @@ fn execution_effects_are_public_first(facts: &ExecutionFacts) -> bool {
 /// before publishing a fresh outcome. Preserve re-publication's public-then-
 /// private effect order without re-classifying the complete guard stream.
 /// All certification remains independent.
-pub(crate) fn program_function_execution_candidate_with_additional_facts(
+pub fn program_function_execution_candidate_with_additional_facts(
     candidate: &FunctionExecutionCandidate,
     additional: &ExecutionFacts,
 ) -> FunctionExecutionCandidate {
@@ -2608,7 +2608,7 @@ pub(crate) fn program_function_execution_candidate_with_additional_facts(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_program_function_satisfies_specification_from_symbolic_path(
     function: ProgramFunction,
     specification: FunctionSpecification,

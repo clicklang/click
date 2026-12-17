@@ -872,7 +872,7 @@ impl Words<'_, '_> {
         Ok(Rewritten::Done(original))
     }
 }
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Name the allocation underlying an aligned pointer read before using
     /// the intrinsic alignment of its concrete address.
     pub(in crate::surface::proof) fn try_recorded_allocation_alignment(

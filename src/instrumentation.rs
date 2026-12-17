@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[track_caller]
-pub(crate) fn assert_constant_work<T: PartialEq + std::fmt::Debug>(samples: &[T]) {
+pub fn assert_constant_work<T: PartialEq + std::fmt::Debug>(samples: &[T]) {
     assert!(
         samples.iter().all(|work| *work == samples[0]),
         "{samples:?}"
@@ -215,7 +215,7 @@ struct ActiveTactic {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum VerificationStop {
+pub enum VerificationStop {
     Search,
     Checking,
     RunWork,
@@ -321,7 +321,7 @@ thread_local! {
     /// work, this remains observable after exhaustion so regressions can
     /// prove that sibling traversal stopped rather than merely becoming
     /// uncharged.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     static CHECKED_COLLECTION_ATTEMPTS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -335,7 +335,7 @@ impl CheckedCollectionScope {
         CHECKED_COLLECTION_DEPTH.with(|depth| {
             if depth.get() == 0 {
                 CHECKED_COLLECTION_EXHAUSTED.with(|exhausted| exhausted.set(false));
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 CHECKED_COLLECTION_ATTEMPTS.with(|attempts| attempts.set(0));
             }
             depth.set(depth.get().saturating_add(1));
@@ -362,7 +362,7 @@ pub(crate) fn checked_collection_attempts() -> usize {
     CHECKED_COLLECTION_ATTEMPTS.with(Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn record_checked_collection_attempt() {
     CHECKED_COLLECTION_DEPTH.with(|depth| {
         if depth.get() > 0 {
@@ -573,7 +573,7 @@ fn charge_run_work(units: usize) -> bool {
     })
 }
 
-pub(crate) fn exhausted_run_work_context() -> Option<String> {
+pub fn exhausted_run_work_context() -> Option<String> {
     RUN_WORK_LIMITS.with(|limits| {
         limits
             .borrow()
@@ -589,7 +589,7 @@ thread_local! {
 /// Runs `operation` charging none of the deterministic work it records:
 /// for a shortcut that replaces a walk which charged nothing, so taking it
 /// leaves every budget's charges as they were.
-pub(crate) fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
+pub fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -613,7 +613,7 @@ pub(crate) fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
 /// Inside a [`CheckedCollectionScope`] each record is itself a checkpoint,
 /// and once one reports exhaustion the rest of the scope stops charging so
 /// the collector can unwind.
-pub(crate) fn record_deterministic_work(units: usize) {
+pub fn record_deterministic_work(units: usize) {
     #[cfg(debug_assertions)]
     if UNCHARGED_DEBUG_CHECK.with(Cell::get) {
         return;
@@ -651,7 +651,7 @@ thread_local! {
 /// runs an operation with every check skipped, as a release build runs it, so a
 /// test can compare the two.
 #[cfg(debug_assertions)]
-pub(crate) fn uncharged_debug_check(check: impl FnOnce()) {
+pub fn uncharged_debug_check(check: impl FnOnce()) {
     if DEBUG_CHECKS_SKIPPED.with(Cell::get) {
         return;
     }
@@ -672,7 +672,7 @@ pub(crate) fn separation_candidate_cross_checks_enabled() -> bool {
 /// `click audit raise-lower`). It starts as the file its environment
 /// variable names, and `click audit` points it at a file, or at none, for
 /// each audit it runs in turn. The audits are uncharged and never decide.
-pub(crate) struct AuditRecords {
+pub struct AuditRecords {
     variable: &'static str,
     file: std::sync::OnceLock<std::sync::Mutex<Option<std::fs::File>>>,
     on: std::sync::atomic::AtomicBool,
@@ -707,13 +707,13 @@ impl AuditRecords {
     }
 
     /// Whether this audit is recording.
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.slot();
         self.on.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Appends one record.
-    pub(crate) fn write(&self, line: &str) {
+    pub fn write(&self, line: &str) {
         use std::io::Write as _;
         if let Ok(mut file) = self.slot().lock()
             && let Some(file) = file.as_mut()
@@ -723,7 +723,7 @@ impl AuditRecords {
     }
 
     /// Counts one fact, lowering or step the audit checked, recorded or not.
-    pub(crate) fn count_checked(&self) {
+    pub fn count_checked(&self) {
         self.checked
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
@@ -748,7 +748,7 @@ impl AuditRecords {
 pub(crate) static FACT_STABILITY_RECORDS: AuditRecords = AuditRecords::new("CLICK_FACT_STABILITY");
 
 /// The raise-lower audit's records: `CLICK_RAISE_LOWER`.
-pub(crate) static RAISE_LOWER_RECORDS: AuditRecords = AuditRecords::new("CLICK_RAISE_LOWER");
+pub static RAISE_LOWER_RECORDS: AuditRecords = AuditRecords::new("CLICK_RAISE_LOWER");
 
 /// A lowering audit `click audit` can run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -837,7 +837,7 @@ pub(crate) fn in_uncharged_debug_check() -> bool {
 
 /// Speculative presentation searches belong to a smart proof producer, not
 /// to explicit certificate validation or proof finalization.
-pub(crate) fn smart_tactic_active() -> bool {
+pub fn smart_tactic_active() -> bool {
     ACTIVE_TACTICS.with(|active| {
         active
             .borrow()
@@ -854,8 +854,8 @@ thread_local! {
 /// Runs `operation` with every [`uncharged_debug_check`] skipped, so a
 /// debug build does exactly what a release build does. A release build has
 /// no such checks, and this is `operation` itself.
-#[cfg(test)]
-pub(crate) fn without_debug_checks<R>(operation: impl FnOnce() -> R) -> R {
+#[cfg(any(test, feature = "test-support"))]
+pub fn without_debug_checks<R>(operation: impl FnOnce() -> R) -> R {
     #[cfg(debug_assertions)]
     {
         let previous = DEBUG_CHECKS_SKIPPED.with(|flag| flag.replace(true));
@@ -871,12 +871,12 @@ thread_local! {
     static REPLAY_DISCOVERY: RefCell<Option<ReplayDiscovery>> = const { RefCell::new(None) };
 }
 
-pub(crate) type ReplayDiscovery = Rc<RefCell<Option<String>>>;
+pub type ReplayDiscovery = Rc<RefCell<Option<String>>>;
 
-pub(crate) struct ReplayDiscoveryScope(Option<ReplayDiscovery>);
+pub struct ReplayDiscoveryScope(Option<ReplayDiscovery>);
 
 impl ReplayDiscoveryScope {
-    pub(crate) fn enter(discovery: &ReplayDiscovery) -> Self {
+    pub fn enter(discovery: &ReplayDiscovery) -> Self {
         Self(REPLAY_DISCOVERY.with(|active| active.borrow_mut().replace(Rc::clone(discovery))))
     }
 }
@@ -889,7 +889,7 @@ impl Drop for ReplayDiscoveryScope {
 
 /// Records the first attempt to use discovery during a selected claim's
 /// explicit replay. Search entry points that can refuse use the return value.
-pub(crate) fn replay_forbids_discovery(operation: &'static str) -> bool {
+pub fn replay_forbids_discovery(operation: &'static str) -> bool {
     if in_uncharged_debug_check() {
         return false;
     }
@@ -919,7 +919,7 @@ pub(crate) fn replay_forbids_discovery(operation: &'static str) -> bool {
 /// `input_units` counts the explicitly selected entries the operation processes;
 /// callers must not derive it from ambient context size. Nested scopes share
 /// charges for containment, while tactic/profile work is still recorded once.
-pub(crate) struct CheckingWorkScope;
+pub struct CheckingWorkScope;
 struct CheckingWorkFrame {
     name: &'static str,
     used: usize,
@@ -929,7 +929,7 @@ thread_local! {
     static CHECKING_WORK: RefCell<Vec<CheckingWorkFrame>> = const { RefCell::new(Vec::new()) };
 }
 impl CheckingWorkScope {
-    pub(crate) fn new(name: &'static str, input_units: usize) -> Self {
+    pub fn new(name: &'static str, input_units: usize) -> Self {
         let limit = TACTIC_WORK_LIMITS.with(|limits| {
             limits.borrow().last().map_or(usize::MAX, |limits| {
                 limits.simple.saturating_mul(input_units.max(1))
@@ -1337,7 +1337,7 @@ pub fn deadline_exceeded() -> bool {
 /// installing tactic-limit configuration alone does not create an active tactic.
 /// Setup uses the configured simple-operation allowance; active tactics retain
 /// their own allowance and also consume their cumulative work budget.
-pub(crate) fn numeric_operation_work_exceeded(units: usize) -> bool {
+pub fn numeric_operation_work_exceeded(units: usize) -> bool {
     let active_limit =
         ACTIVE_TACTICS.with(|active| active.borrow().last().and_then(|active| active.work_limit));
     let limit = active_limit.unwrap_or_else(|| {
@@ -1350,7 +1350,7 @@ pub(crate) fn numeric_operation_work_exceeded(units: usize) -> bool {
 /// Numeric kernels use this for magnitude-dependent work: a BigInt product
 /// must consume its allowance before multiplication, not just count a unit
 /// after the result has already been allocated.
-pub(crate) fn deadline_exceeded_with_work(units: usize) -> bool {
+pub fn deadline_exceeded_with_work(units: usize) -> bool {
     // Audit scopes suppress checkpoint charges as well as explicit records.
     // Keep checking existing limits and wall-clock containment below.
     let units = if UNCHARGED_WORK.with(Cell::get) {
@@ -1442,12 +1442,25 @@ pub fn deadline_context() -> String {
     active_phase_description().unwrap_or_else(|| "verification driver".to_string())
 }
 
+/// Formats a duration canonically for the CLI and diagnostics. Use whole minutes as `Nm`, whole seconds as `Ns`, and
+/// anything else as `Nms`.
+pub fn format_duration(duration: Duration) -> String {
+    let milliseconds = duration.as_millis();
+    if milliseconds.is_multiple_of(60_000) && milliseconds != 0 {
+        format!("{}m", milliseconds / 60_000)
+    } else if milliseconds.is_multiple_of(1_000) {
+        format!("{}s", milliseconds / 1_000)
+    } else {
+        format!("{milliseconds}ms")
+    }
+}
+
 /// How a message names a crash-containment bound of `limit`, with the
 /// reminder that it is not a verdict about the proof.
 pub fn containment_bound_description(limit: Duration) -> String {
     format!(
         "the {} wall-clock crash-containment bound (containment for a hung or CPU-starved run, not a verdict about the proof; verdicts come from deterministic work budgets)",
-        crate::cli::format_duration(limit)
+        format_duration(limit)
     )
 }
 
@@ -1464,7 +1477,7 @@ pub fn exceeded_verification_limit_context() -> Option<String> {
     exceeded_verification_stop().map(|(_, context)| context)
 }
 
-pub(crate) fn exceeded_verification_stop() -> Option<(VerificationStop, String)> {
+pub fn exceeded_verification_stop() -> Option<(VerificationStop, String)> {
     if let Some(limit) = expired_containment_bound() {
         return Some((
             VerificationStop::WallClock,
@@ -2539,15 +2552,15 @@ pub type HiddenPrerequisiteCensus =
 static HIDDEN_PREREQUISITE_CENSUS: std::sync::Mutex<HiddenPrerequisiteCensus> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static HIDDEN_PREREQUISITES_ON_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Hidden prerequisite derivations recorded on this thread so far. A caller
 /// compares two readings to attribute derivations to one operation.
-#[cfg(test)]
-pub(crate) fn hidden_prerequisites_on_thread() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn hidden_prerequisites_on_thread() -> usize {
     HIDDEN_PREREQUISITES_ON_THREAD.with(std::cell::Cell::get)
 }
 

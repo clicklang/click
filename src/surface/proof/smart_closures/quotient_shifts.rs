@@ -69,7 +69,7 @@ pub(super) fn guard_candidates(goal: &SyntaxProposition) -> Vec<Vec<SyntaxPropos
     }
     candidates
 }
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_quotient_shift_using(
         input: &Proof<'a>,
         premises: &[CitedPremise],

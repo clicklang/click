@@ -88,9 +88,9 @@ pub struct IteratedMemory {
 }
 
 impl IteratedMemory {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    pub fn new(
         owner: &str,
         element_base: Address,
         element_width: u32,
@@ -115,7 +115,7 @@ impl IteratedMemory {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_stored(
+    pub fn new_stored(
         owner: &str,
         element_base: Address,
         element_width: u32,
@@ -160,7 +160,7 @@ impl IteratedMemory {
         self.element_width
     }
 
-    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+    pub fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
         (&self.lower, &self.upper)
     }
 
@@ -221,7 +221,7 @@ impl IteratedMemory {
     }
 
     /// The memory range element `index` covers.
-    pub(crate) fn element_range(&self, index: MachineOperandView<'_>) -> MemoryRange {
+    pub fn element_range(&self, index: MachineOperandView<'_>) -> MemoryRange {
         Self::int32_range(
             &self.element_base,
             self.scaled(index, self.start_offset),
@@ -282,7 +282,7 @@ impl IteratedMemory {
     }
 
     /// The guard cells of every index in the range.
-    pub(crate) fn guard_range(&self) -> MemoryRange {
+    pub fn guard_range(&self) -> MemoryRange {
         Self::int32_range(
             &self.guard.base,
             self.lower.clone(),
@@ -299,7 +299,7 @@ impl IteratedMemory {
         }
     }
 
-    pub(crate) fn with_hole(&self, index: StoredMachineTerm) -> Self {
+    pub fn with_hole(&self, index: StoredMachineTerm) -> Self {
         let mut holes = self.holes.to_vec();
         holes.push(index);
         Self {
@@ -365,8 +365,8 @@ impl IteratedMemory {
 }
 
 impl IteratedGuard {
-    #[cfg(test)]
-    pub(crate) fn new(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(
         base: Address,
         cell_type: ProgramType,
         cell_width: u32,
@@ -381,7 +381,7 @@ impl IteratedGuard {
             StoredMachineTerm::new(MachineIntegerType::Int32, value),
         )
     }
-    pub(crate) fn new_stored(
+    pub fn new_stored(
         base: Address,
         cell_type: ProgramType,
         cell_width: u32,
@@ -405,7 +405,7 @@ impl IteratedGuard {
         self.holds_when_equal
     }
 
-    pub(crate) fn value_operand(&self) -> MachineOperandView<'_> {
+    pub fn value_operand(&self) -> MachineOperandView<'_> {
         self.value.operand_view()
     }
 }

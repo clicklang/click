@@ -67,7 +67,7 @@ pub(in crate::surface::proof) fn execute_until<'a>(
     if crate::surface::proof::implicit_solve_scope::checked_only() {
         return Err(proof.step_error("checked-only verification forbids step_until from advancing execution; write its execution steps explicitly"));
     }
-    crate::kernel::search::ProofSearch::try_execute_until_descendant(proof, target)
+    crate::surface::proof::ProofSearch::try_execute_until_descendant(proof, target)
 }
 
 fn execute_until_back_edge<'a>(
@@ -108,7 +108,7 @@ fn execute_until_back_edge<'a>(
     if crate::surface::proof::implicit_solve_scope::checked_only() {
         return Err(proof.step_error("checked-only verification forbids implicit back-edge execution; write its execution steps explicitly"));
     }
-    crate::kernel::search::ProofSearch::try_execute_to_back_edge_descendant(proof)
+    crate::surface::proof::ProofSearch::try_execute_to_back_edge_descendant(proof)
 }
 
 fn at_back_edge(proof: &Proof<'_>) -> Result<bool, ClickError> {
@@ -136,7 +136,7 @@ fn at_back_edge(proof: &Proof<'_>) -> Result<bool, ClickError> {
     Ok(false)
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn try_execute_until_descendant(
         search_input: &Proof<'a>,
         target: StepUntilTarget,
@@ -144,7 +144,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_execute_until_descendant");
         let mut introduced_facts = Vec::new();
-        let Some(proof) = crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+        let Some(proof) = crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
             search_input,
             Vec::new(),
             &mut BTreeSet::new(),
@@ -205,7 +205,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // process-global cache, so unrelated proofs cannot affect it.
         let mut retried_requirements = BTreeSet::new();
         let mut introduced_facts = Vec::new();
-        let Some(proof) = crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
+        let Some(proof) = crate::surface::proof::ProofSearch::try_focused_execute_to_exit_within(
             &(proof),
             Vec::new(),
             &mut retried_requirements,
@@ -230,7 +230,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_execute_to_exit");
         Ok(
-            crate::kernel::search::ProofSearch::try_execute_to_exit_descendant(search_input)?
+            crate::surface::proof::ProofSearch::try_execute_to_exit_descendant(search_input)?
                 .map(|(proof, _)| proof),
         )
     }
@@ -258,7 +258,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "fact-transport search requires a fixed-state proof, focused outcome goal, or execution proposition scope",
             ));
         }
-        crate::kernel::search::ProofSearch::try_fact_transport_from_candidates(
+        crate::surface::proof::ProofSearch::try_fact_transport_from_candidates(
             search_input,
             source,
             target,

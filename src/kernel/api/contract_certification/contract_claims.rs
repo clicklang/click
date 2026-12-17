@@ -4,24 +4,25 @@ use crate::kernel::functions::bind_contract_exit_value;
 use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
 mod publication;
-pub(crate) use publication::PublishedFunctionOutcome;
+pub use publication::PublishedFunctionOutcome;
 
 mod completion;
-pub(crate) use completion::{
+pub(crate) use completion::ContractProofProgress;
+pub use completion::{
     CompletedContractExecution, ContractBodyProof, ContractCompletionGoal, ContractExecutionOwner,
-    ContractProofProgress, WholeContractRoot,
+    WholeContractRoot,
 };
 
 mod retained_context;
+pub use retained_context::RetainedClosingEntry;
+pub(crate) use retained_context::RetainedClosingFootprint;
 use retained_context::expand_certification_exit;
-pub(crate) use retained_context::{RetainedClosingEntry, RetainedClosingFootprint};
 
 mod closing;
-#[cfg(test)]
-pub(crate) use closing::check_empty_footprint as check_empty_contract_write_footprint;
-pub(crate) use closing::{
-    ClosedContractExit, ContractClosingContext, ContractClosingRefusal, ContractExitObligations,
-};
+#[cfg(any(test, feature = "test-support"))]
+pub use closing::check_empty_footprint as check_empty_contract_write_footprint;
+pub(crate) use closing::{ClosedContractExit, ContractExitObligations};
+pub use closing::{ContractClosingContext, ContractClosingRefusal};
 
 /// A specification made from this path's own entry premises. Generic
 /// specifications can add arbitrary premises and carry no such authority.
@@ -1351,10 +1352,10 @@ fn prepare_closing_path(
         None
     };
     let outcome = resolved_outcome.as_ref().unwrap_or(outcome);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let context_entries_before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
     let assumptions = entry.closing_assumptions(path);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::kernel::reasoning::path_facts::record_contract_path_context_entries(
         crate::kernel::reasoning::path_facts::context_rebuild_entries() - context_entries_before,
     );
@@ -2138,10 +2139,7 @@ pub struct ContractClaimGoal {
 }
 
 impl ContractClaimGoal {
-    pub(crate) fn unproved_requirements(
-        &self,
-        assumptions: &PureFactContext,
-    ) -> Vec<ProofObligation> {
+    pub fn unproved_requirements(&self, assumptions: &PureFactContext) -> Vec<ProofObligation> {
         self.obligations
             .iter()
             .filter(|obligation| {
@@ -2194,7 +2192,7 @@ fn contract_view_of_entry(
 
 /// Failure to prepare the goal for a declared postcondition at an outcome.
 #[derive(Debug)]
-pub(crate) enum EnsureGoalRefusal {
+pub enum EnsureGoalRefusal {
     MissingClause(usize),
     MissingExceptionalClause(usize),
     EntryUnavailable,
@@ -2231,7 +2229,7 @@ impl std::fmt::Display for EnsureGoalRefusal {
 /// frontier. The producer owns the states and facts; callers discard the
 /// context when the outcome, ambient facts, or resource representation changes.
 /// Predicate unfold choices affect individual goals, not these prepared views.
-pub(crate) struct FunctionEnsureGoalContext<'a> {
+pub struct FunctionEnsureGoalContext<'a> {
     function: &'a ProgramFunction,
     entry_state: ExecutionState,
     post_state: ExecutionState,
@@ -2239,7 +2237,7 @@ pub(crate) struct FunctionEnsureGoalContext<'a> {
 }
 
 impl<'a> FunctionEnsureGoalContext<'a> {
-    pub(crate) fn new(
+    pub fn new(
         function: &'a ProgramFunction,
         caller_state: &ExecutionState,
         arguments: &[ProgramExpression],
@@ -2269,7 +2267,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         )
     }
 
-    pub(crate) fn from_retained_entry(
+    pub fn from_retained_entry(
         function: &'a ProgramFunction,
         entry: &RetainedClosingEntry,
         outcome: &FunctionOutcome,
@@ -2343,7 +2341,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         })
     }
 
-    pub(crate) fn goals(
+    pub fn goals(
         &self,
         contract_index: usize,
     ) -> Result<Vec<ContractClaimGoal>, EnsureGoalRefusal> {
@@ -2409,7 +2407,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
 /// exceptional family observes the thrown `int32` through the kernel's
 /// reserved payload binding and observes the state at the throw boundary.
 /// Returning outcomes do not owe an exceptional postcondition.
-pub(crate) fn program_function_exceptional_ensure_goals(
+pub fn program_function_exceptional_ensure_goals(
     function: &ProgramFunction,
     contract_index: usize,
     caller_state: &ExecutionState,
@@ -2434,7 +2432,7 @@ pub(crate) fn program_function_exceptional_ensure_goals(
     exceptional_goals_at_entry(function, contract_index, entry_state, outcome, assumptions)
 }
 
-pub(crate) fn program_function_exceptional_ensure_goals_from_entry(
+pub fn program_function_exceptional_ensure_goals_from_entry(
     function: &ProgramFunction,
     contract_index: usize,
     entry: &RetainedClosingEntry,
@@ -2887,7 +2885,7 @@ pub fn program_function_termination_plan(
 ///
 /// This is crate-private so an external caller cannot install an unverified
 /// recursive contract into a kernel execution environment.
-pub(crate) fn program_recursive_function_contract_hypothesis(
+pub fn program_recursive_function_contract_hypothesis(
     function: ProgramFunction,
 ) -> Option<VerifiedFunctionRule> {
     (!function.is_program_entry()
@@ -2915,7 +2913,7 @@ pub(crate) fn program_recursive_function_contract_hypothesis(
 /// remove this rule before publishing the selected result's environment.
 /// This is the kernel boundary for conditional partial verification; it never
 /// certifies the unselected body.
-pub(crate) fn program_unselected_function_contract_assumption(
+pub fn program_unselected_function_contract_assumption(
     function: ProgramFunction,
 ) -> Option<ExternalFunctionRule> {
     (!function.is_program_entry()

@@ -186,7 +186,7 @@ pub(crate) fn close_quantifier(
 }
 
 /// `forall free: sort. body`, closed over `free`.
-pub(crate) fn close_forall(
+pub fn close_forall(
     name: BinderName,
     free: Variable,
     sort: Sort,
@@ -202,7 +202,7 @@ pub(crate) fn close_forall(
 }
 
 /// `exists free: sort. body`, closed over `free`.
-pub(crate) fn close_exists(
+pub fn close_exists(
     name: String,
     free: Variable,
     sort: Sort,
@@ -349,24 +349,14 @@ fn canonical_quantifier(
 
 /// `forall var: sort. body` closed over `var`, for tests that build a
 /// quantifier by hand.
-#[cfg(test)]
-pub(crate) fn test_forall(
-    name: BinderName,
-    var: Variable,
-    sort: Sort,
-    body: Proposition,
-) -> Proposition {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_forall(name: BinderName, var: Variable, sort: Sort, body: Proposition) -> Proposition {
     forall_over(name, var, sort, &body).expect("a test quantifier closes")
 }
 
 /// `exists var: sort. body` closed over `var`, for tests.
-#[cfg(test)]
-pub(crate) fn test_exists(
-    name: String,
-    var: Variable,
-    sort: Sort,
-    body: Proposition,
-) -> Proposition {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_exists(name: String, var: Variable, sort: Sort, body: Proposition) -> Proposition {
     exists_over(name, var, sort, &body).expect("a test quantifier closes")
 }
 
@@ -381,7 +371,7 @@ pub(crate) const fn innermost_binder() -> QuantifierBinder {
 /// `binder` renamed to it: the body as a step that opens the quantifier sees
 /// it. For planning code that compares a quantified goal's body with other
 /// facts; the variable is fresh, so no fact already mentions it.
-pub(crate) fn open_quantifier(
+pub fn open_quantifier(
     binder: QuantifierBinder,
     sort: &Sort,
     body: &Proposition,

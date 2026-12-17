@@ -253,9 +253,7 @@ fn certify_worker(
 #[test]
 fn modeled_pthread_calls_cannot_fall_back_to_ordinary_function_rules() {
     let environment = ExecutionEnvironment::new()
-        .with_thread_runtime(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(program_function(
             ProgramType::Int32,
             "pthread_create",
@@ -398,9 +396,8 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
         &termination,
         &mut ExecutionBudget::new(),
     );
-    let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
-        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-    ));
+    let environment = ExecutionEnvironment::new()
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
     let join = |handle: ThreadHandle| {
         program_call_then_assign(
             1,
@@ -556,9 +553,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     .with_resource_derived_mutable_frame();
     let (worker, termination) = certify_worker(function.clone());
     let environment = ExecutionEnvironment::new()
-        .with_thread_runtime(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(function)
         .with_verified_function_rule(worker)
         .with_verified_function_termination_rules([termination]);
@@ -925,9 +920,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
 fn modeled_pthread_create_refuses_a_wrong_worker_abi() {
     let (worker, termination) = worker();
     let environment = ExecutionEnvironment::new()
-        .with_thread_runtime(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-        ))
+        .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()))
         .with_function(worker.function.clone())
         .with_verified_function_rule(worker)
         .with_verified_function_termination_rules([termination]);

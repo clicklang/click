@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum TerminationAtomKind {
+pub enum TerminationAtomKind {
     Local,
     Strict,
     Body,
@@ -19,7 +19,7 @@ pub(crate) enum TerminationAtomKind {
 }
 
 impl TerminationAtomKind {
-    pub(crate) fn spelling(self) -> &'static str {
+    pub fn spelling(self) -> &'static str {
         match self {
             Self::Local => "termination_local",
             Self::Strict => "termination_strict",
@@ -29,7 +29,7 @@ impl TerminationAtomKind {
             Self::Callbacks => "termination_callbacks",
         }
     }
-    pub(crate) fn from_spelling(name: &str) -> Option<Self> {
+    pub fn from_spelling(name: &str) -> Option<Self> {
         [
             Self::Local,
             Self::Strict,
@@ -45,7 +45,7 @@ impl TerminationAtomKind {
 
 /// Canonical presentation retained in the private predicate identity. Decoding
 /// does not grant evidence: lowering still requires the current native scope.
-pub(crate) fn termination_predicate_spelling(name: &str) -> Option<(TerminationAtomKind, &str)> {
+pub fn termination_predicate_spelling(name: &str) -> Option<(TerminationAtomKind, &str)> {
     let (_, body) = name.strip_prefix("\0termination:")?.split_once(':')?;
     let (kind, function) = body.split_once(':')?;
     Some((
@@ -55,14 +55,14 @@ pub(crate) fn termination_predicate_spelling(name: &str) -> Option<(TerminationA
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum TerminationCheck {
+pub enum TerminationCheck {
     Local(String),
     Component { function: String, strict: bool },
     Callbacks,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum TerminationCause {
+pub enum TerminationCause {
     Local {
         function: String,
         call: Option<TerminationRefusal>,
@@ -71,7 +71,7 @@ pub(crate) enum TerminationCause {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct TerminationCheckReport {
+pub struct TerminationCheckReport {
     pub local: Vec<(String, Option<TerminationRefusal>)>,
     pub functions: Vec<(String, bool, Option<TerminationCause>)>,
     pub unjustified: Vec<String>,
@@ -80,11 +80,11 @@ pub(crate) struct TerminationCheckReport {
 
 /// Immutable producer-owned inputs. Predicate names contain a non-identifier
 /// scope brand; Source can name them only through the checked goal raisings.
-pub(crate) struct OrdinaryTerminationScope {
+pub struct OrdinaryTerminationScope {
     pub(super) obligations: TerminationObligations,
     state: ProgramState,
     requested_subjects: Vec<ProgramFunction>,
-    pub(crate) declared_diverging: BTreeSet<String>,
+    pub declared_diverging: BTreeSet<String>,
     atoms: BTreeMap<(TerminationAtomKind, String), Proposition>,
     spellings: BTreeMap<String, (TerminationAtomKind, String)>,
     components: Vec<Vec<String>>,
@@ -266,23 +266,16 @@ impl OrdinaryTerminationScope {
         Arc::new(scope)
     }
 
-    pub(crate) fn goal(&self) -> &Proposition {
+    pub fn goal(&self) -> &Proposition {
         &self.goal
     }
-    pub(crate) fn atom(
-        &self,
-        kind: TerminationAtomKind,
-        function: &str,
-    ) -> Result<Proposition, String> {
+    pub fn atom(&self, kind: TerminationAtomKind, function: &str) -> Result<Proposition, String> {
         self.atoms
             .get(&(kind, function.to_string()))
             .cloned()
             .ok_or_else(|| format!("`{function}` is not part of this termination proof"))
     }
-    pub(crate) fn spelling(
-        &self,
-        proposition: &Proposition,
-    ) -> Option<(TerminationAtomKind, String)> {
+    pub fn spelling(&self, proposition: &Proposition) -> Option<(TerminationAtomKind, String)> {
         let Proposition::Predicate { name, arguments } = proposition else {
             return None;
         };
@@ -548,7 +541,7 @@ impl OrdinaryTerminationScope {
 
     /// Plan only missing classifications, using exact goal/premise lookups.
     /// Executing the result still uses ordinary checked Source steps.
-    pub(crate) fn plan(
+    pub fn plan(
         &self,
         goal: &Proposition,
         facts: &PureFactStore,

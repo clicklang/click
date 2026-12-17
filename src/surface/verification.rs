@@ -3,7 +3,7 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
-use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
+use crate::languages::c::thread_runtime::{MutexOperation, PthreadName, PthreadOperation};
 use crate::languages::interface::RecordLayout;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -77,25 +77,8 @@ pub struct SorryAdmission {
     pub source_path: String,
 }
 
-/// Runs `verify` with the dev-only `sorry` proof hole enabled.
-///
-/// Off by default. The flag scopes the calling thread and restores the
-/// previous setting when `verify` returns or unwinds. Never enable this in
-/// `click audit`, `click expand`, test harnesses, or `scripts/check.sh`.
-pub fn with_allow_sorry<T>(verify: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::kernel::sorry::set_sorry_allowed(self.0);
-        }
-    }
-    let _restore = Restore(crate::kernel::sorry::set_sorry_allowed(true));
-    verify()
-}
-
-pub(crate) fn sorry_is_allowed() -> bool {
-    crate::kernel::sorry::sorry_is_allowed()
-}
+pub(crate) use crate::kernel::sorry::sorry_is_allowed;
+pub use crate::kernel::sorry::with_allow_sorry;
 
 /// Records one `sorry` admission for later loud reporting. Callers must have
 /// already checked [`sorry_is_allowed`].
@@ -5423,7 +5406,7 @@ fn validate_modeled_pthread_calls(
             function_name,
             arguments,
             ..
-        } => match PthreadOperation::for_name(function_name) {
+        } => match crate::languages::c::thread_runtime::pthread_operation(function_name) {
             Some(PthreadOperation::Create) => {
                 if arguments.len() != 4
                     || !is_null(&arguments[1])

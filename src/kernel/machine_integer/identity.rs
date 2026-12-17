@@ -23,15 +23,13 @@ use num_bigint::BigInt;
 /// format. `to_integer(observed) == value` is the in-range identity once
 /// `value` is bounded inside the format.
 // TODO(M5): remove once callers use `mathematical_shared`.
-pub(crate) fn mathematical(observed: &IntegerTerm) -> Option<(MachineIntegerType, IntegerTerm)> {
+pub fn mathematical(observed: &IntegerTerm) -> Option<(MachineIntegerType, IntegerTerm)> {
     mathematical_operation(observed).map(|(_, ty, exact)| (ty, exact))
 }
 
 /// The written operator only. Checking a known identity must not recover
 /// an operation by resolving a read or walking memory history.
-pub(crate) fn explicit_mathematical(
-    observed: &IntegerTerm,
-) -> Option<(MachineIntegerType, IntegerTerm)> {
+pub fn explicit_mathematical(observed: &IntegerTerm) -> Option<(MachineIntegerType, IntegerTerm)> {
     let IntegerTerm::Machine(machine) = observed.value_read() else {
         return None;
     };
@@ -138,7 +136,7 @@ pub(crate) fn same_exact_value(value: &IntegerTerm, stated: &IntegerTerm) -> boo
 /// [`same_exact_value`] over shared terms: the same node, or the same
 /// operation over operands with one value reading each. O(1): one root
 /// match and two readings per side.
-pub(crate) fn same_exact_value_shared(
+pub fn same_exact_value_shared(
     value: &crate::kernel::SharedIntegerTerm,
     stated: &crate::kernel::SharedIntegerTerm,
 ) -> bool {
@@ -161,9 +159,7 @@ pub(crate) fn same_exact_value_shared(
 
 /// [`mathematical`] for `+` and `-` only: the operations whose identity
 /// the comparison readings and the surface's identity planner spell.
-pub(crate) fn additive_mathematical(
-    observed: &IntegerTerm,
-) -> Option<(MachineIntegerType, IntegerTerm)> {
+pub fn additive_mathematical(observed: &IntegerTerm) -> Option<(MachineIntegerType, IntegerTerm)> {
     let (op, ty, exact) = mathematical_operation(observed)?;
     matches!(op, Operation::Add | Operation::Subtract).then_some((ty, exact))
 }

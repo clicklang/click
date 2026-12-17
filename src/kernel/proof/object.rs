@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// Evidence for the fresh witness bodies introduced by one checked obtain.
 #[derive(Clone)]
-pub(crate) struct CheckedOpening {
+pub struct CheckedOpening {
     pub(super) source: Proposition,
     pub(super) bodies: Vec<Proposition>,
 }
@@ -26,7 +26,7 @@ pub(crate) struct CheckedOpening {
 /// private to the proof implementation so Source can inspect the state but
 /// cannot assemble a whole semantic successor.
 #[derive(Clone)]
-pub(crate) struct ProofState<L, O, E> {
+pub struct ProofState<L, O, E> {
     pub(super) locals: L,
     pub(super) open_branches: ProofBranches<ProofBranch<O, E>>,
     pub(super) added_facts: Arc<Vec<Proposition>>,
@@ -36,24 +36,24 @@ pub(crate) struct ProofState<L, O, E> {
 }
 
 impl<L, O, E> ProofState<L, O, E> {
-    pub(crate) fn locals(&self) -> &L {
+    pub fn locals(&self) -> &L {
         &self.locals
     }
 
-    pub(crate) fn open_branches(&self) -> &ProofBranches<ProofBranch<O, E>> {
+    pub fn open_branches(&self) -> &ProofBranches<ProofBranch<O, E>> {
         &self.open_branches
     }
 
-    pub(crate) fn added_facts(&self) -> &[Proposition] {
+    pub fn added_facts(&self) -> &[Proposition] {
         &self.added_facts
     }
 
-    pub(crate) fn checked_facts(&self) -> &[Proposition] {
+    pub fn checked_facts(&self) -> &[Proposition] {
         &self.checked_facts
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_branches_mut(&mut self) -> &mut ProofBranches<ProofBranch<O, E>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_branches_mut(&mut self) -> &mut ProofBranches<ProofBranch<O, E>> {
         &mut self.open_branches
     }
 }
@@ -65,33 +65,33 @@ impl<L, O, E> ProofState<L, O, E> {
 /// outside this handle. They may describe or render a checked derivation, but
 /// they are not part of the semantic proof state and cannot change its focus.
 #[derive(Clone)]
-pub(crate) struct ProofObject<L, O, E> {
+pub struct ProofObject<L, O, E> {
     pub(super) state: Arc<ProofState<L, O, E>>,
     pub(super) focused_branch: BranchId,
 }
 
 /// Borrowed authority that the focused goal is an execution frontier owning
 /// checked execution state. Only the kernel can construct this view.
-pub(crate) struct ProofExecutionView<'a, S> {
+pub struct ProofExecutionView<'a, S> {
     execution: &'a ProofExecutionState<S>,
 }
 
 /// Kernel witness that no checked obligations remain open.
-pub(crate) struct ProofCompletion<'a> {
+pub struct ProofCompletion<'a> {
     _proof: std::marker::PhantomData<&'a ()>,
 }
 
 /// A kernel-created exact invariant judgment, paired with its execution inputs.
 /// Callers can run the root but cannot replace the judgment or its premises.
 #[cfg_attr(test, derive(Clone))]
-pub(crate) struct InvariantBodyScope<L, O, E> {
+pub struct InvariantBodyScope<L, O, E> {
     root: ProofObject<L, O, E>,
     binding: super::execution::CheckedLoopInvariantLowerings,
 }
 
 /// The inputs prepared once from one loop path for both the boundary
 /// decision and the invariant proof. The latter can only open on that path.
-pub(crate) struct PreparedLoopInvariantEdge {
+pub struct PreparedLoopInvariantEdge {
     state: crate::kernel::ExecutionState,
     iteration_entry: crate::kernel::ExecutionState,
     head_iterations: crate::kernel::IntegerTerm,
@@ -101,15 +101,15 @@ pub(crate) struct PreparedLoopInvariantEdge {
 }
 
 impl PreparedLoopInvariantEdge {
-    pub(crate) fn state(&self) -> &crate::kernel::ExecutionState {
+    pub fn state(&self) -> &crate::kernel::ExecutionState {
         &self.state
     }
 
-    pub(crate) fn assumptions(&self) -> &crate::kernel::PureFactContext {
+    pub fn assumptions(&self) -> &crate::kernel::PureFactContext {
         self.facts.assumptions()
     }
 
-    pub(crate) fn obligations(&self) -> &[crate::kernel::ProofObligation] {
+    pub fn obligations(&self) -> &[crate::kernel::ProofObligation] {
         &self.obligations
     }
 }
@@ -186,7 +186,7 @@ impl CheckedInvariantBody {
     }
 }
 
-pub(crate) struct ProofSplit<L, O, E> {
+pub struct ProofSplit<L, O, E> {
     proof: ProofObject<L, O, E>,
     split: super::SplitId,
     branches: [BranchId; 2],
@@ -194,19 +194,19 @@ pub(crate) struct ProofSplit<L, O, E> {
 }
 
 /// The exact exhaustive constructor split and the proposition it opened.
-pub(crate) struct PropositionMatchSplit<L, O, E> {
+pub struct PropositionMatchSplit<L, O, E> {
     root: ProofObject<L, O, E>,
     split: super::SplitId,
     branches: Vec<BranchId>,
 }
 
 impl<L, O, E> PropositionMatchSplit<L, O, E> {
-    pub(crate) fn branches(&self) -> &[BranchId] {
+    pub fn branches(&self) -> &[BranchId] {
         &self.branches
     }
 }
 
-pub(crate) enum PropositionSplitError {
+pub enum PropositionSplitError {
     Completed,
     NotProposition,
     MissingDisjunction,
@@ -214,23 +214,23 @@ pub(crate) enum PropositionSplitError {
     NonComplementaryCases,
 }
 
-pub(crate) enum ProofJoinError {
+pub enum ProofJoinError {
     InvalidSplit,
     ArmIncomplete(usize),
 }
 
-pub(crate) enum ProofFocusError {
+pub enum ProofFocusError {
     NotOpen,
 }
 
-pub(crate) enum FrontierSplitError {
+pub enum FrontierSplitError {
     Completed,
     NotFrontier,
     MissingExecution,
     NonComplementaryCases,
 }
 
-pub(crate) enum ExecutionUpdateError {
+pub enum ExecutionUpdateError {
     NotFrontier,
     MissingExecution,
     NotLoopBody,
@@ -238,13 +238,13 @@ pub(crate) enum ExecutionUpdateError {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum PropositionKnownContext {
+pub enum PropositionKnownContext {
     Exact,
     Pure,
     Materialized,
 }
 
-pub(crate) enum PropositionCloseError {
+pub enum PropositionCloseError {
     NotProposition,
     Unavailable,
 
@@ -271,7 +271,7 @@ pub(crate) enum PropositionCloseError {
 }
 
 #[derive(Clone)]
-pub(crate) enum PropositionIntroduction {
+pub enum PropositionIntroduction {
     Implication,
     /// A universal introduction reports the exact kernel variable it bound
     /// the body to, and the pointee type when the binder ranges over
@@ -286,13 +286,13 @@ pub(crate) enum PropositionIntroduction {
 }
 
 impl<'a, S> ProofExecutionView<'a, S> {
-    pub(crate) fn execution(&self) -> &'a ProofExecutionState<S> {
+    pub fn execution(&self) -> &'a ProofExecutionState<S> {
         self.execution
     }
 }
 
 impl<L, O, E> ProofObject<L, O, E> {
-    pub(crate) fn root(locals: L, branch: ProofBranch<O, E>) -> Self
+    pub fn root(locals: L, branch: ProofBranch<O, E>) -> Self
     where
         O: Clone,
         E: Clone,
@@ -324,31 +324,31 @@ impl<L, O, E> ProofObject<L, O, E> {
         }
     }
 
-    pub(crate) fn state(&self) -> &ProofState<L, O, E> {
+    pub fn state(&self) -> &ProofState<L, O, E> {
         self.state.as_ref()
     }
 
-    pub(crate) fn focused_branch(&self) -> BranchId {
+    pub fn focused_branch(&self) -> BranchId {
         self.focused_branch
     }
 
-    pub(crate) fn shares_state_with(&self, other: &Self) -> bool {
+    pub fn shares_state_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
     /// A reference to this object's state that does not keep the state
     /// alive. Its allocation, and so its address, is not reused while the
     /// reference is held, so [`Self::has_state`] compares by identity.
-    pub(crate) fn state_reference(&self) -> std::sync::Weak<ProofState<L, O, E>> {
+    pub fn state_reference(&self) -> std::sync::Weak<ProofState<L, O, E>> {
         Arc::downgrade(&self.state)
     }
 
     /// Whether this object's state is the one `reference` was taken from.
-    pub(crate) fn has_state(&self, reference: &std::sync::Weak<ProofState<L, O, E>>) -> bool {
+    pub fn has_state(&self, reference: &std::sync::Weak<ProofState<L, O, E>>) -> bool {
         std::ptr::eq(Arc::as_ptr(&self.state), reference.as_ptr())
     }
 
-    pub(crate) fn is_complete(&self) -> bool
+    pub fn is_complete(&self) -> bool
     where
         O: Clone,
         E: Clone,
@@ -356,7 +356,7 @@ impl<L, O, E> ProofObject<L, O, E> {
         self.state.open_branches.is_empty()
     }
 
-    pub(crate) fn completion(&self) -> Option<ProofCompletion<'_>>
+    pub fn completion(&self) -> Option<ProofCompletion<'_>>
     where
         O: Clone,
         E: Clone,
@@ -366,13 +366,13 @@ impl<L, O, E> ProofObject<L, O, E> {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_state(&self, state: ProofState<L, O, E>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_state(&self, state: ProofState<L, O, E>) -> Self {
         Self::new(state, self.focused_branch)
     }
 
-    #[cfg(test)]
-    pub(crate) fn into_state(self) -> ProofState<L, O, E>
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn into_state(self) -> ProofState<L, O, E>
     where
         L: Clone,
         O: Clone,
@@ -383,17 +383,14 @@ impl<L, O, E> ProofObject<L, O, E> {
 }
 
 impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
-    pub(crate) fn focus_open_branch(
-        &self,
-        focused_branch: BranchId,
-    ) -> Result<Self, ProofFocusError> {
+    pub fn focus_open_branch(&self, focused_branch: BranchId) -> Result<Self, ProofFocusError> {
         if self.state.open_branches.get(focused_branch).is_none() {
             return Err(ProofFocusError::NotOpen);
         }
         Ok(Self::from_shared_state(self.state.clone(), focused_branch))
     }
 
-    pub(crate) fn focus_open_branch_with_fact_deltas(
+    pub fn focus_open_branch_with_fact_deltas(
         &self,
         focused_branch: BranchId,
         added_facts: Vec<Proposition>,
@@ -404,7 +401,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
             .with_fact_deltas(added_facts, checked_facts))
     }
 
-    pub(crate) fn with_fact_deltas(
+    pub fn with_fact_deltas(
         &self,
         added_facts: Vec<Proposition>,
         checked_facts: Vec<Proposition>,
@@ -424,7 +421,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
 
     /// Replace the language's lexical environment without changing any
     /// semantic goal, premise, branch, or evidence.
-    pub(crate) fn with_locals(&self, locals: L) -> Self {
+    pub fn with_locals(&self, locals: L) -> Self {
         Self::new(
             ProofState {
                 termination: self.state.termination.clone(),
@@ -474,7 +471,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
     /// drivers. The raw state replacement stays kernel-scoped; this adapter
     /// is the one route used by the language layer after its operation-specific
     /// checker has produced the result and fact deltas.
-    pub(crate) fn publish_checked_result(
+    pub fn publish_checked_result(
         &self,
         locals: L,
         branch: Option<ProofBranch<O, E>>,
@@ -526,7 +523,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         self.finish_proposition_split(split, branches, open_branches)
     }
 
-    pub(crate) fn replace_focused_with_checked_branches(
+    pub fn replace_focused_with_checked_branches(
         &self,
         branches: Vec<ProofBranch<O, E>>,
     ) -> Result<(Self, Vec<BranchId>), ProofFocusError> {
@@ -556,10 +553,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         ))
     }
 
-    pub(crate) fn replace_focused_obligation(
-        &self,
-        obligation: O,
-    ) -> Result<Self, ProofFocusError> {
+    pub fn replace_focused_obligation(&self, obligation: O) -> Result<Self, ProofFocusError> {
         let branch = self
             .state
             .open_branches
@@ -581,7 +575,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         ))
     }
 
-    pub(crate) fn replace_focused_obligation_and_facts(
+    pub fn replace_focused_obligation_and_facts(
         &self,
         obligation: O,
         facts: PureFactStore,
@@ -611,7 +605,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         ))
     }
 
-    pub(crate) fn publish_checked_focused_transition(
+    pub fn publish_checked_focused_transition(
         &self,
         obligation: O,
         facts: PureFactStore,
@@ -639,7 +633,7 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
         ))
     }
 
-    pub(crate) fn join_closed_split(
+    pub fn join_closed_split(
         &self,
         split: super::SplitId,
         branches: [BranchId; 2],
@@ -668,11 +662,11 @@ impl<L: Clone, O: Clone, E: Clone> ProofObject<L, O, E> {
 }
 
 impl<L, O, E> ProofSplit<L, O, E> {
-    pub(crate) fn into_parts(self) -> (ProofObject<L, O, E>, super::SplitId, [BranchId; 2]) {
+    pub fn into_parts(self) -> (ProofObject<L, O, E>, super::SplitId, [BranchId; 2]) {
         (self.proof, self.split, self.branches)
     }
 
-    pub(crate) fn into_parts_with_facts(
+    pub fn into_parts_with_facts(
         self,
     ) -> (
         ProofObject<L, O, E>,
@@ -687,7 +681,7 @@ impl<L, O, E> ProofSplit<L, O, E> {
 impl<L, P: Clone, O: Clone, S: Clone>
     ProofObject<L, ProofObligation<P, O>, ProofExecutionState<S>>
 {
-    pub(crate) fn execution_view(&self) -> Option<ProofExecutionView<'_, S>> {
+    pub fn execution_view(&self) -> Option<ProofExecutionView<'_, S>> {
         let branch = self.state.open_branches.get(self.focused_branch)?;
         if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
             return None;
@@ -696,7 +690,7 @@ impl<L, P: Clone, O: Clone, S: Clone>
         Some(ProofExecutionView { execution })
     }
 
-    pub(crate) fn finalization(&self) -> Option<ProofExecutionView<'_, S>> {
+    pub fn finalization(&self) -> Option<ProofExecutionView<'_, S>> {
         let view = self.execution_view()?;
         view.execution
             .core
@@ -735,7 +729,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
 
     /// Install the same outcome's checked return publication before closing.
     /// The producer already established its program-state correspondence.
-    pub(crate) fn bind_outcome_publication(
+    pub fn bind_outcome_publication(
         &self,
         publication: Arc<crate::kernel::PublishedFunctionOutcome>,
     ) -> Result<Self, String> {
@@ -775,7 +769,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
 
     /// Publish only the checked evidence retained by this exact ordinary goal.
     /// No caller-supplied completion, specification, or path can be substituted.
-    pub(crate) fn published_contract_claim(
+    pub fn published_contract_claim(
         &self,
         key: &crate::kernel::FunctionContractClaimKey,
     ) -> Option<crate::kernel::CheckedFunctionProposition> {
@@ -797,7 +791,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Some(publication.publish_claim(completion))
     }
 
-    pub(crate) fn open_contract_execution(
+    pub fn open_contract_execution(
         &self,
         execution: crate::kernel::CheckedFunctionExecution,
         whole: Option<&crate::kernel::WholeContractRoot>,
@@ -833,7 +827,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         .map(|owner| owner.bind_root(whole))
     }
 
-    pub(crate) fn complete_function_outcome_in_execution(
+    pub fn complete_function_outcome_in_execution(
         &self,
         owner: &Self,
         execution: &mut crate::kernel::ContractExecutionOwner,
@@ -858,7 +852,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(next)
     }
 
-    pub(crate) fn refute_function_outcome_in_execution(
+    pub fn refute_function_outcome_in_execution(
         &self,
         owner: &Self,
         fact: &Proposition,
@@ -883,7 +877,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(next)
     }
 
-    pub(crate) fn finish_contract_execution(
+    pub fn finish_contract_execution(
         &self,
         execution: crate::kernel::ContractExecutionOwner,
     ) -> Result<crate::kernel::CompletedContractExecution, String> {
@@ -998,12 +992,12 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// Open the contract judgment on this branch. Its requirements, facts,
     /// outcome identity and execution all come from this same checked branch;
     /// no separately supplied context can reuse a domain-discharge receipt.
-    pub(crate) fn focus_contract_claim(
+    pub fn focus_contract_claim(
         &self,
         goal: &crate::kernel::ContractClaimGoal,
         presentation: P,
     ) -> Result<Self, Vec<crate::kernel::ProofObligation>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _operation = crate::kernel::search::FastOperationScope::enter("focus_contract_claim");
         let branch = self
             .state
@@ -1038,7 +1032,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
 
     /// Open a source-only clause on its existing outcome cell. The selected
     /// key travels with the semantic proposition root through ordinary proof.
-    pub(crate) fn focus_source_contract_claim(
+    pub fn focus_source_contract_claim(
         &self,
         key: &crate::kernel::FunctionContractClaimKey,
         proposition: Proposition,
@@ -1074,7 +1068,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// Returns an owned, kernel-issued record of the exact root proposition
     /// discharged by this proof. The record is available only after every
     /// branch in the proof lineage has closed.
-    pub(crate) fn completed_proposition(&self) -> Option<super::CheckedProposition> {
+    pub fn completed_proposition(&self) -> Option<super::CheckedProposition> {
         self.completion()?;
         let ProofObligation::Proposition(goal) = &self.state.open_branches.root_branch().obligation
         else {
@@ -1116,7 +1110,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         )
     }
 
-    pub(crate) fn apply_close_by_fact(
+    pub fn apply_close_by_fact(
         &self,
         context: PropositionKnownContext,
     ) -> Result<Self, PropositionCloseError> {
@@ -1293,7 +1287,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// proposition. This is the ONLY kernel operation that closes a goal
     /// without derivation — hence the name. The surface layer records an
     /// admission for every use; admitted results never verify in the gate.
-    pub(crate) fn admit_focused_proposition_for_sorry(&self) -> Option<Self> {
+    pub fn admit_focused_proposition_for_sorry(&self) -> Option<Self> {
         if !crate::kernel::sorry::sorry_is_allowed() {
             return None;
         }
@@ -1376,7 +1370,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .map(|(opened, _)| opened)
     }
 
-    pub(crate) fn open_exists_bindings(
+    pub fn open_exists_bindings(
         &self,
         source: &Proposition,
         count: usize,
@@ -1490,7 +1484,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok((opened, opening))
     }
 
-    pub(crate) fn apply_preserve(
+    pub fn apply_preserve(
         &self,
         separation: &Proposition,
         field: Option<crate::kernel::eval::typed_reads::FieldSelection>,
@@ -1514,7 +1508,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// checked introduction: its kind, and the exact fact the kernel added,
     /// when it added one. The callback chooses neither the kernel
     /// proposition nor the introduced fact.
-    pub(crate) fn apply_intro(
+    pub fn apply_intro(
         &self,
         presentation: impl FnOnce(&P, PropositionIntroduction, Option<&Proposition>) -> P,
     ) -> Result<Self, PropositionCloseError> {
@@ -1624,7 +1618,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// it after the goal was constructed; it establishes no proposition and
     /// discharges nothing. `None` when the focused branch is not a
     /// proposition goal.
-    pub(crate) fn with_focused_proposition_presentation(
+    pub fn with_focused_proposition_presentation(
         &self,
         presentation: impl FnOnce(&P) -> P,
     ) -> Option<Self>
@@ -1657,7 +1651,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    pub(crate) fn apply_enumerate(&self) -> Result<Self, PropositionCloseError> {
+    pub fn apply_enumerate(&self) -> Result<Self, PropositionCloseError> {
         let (goal, facts) = self
             .focused_proposition()
             .ok_or(PropositionCloseError::NotProposition)?;
@@ -1680,7 +1674,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(self.closed_focused())
     }
 
-    pub(crate) fn close_unreachable_frontier(&self) -> Option<Self> {
+    pub fn close_unreachable_frontier(&self) -> Option<Self> {
         let branch = self.state.open_branches.get(self.focused_branch)?;
         (matches!(branch.obligation, ProofObligation::Frontier(_))
             && branch.state.facts.holds_false())
@@ -1690,7 +1684,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// Modus ponens with an explicitly selected implication and evidence.
     /// Only the written source and premises are visited; ambient facts are
     /// queried by exact keys to establish their availability.
-    pub(crate) fn apply_fact(
+    pub fn apply_fact(
         &self,
         fact: &Proposition,
         premises: &[Proposition],
@@ -1698,7 +1692,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         self.apply_implication(fact, Some(premises))
     }
 
-    pub(crate) fn apply_fact_from_scope(&self, fact: &Proposition) -> Result<Self, &'static str> {
+    pub fn apply_fact_from_scope(&self, fact: &Proposition) -> Result<Self, &'static str> {
         self.apply_implication(fact, None)
     }
 
@@ -1762,7 +1756,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    pub(crate) fn apply_instantiate(
+    pub fn apply_instantiate(
         &self,
         quantified: Proposition,
         argument: super::fact_reasoning::InstanceArgument,
@@ -1824,7 +1818,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    pub(crate) fn apply_induction_instance(
+    pub fn apply_induction_instance(
         &self,
         quantified: Proposition,
         argument: super::fact_reasoning::InstanceArgument,
@@ -1883,7 +1877,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    pub(crate) fn split_proposition_match(
+    pub fn split_proposition_match(
         &self,
         value: &crate::kernel::AlgebraicTerm,
         order: &[usize],
@@ -1956,7 +1950,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    pub(crate) fn join_proposition_match(
+    pub fn join_proposition_match(
         &self,
         record: &PropositionMatchSplit<L, ProofObligation<P, Arc<OutcomeProofState<S>>>, E>,
         shared: Vec<Proposition>,
@@ -2026,7 +2020,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     }
 
     /// Open the exact conjuncts without introducing either as an assumption.
-    pub(crate) fn split_proposition_both(
+    pub fn split_proposition_both(
         &self,
         presentation: impl Fn(&P, bool) -> P,
     ) -> Result<ProofSplit<L, ProofObligation<P, Arc<OutcomeProofState<S>>>, E>, &'static str> {
@@ -2058,7 +2052,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(self.finish_proposition_split(split, branches, open_branches))
     }
 
-    pub(crate) fn split_proposition_cases(
+    pub fn split_proposition_cases(
         &self,
         disjunction: Proposition,
     ) -> Result<
@@ -2089,7 +2083,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         Ok(self.split_fact_cases(branch, [*left, *right]))
     }
 
-    pub(crate) fn split_proposition_if(
+    pub fn split_proposition_if(
         &self,
         then_fact: Proposition,
         else_fact: Proposition,
@@ -2120,7 +2114,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     /// already proved the proposition retires its branch; an open arm only
     /// contributes checked facts which can be expressed by the enclosing
     /// scope. No fact from a completed arm is needed in the continuation.
-    pub(crate) fn join_proposition_split(
+    pub fn join_proposition_split(
         &self,
         root: &Self,
         split: super::SplitId,
@@ -2264,8 +2258,8 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
 {
     /// The kernel constructs the exact root and its complete premises. The
     /// language supplies presentation only, never obligations or assumptions.
-    #[cfg(test)]
-    pub(crate) fn open_invariant_body(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_invariant_body(
         &self,
         loop_entry: &crate::kernel::ExecutionState,
         iteration_entry: &crate::kernel::ExecutionState,
@@ -2300,7 +2294,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
         self.open_prepared_invariant_body(&edge, ranking_measures, presentation)
     }
 
-    pub(crate) fn prepare_loop_invariant_edge(
+    pub fn prepare_loop_invariant_edge(
         &self,
         loop_entry: &crate::kernel::ExecutionState,
         iteration_entry: &crate::kernel::ExecutionState,
@@ -2397,7 +2391,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
 
     /// The kernel constructs the exact root and its complete premises. The
     /// language supplies presentation only, never obligations or assumptions.
-    pub(crate) fn open_prepared_invariant_body(
+    pub fn open_prepared_invariant_body(
         &self,
         edge: &PreparedLoopInvariantEdge,
         ranking_measures: &[crate::kernel::RankingComponent],
@@ -2498,7 +2492,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
     /// Retain the completed proof's own checked result, never a result minted
     /// from the requested goal. Exact root identity additionally binds its
     /// assumptions and all conjuncts to the kernel-created scope.
-    pub(crate) fn retain_invariant_body(
+    pub fn retain_invariant_body(
         &self,
         scope: InvariantBodyScope<
             L,
@@ -2600,7 +2594,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         Ok((branch, execution))
     }
 
-    pub(crate) fn retain_frontier_after_case_refutation(
+    pub fn retain_frontier_after_case_refutation(
         &self,
         parent: &super::ExecutionProofCore,
         refuted: &Self,
@@ -2634,7 +2628,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         ))
     }
 
-    pub(crate) fn replace_frontier_presentation(
+    pub fn replace_frontier_presentation(
         &self,
         presentation: S,
     ) -> Result<Self, ExecutionUpdateError> {
@@ -2668,7 +2662,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// Consuming the handle preserves the existing copy-on-write behavior:
     /// uniquely owned state and presentation roots are edited without an
     /// otherwise unnecessary clone.
-    pub(crate) fn edit_frontier_presentation<R>(
+    pub fn edit_frontier_presentation<R>(
         self,
         edit: impl FnOnce(&mut S) -> R,
     ) -> Result<(Self, R), ExecutionUpdateError> {
@@ -2703,7 +2697,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
 
     /// Validate only retained evidence. Preparation, lowering, and proof
     /// discovery are deliberately absent from the closure boundary.
-    pub(crate) fn validate_checked_invariant_lowerings(
+    pub fn validate_checked_invariant_lowerings(
         &self,
         checks: &[crate::kernel::LoopInvariantCheck],
         ranking_measures: &[crate::kernel::RankingComponent],
@@ -2747,7 +2741,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
 
     /// Record the source closer request. This alone is not bundle authority;
     /// loop finalization separately validates the prepared lowerings above.
-    pub(crate) fn request_frontier_invariant_closure(&self) -> Result<Self, ExecutionUpdateError> {
+    pub fn request_frontier_invariant_closure(&self) -> Result<Self, ExecutionUpdateError> {
         let (branch, execution) = self.focused_frontier_execution()?;
         if execution.core.frontier.region != super::ExecutionRegionKind::LoopBody {
             return Err(ExecutionUpdateError::NotLoopBody);
@@ -2785,7 +2779,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// obligation. The caller remains responsible for checking
     /// the semantic transition; replacing that checked-driver boundary with
     /// typed kernel evidence would be a separate interface redesign.
-    pub(crate) fn publish_checked_frontier_transition(
+    pub fn publish_checked_frontier_transition(
         &self,
         facts: PureFactStore,
         execution: ProofExecutionState<S>,
@@ -2824,7 +2818,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// branches. The checked driver supplies each arm's semantic result; the
     /// kernel preserves the current obligation and owns the
     /// branch identities and split topology.
-    pub(crate) fn publish_checked_frontier_split(
+    pub fn publish_checked_frontier_split(
         &self,
         arms: [(PureFactStore, ProofExecutionState<S>); 2],
         introduced_facts: [Vec<Proposition>; 2],
@@ -2874,7 +2868,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         })
     }
 
-    pub(crate) fn publish_checked_partial_frontier_split(
+    pub fn publish_checked_partial_frontier_split(
         &self,
         arms: [Option<(PureFactStore, Arc<ProofExecutionState<S>>)>; 2],
         introduced_facts: [Option<Vec<Proposition>>; 2],
@@ -2939,7 +2933,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// parent must precede the split and be retired. All of this is checked
     /// here and in the branch store in every build profile.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn publish_reserved_checked_frontier_join(
+    pub fn publish_reserved_checked_frontier_join(
         &self,
         split: super::SplitId,
         children: [BranchId; 2],
@@ -2984,7 +2978,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         ))
     }
 
-    pub(crate) fn split_frontier_if(
+    pub fn split_frontier_if(
         &self,
         then_fact: Proposition,
         else_fact: Proposition,
@@ -3060,7 +3054,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// Duplicate the same obligation without introducing assumptions. Used
     /// to organize a checked constructor partition; only its leaves may
     /// introduce the kernel-issued constructor equations.
-    pub(crate) fn split_frontier_match_group(
+    pub fn split_frontier_match_group(
         &self,
         presentations: [S; 2],
     ) -> Result<ProofSplit<L, ProofObligation<P, O>, ProofExecutionState<S>>, FrontierSplitError>
@@ -3113,7 +3107,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         })
     }
 
-    pub(crate) fn finish_refuted_frontier(
+    pub fn finish_refuted_frontier(
         &self,
         partition: Option<&CheckedProofCasePartition>,
         function: &crate::kernel::ProgramFunction,
@@ -3138,7 +3132,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         Ok(Self::new(state, self.focused_branch))
     }
 
-    pub(crate) fn enter_dispatch_case(
+    pub fn enter_dispatch_case(
         &self,
         partition: Arc<CheckedProofCasePartition>,
         index: usize,
@@ -3150,7 +3144,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         self.enter_frontier_case(partition, index, Some(fact))
     }
 
-    pub(crate) fn introduce_frontier_match_case(
+    pub fn introduce_frontier_match_case(
         &self,
         partition: Arc<CheckedProofCasePartition>,
         index: usize,
@@ -3226,8 +3220,8 @@ impl<L, O, E> Deref for ProofObject<L, O, E> {
 }
 
 impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, O>, E>> {
-    #[cfg(test)]
-    pub(crate) fn obligation(&self, at: BranchId) -> Option<&ProofObligation<P, O>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn obligation(&self, at: BranchId) -> Option<&ProofObligation<P, O>> {
         Some(&self.get(at)?.obligation)
     }
 
@@ -3241,7 +3235,7 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
 
     /// Retains the addressed goal under updated facts, preserving any
     /// execution state it already borrowed.
-    pub(crate) fn with_facts_at(&self, at: BranchId, facts: PureFactStore) -> Self {
+    pub fn with_facts_at(&self, at: BranchId, facts: PureFactStore) -> Self {
         let Some(branch) = self.get(at) else {
             unreachable!("a fact successor requires the addressed open branch");
         };
@@ -3292,7 +3286,7 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
         self.replace_execution_at(at, facts, execution)
     }
 
-    pub(crate) fn is_discharged(&self) -> bool {
+    pub fn is_discharged(&self) -> bool {
         self.is_empty()
     }
 }

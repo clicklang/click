@@ -1111,7 +1111,7 @@ fn apply_retained_uint64_binary(
     };
     let right = right.into_operator_root();
     if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("unsigned division domain");
         let format = MachineIntegerType::UInt64;
         let zero = KernelTerm::machine_word(format, 0);
@@ -4629,7 +4629,7 @@ impl HeldRangeSurvey {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The compositions `held_range_membership` surveyed.
     static HELD_RANGE_COMPOSITIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4652,7 +4652,7 @@ fn held_range_membership(
             .composition_members
             .listed_under([], [&pointer.base]),
     ) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(visits.get() + 1));
         for fact in resources.memory_facts_in_block(&pointer.base) {
             let Some(range) = fact.memory_range() else {

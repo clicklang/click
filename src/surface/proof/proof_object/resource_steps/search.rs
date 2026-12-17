@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Spell the exact head already selected by call preparation. Only
     /// ordinary, fact-free bodies can use this certificate rewrite: an
     /// explicit open must introduce no new proof names or body facts.

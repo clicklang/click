@@ -93,7 +93,8 @@ mod wide_pointer_tests;
 mod wide_sources;
 pub(in crate::kernel) use evidence::offset_evidence_pair;
 pub(in crate::kernel) use inputs::InputKey;
-pub(crate) use inputs::{ReadEqualityCheckpoint, ReadEqualityDelta};
+pub use inputs::ReadEqualityCheckpoint;
+pub(crate) use inputs::ReadEqualityDelta;
 pub(in crate::kernel) use wide_sources::{NumericAddressConnectivity, NumericAddressOwners};
 #[cfg(test)]
 mod machine_relations_tests;
@@ -635,9 +636,7 @@ pub(in crate::kernel) fn clear_logical_pointer_reads() {
 
 /// The defining load of a producer-retained typed pointer value. The
 /// definition is term metadata, not a hypothesis about the loaded address.
-pub(crate) fn logical_pointer_read_cell(
-    value: &Address,
-) -> Option<crate::kernel::KernelMemoryRead> {
+pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::KernelMemoryRead> {
     if let Some(read) = value.as_loaded_value() {
         return matches!(read.displacement.view(), OffsetView::Constant(0))
             .then(|| crate::kernel::KernelMemoryRead::at(read.point, &read.defining_address));

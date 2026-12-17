@@ -759,11 +759,58 @@ pub(in crate::surface::proof) struct ExistentialProjectionLeaf {
 pub(in crate::surface::proof) type ExecutionProofState =
     KernelProofExecutionState<ExecutionProofPresentation>;
 
-impl ExecutionProofState {
-    pub(in crate::surface::proof) fn loop_return_proof(
+/// Surface presentation and bookkeeping for the kernel's execution state.
+/// Keeping this as an extension preserves the kernel state type at every
+/// proof transition, including transitions that return a fresh state.
+pub(super) trait ExecutionProofStateExt: Sized {
+    fn loop_return_proof(&self, path_index: usize) -> Option<&Arc<LoopReturnProof>>;
+    fn record_terminal_loop_return_proofs(
+        &mut self,
+        returns: &[Arc<LoopReturnProof>],
+    ) -> Result<(), ClickError>;
+    fn retain_terminal_statement_cases(
+        &mut self,
+        cases: Vec<(
+            Vec<Proposition>,
+            Vec<(Proposition, [crate::kernel::Address; 2])>,
+        )>,
+        state: ExecutionState,
+        point: ProgramPointRef,
+    );
+    fn departure(&self, path_index: usize) -> Option<&OutcomeEvidence>;
+    fn departure_id(&self, index: usize) -> Option<usize>;
+    fn departure_tactics(
         &self,
         path_index: usize,
-    ) -> Option<&Arc<LoopReturnProof>> {
+    ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>>;
+    fn evidence_for_outcome(&self, path_index: usize) -> OutcomeEvidence;
+    fn view(&self) -> ExecutionView<'_>;
+    fn at_entry(
+        state: ExecutionState,
+        frontier: ExecutionFrontier,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+    ) -> Self;
+    fn at_entry_with_descent(
+        state: ExecutionState,
+        frontier: ExecutionFrontier,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+        function: &ProgramFunction,
+        environment: &ExecutionEnvironment,
+    ) -> Result<Self, ClickError>;
+    fn with_entry_core(
+        core: ExecutionProofCore,
+        recorded_states: RecordedStates,
+        surface_propositions: SurfacePropositionMap,
+        branch_path: PersistentSequence<String>,
+    ) -> Self;
+}
+
+impl ExecutionProofStateExt for ExecutionProofState {
+    fn loop_return_proof(&self, path_index: usize) -> Option<&Arc<LoopReturnProof>> {
         if let Some(proof) = self
             .presentation
             .outcome_evidence
@@ -780,7 +827,7 @@ impl ExecutionProofState {
             .get(return_index)
     }
 
-    pub(in crate::surface::proof) fn record_terminal_loop_return_proofs(
+    fn record_terminal_loop_return_proofs(
         &mut self,
         returns: &[Arc<LoopReturnProof>],
     ) -> Result<(), ClickError> {
@@ -805,7 +852,7 @@ impl ExecutionProofState {
         Ok(())
     }
 
-    pub(super) fn retain_terminal_statement_cases(
+    fn retain_terminal_statement_cases(
         &mut self,
         cases: Vec<(
             Vec<Proposition>,
@@ -837,7 +884,7 @@ impl ExecutionProofState {
         self.presentation.departures.get(&id).map(AsRef::as_ref)
     }
 
-    pub(in crate::surface::proof) fn departure_id(&self, index: usize) -> Option<usize> {
+    fn departure_id(&self, index: usize) -> Option<usize> {
         self.core.departure_at(index).or_else(|| {
             Some(
                 self.presentation
@@ -850,7 +897,7 @@ impl ExecutionProofState {
         })
     }
 
-    pub(in crate::surface::proof) fn departure_tactics(
+    fn departure_tactics(
         &self,
         path_index: usize,
     ) -> Option<&PersistentSequence<DeferredPostExecutionTactic>> {
@@ -892,7 +939,7 @@ impl ExecutionProofState {
     }
 
     /// The read-only execution data lowering and fixed-state proofs consult.
-    pub(in crate::surface::proof) fn view(&self) -> ExecutionView<'_> {
+    fn view(&self) -> ExecutionView<'_> {
         ExecutionView::new(
             &self.core.frontier,
             &self.presentation.recorded_states,
@@ -902,7 +949,7 @@ impl ExecutionProofState {
 
     /// The execution state at a proof's entry: the frontier's C state and
     /// effect facts with no branch decisions yet.
-    pub(in crate::surface::proof) fn at_entry(
+    fn at_entry(
         state: ExecutionState,
         frontier: ExecutionFrontier,
         recorded_states: RecordedStates,
@@ -917,7 +964,7 @@ impl ExecutionProofState {
         )
     }
 
-    pub(in crate::surface::proof) fn at_entry_with_descent(
+    fn at_entry_with_descent(
         state: ExecutionState,
         frontier: ExecutionFrontier,
         recorded_states: RecordedStates,
@@ -3107,12 +3154,6 @@ pub(in crate::surface::proof) fn retain_introduced_antecedent(
     }
 }
 
-impl KernelPropositionObligation<PropositionPresentation, Arc<OutcomeProofData>> {
-    fn kernel(&self) -> &Proposition {
-        self.proposition()
-    }
-}
-
 trait OpenBranchConstruction {
     fn proposition_in(state: BranchState, kernel: Proposition) -> Self;
     fn frontier(state: BranchState) -> Self;
@@ -3572,9 +3613,9 @@ impl<'a> Proof<'a> {
             return self.structural_goal_spelling(goal);
         }
         let recorded = self.context_surface_propositions()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+        crate::surface::proof::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
             || {
-                crate::kernel::search::ProofSearch::available_surface_fact(
+                crate::surface::proof::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
                     goal,
@@ -3957,7 +3998,7 @@ impl<'a> Proof<'a> {
 
     pub(super) fn goal(&self) -> Option<&Proposition> {
         match self.focused_obligation() {
-            Some(Obligation::Proposition(goal)) => Some(goal.kernel()),
+            Some(Obligation::Proposition(goal)) => Some(goal.proposition()),
             _ => None,
         }
     }

@@ -57,7 +57,7 @@ pub(in crate::kernel) type SyntaxCeiling = (Option<Variable>, bool);
 
 type Key = (u64, u32, usize, usize);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Sets walked fact by fact, for the scaling regression.
     static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -225,11 +225,11 @@ impl CanonicalFactSet {
     /// cached footprint; queries never force this construction.
     pub(in crate::kernel) fn prepare_footprint(&self) {
         fn prepare(node: &Arc<Node>) -> super::Resource {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             FOOTPRINT_VISITS.with(|visits| visits.set(visits.get() + 1));
             node.footprint
                 .get_or_init(|| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     FOOTPRINT_BUILDS.with(|builds| builds.set(builds.get() + 1));
                     let combine = |a, b| match (a, b) {
                         (super::Resource::Emp, b) => b,
@@ -362,7 +362,7 @@ impl CanonicalFactSet {
 
     /// The facts in fact order, each as often as it is held.
     fn sorted(&self) -> Sorted<'_> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         WALKS.with(|walks| walks.set(walks.get() + 1));
         let mut sorted = Sorted {
             stack: Vec::new(),

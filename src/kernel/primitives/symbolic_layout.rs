@@ -414,7 +414,7 @@ impl SymbolicLayoutName {
                 .any(|(_, extent)| matches!(extent, AccessExtent::Bytes(bytes) if *bytes > 0))
     }
 
-    pub(crate) fn size_expression(self) -> super::ProgramExpression {
+    pub fn size_expression(self) -> super::ProgramExpression {
         super::ProgramExpression::value(self.size_value())
     }
 
@@ -430,11 +430,11 @@ impl SymbolicLayoutName {
         crate::kernel::ExecutionValue::Shared(self.offset_term(field))
     }
 
-    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
+    pub fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
         super::SpecExpression::value(self.offset_value(field))
     }
 
-    pub(crate) fn offset_program_expression(self, field: u32) -> super::ProgramExpression {
+    pub fn offset_program_expression(self, field: u32) -> super::ProgramExpression {
         super::ProgramExpression::value(self.offset_value(field))
     }
 
@@ -448,7 +448,7 @@ impl SymbolicLayoutName {
     /// The last displacement of an address offset when it is a field's,
     /// `rest + offsetof(L, f)`: the offset before it, if any, the layout,
     /// and the field.
-    pub(crate) fn field_displacement(
+    pub fn field_displacement(
         offset: &super::AddressOffset,
     ) -> Option<(Option<&super::AddressOffset>, Self, u32)> {
         let (rest, last) = match offset.view() {
@@ -523,7 +523,7 @@ impl SymbolicLayoutName {
 
     /// Whether an access of `access` bytes at the start of field `field`
     /// stays inside the field.
-    pub(crate) fn within_field(self, field: u32, access: AccessExtent) -> bool {
+    pub fn within_field(self, field: u32, access: AccessExtent) -> bool {
         let extent = self.field_extent(field);
         // No bytes are inside any field.
         access == AccessExtent::Bytes(0)
@@ -532,9 +532,9 @@ impl SymbolicLayoutName {
     }
 
     /// A size query identifies its layout. An offset query also identifies a field.
-    pub(crate) fn of_operand(operand: MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
+    pub fn of_operand(operand: MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
         let (name, words) = operand.word_call()?;
-        if words.len() != 0 || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
+        if !words.is_empty() || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
             return None;
         }
         with_registry(|registry| registry.terms.get(name).copied())

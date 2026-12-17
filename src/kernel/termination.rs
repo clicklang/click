@@ -1,20 +1,20 @@
 mod ordinary;
-pub(crate) use ordinary::{
+pub use ordinary::{
     OrdinaryTerminationScope, TerminationAtomKind, TerminationCause, TerminationCheck,
     TerminationCheckReport, termination_predicate_spelling,
 };
 pub(in crate::kernel) mod descent_completion;
 mod execution;
 pub(in crate::kernel) mod inputs;
-pub(crate) use inputs::IndependentTerminationInputs;
+pub use inputs::IndependentTerminationInputs;
 pub(in crate::kernel) mod loop_evidence;
 mod recursion_authority;
 pub(crate) mod resource_descent;
-pub(crate) use loop_evidence::StatementProofInput;
+pub use loop_evidence::StatementProofInput;
 mod obligations;
 pub(in crate::kernel) use completion::ProgramBodyOwner;
 pub(in crate::kernel) mod completion;
-pub(crate) use completion::{
+pub use completion::{
     ProgramContractBodies, ProgramContractFailure, ProgramContractGoal, ProgramContractProof,
     ProgramTerminationInputs, ProgramTerminationProof, ProvedProgramContracts,
 };
@@ -1535,7 +1535,7 @@ fn collect_spec_program_variables(
 
 /// Virtual interface edges must remain distinct from edges to method bodies.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) enum CallDependency {
+pub enum CallDependency {
     Named(String),
     CppVirtual(String),
 }
@@ -1567,9 +1567,7 @@ pub fn program_function_callees(function: &ProgramFunction) -> BTreeSet<String> 
         .collect()
 }
 
-pub(crate) fn program_function_call_dependencies(
-    function: &ProgramFunction,
-) -> BTreeSet<CallDependency> {
+pub fn program_function_call_dependencies(function: &ProgramFunction) -> BTreeSet<CallDependency> {
     statement_callees(&function.source_body)
 }
 

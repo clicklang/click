@@ -4,17 +4,17 @@ use super::machine_variable;
 use crate::kernel::{KernelTerm, MachineIntegerType, Variable};
 
 /// A `uint32` variable producer.
-pub(crate) fn uint32_var(variable: Variable) -> KernelTerm {
+pub fn uint32_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::UInt32, variable)
 }
 
 /// An `int64` variable producer.
-pub(crate) fn int64_var(variable: Variable) -> KernelTerm {
+pub fn int64_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::Int64, variable)
 }
 
 /// A read of `kind` at the selected point and address, observed at `format`.
-pub(crate) fn read_root(
+pub fn read_root(
     format: MachineIntegerType,
     point: impl Into<crate::kernel::ProgramPoint>,
     address: impl Into<Box<crate::kernel::Address>>,
@@ -28,7 +28,7 @@ pub(crate) fn read_root(
 
 /// The unfolded machine operator at its declared format. A shift count keeps
 /// its own format, and every other operand takes the operator's format.
-pub(crate) fn binary(
+pub fn binary(
     format: MachineIntegerType,
     op: crate::kernel::MachineBinaryOp,
     left: KernelTerm,
@@ -49,6 +49,7 @@ pub(crate) fn binary(
 
 /// Build `binary_root!(Int32, Add, left, right)`,
 /// or at a format value, `binary_root!(@ format, Add, left, right)`.
+#[macro_export]
 macro_rules! binary_root {
     (@ $format:expr, $op:ident, $left:expr, $right:expr $(,)?) => {
         $crate::kernel::test_terms::binary($format, $crate::kernel::MachineBinaryOp::$op, $left, $right)
@@ -57,11 +58,11 @@ macro_rules! binary_root {
         $crate::kernel::test_terms::binary_root!(@ $crate::kernel::MachineIntegerType::$format, $op, $left, $right)
     };
 }
-pub(crate) use binary_root;
+pub use binary_root;
 
 /// `IntegerTerm::from_machine` of a root: a literal is its value at `format`,
 /// and any other operand its observation at `format`.
-pub(crate) fn integer_observation(
+pub fn integer_observation(
     format: MachineIntegerType,
     root: KernelTerm,
 ) -> Option<crate::kernel::IntegerTerm> {
@@ -81,7 +82,7 @@ pub(crate) fn integer_observation(
 }
 
 /// Apply the UInt64 constructor's folding rules to two producers.
-pub(crate) fn uint64_binary(
+pub fn uint64_binary(
     op: crate::kernel::MachineBinaryOp,
     left: KernelTerm,
     right: KernelTerm,
@@ -95,7 +96,7 @@ pub(crate) fn uint64_binary(
 }
 
 /// An `int32` sum with constant folding and identity simplifications.
-pub(crate) fn folded_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+pub fn folded_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     use crate::kernel::MachineOperandView::Shared;
     KernelTerm::machine_add_folded32(MachineIntegerType::Int32, [Shared(&left), Shared(&right)])
 }
@@ -119,7 +120,7 @@ pub(crate) fn folded_multiply(left: KernelTerm, right: KernelTerm) -> KernelTerm
 }
 
 /// A read at its decoded format. A 64-bit read uses `int64`.
-pub(crate) fn read_word(
+pub fn read_word(
     point: impl Into<crate::kernel::ProgramPoint>,
     address: impl Into<Box<crate::kernel::Address>>,
     kind: crate::kernel::LoadKind,
@@ -129,7 +130,7 @@ pub(crate) fn read_word(
 }
 
 /// Name an integer read and keep the defining read at the observed format.
-pub(crate) fn name_integer_read(root: &KernelTerm) -> (Variable, KernelTerm) {
+pub fn name_integer_read(root: &KernelTerm) -> (Variable, KernelTerm) {
     let crate::kernel::KernelType::Program(ty) = root.ty() else {
         panic!("expected a machine read")
     };
@@ -145,7 +146,7 @@ pub(crate) fn name_integer_read(root: &KernelTerm) -> (Variable, KernelTerm) {
 }
 
 /// Select an integer read from a memory state with no enclosing program point.
-pub(crate) fn canonical_load(
+pub fn canonical_load(
     memory: crate::kernel::SharedMemory,
     address: &crate::kernel::Address,
     kind: crate::kernel::LoadKind,
@@ -158,7 +159,7 @@ pub(crate) fn canonical_load(
 }
 
 /// Select the version point of an integer read at a program point.
-pub(crate) fn canonical_load_at(
+pub fn canonical_load_at(
     point: &crate::kernel::ProgramPoint,
     address: &crate::kernel::Address,
     kind: crate::kernel::LoadKind,
@@ -180,7 +181,7 @@ pub(crate) fn integer_to_machine(
 }
 
 /// A conditional with the declared format of its first branch.
-pub(crate) fn machine_if(
+pub fn machine_if(
     condition: &crate::kernel::StoredConditionTerm,
     then_term: KernelTerm,
     else_term: KernelTerm,
@@ -200,10 +201,7 @@ pub(crate) fn machine_if(
 }
 
 /// Build the cast at the source and destination fixed by its spelling.
-pub(crate) fn legacy_cast(
-    spelling: crate::kernel::MachineCastSpelling,
-    value: KernelTerm,
-) -> KernelTerm {
+pub fn legacy_cast(spelling: crate::kernel::MachineCastSpelling, value: KernelTerm) -> KernelTerm {
     let (from, to) = spelling
         .legacy_formats()
         .expect("a legacy conversion spelling");
@@ -216,7 +214,7 @@ pub(crate) fn legacy_cast(
 }
 
 /// A Click call observed at the declared result format.
-pub(crate) fn click_call(
+pub fn click_call(
     name: impl Into<String>,
     arguments: Vec<crate::kernel::PureFunctionArgument>,
     declared: crate::kernel::DeclaredResultType,
@@ -234,7 +232,7 @@ pub(crate) fn click_call(
 }
 
 /// Exercise a written argument independently of a surrounding application.
-pub(crate) fn written_slot(format: MachineIntegerType, argument: KernelTerm) -> KernelTerm {
+pub fn written_slot(format: MachineIntegerType, argument: KernelTerm) -> KernelTerm {
     let slot = crate::kernel::WrittenWordSlot::rewritten_argument(argument)
         .expect("a written machine argument");
     KernelTerm::from_written_word_slot(format, slot)
@@ -252,7 +250,7 @@ pub(in crate::kernel) fn written_mixed_slots(
     )
 }
 
-pub(crate) fn written_mixed_call(
+pub fn written_mixed_call(
     format: MachineIntegerType,
     name: &str,
     arguments: Vec<crate::kernel::PureFunctionArgument>,
@@ -265,7 +263,7 @@ pub(crate) fn written_mixed_call(
 /// ordered arguments of potentially different sorts.
 /// Keep scalar inputs in their retained slots for tests that also exercise
 /// the same arguments supplied as shared producers.
-pub(crate) fn retained_scalar_application(
+pub fn retained_scalar_application(
     name: &str,
     values: impl IntoIterator<Item = crate::kernel::ProgramValue>,
 ) -> crate::kernel::SharedPureApplication {
@@ -281,7 +279,7 @@ pub(crate) fn retained_scalar_application(
 }
 
 /// The same retained scalar at a declared call and inside an unsized word slot.
-pub(crate) fn wrapped_scalar_call(
+pub fn wrapped_scalar_call(
     format: MachineIntegerType,
     outer: &str,
     name: &str,
@@ -316,7 +314,7 @@ pub(in crate::kernel) fn word_call_with_mixed_slots(
     KernelTerm::written_word_call(format, outer.into(), [slot])
 }
 
-pub(crate) fn word_call_with_mixed_argument(
+pub fn word_call_with_mixed_argument(
     format: MachineIntegerType,
     outer: &str,
     inner: &str,
@@ -328,7 +326,7 @@ pub(crate) fn word_call_with_mixed_argument(
 }
 
 /// The inner application in an unsized slot has no independent result type.
-pub(crate) fn nested_word_call(
+pub fn nested_word_call(
     format: MachineIntegerType,
     outer: &str,
     inner: &str,
@@ -346,7 +344,7 @@ pub(crate) fn nested_word_call(
 }
 
 /// Select the written slots of a call for an Integer observation.
-pub(crate) fn selected_word_call(
+pub fn selected_word_call(
     format: MachineIntegerType,
     root: &KernelTerm,
 ) -> crate::kernel::SharedMachineIntegerTerm {
@@ -355,7 +353,7 @@ pub(crate) fn selected_word_call(
 }
 
 /// An opaque call with written argument slots, each retaining a machine producer.
-pub(crate) fn written_word_call(
+pub fn written_word_call(
     format: MachineIntegerType,
     name: impl Into<String>,
     arguments: impl IntoIterator<Item = KernelTerm>,
@@ -369,7 +367,7 @@ pub(crate) fn written_word_call(
 
 /// A typed opaque call whose arguments are machine roots.
 /// Use [`written_word_call`] to exercise the distinct unsized argument slots.
-pub(crate) fn word_call(
+pub fn word_call(
     format: MachineIntegerType,
     name: impl Into<String>,
     arguments: Vec<KernelTerm>,
@@ -378,7 +376,7 @@ pub(crate) fn word_call(
 }
 
 /// An unreduced fold whose bounds, initial value and body are observed at `int32`.
-pub(crate) fn int32_range_fold(
+pub fn int32_range_fold(
     accumulator: Variable,
     item: Variable,
     [start, end, initial, body]: [KernelTerm; 4],

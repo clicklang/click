@@ -46,7 +46,7 @@ impl SequenceValues {
                 .map(RetainedProgramValue::into_value),
         }
     }
-    pub(crate) fn retained_element(&self, index: usize) -> Option<&RetainedProgramValue> {
+    pub fn retained_element(&self, index: usize) -> Option<&RetainedProgramValue> {
         match self.0.as_ref() {
             SequenceValuesStorage::Input(_) => None,
             SequenceValuesStorage::Retained(values) => values.get(index),
@@ -119,7 +119,7 @@ impl SequenceValues {
             }
         }
     }
-    pub(crate) fn from_values(values: impl IntoIterator<Item = ExecutionValue>) -> Self {
+    pub fn from_values(values: impl IntoIterator<Item = ExecutionValue>) -> Self {
         Self(Arc::new(SequenceValuesStorage::Retained(
             values.into_iter().map(RetainedProgramValue::from).collect(),
         )))

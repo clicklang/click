@@ -228,7 +228,7 @@ mod tests {
             ),
             (
                 Proposition::VolatileAccess(std::sync::Arc::new(crate::kernel::VolatileAccess {
-                    id: crate::kernel::VolatileEventId(123),
+                    id: crate::kernel::VolatileEventId::for_test(123),
                     kind: crate::kernel::VolatileAccessKind::Write,
                     pointer: Address::symbolic(Variable(986_703)),
                     value_type: crate::kernel::ProgramType::UInt64,

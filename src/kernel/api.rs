@@ -2,7 +2,7 @@ use super::borrows::{
     BorrowBinding, BorrowBindings, BorrowLedger, BorrowRefusal, BorrowRefusalOperation,
     BorrowRefusalSubject, BorrowedContractInputBacking,
 };
-pub(crate) use super::functions::admit_declared_entry_resources;
+pub use super::functions::admit_declared_entry_resources;
 use super::functions::{
     apply_verified_contract_resource_transition,
     checked_expand_composite_resource_fact_with_children,
@@ -21,7 +21,7 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{OffsetTree, OffsetView};
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CHECKED_FUNCTION_BODY_EXECUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -49,17 +49,17 @@ thread_local! {
 /// index; the object's size divided by its stride is the count). It decides
 /// nothing; a refusal uses it to say which bound it could not show.
 #[derive(Clone, Debug)]
-pub(crate) struct MemoryAccessElementBound {
+pub struct MemoryAccessElementBound {
     index: SharedMachineIntegerTerm,
-    pub(crate) count: KernelTerm,
-    pub(crate) stride: u32,
+    pub count: KernelTerm,
+    pub stride: u32,
 }
 
 impl MemoryAccessElementBound {
     /// The element index, spelled as the C index it is: a widened index is
     /// the index it widens (a `uint32` index zero-extends to the 64-bit
     /// offset).
-    pub(crate) fn index(&self) -> MachineOperandView<'_> {
+    pub fn index(&self) -> MachineOperandView<'_> {
         let index = self.index.operand_view();
         match index.cast() {
             Some((MachineCastSpelling::UInt64From32, _, _, widened)) => widened,
@@ -68,7 +68,7 @@ impl MemoryAccessElementBound {
     }
 }
 
-pub(crate) fn memory_access_element_bound(
+pub fn memory_access_element_bound(
     memory: &SymbolicMemory,
     pointer: &Address,
     byte_width: u32,
@@ -113,17 +113,13 @@ pub(crate) fn clear_borrowed_input_root_memo() {
     BORROWED_INPUT_ROOTS.with(|roots| roots.borrow_mut().clear());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_checked_function_body_execution() {
     CHECKED_FUNCTION_BODY_EXECUTIONS.with(|count| count.set(count.get() + 1));
 }
 
-#[cfg(not(test))]
-#[cfg(test)]
-fn record_checked_function_body_execution() {}
-
-#[cfg(test)]
-pub(crate) fn take_checked_function_body_execution_count() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_checked_function_body_execution_count() -> usize {
     CHECKED_FUNCTION_BODY_EXECUTIONS.with(|count| count.replace(0))
 }
 
@@ -133,7 +129,7 @@ mod algebraic_cases;
 pub(in crate::kernel) use algebraic_cases::algebraic_constructor_case_equations;
 pub use algebraic_cases::algebraic_constructor_cases;
 use contract_certification::contract_resource_condition_cases;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
 /// An input to a kernel value constructor: an `int32` literal, a stored
@@ -239,7 +235,7 @@ pub fn bool_value(byte: impl MachineWordInput) -> ProgramValue {
     ProgramValue::of_stored_bool(truth)
 }
 
-pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
+pub fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
     if value.program_type().is_pointer() {
         return None;
     }
@@ -339,7 +335,7 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
 /// The range `[lower, upper]` every value of a narrow C integer type lies
 /// in, with the term holding it: a `uint8` is in `[0, 255]`, an `int16` in
 /// `[-32768, 32767]`. `None` for every other type, whose range is its word.
-pub(crate) fn program_narrow_integer_range(
+pub fn program_narrow_integer_range(
     value: &ProgramValue,
 ) -> Option<(crate::kernel::MachineOperandView<'_>, i32, i32)> {
     let (format, operand) = value.written_integer_operand()?;
@@ -723,7 +719,7 @@ pub struct LoopPreservationContext {
 /// Facts retained by a checked loop exit. Explicit constructor inputs have
 /// their own scope; existing proof scopes retain their store and its context.
 #[derive(Clone)]
-pub(crate) enum LoopExitFacts {
+pub enum LoopExitFacts {
     Explicit(std::sync::Arc<[Proposition]>),
     Retained(std::sync::Arc<crate::kernel::proof::PureFactStore>),
 }
@@ -744,7 +740,7 @@ impl From<Vec<Proposition>> for LoopExitFacts {
     }
 }
 impl LoopExitFacts {
-    pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = &Proposition> + '_> {
+    pub fn iter(&self) -> Box<dyn Iterator<Item = &Proposition> + '_> {
         match self {
             Self::Explicit(facts) => Box::new(facts.iter()),
             Self::Retained(facts) => Box::new(facts.propositions()),
@@ -832,7 +828,7 @@ impl crate::kernel::proof::PropositionSource for LoopExitFacts {
 /// checked false post-body condition. A natural cycle's checked forward jump
 /// instead carries its target and is exported at its own state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoopFinalExitCandidate {
+pub struct LoopFinalExitCandidate {
     state: ExecutionState,
     jump_target: Option<ControlTargetId>,
     guard_points_index: Option<usize>,
@@ -842,10 +838,7 @@ pub(crate) struct LoopFinalExitCandidate {
 }
 
 impl LoopFinalExitCandidate {
-    pub(crate) fn from_store(
-        state: ExecutionState,
-        facts: &crate::kernel::proof::PureFactStore,
-    ) -> Self {
+    pub fn from_store(state: ExecutionState, facts: &crate::kernel::proof::PureFactStore) -> Self {
         Self {
             state,
             jump_target: None,
@@ -867,7 +860,7 @@ impl LoopFinalExitCandidate {
         }
     }
 
-    pub(crate) fn with_jump_target(mut self, target: ControlTargetId) -> Self {
+    pub fn with_jump_target(mut self, target: ControlTargetId) -> Self {
         self.jump_target = Some(target);
         self
     }
@@ -876,7 +869,7 @@ impl LoopFinalExitCandidate {
         self.jump_target
     }
 
-    pub(crate) fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
+    pub fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
         self.guard_points_index = index;
         self
     }
@@ -885,7 +878,7 @@ impl LoopFinalExitCandidate {
         self.guard_points_index
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -893,11 +886,11 @@ impl LoopFinalExitCandidate {
         self
     }
 
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.state
     }
 
-    pub(crate) fn pure_facts(&self) -> &LoopExitFacts {
+    pub fn pure_facts(&self) -> &LoopExitFacts {
         &self.pure_facts
     }
 
@@ -917,7 +910,7 @@ impl LoopFinalExitCandidate {
 /// loop rule reads their writes from the memory history and records them on
 /// the loop's exits.
 #[derive(Clone, Debug)]
-pub(crate) struct LoopBackEdges {
+pub struct LoopBackEdges {
     pub(super) head: std::sync::Arc<super::loops::LoopHead>,
     pub(super) states: Vec<ExecutionState>,
     /// The fresh-variable counter after the head was built: identities
@@ -928,7 +921,7 @@ pub(crate) struct LoopBackEdges {
 /// The loop rule joins these paths with its direct guard-false exit into the
 /// single successor the enclosing frontier continues from.
 #[derive(Clone, Debug)]
-pub(crate) struct LoopEarlyExit {
+pub struct LoopEarlyExit {
     state: ExecutionState,
     guard_false: bool,
     guard_points_index: Option<usize>,
@@ -961,10 +954,7 @@ impl LoopEarlyExit {
     }
 
     /// Retain the checked context alongside the exact facts it indexed.
-    pub(crate) fn from_store(
-        state: ExecutionState,
-        facts: &crate::kernel::proof::PureFactStore,
-    ) -> Self {
+    pub fn from_store(state: ExecutionState, facts: &crate::kernel::proof::PureFactStore) -> Self {
         Self {
             state,
             guard_false: false,
@@ -974,7 +964,7 @@ impl LoopEarlyExit {
         }
     }
 
-    pub(crate) fn with_guard_false(mut self, guard_false: bool) -> Self {
+    pub fn with_guard_false(mut self, guard_false: bool) -> Self {
         self.guard_false = guard_false;
         self
     }
@@ -990,7 +980,7 @@ impl LoopEarlyExit {
         }
     }
 
-    pub(crate) fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
+    pub fn with_guard_points_index(mut self, index: Option<usize>) -> Self {
         self.guard_points_index = index;
         self
     }
@@ -999,7 +989,7 @@ impl LoopEarlyExit {
         self.guard_points_index
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -1007,11 +997,11 @@ impl LoopEarlyExit {
         self
     }
 
-    pub(crate) fn state(&self) -> &ExecutionState {
+    pub fn state(&self) -> &ExecutionState {
         &self.state
     }
 
-    pub(crate) fn pure_facts(&self) -> &LoopExitFacts {
+    pub fn pure_facts(&self) -> &LoopExitFacts {
         &self.pure_facts
     }
 
@@ -1023,7 +1013,7 @@ impl LoopEarlyExit {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum LoopExitValue {
+pub enum LoopExitValue {
     Returned(StoredExecutionValue),
     Thrown(StoredExecutionValue),
 }
@@ -1040,7 +1030,7 @@ pub(crate) enum LoopExitValue {
 /// loop guard: a guard that is never false, a natural cycle's `while (1)`,
 /// would otherwise swallow it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct LoopReturnExit {
+pub struct LoopReturnExit {
     value: LoopExitValue,
     state: ExecutionState,
     /// A checked exit is copied into the loop rule; its facts stay shared.
@@ -1049,7 +1039,7 @@ pub(crate) struct LoopReturnExit {
 }
 
 impl LoopReturnExit {
-    pub(crate) fn from_store(
+    pub fn from_store(
         value: LoopExitValue,
         state: ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -1062,7 +1052,7 @@ impl LoopReturnExit {
         }
     }
 
-    pub(crate) fn with_borrow_evidence(
+    pub fn with_borrow_evidence(
         mut self,
         borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
     ) -> Self {
@@ -1201,7 +1191,7 @@ mod loop_exit_sharing_tests {
 impl LoopPreservationContext {
     /// The states this context's checked body reached when it returned to
     /// the head, for the loop rule.
-    pub(crate) fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
+    pub fn back_edges(&self, states: Vec<ExecutionState>) -> LoopBackEdges {
         LoopBackEdges {
             head: self.head.clone(),
             states,
@@ -1209,7 +1199,7 @@ impl LoopPreservationContext {
         }
     }
 
-    pub(crate) fn restored_exit(
+    pub fn restored_exit(
         &self,
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -1218,7 +1208,7 @@ impl LoopPreservationContext {
         (self.restored_exit_state(state, assumptions), facts.clone())
     }
 
-    pub(crate) fn restored_exit_state(
+    pub fn restored_exit_state(
         &self,
         state: &ExecutionState,
         assumptions: &PureFactContext,
@@ -1245,7 +1235,7 @@ impl LoopPreservationContext {
 
     // A return has no post-loop scope. Preserve the body's output bindings;
     // rebinding them to loop names would invalidate named `produces` results.
-    pub(crate) fn restored_return(
+    pub fn restored_return(
         &self,
         state: &ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
@@ -1280,7 +1270,7 @@ impl LoopPreservationContext {
         &self.head.body
     }
 
-    pub(crate) fn entry_guard(&self) -> &[Proposition] {
+    pub fn entry_guard(&self) -> &[Proposition] {
         &self.entry_guard
     }
 
@@ -1405,7 +1395,7 @@ pub fn program_do_while_preservation_contexts(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn loop_phase_preservation_contexts(
+pub fn loop_phase_preservation_contexts(
     loop_entry_state: &ExecutionState,
     condition: Option<&ProgramExpression>,
     invariant_checks: &[LoopInvariantCheck],
@@ -1789,7 +1779,7 @@ pub fn program_execution_environment_with_recursion_anchor(
     .map_err(|error| error.to_string())
 }
 
-pub(crate) fn program_execution_environment_with_recursion_anchor_reporting(
+pub fn program_execution_environment_with_recursion_anchor_reporting(
     environment: ExecutionEnvironment,
     function: &ProgramFunction,
     caller_state: &ExecutionState,
@@ -2521,7 +2511,7 @@ fn branch_memory_delta_supported(
 /// Read only the expression's existing C type metadata; no load or access
 /// check is performed. Surface branch spelling uses this to keep native
 /// address comparisons separate from contract pointer-value equalities.
-pub(crate) fn program_expression_has_pointer_type(
+pub fn program_expression_has_pointer_type(
     state: &ExecutionState,
     expression: &ProgramExpression,
 ) -> bool {
@@ -2531,7 +2521,7 @@ pub(crate) fn program_expression_has_pointer_type(
 /// Whether `expression` is a C `bool` value this state can type: a `bool`
 /// constant, or a read of a `bool` object. A branch on it is the `Bool`
 /// claim on the value itself (Stage 5), not its comparison with an integer.
-pub(crate) fn program_expression_has_bool_type(
+pub fn program_expression_has_bool_type(
     state: &ExecutionState,
     expression: &ProgramExpression,
 ) -> bool {
@@ -2650,7 +2640,7 @@ pub fn program_call_value(
     )
 }
 
-pub(crate) fn program_create_closure(
+pub fn program_create_closure(
     step: u32,
     closure: String,
     captures: Vec<ProgramExpression>,
@@ -2876,7 +2866,7 @@ pub fn program_declare_aggregate(
 }
 
 /// [`program_declare_aggregate`] of an object whose class is `declared_class`.
-pub(crate) fn program_declare_classed_aggregate(
+pub fn program_declare_classed_aggregate(
     name: impl Into<BindingName>,
     layout: AggregateLayout,
     declared_class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -3039,7 +3029,7 @@ pub fn program_typed_store(
 
 /// A typed store whose lvalue has `access_class` when `value_type` erases
 /// it, as [`crate::kernel::program_expression::classed_load`] does for a load.
-pub(crate) fn program_qualified_typed_store(
+pub fn program_qualified_typed_store(
     pointer: ProgramExpression,
     value: ProgramExpression,
     value_type: ProgramType,
@@ -3205,7 +3195,7 @@ impl LoopTestRegion {
 
     /// A decision with no source preparation or temporary cleanup. This is
     /// source-layout metadata, not a different executable loop form.
-    pub(crate) fn source_condition(&self) -> Option<&ProgramExpression> {
+    pub fn source_condition(&self) -> Option<&ProgramExpression> {
         match self.statement.as_ref() {
             ProgramStatement::LoopTest {
                 condition,
@@ -3217,13 +3207,13 @@ impl LoopTestRegion {
 
     /// Code that owns source statement numbers. A pure decision is named by
     /// its loop's test position and never renumbers the body.
-    pub(crate) fn source_region(&self) -> Option<&Self> {
+    pub fn source_region(&self) -> Option<&Self> {
         self.source_condition().is_none().then_some(self)
     }
 
     /// A preparation-free pre-test can seed a preservation proof with its
     /// checked entry guard. Every executable pass still owns its test region.
-    pub(crate) fn entry_condition(&self) -> Option<&ProgramExpression> {
+    pub fn entry_condition(&self) -> Option<&ProgramExpression> {
         (self.position == LoopTestPosition::BeforeBody)
             .then(|| self.source_condition())
             .flatten()
@@ -3331,7 +3321,7 @@ pub(super) fn try_for_each_statement_child<'a, E>(
 }
 
 /// Child source regions in executable order, without copying their statements.
-pub(crate) fn program_loop_regions<'a>(
+pub fn program_loop_regions<'a>(
     body: &'a ProgramStatement,
     update: Option<&'a ProgramStatement>,
     test: Option<&'a LoopTestRegion>,
@@ -3363,7 +3353,7 @@ pub(crate) fn program_loop_body_region(
 
 /// The destination of every continuing edge, shared independently of its
 /// incoming proof state: update, then the post-test when this loop has one.
-pub(crate) fn program_loop_continuation(
+pub fn program_loop_continuation(
     update: Option<&ProgramStatement>,
     test: Option<&LoopTestRegion>,
 ) -> Option<std::sync::Arc<ProgramStatement>> {
@@ -3379,7 +3369,7 @@ pub(crate) fn program_loop_continuation(
     }
 }
 
-pub(crate) fn program_loop_preservation_pass(
+pub fn program_loop_preservation_pass(
     body: &ProgramStatement,
     update: Option<&ProgramStatement>,
     test: &LoopTestRegion,
@@ -3394,7 +3384,7 @@ pub(crate) fn program_loop_preservation_pass(
     }
 }
 
-pub(crate) fn program_loop_pass(
+pub fn program_loop_pass(
     body: &ProgramStatement,
     update: Option<&ProgramStatement>,
     test: Option<&LoopTestRegion>,
@@ -3434,7 +3424,7 @@ impl ProgramStatement {
         self
     }
 
-    pub(crate) fn with_optional_loop_test(
+    pub fn with_optional_loop_test(
         self,
         test: Option<ProgramStatement>,
         position: LoopTestPosition,
@@ -3605,7 +3595,7 @@ pub fn program_check_contract_clauses_lower(
     check_contract_argument_clauses_lower(function, state, arguments, assumptions)
 }
 
-pub(crate) fn check_contract_argument_clauses_lower(
+pub fn check_contract_argument_clauses_lower(
     function: &ProgramFunction,
     state: &ExecutionState,
     arguments: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -3954,7 +3944,7 @@ pub(in crate::kernel) fn exactly_selected_spec_proposition_path<'a>(
 
 /// Proof-side lowering keeps mandatory verification conditions distinct from
 /// assumable evaluation obligations until the caller checks their evidence.
-pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
+pub fn program_lower_spec_proposition_with_checked_obligations(
     state: &ExecutionState,
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
@@ -3983,7 +3973,7 @@ pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
 /// ensuring` fact at its join. Every arm lowered the fact with ordinary
 /// lowering, so the join may introduce its typed calls' argument domains for
 /// the joined values (see `spec::lower_assumed_interface_proposition`).
-pub(crate) fn program_lower_assumed_interface_proposition_with_checked_obligations(
+pub fn program_lower_assumed_interface_proposition_with_checked_obligations(
     state: &ExecutionState,
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
@@ -4195,7 +4185,7 @@ pub fn program_evaluate_speprogram_expression_at_state(
 /// Capture a typed common root without materializing its native expression tree.
 /// Path facts and required constructions remain attached to this result; capture
 /// alone grants no authority to use them as established premises.
-pub(crate) fn program_evaluate_retained_spec_expression(
+pub fn program_evaluate_retained_spec_expression(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -4205,7 +4195,7 @@ pub(crate) fn program_evaluate_retained_spec_expression(
         .map(|path| path.map_value(|value| value.common_operand()))
 }
 
-pub(crate) fn evaluate_speprogram_expression_path(
+pub fn evaluate_speprogram_expression_path(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -4231,7 +4221,7 @@ pub(crate) fn evaluate_speprogram_expression_path(
     Ok(paths.into_iter().next().expect("one evaluation path"))
 }
 
-pub(crate) fn evaluate_checked_resource_value(
+pub fn evaluate_checked_resource_value(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
@@ -4260,9 +4250,7 @@ pub(crate) fn evaluate_checked_resource_value(
 
 /// Freeze protocols before evaluating an independent contract's assumed guard
 /// inputs. This grants no resources and is not a call-site transfer operation.
-pub(crate) fn execution_state_with_assumed_mutex_inputs(
-    mut state: ExecutionState,
-) -> ExecutionState {
+pub fn execution_state_with_assumed_mutex_inputs(mut state: ExecutionState) -> ExecutionState {
     if state.resources.facts().iter().any(|fact| {
         matches!(
             fact.resource(),
@@ -4274,7 +4262,7 @@ pub(crate) fn execution_state_with_assumed_mutex_inputs(
     state
 }
 
-pub(crate) fn program_iterated_projection(
+pub fn program_iterated_projection(
     state: &ExecutionState,
     projection: &crate::kernel::IteratedProjection,
     arguments: &crate::kernel::ResourceArguments,
@@ -4292,7 +4280,7 @@ pub(crate) fn program_iterated_projection(
     .flatten()
 }
 
-pub(crate) fn program_mutex_guard_resource(
+pub fn program_mutex_guard_resource(
     state: &ExecutionState,
     mutex: &Address,
     abstract_entry: bool,
@@ -4300,7 +4288,7 @@ pub(crate) fn program_mutex_guard_resource(
     crate::kernel::mutexes::guard_resource(state, mutex, abstract_entry)
 }
 
-pub(crate) fn program_mutex_live_resource(
+pub fn program_mutex_live_resource(
     state: &ExecutionState,
     mutex: &Address,
     abstract_entry: bool,
@@ -4309,7 +4297,7 @@ pub(crate) fn program_mutex_live_resource(
 }
 
 /// Construct a contract requirement; this does not establish ownership.
-pub(crate) fn program_mutex_use_resource_with_type(
+pub fn program_mutex_use_resource_with_type(
     state: &ExecutionState,
     mutex: &Address,
     protected: ResourceDescription,
@@ -4322,7 +4310,7 @@ pub(crate) fn program_mutex_use_resource_with_type(
     ResourceFact::own(Resource::MutexUse(identity))
 }
 
-pub(crate) fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address) -> ResourceFact {
+pub fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address) -> ResourceFact {
     crate::kernel::mutexes::use_resource(state, mutex)
 }
 
@@ -4384,7 +4372,7 @@ pub fn program_function_input_objects_state(
 
 /// Keeps the identity of each aggregate proof input explicitly named by a
 /// logical resource. Select by the materialized slot's exact pointer key.
-pub(crate) fn with_resource_keyed_aggregate_proof_inputs(
+pub fn with_resource_keyed_aggregate_proof_inputs(
     mut state: ExecutionState,
     function: &ProgramFunction,
 ) -> ExecutionState {
@@ -4474,7 +4462,7 @@ fn program_function_entry_state_with(
 /// proof. Only principal resource occurrences selected by checked input-view
 /// clauses may receive authority here. Ordinary and nested calls must use the
 /// checked lending/reborrow planner instead.
-pub(crate) fn execution_state_with_borrowed_contract_inputs(
+pub fn execution_state_with_borrowed_contract_inputs(
     state: ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -4988,7 +4976,7 @@ pub fn program_function_contract_entry_state(
     .map_err(ContractEntryRefusal::into_message)
 }
 
-pub(crate) fn program_function_contract_entry_state_with_refusal(
+pub fn program_function_contract_entry_state_with_refusal(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -5092,7 +5080,7 @@ pub fn apply_program_function_contract_resource_transition(
 /// creates no theorem or invariant facts: the eventual specification must
 /// still be certified against the checked exit outcome. In particular callers
 /// must not project resource invariant facts from this provisional state.
-pub(crate) fn function_body_with_return_counts(
+pub fn function_body_with_return_counts(
     body: &FunctionOutcome,
     checked_exit: &FunctionOutcome,
 ) -> FunctionOutcome {
@@ -5173,7 +5161,7 @@ pub fn program_function_outcome_from_statement_outcome(
 /// transition boundary when a conditional resource effect is undecided. The
 /// C body is not executed again: each returned case reuses the supplied statement
 /// outcome and carries the guard facts that authorized its boundary check.
-pub(crate) fn program_function_outcomes_from_statement_outcome_with_resource_cases(
+pub fn program_function_outcomes_from_statement_outcome_with_resource_cases(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -5270,7 +5258,7 @@ pub fn substitute_int32_variable_in_proposition(
 
 /// Speculative instantiation can run out of search work while walking a
 /// candidate's indexed reads. In that case discard the entire instance.
-pub(crate) fn try_instantiate_guided_candidate(
+pub fn try_instantiate_guided_candidate(
     body: &Proposition,
     variable: Variable,
     value: &StoredMachineTerm,
@@ -5451,7 +5439,7 @@ pub fn fresh_int32_variable_for_propositions(
 /// Collects every free variable and logical binder identity in one
 /// proposition. Proof facts retain this set incrementally so freshness checks
 /// do not rebuild the entire ambient fact list for each universal intro.
-pub(crate) fn proposition_variables(proposition: &Proposition) -> BTreeSet<Variable> {
+pub fn proposition_variables(proposition: &Proposition) -> BTreeSet<Variable> {
     let mut variables = BTreeSet::new();
     collect_proposition_bitvector_variables(proposition, &mut variables);
     collect_proposition_bound_variables(proposition, &mut variables);
@@ -5488,7 +5476,7 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
     ExecutionState::new().with_local("a", a).with_local("b", b)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn program_max_lt_condition(a: Variable, b: Variable) -> StoredConditionTerm {
     let [a, b] = [a, b]
         .map(|variable| KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable));
@@ -5502,7 +5490,7 @@ pub fn program_max_lt_condition(a: Variable, b: Variable) -> StoredConditionTerm
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_program_expression_evaluation(
     state: ExecutionState,
     expression: ProgramExpression,
@@ -5609,7 +5597,7 @@ pub fn prove_symbolic_program_condition_evaluation(
     SymbolicConditionEvaluation { paths, limit: None }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_execution_statement_execution(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5617,7 +5605,7 @@ pub fn prove_execution_statement_execution(
     prove_symbolic_program_execution(state, statement, PureFactContext::new())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5627,7 +5615,7 @@ pub fn prove_symbolic_program_execution(
     prove_symbolic_program_execution_with_budget(state, statement, assumptions, budget)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5644,7 +5632,7 @@ pub fn prove_symbolic_program_execution_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_environment(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5663,7 +5651,7 @@ pub fn prove_symbolic_program_execution_with_environment(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_with_environment_and_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5691,7 +5679,7 @@ pub fn prove_symbolic_program_execution_with_environment_and_budget(
     Some(path.theorem)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5701,7 +5689,7 @@ pub fn prove_symbolic_program_execution_paths(
     prove_symbolic_program_execution_paths_with_budget(state, statement, assumptions, budget)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5718,7 +5706,7 @@ pub fn prove_symbolic_program_execution_paths_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_environment(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5737,7 +5725,7 @@ pub fn prove_symbolic_program_execution_paths_with_environment(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_execution_paths_with_environment_and_budget(
     state: ExecutionState,
     statement: ProgramStatement,
@@ -5868,7 +5856,7 @@ fn statement_kernel_variables<'scope>(
     .reserving_through(fact_bound)
 }
 
-pub(crate) fn prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
+pub fn prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
     state: ExecutionState,
     statement: impl Into<crate::kernel::StatementProofInput>,
     assumptions: PureFactContext,
@@ -5950,7 +5938,7 @@ pub(crate) fn prove_symbolic_loop_exit_with_proven_phases(
     )
 }
 
-pub(crate) enum LoopOtherwiseExit {
+pub enum LoopOtherwiseExit {
     Joining(ExecutionFacts),
     Finishing(ExecutionFacts),
 }
@@ -5959,7 +5947,7 @@ pub(crate) enum LoopOtherwiseExit {
 /// that frontier's checked facts and the caller's record index for a unique
 /// checked false-guard path, if available. The proof may keep a separate
 /// checked successor for its own continuation.
-pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
+pub type LoopOtherwiseProof<'a> = dyn FnMut(
         &ExecutionState,
         &ExecutionState,
         &ExecutionFacts,
@@ -5971,7 +5959,7 @@ pub(crate) type LoopOtherwiseProof<'a> = dyn FnMut(
 /// common facts in producer order. Written exports are checked in every
 /// concrete predecessor and returned in terms of the abstract successor.
 /// The final argument selects whether this successor owes the interface.
-pub(crate) type LoopExitFactScope<'a> = dyn Fn(
+pub type LoopExitFactScope<'a> = dyn Fn(
         &ExecutionState,
         &IntegerTerm,
         &[(ExecutionState, ExecutionFacts)],
@@ -5980,7 +5968,7 @@ pub(crate) type LoopExitFactScope<'a> = dyn Fn(
     ) -> (Vec<bool>, Vec<Proposition>)
     + 'a;
 
-pub(crate) fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
+pub fn prove_symbolic_loop_exit_with_proven_phases_using_budget(
     state: ExecutionState,
     statement: impl Into<crate::kernel::StatementProofInput>,
     assumptions: PureFactContext,
@@ -6190,7 +6178,7 @@ pub fn prove_symbolic_program_function_execution_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6241,7 +6229,7 @@ pub fn prove_symbolic_program_function_execution_with_environment_and_budget(
     Some(path.theorem)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6259,7 +6247,7 @@ pub fn prove_symbolic_program_function_execution_paths(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths_with_budget(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6278,7 +6266,7 @@ pub fn prove_symbolic_program_function_execution_paths_with_budget(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_symbolic_program_function_execution_paths_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -6456,7 +6444,7 @@ pub fn prove_symbolic_program_function_verification_paths_with_environment_and_b
 
 /// Executes one whole-function judgment and retains its exact authority inputs
 /// together with the resulting frontier for later contract certification.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prove_checked_program_function_execution_with_environment(
     state: ExecutionState,
     function: ProgramFunction,
@@ -7502,7 +7490,7 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 
 /// Two signed int32 values are equal when the first is no greater than the
 /// second and is not strictly less than it.
-pub(crate) fn prove_int32_le_antisymmetric(
+pub fn prove_int32_le_antisymmetric(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -7541,7 +7529,7 @@ pub fn prove_population_member_count_zero(
     population_member_count_zero(state, name, arguments, assumptions)
 }
 
-pub(crate) fn population_member_count_zero(
+pub fn population_member_count_zero(
     state: &ExecutionState,
     name: &str,
     arguments: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -8247,7 +8235,7 @@ pub fn prove_integer_range_fold_over_equal_terms(
 /// `requirements`, and every free bitvector variable of both is listed exactly
 /// once in `variables`. This is the sole constructor for authority that lets
 /// a Click pure theorem participate in whole-contract certification.
-pub(crate) fn prove_universally_quantified_pure_implication(
+pub fn prove_universally_quantified_pure_implication(
     requirements: Vec<Proposition>,
     conclusion: Proposition,
     variables: Vec<Variable>,
@@ -8334,7 +8322,7 @@ pub fn program_function_contract_refinement_context(
     .ok()
 }
 
-pub(crate) enum ConcreteRefinementRefusal {
+pub enum ConcreteRefinementRefusal {
     MissingContract,
     InvalidContractArguments,
     MissingTarget,
@@ -8344,7 +8332,7 @@ pub(crate) enum ConcreteRefinementRefusal {
     ContextUnavailable,
 }
 
-pub(crate) fn program_function_contract_refinement_context_reporting(
+pub fn program_function_contract_refinement_context_reporting(
     environment: &ExecutionEnvironment,
     contract_name: &str,
     target_name: &str,
@@ -8435,19 +8423,19 @@ pub fn program_function_refines_function_contract(
     .map_err(ExecutionLimit::describe)
 }
 
-pub(crate) enum OverrideInterface<'a> {
+pub enum OverrideInterface<'a> {
     Named(&'a str),
     OnImplementation(&'a FunctionContract),
     Verified(&'a ProgramFunction),
 }
 
-pub(crate) enum OverrideRefusal {
+pub enum OverrideRefusal {
     InterfaceUnavailable,
     UnprovedRequirement(usize),
     Incompatible,
 }
 
-pub(crate) fn program_override_refinement_failure(
+pub fn program_override_refinement_failure(
     environment: &ExecutionEnvironment,
     interface: OverrideInterface<'_>,
     function: &ProgramFunction,
@@ -8538,7 +8526,7 @@ pub fn contract_refinement_context(
     )
 }
 
-pub(crate) fn contract_refinement_context_with_values(
+pub fn contract_refinement_context_with_values(
     environment: &ExecutionEnvironment,
     target_contract_name: &str,
     target_values: &[impl crate::kernel::functions::ContractArgumentValue],
@@ -8588,9 +8576,9 @@ pub fn program_function_contract_refinement_obligations(
     check_program_function_contract_refinement_obligations(context).ok()
 }
 
-pub(crate) use super::functions::ContractRefinementPreparationError;
+pub use super::functions::ContractRefinementPreparationError;
 
-pub(crate) fn check_program_function_contract_refinement_obligations(
+pub fn check_program_function_contract_refinement_obligations(
     context: &FunctionContractRefinementContext,
 ) -> Result<FunctionContractRefinementObligations, ContractRefinementPreparationError> {
     prepare_contract_refinement_obligations(context)
@@ -8609,7 +8597,7 @@ impl FunctionContractRefinementObligations {
 }
 
 /// Issues contract authority only from the exact closed ordinary proof obligation.
-pub(crate) fn prove_program_function_contract_refinement(
+pub fn prove_program_function_contract_refinement(
     obligations: &FunctionContractRefinementObligations,
     conclusion: Proposition,
     proof: &crate::kernel::proof::CheckedProposition,
@@ -8693,7 +8681,7 @@ mod contract_interface_identity;
 /// only extra inputs are source contracts for its last, arbitrary callback
 /// parameter. Its body must call precisely that parameter with every other
 /// parameter in order. No target-contract assumption authorizes this call.
-pub(crate) fn prove_executed_contract_refinement(
+pub fn prove_executed_contract_refinement(
     environment: &ExecutionEnvironment,
     sources: &[(&str, Vec<StoredProgramValue>)],
     target_name: &str,
@@ -8833,7 +8821,7 @@ pub(crate) fn prove_executed_contract_refinement(
 
 /// Why a checked one-call wrapper does not establish a contract implication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExecutedRefinementRefusal {
+pub enum ExecutedRefinementRefusal {
     /// The target contract is not declared.
     MissingTarget,
     /// A source contract is not declared.
@@ -8975,7 +8963,7 @@ fn project_function_interface<'a>(
 /// call does. No target-contract assumption authorizes this call, and no
 /// source contract is quantified over: the source is the callee's own verified
 /// or explicitly external contract, already used by the checked call.
-pub(crate) fn prove_executed_concrete_contract_refinement(
+pub fn prove_executed_concrete_contract_refinement(
     environment: &ExecutionEnvironment,
     callee_name: &str,
     target_name: &str,
@@ -9055,7 +9043,7 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
 /// the equality goal reached so far, and is applied in the supplied
 /// orientation. Reordering the list, dropping one, or naming an equality the
 /// requirements do not contain is therefore rejected.
-pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
+pub fn prove_universally_quantified_pure_implication_by_int32_rewrites(
     requirements: Vec<Proposition>,
     conclusion: Proposition,
     variables: Vec<Variable>,
@@ -9143,7 +9131,7 @@ fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Propo
 
 /// Observe unsigned machine division in Integer arithmetic. Both domains
 /// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub(crate) fn prove_uint32_divide_to_integer(
+pub fn prove_uint32_divide_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9151,7 +9139,7 @@ pub(crate) fn prove_uint32_divide_to_integer(
 }
 
 /// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub(crate) fn prove_uint32_remainder_to_integer(
+pub fn prove_uint32_remainder_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9219,7 +9207,7 @@ fn prove_unsigned_integer_division_bridge(
 /// Exact mathematical observation of two unsigned 16-bit fields packed
 /// into a 32- or 64-bit word. Both bounds are necessary: the fields must be
 /// disjoint, and the high shift must preserve all bits.
-pub(crate) fn prove_unsigned_pack_u16_to_integer(
+pub fn prove_unsigned_pack_u16_to_integer(
     ty: MachineIntegerType,
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
@@ -9228,7 +9216,7 @@ pub(crate) fn prove_unsigned_pack_u16_to_integer(
 }
 
 /// The same disjoint-field packing law for `(high << 16) | low`.
-pub(crate) fn prove_unsigned_pack_u16_high_first_to_integer(
+pub fn prove_unsigned_pack_u16_high_first_to_integer(
     ty: MachineIntegerType,
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
@@ -9320,7 +9308,7 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
 
 /// Recover the low word of `(high << 16) | low` for two bounded uint16 fields.
 /// The bounds are part of the issued theorem, never inferred from its operands.
-pub(crate) fn prove_uint32_unpack_uint16_low(
+pub fn prove_uint32_unpack_uint16_low(
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9328,7 +9316,7 @@ pub(crate) fn prove_uint32_unpack_uint16_low(
 }
 
 /// Recover the high word using an unsigned (logical) right shift and mask.
-pub(crate) fn prove_uint32_unpack_uint16_high(
+pub fn prove_uint32_unpack_uint16_high(
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9409,7 +9397,7 @@ fn prove_unsigned_unpack_uint16_word(
 /// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
 /// division and remainder observations. Division and remainder exclude zero
 /// in both evaluation domains, but impose no bound on the dividend.
-pub(crate) fn prove_uint64_integer_bridge(
+pub fn prove_uint64_integer_bridge(
     name: &str,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -9442,7 +9430,7 @@ pub(crate) fn prove_uint64_integer_bridge(
 /// Exact mathematical remainder of a defined signed 32-bit operation.
 /// Both zero division and MIN / -1 are excluded by the native definedness
 /// premise, even though mathematical remainder itself has no overflow.
-pub(crate) fn prove_int32_remainder_to_integer(
+pub fn prove_int32_remainder_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {

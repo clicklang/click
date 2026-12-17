@@ -65,14 +65,14 @@ impl ResourceWitnesses {
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceWitnessOpening {
+pub struct ResourceWitnessOpening {
     witnesses: Arc<ResourceWitnesses>,
     distance: i64,
     owned_epoch: Option<u64>,
     before: Arc<ResourceContextStorage>,
 }
 
-pub(crate) struct ResourceWitnessFold {
+pub struct ResourceWitnessFold {
     witnesses: Arc<ResourceWitnesses>,
     distance: i64,
     owned_epoch: Option<u64>,
@@ -273,7 +273,7 @@ impl ResourceContext {
 
     /// An owned call input may be returned with a different hidden witness.
     /// Retire only the selected occurrence's bound, leaving its frame intact.
-    pub(crate) fn forget_structural_witness(&mut self, occurrence: ResourceOccurrenceId) {
+    pub fn forget_structural_witness(&mut self, occurrence: ResourceOccurrenceId) {
         if let Some(witnesses) = self.structural_witnesses.as_mut()
             && witnesses.bounds.contains_key(&occurrence)
         {
@@ -310,7 +310,7 @@ impl ResourceContext {
     }
 
     /// Called by the same definition-opening operation that produces the body.
-    pub(crate) fn open_structural_witness(
+    pub fn open_structural_witness(
         &self,
         parent: &ResourceFact,
         assumptions: &PureFactContext,
@@ -338,7 +338,7 @@ impl ResourceContext {
 
     /// Publish only fresh occurrences of the owned children the opening produced.
     /// Observing a body projects those owned children to views of the same witness.
-    pub(crate) fn with_opened_structural_witnesses(
+    pub fn with_opened_structural_witnesses(
         mut self,
         opening: Option<ResourceWitnessOpening>,
         owned_children: &[ResourceFact],
@@ -403,7 +403,7 @@ impl ResourceContext {
 
     /// A fold constructs one parent above every same-family owned child.
     /// New or unrelated children cannot inherit an old witness's bound.
-    pub(crate) fn prepare_structural_witness_fold(
+    pub fn prepare_structural_witness_fold(
         &self,
         children: &[ResourceFact],
         assumptions: &PureFactContext,
@@ -454,7 +454,7 @@ impl ResourceContext {
         })
     }
 
-    pub(crate) fn with_folded_structural_witness(
+    pub fn with_folded_structural_witness(
         mut self,
         fold: Option<ResourceWitnessFold>,
         parent: &ResourceFact,

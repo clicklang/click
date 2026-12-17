@@ -242,7 +242,7 @@ impl ReturnRewriteProducer {
 }
 
 impl ExecutionProofCore {
-    pub(crate) fn open_return_outcome(
+    pub fn open_return_outcome(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -305,7 +305,7 @@ impl ExecutionProofCore {
         self.has_return_producer(index, &outcome.identity)
     }
 
-    pub(crate) fn retain_return_tactic_dependencies(
+    pub fn retain_return_tactic_dependencies(
         &self,
         path: usize,
         owner: &mut crate::kernel::ContractExecutionOwner,
@@ -315,7 +315,7 @@ impl ExecutionProofCore {
         }
     }
 
-    pub(crate) fn finish_prepared_return_tactic_application(
+    pub fn finish_prepared_return_tactic_application(
         &mut self,
         proved: &Self,
         proved_facts: &PureFactStore,
@@ -404,7 +404,7 @@ impl ExecutionProofCore {
 
     /// Retain a checked projection on the logical return. The observation
     /// changes the permissions and fact presentation at exit, not the C trace.
-    pub(crate) fn retain_return_resource_observation(
+    pub fn retain_return_resource_observation(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -434,7 +434,7 @@ impl ExecutionProofCore {
     /// Apply the same checked ownership operation used at a live frontier
     /// to the selected return presentation. Carry its resource delta to the
     /// execution publication without applying the operation a second time.
-    pub(crate) fn record_return_iterated_step(
+    pub fn record_return_iterated_step(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -451,7 +451,7 @@ impl ExecutionProofCore {
 
     /// Retire the selected empty population on this return only. The
     /// ordinary exchange checks authority ownership, count and custody.
-    pub(crate) fn record_return_authority_retirement(
+    pub fn record_return_authority_retirement(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -470,7 +470,7 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
-    pub(crate) fn record_outcome_view_release(
+    pub fn record_outcome_view_release(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -490,7 +490,7 @@ impl ExecutionProofCore {
     /// Check the exchange against the visible outcome, including any facts
     /// released by destruction. It changes the return presentation without
     /// adding a live-frontier event after C execution has completed.
-    pub(crate) fn record_return_member_exchange(
+    pub fn record_return_member_exchange(
         &mut self,
         function: &ProgramFunction,
         index: usize,

@@ -167,7 +167,7 @@ impl PromotedInteger {
 /// the unsigned format of the signed one's width. `None` for a 128-bit
 /// operand, which no C operation here takes. Width and signedness checks
 /// only.
-pub(crate) fn usual_arithmetic_format(
+pub fn usual_arithmetic_format(
     left: MachineIntegerType,
     right: MachineIntegerType,
 ) -> Option<MachineIntegerType> {
@@ -308,7 +308,7 @@ pub(crate) fn convert_value(
 /// observation `to_integer(x)` with `observed` the modulo conversion of `x`
 /// this rule accepts. A 64-to-32-bit word narrowing does not record its
 /// operand's signedness, so it has both readings.
-pub(crate) fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
+pub fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
     use MachineIntegerType as Ty;
     // An observation of σ names the conversion its value reading does
     // (rule W): `count as uint32 as int32` converts `count`.
@@ -340,7 +340,7 @@ pub(crate) fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
 /// `to_integer(to_T(z))` read at `T` itself. One match on the observation's
 /// root preserves the written Integer operand for the bound checks.
 // TODO(M5): remove once callers use `integer_conversion_shared`.
-pub(crate) fn integer_conversion(
+pub fn integer_conversion(
     observed: &IntegerTerm,
 ) -> Option<(crate::kernel::SharedIntegerTerm, MachineIntegerType)> {
     let IntegerTerm::Machine(machine) = observed else {
@@ -385,7 +385,7 @@ pub(crate) fn integer_conversion_shared(
 /// may read a narrow value: its own word up to 32 bits, or the operand of
 /// a 32-to-64-bit conversion. A narrow observation of that word is the
 /// candidate operand of a widening identity ([`narrow_widening`]).
-pub(crate) fn widened_narrow_word(
+pub fn widened_narrow_word(
     observed: &IntegerTerm,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
     use crate::kernel::MachineCastSpelling as E;
@@ -420,7 +420,7 @@ pub(crate) fn widened_narrow_word(
 /// relation across widths). A narrow value is a value of its own format, so
 /// its widening needs no bounds; the certificate's two bounds are still
 /// checked as for any cast.
-pub(crate) fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) -> bool {
+pub fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) -> bool {
     let (IntegerTerm::Machine(machine), IntegerTerm::Machine(operand)) = (observed, original)
     else {
         return false;
@@ -437,7 +437,7 @@ pub(crate) fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) ->
     }
 }
 
-pub(crate) fn cast(
+pub fn cast(
     observed: &IntegerTerm,
     original: &IntegerTerm,
 ) -> Option<crate::kernel::primitives::MachineIntegerFormat> {

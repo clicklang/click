@@ -45,7 +45,7 @@ pub(crate) fn format_range(ty: MachineIntegerType) -> &'static FormatRange {
 }
 
 /// The inclusive range of `ty`: one table read.
-pub(crate) fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
+pub fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
     crate::instrumentation::record_deterministic_work(1);
     let range = format_range(ty);
     (range.minimum.clone(), range.maximum.clone())
@@ -73,7 +73,7 @@ pub(crate) fn range_fact(value: &SharedMachineIntegerTerm, upper: bool) -> Propo
 /// The range of an observation's value: its format's, or the format of its
 /// value reading (rule W) when it has one, which a conversion's value never
 /// leaves. One cached lookup.
-pub(crate) fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, BigInt) {
+pub fn observation_range(value: &SharedMachineIntegerTerm) -> (BigInt, BigInt) {
     match value.value_reading() {
         Some(IntegerTerm::Machine(read)) => range(read.ty()),
         _ => range(value.ty()),

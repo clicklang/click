@@ -15,8 +15,8 @@ pub(super) use assumed_protocol::{
     OpaqueMutexAcquisitions, opaque_runtime_transition_with_payload,
 };
 mod direct_loop_guard;
-#[cfg(test)]
-mod direct_loop_guard_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod direct_loop_guard_tests;
 mod invariant_interface;
 mod loop_protocol;
 pub(super) use direct_loop_guard::{
@@ -3623,10 +3623,8 @@ mod tests {
                     .clone()
                     .store(address.clone(), int8(17)),
             );
-            let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                    .kernel_binding(),
-            ));
+            let environment = ExecutionEnvironment::new()
+                .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
             let statement = ProgramStatement::Call {
                 dispatch: crate::kernel::CallDispatch::Direct,
                 reference_binding: None,
@@ -3897,9 +3895,8 @@ mod tests {
                 .store(pointer.clone(), int8(17))
                 .store(prefix.clone(), int32(23)),
         );
-        let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-        ));
+        let environment = ExecutionEnvironment::new()
+            .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,
             reference_binding: None,
@@ -3991,10 +3988,8 @@ mod tests {
             if name == "pthread_mutex_unlock" {
                 context = context.acquire_current(&pointer, &assumptions).unwrap();
             }
-            let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                    .kernel_binding(),
-            ));
+            let environment = ExecutionEnvironment::new()
+                .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
             let paths = eval::execute_execution_statement_paths(
                 context.state(),
                 &ProgramStatement::Call {
@@ -4598,9 +4593,8 @@ mod tests {
         name: &str,
     ) -> Result<ExecutionState, super::super::RuntimeError> {
         use super::super::*;
-        let environment = ExecutionEnvironment::new().with_thread_runtime(Some(
-            crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().kernel_binding(),
-        ));
+        let environment = ExecutionEnvironment::new()
+            .with_thread_runtime(Some(crate::kernel::thread_runtime::test_thread_runtime()));
         let statement = ProgramStatement::Call {
             dispatch: crate::kernel::CallDispatch::Direct,
             reference_binding: None,

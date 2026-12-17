@@ -11,7 +11,7 @@ use super::*;
 /// The part of a statement whose evaluation has the reported undefined
 /// behavior.
 #[derive(Clone, Debug)]
-pub(crate) enum UndefinedBehaviorSite {
+pub enum UndefinedBehaviorSite {
     /// An expression the statement evaluates.
     Expression(ProgramExpression),
     /// The store through this pointer expression, when no operand of the
@@ -27,7 +27,7 @@ pub(crate) enum UndefinedBehaviorSite {
 /// into the place an `&` names, so it never blames an operation the
 /// statement does not run. Such an operand is reported through the
 /// expression that contains it.
-pub(crate) fn locate_undefined_behavior(
+pub fn locate_undefined_behavior(
     state: &ExecutionState,
     statement: &ProgramStatement,
     assumptions: &PureFactContext,
@@ -50,7 +50,7 @@ pub(crate) fn locate_undefined_behavior(
 
 /// [`locate_undefined_behavior`] for a controlling expression evaluated on
 /// its own, as a branch or loop condition is.
-pub(crate) fn locate_undefined_behavior_in_condition(
+pub fn locate_undefined_behavior_in_condition(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,

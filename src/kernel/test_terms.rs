@@ -6,55 +6,59 @@ use crate::kernel::{
     RangeIndexKind, RetainedInt32, RetainedUInt64, StoredMachineTerm, Variable,
 };
 
+#[cfg(feature = "test-support")]
+mod frontend;
+#[cfg(feature = "test-support")]
+pub use frontend::*;
 mod offsets;
-pub(crate) mod root_condition;
+pub mod root_condition;
 /// The name some test modules import for [`root_condition`].
-pub(crate) use root_condition as conditions;
+pub use root_condition as conditions;
 mod values;
 mod words;
-pub(crate) use offsets::*;
-pub(crate) use values::*;
-pub(crate) use words::*;
+pub use offsets::*;
+pub use values::*;
+pub use words::*;
 
 /// A declared machine integer variable at `format`.
-pub(crate) fn machine_variable(format: MachineIntegerType, variable: Variable) -> KernelTerm {
+pub fn machine_variable(format: MachineIntegerType, variable: Variable) -> KernelTerm {
     KernelTerm::variable(KernelType::Program(format.program_type()), variable)
 }
 
 /// A written literal of `format` with the given bits (two's complement for a
 /// signed format).
-pub(crate) fn machine_literal(format: MachineIntegerType, bits: u128) -> KernelTerm {
+pub fn machine_literal(format: MachineIntegerType, bits: u128) -> KernelTerm {
     KernelTerm::written_machine_literal(format, bits)
 }
 
 /// The `int32` program value of an `int32` producer.
-pub(crate) fn int32_value(root: impl Int32Operand) -> ProgramValue {
+pub fn int32_value(root: impl Int32Operand) -> ProgramValue {
     root.into_int32_value()
 }
 
 /// The `int32` program value of the literal `bits`.
-pub(crate) fn int32_literal_value(bits: u32) -> ProgramValue {
+pub fn int32_literal_value(bits: u32) -> ProgramValue {
     int32_value(machine_literal(MachineIntegerType::Int32, bits.into()))
 }
 
 /// The `int32` program value of the variable `id`.
-pub(crate) fn int32_variable_value(id: u64) -> ProgramValue {
+pub fn int32_variable_value(id: u64) -> ProgramValue {
     int32_value(machine_variable(MachineIntegerType::Int32, Variable(id)))
 }
 
 /// An `int32` literal producer.
-pub(crate) fn int32_literal(bits: u32) -> KernelTerm {
+pub fn int32_literal(bits: u32) -> KernelTerm {
     machine_literal(MachineIntegerType::Int32, bits.into())
 }
 
 /// An `int32` variable producer.
-pub(crate) fn int32_variable(id: u64) -> KernelTerm {
+pub fn int32_variable(id: u64) -> KernelTerm {
     machine_variable(MachineIntegerType::Int32, Variable(id))
 }
 
 /// The stored operand of a machine integer producer, as a kernel API that
 /// takes a `StoredMachineTerm` holds it.
-pub(crate) fn stored(root: KernelTerm) -> StoredMachineTerm {
+pub fn stored(root: KernelTerm) -> StoredMachineTerm {
     StoredMachineTerm::from_root(root).expect("a machine integer producer")
 }
 
@@ -72,7 +76,7 @@ pub(crate) fn int32_range(base: Address, start: KernelTerm, end: KernelTerm) -> 
 }
 
 /// A literal endpoint of an Integer fold over an int32 range.
-pub(crate) fn int32_fold_endpoint(bits: u32) -> crate::kernel::SharedIntegerRangeEndpoint {
+pub fn int32_fold_endpoint(bits: u32) -> crate::kernel::SharedIntegerRangeEndpoint {
     crate::kernel::SharedIntegerRangeEndpoint::from_shared(int32_literal(bits))
         .expect("a shared int32 endpoint")
 }
@@ -84,22 +88,22 @@ pub(crate) fn int32_allocation_size(bytes: KernelTerm) -> AllocationSize {
 
 /// The four-byte-element range `base[start..end)` with literal `int32`
 /// bounds.
-pub(crate) fn int32_literal_range(base: Address, start: u32, end: u32) -> MemoryRange {
+pub fn int32_literal_range(base: Address, start: u32, end: u32) -> MemoryRange {
     int32_range(base, int32_literal(start), int32_literal(end))
 }
 
 /// A `uint64` program value holding `root`.
-pub(crate) fn uint64_value(root: KernelTerm) -> ProgramValue {
+pub fn uint64_value(root: KernelTerm) -> ProgramValue {
     ProgramValue::UInt64(RetainedUInt64::from_exact_root(&root).expect("a uint64 producer"))
 }
 
 /// The `uint64` program value of the variable `id`.
-pub(crate) fn uint64_variable_value(id: u64) -> ProgramValue {
+pub fn uint64_variable_value(id: u64) -> ProgramValue {
     uint64_value(machine_variable(MachineIntegerType::UInt64, Variable(id)))
 }
 
 /// A `uint64` literal producer.
-pub(crate) fn uint64_literal(bits: u64) -> KernelTerm {
+pub fn uint64_literal(bits: u64) -> KernelTerm {
     machine_literal(MachineIntegerType::UInt64, bits.into())
 }
 
@@ -115,7 +119,7 @@ pub(crate) fn uint64_range(
 }
 
 /// The range `base[start..end)` with stored `uint64` bounds.
-pub(crate) fn uint64_stored_range(
+pub fn uint64_stored_range(
     base: Address,
     start: StoredMachineTerm,
     end: StoredMachineTerm,
@@ -126,9 +130,7 @@ pub(crate) fn uint64_stored_range(
 
 /// One unsigned 64-bit read in the entry memory, stored both as a named
 /// read and as its typed descriptor.
-pub(crate) fn uint64_entry_read_bound_forms(
-    address: &Address,
-) -> (StoredMachineTerm, StoredMachineTerm) {
+pub fn uint64_entry_read_bound_forms(address: &Address) -> (StoredMachineTerm, StoredMachineTerm) {
     let point = crate::kernel::ExecutionState::new()
         .begin_function_entry_memory()
         .program_point()
@@ -147,7 +149,7 @@ pub(crate) fn uint64_entry_read_bound_forms(
 /// The `int32` sum `left + right`, retained without folding. Use it only for
 /// operands the old smart `add` would not fold: neither a zero, nor two
 /// literals, nor a subtraction whose subtrahend is `right`.
-pub(crate) fn int32_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+pub fn int32_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     KernelTerm::machine_binary_shared(
         MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
@@ -156,13 +158,13 @@ pub(crate) fn int32_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
 }
 
 /// An `int32` variable producer of `variable`.
-pub(crate) fn int32_var(variable: Variable) -> KernelTerm {
+pub fn int32_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::Int32, variable)
 }
 
 /// The unfolded `int32` operator node `left op right`. Use it only for
 /// operands the old smart constructor would not fold.
-pub(crate) fn int32_binary(
+pub fn int32_binary(
     op: crate::kernel::MachineBinaryOp,
     left: KernelTerm,
     right: KernelTerm,
@@ -171,7 +173,7 @@ pub(crate) fn int32_binary(
 }
 
 /// The `int32` difference `left - right`, retained without folding.
-pub(crate) fn int32_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+pub fn int32_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     int32_binary(crate::kernel::MachineBinaryOp::Subtract, left, right)
 }
 
@@ -182,7 +184,7 @@ pub(crate) fn int32_multiply(left: KernelTerm, right: KernelTerm) -> KernelTerm 
 
 /// The written read of `kind` at `address` named by `point`, carried at
 /// `format`: the producer `read_named` retained.
-pub(crate) fn machine_read(
+pub fn machine_read(
     format: MachineIntegerType,
     point: impl Into<crate::kernel::ProgramPoint>,
     address: Address,
@@ -195,10 +197,7 @@ pub(crate) fn machine_read(
 }
 
 /// The `int32` read of `address` named by `point`.
-pub(crate) fn int32_read(
-    point: impl Into<crate::kernel::ProgramPoint>,
-    address: Address,
-) -> KernelTerm {
+pub fn int32_read(point: impl Into<crate::kernel::ProgramPoint>, address: Address) -> KernelTerm {
     machine_read(
         MachineIntegerType::Int32,
         point,
@@ -208,14 +207,12 @@ pub(crate) fn int32_read(
 }
 
 /// Inspect the written literal in the exact cell selected by a read.
-pub(crate) fn read_over_write_literal32(
-    operand: crate::kernel::MachineOperandView<'_>,
-) -> Option<u32> {
+pub fn read_over_write_literal32(operand: crate::kernel::MachineOperandView<'_>) -> Option<u32> {
     crate::kernel::eval::with_read_over_write_operand(operand, |value| value.written_word32())
 }
 
 /// The operand view of a root, for kernel queries over operand views.
-pub(crate) fn view(root: &KernelTerm) -> crate::kernel::MachineOperandView<'_> {
+pub fn view(root: &KernelTerm) -> crate::kernel::MachineOperandView<'_> {
     crate::kernel::MachineOperandView::Shared(root)
 }
 
@@ -230,14 +227,14 @@ pub(crate) fn offset_by_int32_elements(
 }
 
 /// The retained `int32` index operand of `root`.
-pub(crate) fn int32_index(root: KernelTerm) -> crate::kernel::SharedMachineIntegerTerm {
+pub fn int32_index(root: KernelTerm) -> crate::kernel::SharedMachineIntegerTerm {
     crate::kernel::SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root)
         .expect("an int32 index producer")
 }
 
 /// Scale an index using its constant reading, including closed arithmetic.
 /// Use [`scale_int32_root`] to fold only a literal root in pointer formation.
-pub(crate) fn scale_int32(value: KernelTerm, byte_width: i64) -> crate::kernel::AddressOffset {
+pub fn scale_int32(value: KernelTerm, byte_width: i64) -> crate::kernel::AddressOffset {
     use crate::kernel::OffsetTree;
     let index = int32_index(value);
     match index.operand_view().word32_constant() {
@@ -252,7 +249,7 @@ fn int32_literal_bits(root: &KernelTerm) -> Option<u32> {
 
 /// `left + right` at `int32` with the literal folds of the old smart `add`:
 /// two literals add, and a zero operand leaves the other.
-pub(crate) fn int32_sum(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+pub fn int32_sum(left: KernelTerm, right: KernelTerm) -> KernelTerm {
     match (int32_literal_bits(&left), int32_literal_bits(&right)) {
         (Some(a), Some(b)) => int32_literal(a.wrapping_add(b)),
         (_, Some(0)) => left,
@@ -306,7 +303,7 @@ impl RootElementOffsets for Address {
 }
 
 /// The machine cast of `operand` from `source` to `destination`, as written.
-pub(crate) fn machine_cast(
+pub fn machine_cast(
     source: MachineIntegerType,
     destination: MachineIntegerType,
     operand: KernelTerm,
@@ -340,7 +337,7 @@ pub(crate) fn int32_fold(
 }
 
 /// The unfolded operator node `left op right` at `format`.
-pub(crate) fn machine_binary(
+pub fn machine_binary(
     format: MachineIntegerType,
     op: crate::kernel::MachineBinaryOp,
     left: KernelTerm,
@@ -350,18 +347,18 @@ pub(crate) fn machine_binary(
 }
 
 /// A `uint64` variable producer of `variable`.
-pub(crate) fn uint64_var(variable: Variable) -> KernelTerm {
+pub fn uint64_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::UInt64, variable)
 }
 
 /// The stored operand of `root` observed at `format`.
-pub(crate) fn stored_at(format: MachineIntegerType, root: KernelTerm) -> StoredMachineTerm {
+pub fn stored_at(format: MachineIntegerType, root: KernelTerm) -> StoredMachineTerm {
     stored(root.with_machine_observation_type(format))
 }
 
 /// The machine cast of `operand` from `source` to `destination` with the
 /// written cast `spelling`.
-pub(crate) fn machine_cast_spelled(
+pub fn machine_cast_spelled(
     spelling: crate::kernel::MachineCastSpelling,
     source: MachineIntegerType,
     destination: MachineIntegerType,
@@ -371,18 +368,18 @@ pub(crate) fn machine_cast_spelled(
 }
 
 /// An `int64` literal producer.
-pub(crate) fn int64_literal(value: i64) -> KernelTerm {
+pub fn int64_literal(value: i64) -> KernelTerm {
     machine_literal(MachineIntegerType::Int64, value as u64 as u128)
 }
 
 /// A `uint32` literal producer.
-pub(crate) fn uint32_literal(bits: u32) -> KernelTerm {
+pub fn uint32_literal(bits: u32) -> KernelTerm {
     machine_literal(MachineIntegerType::UInt32, bits.into())
 }
 
 /// The range `base[start..end)` with `int32` bounds and `element_width`-byte
 /// elements, the range `MemoryRange::new_with_element_width` builds.
-pub(crate) fn int32_width_range(
+pub fn int32_width_range(
     base: Address,
     start: impl Int32Operand,
     end: impl Int32Operand,
@@ -398,7 +395,7 @@ pub(crate) fn int32_width_range(
 }
 
 /// A 32-bit operand a test writes either as a literal or as a root.
-pub(crate) trait Int32Operand: Sized {
+pub trait Int32Operand: Sized {
     fn into_int32_root(self) -> KernelTerm;
 
     /// The `int32` program value of this operand.
@@ -427,10 +424,7 @@ impl Int32Operand for &KernelTerm {
 }
 
 /// The unfolded `int32` index node `value * byte_width`.
-pub(crate) fn scaled_int32_node(
-    value: KernelTerm,
-    byte_width: i64,
-) -> crate::kernel::AddressOffset {
+pub fn scaled_int32_node(value: KernelTerm, byte_width: i64) -> crate::kernel::AddressOffset {
     use crate::kernel::OffsetTree;
     crate::kernel::AddressOffset::int32_scaled(int32_index(value), byte_width)
 }
@@ -448,7 +442,7 @@ pub(crate) fn scaled_int64_node(
 
 /// The unsimplified `int32` fold node over `start..end`: the fold a written
 /// `RangeFold` term denotes.
-pub(crate) fn int32_fold_node(
+pub fn int32_fold_node(
     start: KernelTerm,
     end: KernelTerm,
     initial: KernelTerm,
@@ -467,7 +461,7 @@ pub(crate) fn int32_fold_node(
 }
 
 /// The `int32` choice `condition ? then_value : else_value`, as written.
-pub(crate) fn int32_if(
+pub fn int32_if(
     condition: &crate::kernel::StoredConditionTerm,
     then_value: KernelTerm,
     else_value: KernelTerm,
@@ -477,12 +471,12 @@ pub(crate) fn int32_if(
 }
 
 /// The `uint64` word of a pointer: the term `integer_address` builds.
-pub(crate) fn integer_address(address: &Address) -> KernelTerm {
+pub fn integer_address(address: &Address) -> KernelTerm {
     KernelTerm::integer_pointer_word(address)
 }
 
 /// The `uint64` observation of `address` with `object_class`, as written.
-pub(crate) fn numeric_address(
+pub fn numeric_address(
     address: &Address,
     object_class: crate::kernel::AddressObjectClass,
 ) -> KernelTerm {
@@ -490,7 +484,7 @@ pub(crate) fn numeric_address(
 }
 
 /// The `int32` program value of the read of `address` named by `point`.
-pub(crate) fn int32_read_value(
+pub fn int32_read_value(
     point: impl Into<crate::kernel::ProgramPoint>,
     address: Address,
 ) -> ProgramValue {
@@ -569,7 +563,7 @@ pub(crate) fn machine_arithmetic(
 
 /// The legacy conversion of `value` from `source` to `destination`: the
 /// term the old smart conversion constructors build.
-pub(crate) fn convert(
+pub fn convert(
     source: MachineIntegerType,
     destination: MachineIntegerType,
     value: KernelTerm,
@@ -579,7 +573,7 @@ pub(crate) fn convert(
 
 /// The range `base[start..end)` with `uint64` bounds and `element_width`-byte
 /// elements, the range `MemoryRange::new_wide` builds.
-pub(crate) fn wide_range(
+pub fn wide_range(
     base: Address,
     start: KernelTerm,
     end: KernelTerm,
@@ -595,7 +589,7 @@ pub(crate) fn wide_range(
 
 /// A wide test operand: a root, or a word a remaining fixture still spells.
 /// Test construction of retained wide words from roots.
-pub(crate) trait FromTestRoot: Sized {
+pub trait FromTestRoot: Sized {
     fn from_test_root(root: KernelTerm) -> Self;
 }
 

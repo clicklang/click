@@ -4672,7 +4672,7 @@ struct AccessWidths {
 /// the whole byte question, so it is read back off the recorded edge the walk
 /// stopped below — the same edge the tracker classified. `None` for every
 /// other step, and for a point that records no edge at all.
-fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Option<u32> {
+fn recorded_store_byte_width(at: Option<&crate::kernel::ProgramPoint>) -> Option<u32> {
     match at?.seen_memory().derivation()?.as_ref() {
         crate::kernel::MemoryDerivation::Store { value, .. } => {
             Some(value.program_type().byte_width())
@@ -4689,7 +4689,7 @@ fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Opt
 /// way "may have changed" would be false, so the refusal says nothing about
 /// the cell's history. Both are read from the step's own retained memory:
 /// one block lookup and the step's derivation.
-fn stop_may_write_cell(pointer: &Address, at: Option<&resource_tracker::ProgramPoint>) -> bool {
+fn stop_may_write_cell(pointer: &Address, at: Option<&crate::kernel::ProgramPoint>) -> bool {
     let Some(at) = at else {
         return true;
     };
@@ -10351,7 +10351,7 @@ mod float_diagnostic_tests {
     #[test]
     fn handle_and_conversion_diagnostics_inspect_their_typed_inputs() {
         let _session = crate::kernel::VerificationSession::enter();
-        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId(37));
+        let handle = KernelTerm::thread_handle(crate::kernel::ThreadHandleId::for_test(37));
         let literal = float_literal(KernelFloatType::Float32, MachineIntegerType::UInt32, 17);
         let converted = KernelTerm::numeric_float_convert(
             ProgramType::Int32,

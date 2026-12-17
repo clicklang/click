@@ -1,0 +1,24 @@
+[package]
+name = "click-kernel"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+fast-gate = []
+omt-census = []
+# Cargo does not set cfg(test) on a test executable's dependencies.
+test-support = []
+
+[dependencies]
+hashbrown = { version = "0.17", default-features = false }
+imbl = "7"
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false }
+num-bigint = "0.4"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }

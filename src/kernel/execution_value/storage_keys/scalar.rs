@@ -6,7 +6,7 @@ use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
-pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
+pub struct ScalarStorageKey(Arc<ScalarKeyData>);
 #[derive(Debug)]
 struct ScalarKeyData {
     shape: ScalarShape,

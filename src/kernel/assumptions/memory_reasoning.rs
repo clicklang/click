@@ -14,7 +14,7 @@ fn uint64_literal_root(value: u64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PROOF_AWARE_POINTER_INDEX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -258,10 +258,7 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
     StoredMachineTerm::from_operand(count)
 }
 
-pub(crate) fn entry_loadability_read_range(
-    base: &Address,
-    bytes: &StoredMachineTerm,
-) -> MemoryRange {
+pub fn entry_loadability_read_range(base: &Address, bytes: &StoredMachineTerm) -> MemoryRange {
     let producer = bytes.producer_root();
     let bytes = producer
         .as_ref()
@@ -600,7 +597,7 @@ impl PureFactContext {
     /// memory states. Counts are compared as complete unsigned 64-bit
     /// values; this does not transport byte values. Retirement is checked at
     /// the evidence's address, just as for ordinary read ranges.
-    pub(crate) fn proves_native_memory_loadable(
+    pub fn proves_native_memory_loadable(
         &self,
         memory: &SymbolicMemory,
         point: &crate::kernel::program_point::PathLink,
@@ -2921,7 +2918,7 @@ impl PureFactContext {
                 left,
                 right,
                 |range| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     MEMORY_SEPARATION_CANDIDATE_CHECKS.with(|checks| checks.set(checks.get() + 1));
                     contains(left, range)
                 },
@@ -2946,7 +2943,7 @@ impl PureFactContext {
                 candidates
                     .clone()
                     .any(|(proposition, left_range, right_range)| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
                         let proved =
@@ -2986,7 +2983,7 @@ impl PureFactContext {
                 candidates
                     .clone()
                     .any(|(proposition, left_range, right_range)| {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
                         let proved = self.pointer_in_range_by_exact_facts(left, left_range)
@@ -3083,7 +3080,7 @@ impl PureFactContext {
             "explicit range: recursive candidates",
             || {
                 candidates.any(|(proposition, left_range, right_range)| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         MEMORY_SEPARATION_CANDIDATE_CHECKS
                             .with(|checks| checks.set(checks.get() + 1));
@@ -3354,7 +3351,7 @@ impl PureFactContext {
         base: &Address,
         byte_width: u32,
     ) -> Option<SharedMachineIntegerTerm> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         PROOF_AWARE_POINTER_INDEX_QUERIES.with(|queries| queries.set(queries.get() + 1));
         let pointer = &crate::kernel::reasoning::pointer_in_block_for_memory_resolution(
             pointer, &base.base, self,

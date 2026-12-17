@@ -1413,9 +1413,9 @@ fn add_memory_interval_candidates(
     for query in query_nodes {
         crate::instrumentation::record_deterministic_work(1);
         for ancestor in memory_interval_ancestors(&query) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             crate::instrumentation::record_deterministic_work(index.lookup_comparisons(&ancestor));
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             crate::instrumentation::record_deterministic_work(1);
             if let Some(bucket) = index.get(&ancestor) {
                 for occurrence in bucket.iter() {
@@ -1424,9 +1424,9 @@ fn add_memory_interval_candidates(
                 }
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::instrumentation::record_deterministic_work(subtree.lookup_comparisons(&query));
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         crate::instrumentation::record_deterministic_work(1);
         if let Some(bucket) = subtree.get(&query) {
             for occurrence in bucket.iter() {
@@ -1849,11 +1849,7 @@ impl ResourceContext {
     /// Selection by family and arguments reads this shape bucket, so a loop
     /// binder's search costs the instances of its own family rather than the
     /// whole resource context.
-    pub(crate) fn owned_instances_of_shape(
-        &self,
-        name: &str,
-        arity: usize,
-    ) -> Vec<&ResourceInstance> {
+    pub fn owned_instances_of_shape(&self, name: &str, arity: usize) -> Vec<&ResourceInstance> {
         let Some(entries) = self
             .storage
             .index
@@ -1943,7 +1939,7 @@ impl ResourceContext {
     /// Capturing the empty input is constant work; later inserts maintain its
     /// paired indexes through deltas. This establishes publication only, not
     /// resource validity or authority: callers still check their selected facts.
-    pub(crate) fn new_with_equalities(assumptions: &PureFactContext) -> Self {
+    pub fn new_with_equalities(assumptions: &PureFactContext) -> Self {
         let context = Self::new();
         context.synchronize_memory_equalities(assumptions);
         context
@@ -1968,7 +1964,7 @@ impl ResourceContext {
     ///
     /// Proof joins use this constant-time identity check to retain a resource
     /// context that was untouched in every arm without enumerating it.
-    pub(crate) fn shares_storage_with(&self, other: &Self) -> bool {
+    pub fn shares_storage_with(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.storage, &other.storage)
     }
 
@@ -2041,7 +2037,7 @@ impl ResourceContext {
         left: &Resource,
         right: &Resource,
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _operation =
             crate::kernel::search::FastOperationScope::enter("exact partition separation");
         if left == right
@@ -2075,7 +2071,7 @@ impl ResourceContext {
     /// Whether this state contains the exact named representation.
     /// This does not use proof-aware entailment; representation-sensitive
     /// rewrites need the entry itself, not an entailed cached projection.
-    pub(crate) fn contains_exact_representation(&self, fact: &ResourceFact) -> bool {
+    pub fn contains_exact_representation(&self, fact: &ResourceFact) -> bool {
         self.storage.index.exact.contains_key(fact)
     }
 
@@ -2090,7 +2086,7 @@ impl ResourceContext {
         }
     }
 
-    pub(crate) fn changed_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
+    pub fn changed_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
         self.changed_facts_matching_since(ancestor, |_| true)
     }
 
@@ -2287,7 +2283,7 @@ impl ResourceContext {
     }
 
     /// Exact multiplicity of one representation, for an opt-in proof trace.
-    pub(crate) fn exact_count(&self, fact: &ResourceFact) -> usize {
+    pub fn exact_count(&self, fact: &ResourceFact) -> usize {
         self.storage
             .index
             .exact
@@ -2297,7 +2293,7 @@ impl ResourceContext {
 
     /// Whether this state was obtained by persistent resource mutations
     /// from `ancestor`.
-    pub(crate) fn descends_from(&self, ancestor: &Self) -> bool {
+    pub fn descends_from(&self, ancestor: &Self) -> bool {
         self.changed_facts_since(ancestor).is_some()
     }
 
@@ -2720,10 +2716,7 @@ impl ResourceContext {
     }
 
     /// A bounded diagnostic view; never a source of checked resource authority.
-    pub(crate) fn diagnostic_facts(
-        &self,
-        limit: usize,
-    ) -> (usize, impl Iterator<Item = &ResourceFact>) {
+    pub fn diagnostic_facts(&self, limit: usize) -> (usize, impl Iterator<Item = &ResourceFact>) {
         (self.storage.facts.len(), self.iter().take(limit))
     }
 
@@ -2742,7 +2735,7 @@ impl ResourceContext {
             .expect("resource index refers to a live occurrence")
     }
 
-    pub(crate) fn owned_occurrence_matches(
+    pub fn owned_occurrence_matches(
         &self,
         occurrence: ResourceOccurrenceId,
         fact: &ResourceFact,
@@ -2816,7 +2809,7 @@ impl ResourceContext {
             .map(|entry| self.occurrence(*entry))
     }
 
-    pub(crate) fn view_occurrence_is_principal(&self, occurrence: ResourceOccurrenceId) -> bool {
+    pub fn view_occurrence_is_principal(&self, occurrence: ResourceOccurrenceId) -> bool {
         self.storage
             .entry_by_occurrence
             .get(&occurrence)
@@ -3907,7 +3900,7 @@ impl ResourceContext {
     /// operations, such as fold/unfold checking, that must subsequently act
     /// on the exact held representation rather than merely learn that a
     /// requirement is available.
-    pub(crate) fn directly_supporting_fact(
+    pub fn directly_supporting_fact(
         &self,
         required: &ResourceFact,
         assumptions: &PureFactContext,
@@ -4096,7 +4089,7 @@ impl ResourceContext {
 
     /// Select one actual occurrence, retaining a projection's own identity.
     /// Descent belongs to that witness, not to its equal resource term.
-    pub(crate) fn structural_witness_occurrence(
+    pub fn structural_witness_occurrence(
         &self,
         required: &ResourceFact,
         assumptions: &PureFactContext,
@@ -4139,7 +4132,7 @@ impl ResourceContext {
     /// Select an exact owned occurrence for a fact-only API. Equal owned
     /// facts are distinct authorities, so callers that need to attach a
     /// projection must reject an ambiguous value-only lookup.
-    pub(crate) fn unique_owned_occurrence_for_fact(
+    pub fn unique_owned_occurrence_for_fact(
         &self,
         required: &ResourceFact,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
@@ -4186,10 +4179,7 @@ impl ResourceContext {
         self
     }
 
-    pub(crate) fn owned_occurrences_for_fact(
-        &self,
-        required: &ResourceFact,
-    ) -> Vec<ResourceOccurrenceId> {
+    pub fn owned_occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
             .exact
@@ -4202,10 +4192,7 @@ impl ResourceContext {
     }
 
     /// Select one actual written occurrence without enumerating equal heads.
-    pub(crate) fn first_exact_occurrence(
-        &self,
-        fact: &ResourceFact,
-    ) -> Option<ResourceOccurrenceId> {
+    pub fn first_exact_occurrence(&self, fact: &ResourceFact) -> Option<ResourceOccurrenceId> {
         let entry = self.storage.index.exact.get(fact)?.iter().next()?;
         Some(self.occurrence(*entry))
     }
@@ -4214,10 +4201,7 @@ impl ResourceContext {
     /// entries.  TrackedResource rewrites use this only after inserting the exact
     /// child representation, so the caller can attach a dependency to the
     /// returned opaque occurrence rather than guessing by value.
-    pub(crate) fn occurrences_for_fact(
-        &self,
-        required: &ResourceFact,
-    ) -> Vec<ResourceOccurrenceId> {
+    pub fn occurrences_for_fact(&self, required: &ResourceFact) -> Vec<ResourceOccurrenceId> {
         self.storage
             .index
             .exact
@@ -4232,7 +4216,7 @@ impl ResourceContext {
     /// supported projection records an owned fact (never another projection)
     /// as its support, so this is deliberately one indexed hop rather than a
     /// recursive search through caller-controlled metadata.
-    pub(crate) fn directly_supporting_owned_entry(
+    pub fn directly_supporting_owned_entry(
         &self,
         required: &ResourceFact,
         assumptions: &PureFactContext,
@@ -4383,7 +4367,7 @@ impl ResourceContext {
 
     /// The view fact a live occurrence holds, for a caller that already has
     /// the occurrence from an indexed lookup.
-    pub(crate) fn view_fact_for_occurrence(
+    pub fn view_fact_for_occurrence(
         &self,
         occurrence: ResourceOccurrenceId,
     ) -> Option<&ResourceFact> {
@@ -4809,7 +4793,7 @@ impl ResourceContext {
     /// Return indexed view occurrences that entail `required`. The caller
     /// resolves each occurrence through an explicit checked-state binding;
     /// this method never searches the borrow ledger or unrelated frame entries.
-    pub(crate) fn view_occurrences_for_fact(
+    pub fn view_occurrences_for_fact(
         &self,
         required: &ResourceFact,
         assumptions: &PureFactContext,
@@ -4883,7 +4867,7 @@ impl ResourceContext {
     /// of asking whether some owner in the frame happens to satisfy the fact:
     /// an equal owner is not the owner a projection came from, and a view
     /// justified by equality alone would survive that owner's consumption.
-    pub(crate) fn exact_projection_support(
+    pub fn exact_projection_support(
         &self,
         fact: &ResourceFact,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
@@ -4913,10 +4897,7 @@ impl ResourceContext {
     }
 
     /// Resolve an already selected diagnostic view to a unique exact occurrence.
-    pub(crate) fn exact_diagnostic_view(
-        &self,
-        view: &ResourceFact,
-    ) -> Option<ResourceOccurrenceId> {
+    pub fn exact_diagnostic_view(&self, view: &ResourceFact) -> Option<ResourceOccurrenceId> {
         crate::instrumentation::record_deterministic_work(1);
         let entries = self.storage.index.exact.get(view)?;
         (view.is_view() && entries.len() == 1)
@@ -4928,7 +4909,7 @@ impl ResourceContext {
     /// borrow of its own: its authority is the exact owned occurrence it is
     /// indexed under, so a read it covers is a read of that owner's memory.
     /// Answered by the occurrence's own entry, without scanning the frame.
-    pub(crate) fn owned_projection_support(
+    pub fn owned_projection_support(
         &self,
         occurrence: ResourceOccurrenceId,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
@@ -6453,7 +6434,7 @@ impl ResourceContext {
         self
     }
 
-    pub(crate) fn unchecked_with_facts_and_occurrences(
+    pub fn unchecked_with_facts_and_occurrences(
         mut self,
         facts: impl IntoIterator<Item = ResourceFact>,
     ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
@@ -6543,7 +6524,7 @@ impl ResourceContext {
     /// Adds observation projections while recording the memory state and
     /// exact footprint used to derive each one.  This is the memory-aware
     /// counterpart to the legacy support-only API used by call packaging.
-    pub(crate) fn unchecked_with_supported_facts_from_occurrence_with_memory(
+    pub fn unchecked_with_supported_facts_from_occurrence_with_memory(
         self,
         support_occurrence: ResourceOccurrenceId,
         support: &ResourceFact,
@@ -6738,7 +6719,7 @@ impl ResourceContext {
         self
     }
 
-    pub(crate) fn without_exact_representation_for_occurrence(
+    pub fn without_exact_representation_for_occurrence(
         mut self,
         occurrence: ResourceOccurrenceId,
     ) -> Option<Self> {
@@ -6792,7 +6773,7 @@ impl ResourceContext {
             .map(|(context, inserted)| context.normalized_delta(inserted, assumptions))
     }
 
-    pub(crate) fn try_compose_with_facts_delaying_normalization(
+    pub fn try_compose_with_facts_delaying_normalization(
         self,
         facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
@@ -6805,7 +6786,7 @@ impl ResourceContext {
     /// input. Callers that publish derived projections must use this relation
     /// instead of rediscovering a support by its fact value: an equal caller
     /// authority may already be live in the destination context.
-    pub(crate) fn try_compose_with_facts_delaying_normalization_with_occurrences(
+    pub fn try_compose_with_facts_delaying_normalization_with_occurrences(
         self,
         facts: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
@@ -6868,7 +6849,7 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Result<(Self, Vec<(ResourceFact, ResourceOccurrenceId)>), ResourceContextValidityError>
     {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast =
             crate::kernel::search::FastOperationScope::enter("call entry borrow restoration");
         let (mut frame, outputs) = transfer.into_parts();
@@ -6899,7 +6880,7 @@ impl ResourceContext {
         transfer: crate::kernel::functions::ReturnedConsumedCell,
         assumptions: &PureFactContext,
     ) -> (Self, crate::kernel::functions::ReturnResourceTransfer) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("consumed cell return");
         let (mut frame, output, source, input) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
@@ -6924,7 +6905,7 @@ impl ResourceContext {
         transfer: crate::kernel::functions::FramedReturnPartition,
         assumptions: &PureFactContext,
     ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("constructed body return");
         let (frame, outputs) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
@@ -6943,7 +6924,7 @@ impl ResourceContext {
         transfer: crate::kernel::functions::ReturnedFreshAllocation,
         assumptions: &PureFactContext,
     ) -> (Self, crate::kernel::functions::ReturnResourceTransfer) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("fresh allocation return");
         let (mut frame, output, source, allocation) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
@@ -6973,7 +6954,7 @@ impl ResourceContext {
 
     /// Install the body exposed by removal of one selected held composite.
     /// Its definition supplies the relationship with the retained frame.
-    pub(crate) fn install_established_partition(
+    pub fn install_established_partition(
         self,
         body: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
@@ -7043,7 +7024,7 @@ impl ResourceContext {
         body: impl IntoIterator<Item = ResourceFact>,
         assumptions: &PureFactContext,
     ) -> Result<Option<Self>, ResourceContextValidityError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast =
             crate::kernel::search::FastOperationScope::enter("instance unfold frame replacement");
         let parent = ResourceFact::own(Resource::Instance(instance.clone()));
@@ -7457,7 +7438,7 @@ impl ResourceContext {
     }
 
     /// Select folded composites without materializing unrelated memory facts.
-    pub(crate) fn composite_facts(&self) -> impl Iterator<Item = &ResourceFact> {
+    pub fn composite_facts(&self) -> impl Iterator<Item = &ResourceFact> {
         let entries = self
             .storage
             .index
@@ -7535,7 +7516,7 @@ impl ResourceContext {
             let owned_entries = entries
                 .iter()
                 .filter_map(|entry| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     crate::instrumentation::record_deterministic_work(1);
                     let fact = self.fact(*entry);
                     fact.memory_own_range().map(|range| (*entry, range))
@@ -7724,7 +7705,7 @@ impl ResourceContext {
 
     /// Projects facts from a resource composition whose validity has already
     /// been established by an enclosing resource law.
-    pub(crate) fn observable_facts_assuming_valid(
+    pub fn observable_facts_assuming_valid(
         &self,
         _assumptions: &PureFactContext,
     ) -> Vec<Proposition> {
@@ -8426,7 +8407,7 @@ impl ResourceContext {
     /// when no single supplier suffices. Nonmemory resources use their local
     /// exact/shape indexes. Neither route materializes unrelated holdings;
     /// persistent edits preserve this context's mutation ancestry.
-    pub(crate) fn without_fact_incrementally(
+    pub fn without_fact_incrementally(
         self,
         fact: &ResourceFact,
         assumptions: &PureFactContext,
@@ -9008,7 +8989,7 @@ impl ResourceContext {
         }
     }
 
-    pub(crate) fn without_exact_representation(mut self, fact: &ResourceFact) -> Option<Self> {
+    pub fn without_exact_representation(mut self, fact: &ResourceFact) -> Option<Self> {
         let entry = *self.storage.index.exact.get(fact)?.iter().next()?;
         self.remove_entry(entry);
         Some(self)
@@ -9494,7 +9475,7 @@ impl ResourceContext {
         self,
         assumptions: &PureFactContext,
     ) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter(
             "bounded constructed return normalization",
         );
@@ -9561,7 +9542,7 @@ impl ResourceContext {
                 }
             })
             .collect::<Vec<_>>();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         WHOLE_NORMALIZATION_FACTS.with(|count| count.set(count.get() + retained.len()));
         let mut slots = retained.iter().cloned().map(Some).collect::<Vec<_>>();
         let mut index = ResourceNormalizationIndex {
@@ -10380,11 +10361,11 @@ fn algebraic_pointer_arguments(arguments: &ResourceArguments) -> impl Iterator<I
 /// Coalesce an explicit description list without constructing ownership or
 /// resource indexes. This is representation only: callers retain the source
 /// partition/occurrence evidence, and no ambient context is inspected.
-pub(crate) fn coalesce_written_resource_descriptions(
+pub fn coalesce_written_resource_descriptions(
     facts: Vec<ResourceFact>,
     assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast = crate::kernel::search::FastOperationScope::enter(
         "bounded constructed description normalization",
     );
@@ -13896,7 +13877,7 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
     viewed: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast = crate::kernel::search::FastOperationScope::enter("contract entry view overlap");
     let wide = owned.has_wide_bounds() || viewed.has_wide_bounds();
     let overlap = |left: &MemoryRange, right: &MemoryRange| {
@@ -13959,7 +13940,7 @@ fn memory_ranges_proven_overlapping_with_separation(
     if left.has_holes() || right.has_holes() {
         return false;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let _fast = crate::kernel::search::FastOperationScope::enter("selected ownership overlap");
     if memory_ranges_proven_overlapping_without_aliases(left, right, assumptions, use_separation) {
         return true;
@@ -14195,7 +14176,7 @@ impl ResourceFact {
         Self::Own(resource, Box::new(quantity.into()))
     }
 
-    pub(crate) fn has_proven_zero_quantity(&self, assumptions: &PureFactContext) -> bool {
+    pub fn has_proven_zero_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
                 .owned_quantity_stored()
@@ -14485,7 +14466,7 @@ impl ResourceFact {
         }
     }
 
-    pub(crate) fn owned_quantity_stored(&self) -> Option<&StoredMachineTerm> {
+    pub fn owned_quantity_stored(&self) -> Option<&StoredMachineTerm> {
         match self {
             Self::Own(_, quantity) => Some(quantity),
             Self::View(_) => None,
@@ -15382,7 +15363,7 @@ mod related_pointer_root_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Facts visited by whole-context normalization, for the scaling
     /// regression that keeps a plain `unfold` from renormalizing every
@@ -15390,8 +15371,8 @@ thread_local! {
     static WHOLE_NORMALIZATION_FACTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(crate) fn take_whole_normalization_facts() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_whole_normalization_facts() -> usize {
     WHOLE_NORMALIZATION_FACTS.with(|count| count.replace(0))
 }
 

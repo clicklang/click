@@ -20,7 +20,7 @@ use std::io::Write;
 
 /// One use of the word identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum WordIdentity {
+pub enum WordIdentity {
     /// A sign cast σ removed from an element index, so the operand's word
     /// stands for the cast in `int32` index coordinates (decision G1, the
     /// address-only exception; σ is a node of its own everywhere else).
@@ -111,7 +111,7 @@ fn enabled() -> bool {
 /// Records one use of the word identity at `site`. A no-op unless the
 /// audit is on, and always in a release build.
 #[inline]
-pub(crate) fn record(kind: WordIdentity, site: &'static std::panic::Location<'static>) {
+pub fn record(kind: WordIdentity, site: &'static std::panic::Location<'static>) {
     #[cfg(debug_assertions)]
     if enabled() {
         write(kind, site);

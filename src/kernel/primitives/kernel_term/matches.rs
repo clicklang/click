@@ -3,32 +3,32 @@
 //! selection or schema checking happens at this representation boundary.
 use super::*;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SCALAR_MATCH_OUTPUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelMatchArm {
-    pub(crate) variant: String,
-    pub(crate) bindings: Vec<KernelTerm>,
-    pub(crate) binding_names: BindingNames,
+    pub variant: String,
+    pub bindings: Vec<KernelTerm>,
+    pub binding_names: BindingNames,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelMatch {
-    pub(crate) result_type: KernelType,
+    pub result_type: KernelType,
     /// Scrutinee followed by arm bodies, in arm order. Declarations live
     /// in their arm scopes and are not ordinary expression children.
-    pub(crate) arguments: Vec<KernelTerm>,
-    pub(crate) arms: Vec<KernelMatchArm>,
+    pub arguments: Vec<KernelTerm>,
+    pub arms: Vec<KernelMatchArm>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelConstructor {
-    pub(crate) algebraic_type: AlgebraicType,
-    pub(crate) variant: String,
-    pub(crate) fields: Vec<KernelTerm>,
+    pub algebraic_type: AlgebraicType,
+    pub variant: String,
+    pub fields: Vec<KernelTerm>,
 }
 
 fn import_value(import: &mut KernelTermImport, value: &AlgebraicValue) -> KernelTerm {
@@ -195,11 +195,11 @@ impl KernelMatch {
                 })
     }
 
-    pub(crate) fn into_term(self) -> KernelTerm {
+    pub fn into_term(self) -> KernelTerm {
         KernelTerm::intern(self.result_type.clone(), KernelTermNode::Match(self))
     }
 
-    pub(crate) fn new(
+    pub fn new(
         result_type: KernelType,
         scrutinee: KernelTerm,
         arms: Vec<(KernelMatchArm, KernelTerm)>,
@@ -255,10 +255,7 @@ impl KernelMatch {
         Some(Self::new(KernelType::Integer, scrutinee, arms).expect("native Integer match types"))
     }
 
-    pub(crate) fn import_algebraic(
-        import: &mut KernelTermImport,
-        value: &AlgebraicTerm,
-    ) -> Option<Self> {
+    pub fn import_algebraic(import: &mut KernelTermImport, value: &AlgebraicTerm) -> Option<Self> {
         let AlgebraicTermNode::Match { scrutinee, arms } = &value.node else {
             return None;
         };
@@ -964,11 +961,11 @@ impl KernelTermImport {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl KernelMatch {
     /// The single variant declared by `test_scrutinee`. Accept a variable
     /// or a constructor so tests can change only the selected scrutinee.
-    pub(crate) fn test_arm(
+    pub fn test_arm(
         scrutinee: KernelTerm,
         bindings: Vec<KernelTerm>,
         binding_names: BindingNames,
@@ -983,7 +980,7 @@ impl KernelMatch {
     }
 
     /// A program Boolean match can contain either a logical condition or a raw byte.
-    pub(crate) fn test_boolean(body: ProgramValue) -> (KernelTerm, ProgramValue) {
+    pub fn test_boolean(body: ProgramValue) -> (KernelTerm, ProgramValue) {
         let mut import = KernelTermImport::for_exact_field_inputs();
         let scrutinee = import.algebraic(&Self::test_scrutinee(Vec::new()));
         let body = import.argument(&PureFunctionArgument::from(body));
@@ -1003,7 +1000,7 @@ impl KernelMatch {
         (root, value)
     }
 
-    pub(crate) fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {
+    pub fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {
         let key = AlgebraicValueType::Algebraic {
             name: "MatchScope".into(),
             arguments: vec![],

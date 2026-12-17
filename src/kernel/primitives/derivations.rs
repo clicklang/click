@@ -40,7 +40,7 @@ impl Theorem {
 
     /// Inspect the execution judgment, with its proof premises discharged by
     /// the caller's existing evidence checks. This returns syntax only.
-    pub(crate) fn execution_conclusion(&self) -> &Proposition {
+    pub fn execution_conclusion(&self) -> &Proposition {
         let mut conclusion = self.proposition.as_ref();
         while let Proposition::Implies(_, body) = conclusion {
             conclusion = body;
@@ -1267,7 +1267,7 @@ impl BitvectorEqualityDerivationStep {
         &self.target
     }
 
-    pub(crate) fn oriented_equality(&self) -> Proposition {
+    pub fn oriented_equality(&self) -> Proposition {
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
@@ -1338,7 +1338,7 @@ impl PureFactContext {
 /// nothing at all, which is how one `Variable` comes to name two unrelated
 /// things. Tests that build a budget over no live state say so through this
 /// impl, which is exactly [`ExecutionBudget::for_new_execution`].
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for ExecutionBudget {
     fn default() -> Self {
         Self::for_new_execution()
@@ -1522,7 +1522,7 @@ impl ExecutionBudget {
     /// [`Self::continuing_from`] instead: restarting the counter beside live
     /// state is how a loop-havocked local and a re-bound model field, or a
     /// join-abstracted pointer and a later heap block, became one `Variable`.
-    pub(crate) fn for_new_execution() -> Self {
+    pub fn for_new_execution() -> Self {
         Self::with_kernel_variable_counter(Self::KERNEL_VARIABLE_BASE)
     }
 
@@ -1535,7 +1535,7 @@ impl ExecutionBudget {
     /// result flows back into the live state, the caller reads the reached
     /// mark back with [`Self::next_kernel_variable`] and installs it with
     /// `ExecutionProofCore::advance_kernel_variable_mark`.
-    pub(crate) fn continuing_from(mark: u64) -> Self {
+    pub fn continuing_from(mark: u64) -> Self {
         Self::with_kernel_variable_counter(Self::KERNEL_VARIABLE_BASE + mark)
     }
 
@@ -1564,7 +1564,7 @@ impl ExecutionBudget {
     /// which do not carry the execution's mark. A site that genuinely has to
     /// invent an execution identity must be given that mark and use
     /// [`Self::continuing_from`]; `docs/internals/kernel.md` records why.
-    pub(crate) fn beside_live_state() -> Self {
+    pub fn beside_live_state() -> Self {
         let mut budget = Self::for_new_execution();
         budget.refuses_execution_identities = true;
         budget
@@ -1572,7 +1572,7 @@ impl ExecutionBudget {
 
     /// [`Self::for_new_execution`] under its historical name, for tests that
     /// build a budget over a state they constructed themselves.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new() -> Self {
         Self::for_new_execution()
     }
@@ -1633,7 +1633,7 @@ impl ExecutionBudget {
     }
 
     /// Adds the evaluator work inherent in one selected C statement tree.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_execution_statement_cost(self, statement: &ProgramStatement) -> Self {
         self.with_program_source_cost(execution_statement_source_cost(statement))
     }
@@ -1658,12 +1658,12 @@ impl ExecutionBudget {
         self
     }
 
-    pub(crate) fn with_next_opaque_call(mut self, next_opaque_call: u64) -> Self {
+    pub fn with_next_opaque_call(mut self, next_opaque_call: u64) -> Self {
         self.next_opaque_call = next_opaque_call;
         self
     }
 
-    pub(crate) fn next_opaque_call(&self) -> u64 {
+    pub fn next_opaque_call(&self) -> u64 {
         self.next_opaque_call
     }
 
@@ -1671,7 +1671,7 @@ impl ExecutionBudget {
     /// value a caller installs with
     /// `ExecutionProofCore::advance_kernel_variable_mark` when the
     /// evaluation's result flows back into the live state.
-    pub(crate) fn next_kernel_variable(&self) -> u64 {
+    pub fn next_kernel_variable(&self) -> u64 {
         self.next_kernel_variable - Self::KERNEL_VARIABLE_BASE
     }
 

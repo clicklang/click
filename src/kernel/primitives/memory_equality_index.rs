@@ -2069,8 +2069,8 @@ impl ResourceContext {
         projection_tests::record_context(self);
     }
 
-    #[cfg(test)]
-    pub(crate) fn memory_write_selection_is_known_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn memory_write_selection_is_known_for_test(
         &self,
         range: &MemoryRange,
         assumptions: &PureFactContext,
@@ -2171,7 +2171,7 @@ impl ResourceContext {
     /// Pair at proof boundaries, then apply only resource and class deltas.
     /// Forks share the registered input and apply only their admitted delta.
     /// Independent lineages start from raw roots; no sibling premise leaks.
-    pub(crate) fn synchronize_memory_equalities(&self, assumptions: &PureFactContext) {
+    pub fn synchronize_memory_equalities(&self, assumptions: &PureFactContext) {
         self.pair_memory_equalities(assumptions, true, None);
     }
 

@@ -253,7 +253,9 @@ fn contract_certification_calls_no_general_prover() {
     let offenders = sources
         .iter()
         .filter(|relative| {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(relative);
             std::fs::read_to_string(path)
                 .expect("certification source is readable")
                 .contains(&needle)
@@ -282,7 +284,9 @@ fn migrated_load_equality_consumers_use_recorded_dag_evidence() {
     let offenders = sources
         .iter()
         .filter(|relative| {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join(relative);
             std::fs::read_to_string(path)
                 .expect("load-equality consumer source is readable")
                 .contains(&needle)
@@ -309,7 +313,9 @@ fn kernel_source_reads_no_environment_variable() {
             }
         }
     }
-    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/kernel");
+    let kernel = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("src/kernel");
     let mut files = Vec::new();
     source_files(&kernel, &mut files);
     assert!(files.len() > 20, "the kernel source tree was not found");

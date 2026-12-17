@@ -352,7 +352,7 @@ fn shared_operand_leaf_pairs_with_policy(
 
 /// Native syntax order over retained operands. Used only where an existing
 /// explicit candidate list promises native ordering; never as a hot index key.
-pub(crate) fn machine_operand_syntax_cmp(
+pub fn machine_operand_syntax_cmp(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> std::cmp::Ordering {

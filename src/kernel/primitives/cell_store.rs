@@ -113,7 +113,7 @@ fn native_cell<'a>(
 
 /// Disjoint, non-adjacent, ascending half-open index intervals.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct IndexIntervals {
+pub struct IndexIntervals {
     intervals: HashedOrdSet<(u32, u32)>,
     count: u64,
 }
@@ -180,7 +180,7 @@ impl IndexIntervals {
 
     /// Bounded diagnostic consumers can inspect intervals without allocating
     /// or enumerating the rest of the run's holes.
-    pub(crate) fn diagnostic_intervals(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+    pub fn diagnostic_intervals(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.intervals.iter().copied()
     }
 
@@ -243,7 +243,7 @@ impl IndexIntervals {
     }
 
     /// How many intervals there are.
-    pub(crate) fn interval_count(&self) -> usize {
+    pub fn interval_count(&self) -> usize {
         self.intervals.len()
     }
 
@@ -303,7 +303,7 @@ impl IndexIntervals {
 /// element's cell holds. Part of the run's identity: two runs over the same
 /// slots whose modes differ hold different values.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum RunValueMode {
+pub enum RunValueMode {
     /// The value a seeded range stores: [`cell_run_value`] of the element's
     /// canonical load.
     Load,
@@ -485,7 +485,7 @@ impl CellRun {
     }
 
     /// How the run spells each element's value.
-    pub(crate) fn value_mode(&self) -> &RunValueMode {
+    pub fn value_mode(&self) -> &RunValueMode {
         &self.mode
     }
 
@@ -532,21 +532,21 @@ impl CellRun {
         Some((self.slot_pointer(first), bytes))
     }
 
-    pub(crate) fn base(&self) -> &Address {
+    pub fn base(&self) -> &Address {
         &self.base
     }
 
-    pub(crate) fn element_width(&self) -> u32 {
+    pub fn element_width(&self) -> u32 {
         self.element_width
     }
 
-    pub(crate) fn count(&self) -> u32 {
+    pub fn count(&self) -> u32 {
         self.count
     }
 
     /// The memory every slot's load reads.
     /// The memory the run's slots are read in; none for a constant run.
-    pub(crate) fn source(&self) -> Option<SharedMemory> {
+    pub fn source(&self) -> Option<SharedMemory> {
         self.source.as_ref().map(ProgramPoint::seen_memory)
     }
 
@@ -578,7 +578,7 @@ impl CellRun {
     }
 
     /// The C type of every slot's value.
-    pub(crate) fn element_type(&self) -> ProgramType {
+    pub fn element_type(&self) -> ProgramType {
         self.element_type
     }
 
@@ -587,7 +587,7 @@ impl CellRun {
         self.element_type.byte_width()
     }
 
-    pub(crate) fn holes(&self) -> &IndexIntervals {
+    pub fn holes(&self) -> &IndexIntervals {
         &self.holes
     }
 
@@ -1292,7 +1292,7 @@ impl Clone for CellStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many runs pointer lookups have visited on this thread: the
     /// scaling regressions' measure of a lookup, which positions in the run
@@ -2208,7 +2208,7 @@ impl CellStore {
                 // Positioning in the run map is a persistent-map lookup, as a
                 // concrete cell's is, and is not charged; a visited run that
                 // does not hold the slot is.
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 RUNS_VISITED.with(|visited| visited.set(visited.get() + 1));
                 let index = run.slot_index(pointer);
                 if index.is_none() {

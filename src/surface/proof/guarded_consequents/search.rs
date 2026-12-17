@@ -1,6 +1,6 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_guarded_consequent_closure(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -24,7 +24,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             if search_input.facts().contains(consequent)
-                || crate::kernel::search::ProofSearch::antecedent_is_refuted(search_input, guard)
+                || crate::surface::proof::ProofSearch::antecedent_is_refuted(search_input, guard)
             {
                 continue;
             }
@@ -38,7 +38,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let surface_consequent =
                 super::smart_closures::observed_native_arithmetic(consequent, &surface_consequent);
             let Some(with_guard) =
-                crate::kernel::search::ProofSearch::prove_guard(search_input, &surface_guard)?
+                crate::surface::proof::ProofSearch::prove_guard(search_input, &surface_guard)?
             else {
                 continue;
             };
@@ -74,13 +74,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return Ok(Some(rewritten));
                 }
                 if let Some(closed) =
-                    crate::kernel::search::ProofSearch::try_solve_closure(&(rewritten))?
+                    crate::surface::proof::ProofSearch::try_solve_closure(&(rewritten))?
                 {
                     return Ok(Some(closed));
                 }
             }
             if let Some(closed) =
-                crate::kernel::search::ProofSearch::try_solve_closure(&(extracted))?
+                crate::surface::proof::ProofSearch::try_solve_closure(&(extracted))?
             {
                 return Ok(Some(closed));
             }
@@ -148,7 +148,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             let mut remaining = others;
             remaining.push(surface_consequent);
-            return crate::kernel::search::ProofSearch::try_deduce(&(extracted), &remaining);
+            return crate::surface::proof::ProofSearch::try_deduce(&(extracted), &remaining);
         }
         None
     }

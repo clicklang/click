@@ -1833,8 +1833,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             _ => None,
         };
         let is_terminal_return_exit = is_return_exit || jump_target.is_some();
-        let has_retained_invariant_body =
-            context_execution.core.checked_invariant_lowerings.is_some();
+        let has_retained_invariant_body = context_execution
+            .core
+            .checked_invariant_lowerings()
+            .is_some();
         let statement_index = context_frontier.next_statement_index;
         let (closer_index, closer_source, closer_name, closer_class) =
             if let Some(step) = context_execution.presentation.invariant_closer_step {

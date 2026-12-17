@@ -858,7 +858,7 @@ fn has_integer_let(expression: &Expr) -> bool {
     false
 }
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_integer_algebra(
         input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {

@@ -12,7 +12,7 @@ use crate::kernel::{constant_i64, constant_u32, constant_u64};
 /// Whether this leaf is true by direct computation alone. A negated
 /// connective can be checked here as a leaf of the caller's structural walk.
 /// Implications and quantifiers still require their ordinary proof steps.
-pub(crate) fn computes_leaf(goal: &Proposition) -> bool {
+pub fn computes_leaf(goal: &Proposition) -> bool {
     let negated = matches!(goal, Proposition::Not(_));
     let mut goal = goal;
     let mut expected = true;
@@ -257,7 +257,7 @@ fn declared_object_ranges_separate(left: &MemoryRange, right: &MemoryRange) -> b
 /// Constant operands and reflexivity only: a bounded structural check, with
 /// no facts, affine normalization, memory walk, or equality-graph query.
 /// Unit propagation uses this intrinsic truth beside exact admitted literals.
-pub(crate) fn trivial_condition_value(field: &StoredConditionTerm) -> Option<bool> {
+pub fn trivial_condition_value(field: &StoredConditionTerm) -> Option<bool> {
     let condition = field.producer_view();
     if let Some((operator, [left, right])) = written_integer_comparison(condition) {
         return if left == right {

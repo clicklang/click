@@ -1389,7 +1389,7 @@ impl<'a> Proof<'a> {
             Some(SyntaxProposition::RangeAll { .. })
         ) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
             && introduced.proposition_obligation().is_some_and(|goal| {
-                matches!(goal.kernel(), Proposition::Implies(_, _))
+                matches!(goal.proposition(), Proposition::Implies(_, _))
                     && matches!(
                         goal.introductions.head(),
                         None | Some(crate::kernel::LoweringIntroduction::WrittenImplication)

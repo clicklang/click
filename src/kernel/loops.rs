@@ -774,7 +774,7 @@ pub(crate) fn loop_state_components_match_at_back_edge(
 }
 
 /// Validate protocol custody before forgetting a loop binder's model values.
-pub(crate) fn loop_binder_state_components_match_at_back_edge(
+pub fn loop_binder_state_components_match_at_back_edge(
     top: &ExecutionState,
     next: &ExecutionState,
     binders: &[LoopBinder],
@@ -844,7 +844,7 @@ fn check_loop_guard_custody(
 
 /// Feasible decisions at a loop head, independent of its ownership join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LoopConditionFeasibility {
+pub enum LoopConditionFeasibility {
     Unreachable,
     TrueOnly,
     FalseOnly,
@@ -861,26 +861,23 @@ impl LoopConditionFeasibility {
         }
     }
 
-    pub(crate) fn may_continue(self) -> bool {
+    pub fn may_continue(self) -> bool {
         matches!(self, Self::TrueOnly | Self::Both)
     }
 
     /// The declared measures that this boundary must read and prove.
-    pub(crate) fn required_ranking_measures(
-        self,
-        declared: &[RankingComponent],
-    ) -> &[RankingComponent] {
+    pub fn required_ranking_measures(self, declared: &[RankingComponent]) -> &[RankingComponent] {
         if self.may_continue() { declared } else { &[] }
     }
 
-    pub(crate) fn may_exit(self) -> bool {
+    pub fn may_exit(self) -> bool {
         matches!(self, Self::FalseOnly | Self::Both)
     }
 }
 
 /// Classify the selected condition once; an unresolved evaluation remains
 /// conservative and cannot itself certify an exit.
-pub(crate) fn classify_loop_condition(
+pub fn classify_loop_condition(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,
@@ -6689,7 +6686,7 @@ fn rebind_one_loop_binder_instance(
 /// already carries, which is the one arm-selection decision in Click. Cost is
 /// the selected arm's own children and the constructor's own fields; the
 /// surrounding resource context is never scanned.
-pub(crate) fn loop_structural_descent_failure(
+pub fn loop_structural_descent_failure(
     loop_head_state: &ExecutionState,
     back_edge_state: &ExecutionState,
     binders: &[LoopBinder],
@@ -8806,7 +8803,7 @@ fn with_retained_bounds(
 /// otherwise let the callee read `pair.second` through it. An empty range
 /// claims nothing. A pointer without bounds is bounded by its complete
 /// object, as before.
-pub(crate) fn memory_range_bounds_refusal(
+pub fn memory_range_bounds_refusal(
     base: &Pointer,
     range: &MemoryRange,
     assumptions: &PureFactContext,

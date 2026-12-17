@@ -5,7 +5,7 @@ use crate::kernel::proof::PersistentVector;
 use std::sync::Mutex;
 
 #[derive(Clone)]
-pub(crate) struct WholeContractRoot {
+pub struct WholeContractRoot {
     plan: WholeContractProof,
     state: Arc<Mutex<Option<RootState>>>,
     program: Option<crate::kernel::termination::ProgramBodyOwner>,
@@ -32,7 +32,7 @@ impl std::fmt::Debug for WholeContractRoot {
 
 /// A script works on a persistent fork. Dropping a failed attempt publishes
 /// neither its goal completions nor its execution metadata to its parent.
-pub(crate) struct ContractRootAttempt {
+pub struct ContractRootAttempt {
     parent: WholeContractRoot,
     root: WholeContractRoot,
 }
@@ -71,7 +71,7 @@ impl WholeContractRoot {
     }
 
     /// Open this owner's selected source loop before any of its proofs run.
-    pub(crate) fn open_loop_proof(
+    pub fn open_loop_proof(
         &self,
         index: usize,
         statement: ProgramStatement,
@@ -83,7 +83,7 @@ impl WholeContractRoot {
         &self.plan
     }
 
-    pub(crate) fn begin_attempt(&self) -> ContractRootAttempt {
+    pub fn begin_attempt(&self) -> ContractRootAttempt {
         let state = self.state.lock().expect("contract root");
         let state = state
             .as_ref()
@@ -139,7 +139,7 @@ impl WholeContractRoot {
 
     /// Complete this ordinary body root. The only refusal is an already open
     /// declared goal; packaging the completed proof introduces no checks.
-    pub(crate) fn finish(&self) -> Result<Arc<ContractBodyProof>, ContractCompletionGoal> {
+    pub fn finish(&self) -> Result<Arc<ContractBodyProof>, ContractCompletionGoal> {
         let mut state = self.state.lock().expect("contract root");
         let state = state
             .as_mut()
@@ -210,13 +210,13 @@ impl WholeContractRoot {
 }
 
 impl ContractRootAttempt {
-    pub(crate) fn root(&self) -> &WholeContractRoot {
+    pub fn root(&self) -> &WholeContractRoot {
         &self.root
     }
 
     /// Join a successfully checked script. A partial strategy never supplies
     /// path coverage for another strategy: only its fully closed cells arrive.
-    pub(crate) fn commit(self) {
+    pub fn commit(self) {
         let child = self
             .root
             .state
@@ -258,7 +258,7 @@ impl ContractRootAttempt {
 
 /// Affine successor of the ordinary outcome proof. Surface may attach its
 /// already-produced metadata, but cannot replace the execution or its root.
-pub(crate) struct CompletedContractExecution {
+pub struct CompletedContractExecution {
     execution: Arc<CheckedFunctionExecution>,
     root: Option<WholeContractRoot>,
     loop_rules: Arc<[VerifiedLoopRule]>,
@@ -275,14 +275,14 @@ impl CompletedContractExecution {
             loop_rules: Arc::from([]),
         }
     }
-    pub(crate) fn with_loop_rules(mut self, rules: Arc<[VerifiedLoopRule]>) -> Self {
+    pub fn with_loop_rules(mut self, rules: Arc<[VerifiedLoopRule]>) -> Self {
         self.loop_rules = rules;
         self
     }
-    pub(crate) fn execution(&self) -> &Arc<CheckedFunctionExecution> {
+    pub fn execution(&self) -> &Arc<CheckedFunctionExecution> {
         &self.execution
     }
-    pub(crate) fn publish(self, preferred: bool) {
+    pub fn publish(self, preferred: bool) {
         if let Some(root) = self.root {
             root.publish(self.execution, preferred, self.loop_rules);
         }

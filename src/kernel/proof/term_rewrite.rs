@@ -208,7 +208,7 @@ struct RewriteScope {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum BindingCarrier {
+pub enum BindingCarrier {
     Program,
     Integer,
     Algebraic,
@@ -459,9 +459,7 @@ pub(super) fn binding_variable(value: &AlgebraicValue) -> Option<(BindingCarrier
 }
 
 /// Read an already typed declaration without a constructor field to replace.
-pub(crate) fn typed_declaration_variable(
-    binding: &AlgebraicValue,
-) -> Option<(BindingCarrier, Variable)> {
+pub fn typed_declaration_variable(binding: &AlgebraicValue) -> Option<(BindingCarrier, Variable)> {
     typed_binding_variable(&binding.value_type(), binding)
 }
 
@@ -605,7 +603,7 @@ fn typed_field_replacement(
 }
 
 /// Read a stored program declaration without cloning its descriptor.
-pub(crate) fn program_declaration_variable(value: &ProgramValue) -> Option<Variable> {
+pub fn program_declaration_variable(value: &ProgramValue) -> Option<Variable> {
     program_value_declaration_variable(value).or_else(|| bool_binder_variable(value))
 }
 
@@ -2375,7 +2373,7 @@ fn collect_sequence_carriers(term: &SequenceTerm, variables: &mut CarrierVariabl
 /// substitution fragment.  Pure function ArrayRef states are proof-state
 /// values, so their memory field is deliberately not traversed here; only the
 /// explicit pointer expression participates in lexical freshness.
-pub(crate) struct IntegerSubstitutionVariableCollector {
+pub struct IntegerSubstitutionVariableCollector {
     carriers: CarrierVariables,
 }
 
@@ -2392,18 +2390,18 @@ impl IntegerSubstitutionVariableCollector {
     /// A collector that records no deterministic work: for a lookup whose
     /// visit is bounded by the queried proposition itself (memory states
     /// stay opaque), run beside a check that already charges for it.
-    pub(crate) fn uncharged() -> Self {
+    pub fn uncharged() -> Self {
         Self {
             carriers: CarrierVariables::default(),
         }
     }
 
     /// Select structural reads alongside lexical variables, without opening states.
-    pub(crate) fn collect_read_terms(&mut self) {
+    pub fn collect_read_terms(&mut self) {
         self.carriers.read_terms = Some(CollectedReads::default());
     }
 
-    pub(crate) fn take_read_inputs(&mut self) -> impl Iterator<Item = WrittenReadCoordinate> {
+    pub fn take_read_inputs(&mut self) -> impl Iterator<Item = WrittenReadCoordinate> {
         self.carriers
             .read_terms
             .take()
@@ -2412,7 +2410,7 @@ impl IntegerSubstitutionVariableCollector {
             .into_iter()
     }
 
-    pub(crate) fn collect(&mut self, proposition: &Proposition) {
+    pub fn collect(&mut self, proposition: &Proposition) {
         if !self.carriers.exhausted() {
             collect_integer_substitution_variables_with_carriers(proposition, &mut self.carriers);
         }
@@ -2422,7 +2420,7 @@ impl IntegerSubstitutionVariableCollector {
         self.carriers.exhausted()
     }
 
-    pub(crate) fn extend_into(&self, variables: &mut BTreeSet<Variable>) {
+    pub fn extend_into(&self, variables: &mut BTreeSet<Variable>) {
         variables.extend(self.carriers.program_values.iter().copied());
         variables.extend(self.carriers.integer.iter().copied());
         variables.extend(self.carriers.algebraic.iter().copied());
@@ -2431,7 +2429,7 @@ impl IntegerSubstitutionVariableCollector {
 
 /// Collect only pointer expressions reachable from this explicit goal. SymbolicMemory
 /// states remain opaque, just as in capture-avoiding term rewriting.
-pub(crate) fn proposition_pointer_terms(proposition: &Proposition) -> Vec<Address> {
+pub fn proposition_pointer_terms(proposition: &Proposition) -> Vec<Address> {
     let mut carriers = CarrierVariables::for_rewrite(false);
     carriers.pointer_terms = Some(Vec::new());
     collect_integer_substitution_variables_with_carriers(proposition, &mut carriers);
@@ -2947,7 +2945,7 @@ struct ApplicationRewrite {
     changed: bool,
 }
 
-pub(crate) struct TermRewrite<'a> {
+pub struct TermRewrite<'a> {
     // Comparison only: rebuild arithmetic through its assumption-free
     // identities. Ordinary equality rewrites retain the written nodes.
     comparison_arithmetic: bool,
@@ -3563,7 +3561,7 @@ impl<'a> TermRewrite<'a> {
         Some(rewritten)
     }
 
-    pub(crate) fn for_conditions(conditions: &'a HashMap<StoredConditionTerm, bool>) -> Self {
+    pub fn for_conditions(conditions: &'a HashMap<StoredConditionTerm, bool>) -> Self {
         let mut rewrite = Self::empty();
         rewrite.conditions = Some(conditions);
         rewrite
@@ -3913,7 +3911,7 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
-    pub(crate) fn conditional_guards(proposition: &Proposition) -> Vec<StoredConditionTerm> {
+    pub fn conditional_guards(proposition: &Proposition) -> Vec<StoredConditionTerm> {
         let empty = HashMap::new();
         let mut walker = TermRewrite::for_conditions(&empty);
         walker.collected_conditions = Some(Vec::new());
@@ -8175,7 +8173,7 @@ impl<'a> TermRewrite<'a> {
         )))
     }
 
-    pub(crate) fn condition(&mut self, v: &StoredConditionTerm) -> StoredConditionTerm {
+    pub fn condition(&mut self, v: &StoredConditionTerm) -> StoredConditionTerm {
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
             return StoredConditionTerm::constant(false);

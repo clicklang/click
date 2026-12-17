@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::execution_value::WrittenOperandLeaf;
 use std::sync::OnceLock;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod compound;
 mod exact_call;
 mod exact_key;
@@ -20,7 +20,7 @@ pub(super) enum WrittenWordInput {
 
 /// A word-only call owns its name and ordered producers independently of its result format.
 #[derive(Debug)]
-pub(crate) struct WrittenWordCall {
+pub struct WrittenWordCall {
     name: String,
     slots: Arc<[WrittenWordSlot]>,
     mentions_binder: bool,
@@ -69,7 +69,7 @@ impl WrittenWordCall {
             .as_ref()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn has_native_output(&self) -> bool {
         self.argument
             .get()
@@ -93,7 +93,7 @@ impl WrittenWordCall {
 
 /// A mixed call in an unsized word slot owns its selected arguments.
 #[derive(Debug)]
-pub(crate) struct WrittenMixedCall {
+pub struct WrittenMixedCall {
     name: String,
     slots: Arc<[ApplicationSlot]>,
     mentions_binder: bool,
@@ -147,15 +147,15 @@ impl WrittenMixedCall {
         (&self.name, &self.slots)
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 
-    pub(crate) fn arity(&self) -> usize {
+    pub fn arity(&self) -> usize {
         self.slots.len()
     }
 
-    pub(crate) fn argument(&self, index: usize, import: &mut KernelTermImport) -> KernelTerm {
+    pub fn argument(&self, index: usize, import: &mut KernelTermImport) -> KernelTerm {
         crate::instrumentation::record_deterministic_work(1);
         let slot = &self.slots[index];
         slot.retained_compound_machine_argument()
@@ -174,8 +174,8 @@ impl WrittenMixedCall {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_native_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_native_output(&self) -> bool {
         self.argument
             .get()
             .is_some_and(KernelTerm::has_boxed_machine_output)
@@ -225,13 +225,16 @@ impl WrittenWordInput {
 }
 
 #[derive(Debug)]
-pub(crate) enum WrittenWordSlot {
+pub enum WrittenWordSlot {
     /// A call builder already owns this argument and knows its result carrier.
     Produced(StoredMachineTerm),
     Call(WrittenWordCall),
     MixedCall(WrittenMixedCall),
     // Keep the projection check in tests without storing an exported word.
-    Leaf(WrittenOperandLeaf, #[cfg(test)] OnceLock<()>),
+    Leaf(
+        WrittenOperandLeaf,
+        #[cfg(any(test, feature = "test-support"))] OnceLock<()>,
+    ),
     Read(WrittenMachineRead, OnceLock<KernelTerm>),
     Address(Box<Address>, AddressObjectClass, OnceLock<KernelTerm>),
     IntegerConversion(SharedIntegerTerm, MachineIntegerType, OnceLock<KernelTerm>),
@@ -372,12 +375,12 @@ impl WrittenWordSlot {
     pub(super) fn leaf_slot(leaf: WrittenOperandLeaf) -> Self {
         Self::Leaf(
             leaf,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             OnceLock::new(),
         )
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::kernel) fn mixed_slot_fixture(
         name: String,
         slots: impl IntoIterator<Item = ApplicationSlot>,
@@ -419,7 +422,7 @@ impl WrittenWordSlot {
 
     /// The selected expression of an argument that has a root. Unsized
     /// calls, addresses and descriptors keep their own operand forms.
-    pub(crate) fn syntax_root(&self) -> Option<&KernelTerm> {
+    pub fn syntax_root(&self) -> Option<&KernelTerm> {
         match self {
             Self::Produced(value) => Some(value.operand_root()),
             Self::Float(root) => Some(root),
@@ -437,7 +440,7 @@ impl WrittenWordSlot {
     }
 
     /// The address this slot retains for a written `p as uint64`.
-    pub(crate) fn written_address(&self) -> Option<&Address> {
+    pub fn written_address(&self) -> Option<&Address> {
         match self {
             Self::Address(address, ..) => Some(address),
             _ => None,
@@ -673,7 +676,7 @@ fn written_constant(atom: &WrittenOperandLeaf) -> Option<KernelMachineLiteral> {
 
 impl KernelWrittenMachine {
     /// The address this written word retains for a written `p as uint64`.
-    pub(crate) fn written_address(&self) -> Option<&Address> {
+    pub fn written_address(&self) -> Option<&Address> {
         match self.source.as_ref() {
             WrittenWordInput::Word(slot) => slot.written_address(),
             WrittenWordInput::Call(_) => None,
@@ -838,7 +841,7 @@ impl KernelTerm {
     /// slot it retains. It is exactly the root that importing the word's
     /// written form would build, so a normalizer that continues on it sees
     /// the same producers the written word names.
-    pub(crate) fn opened_written_machine(&self) -> Option<KernelTerm> {
+    pub fn opened_written_machine(&self) -> Option<KernelTerm> {
         let KernelTermNode::WrittenMachine(written) = self.node() else {
             return None;
         };
@@ -1009,7 +1012,7 @@ impl KernelTermNode {
         })
     }
 
-    pub(crate) fn written_word_slot(&self) -> Option<&WrittenWordSlot> {
+    pub fn written_word_slot(&self) -> Option<&WrittenWordSlot> {
         match self.written_word_input()? {
             WrittenWordInput::Word(slot) => Some(slot),
             WrittenWordInput::Call(_) => None,
@@ -1018,7 +1021,7 @@ impl KernelTermNode {
 
     /// The retained library call a written word slot holds, when its
     /// arguments mix retained forms.
-    pub(crate) fn written_word_mixed_call(&self) -> Option<&WrittenMixedCall> {
+    pub fn written_word_mixed_call(&self) -> Option<&WrittenMixedCall> {
         match self.written_word_slot()? {
             WrittenWordSlot::MixedCall(call) => Some(call),
             _ => None,
@@ -1026,22 +1029,20 @@ impl KernelTermNode {
     }
 
     /// Inspect the guard and destination of a written Boolean cast.
-    pub(crate) fn written_word_boolean_cast(
-        &self,
-    ) -> Option<(MachineIntegerType, &StoredConditionTerm)> {
+    pub fn written_word_boolean_cast(&self) -> Option<(MachineIntegerType, &StoredConditionTerm)> {
         let WrittenWordSlot::BoolCast(destination, guard, _) = self.written_word_slot()? else {
             return None;
         };
         Some((*destination, guard))
     }
 
-    #[cfg(test)]
-    pub(crate) fn written_boolean_cast_has_native_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn written_boolean_cast_has_native_output(&self) -> bool {
         matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, held)) if held.get().is_some_and(KernelTerm::has_exported_machine_leaf))
     }
 
-    #[cfg(test)]
-    pub(crate) fn written_call_has_native_output(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn written_call_has_native_output(&self) -> bool {
         if let Self::MachineObservationInput { observation, .. } = self {
             return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.has_native_output());
         }
@@ -1051,7 +1052,7 @@ impl KernelTermNode {
 
     /// An observation may retain a call as a single argument slot. In either
     /// position its name and operands are available without opening output.
-    pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
+    pub fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
         Some(self.written_word_call_input()?.parts())
     }
 

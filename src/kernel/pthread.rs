@@ -33,9 +33,15 @@ pub(super) fn execute_paths(
             budget,
         ),
         ThreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
-        ThreadOperation::Mutex(op) => {
-            mutex_paths(state, op, arguments, assumptions, environment, budget)
-        }
+        ThreadOperation::Mutex(op) => mutex_paths(
+            state,
+            op,
+            function_name,
+            arguments,
+            assumptions,
+            environment,
+            budget,
+        ),
     }
 }
 
@@ -86,6 +92,7 @@ fn freshen_shared_mutex_payload(
 fn mutex_paths(
     state: &ExecutionState,
     op: MutexOperation,
+    function_name: &str,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
@@ -98,7 +105,7 @@ fn mutex_paths(
     let selected_is_valid = selected.is_none_or(|transport| {
         let state = op.state_binding().map(|(id, _)| id);
         let has_state = state.is_some_and(|id| transport.bindings.instance(id).is_some());
-        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == op.name())
+        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == function_name)
             && transport.arity == expected_arity
             && (initializing || state.is_none() || has_state)
             && transport.bindings.len() == op.authorities().count() + usize::from(has_state)

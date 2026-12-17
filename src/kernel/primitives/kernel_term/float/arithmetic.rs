@@ -144,17 +144,14 @@ impl KernelTerm {
         }
     }
 
-    pub(crate) fn float_negate(
-        format: KernelFloatType,
-        operand: Self,
-    ) -> Result<Self, &'static str> {
+    pub fn float_negate(format: KernelFloatType, operand: Self) -> Result<Self, &'static str> {
         let ty = KernelType::Program(format.program_type());
         if operand.ty() != &ty {
             return Err("float negation width");
         }
         Ok(Self::intern(ty, KernelTermNode::FloatNegate { operand }))
     }
-    pub(crate) fn float_binary(
+    pub fn float_binary(
         format: KernelFloatType,
         operator: FloatBinaryOperator,
         arguments: [Self; 2],
@@ -174,7 +171,7 @@ impl KernelTerm {
 }
 
 impl KernelFloatType {
-    pub(crate) fn literal_from_bits(self, bits: u64) -> KernelTerm {
+    pub fn literal_from_bits(self, bits: u64) -> KernelTerm {
         let carrier = match self {
             Self::Float32 => MachineIntegerType::Int32,
             Self::Float64 => MachineIntegerType::UInt64,
@@ -386,7 +383,7 @@ impl<'a> FloatOperandView<'a> {
             Self::Shared(root) => Some(root.node()),
         }
     }
-    pub(crate) fn arithmetic_operands(self) -> Option<&'a [KernelTerm]> {
+    pub fn arithmetic_operands(self) -> Option<&'a [KernelTerm]> {
         arithmetic_operands(self.arithmetic_node()?)
     }
 
@@ -397,7 +394,7 @@ impl<'a> FloatOperandView<'a> {
         Some(operand)
     }
 
-    pub(crate) fn negate(self) -> Option<Self> {
+    pub fn negate(self) -> Option<Self> {
         self.negated_root().map(Self::Shared)
     }
 
@@ -414,7 +411,7 @@ impl<'a> FloatOperandView<'a> {
         Some((*operator, arguments.each_ref()))
     }
 
-    pub(crate) fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
+    pub fn binary(self) -> Option<(FloatBinaryOperator, [Self; 2])> {
         let (operator, arguments) = self.binary_roots()?;
         Some((operator, arguments.map(Self::Shared)))
     }

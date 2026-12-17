@@ -6898,7 +6898,7 @@ fn common_match_surface_preserves_typed_binders_and_relowers_nested_results() {
 
 #[test]
 fn common_pointer_calls_round_trip_nested_source_calls() {
-    use crate::kernel::{AddressBase, KernelTerm, KernelTermImport, Pointer, PureFunctionArgument};
+    use crate::kernel::{AddressBase, KernelTerm, KernelTermImport, Pointer};
     let _session = crate::kernel::VerificationSession::enter();
     let declarations = "function select(p: int32*) -> int32* { p }";
     let file = parser::parse(declarations).unwrap();
@@ -6960,11 +6960,11 @@ fn common_pointer_calls_round_trip_nested_source_calls() {
             let arguments = application
                 .arguments()
                 .iter()
-                .map(|argument| match argument {
-                    crate::kernel::program_argument!(ProgramValue::Pointer(pointer)) => {
-                        Some(common(pointer))
-                    }
-                    PureFunctionArgument::ArrayRef {
+                .map(|argument| match argument.view() {
+                    crate::kernel::PureFunctionArgumentView::Program(ProgramValue::Pointer(
+                        pointer,
+                    )) => Some(common(pointer)),
+                    crate::kernel::PureFunctionArgumentView::ArrayRef {
                         point: memory,
                         pointer: ProgramValue::Pointer(pointer),
                         element_type,
@@ -10316,7 +10316,7 @@ fn narrow_symbolic_comparisons_keep_their_existing_normal_forms() {
 fn pthread_handle_words_use_c_names_and_retained_states() {
     use crate::kernel::ThreadHandleId;
     let _session = crate::kernel::VerificationSession::enter();
-    let root = crate::kernel::KernelTerm::thread_handle(ThreadHandleId(1008820));
+    let root = crate::kernel::KernelTerm::thread_handle(ThreadHandleId::for_test(1008820));
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     assert!(
         raise_kernel_term(

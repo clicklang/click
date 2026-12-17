@@ -106,7 +106,7 @@ impl StoredConditionTerm {
     }
 
     /// Apply the reductions of the selected machine format to both kinds of operand.
-    pub(crate) fn machine_compare(
+    pub fn machine_compare(
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
@@ -309,7 +309,7 @@ impl MachineBinaryOp {
     }
 
     /// Narrow ring operations reduce the result modulo the written width.
-    pub(crate) fn evaluate_narrow(
+    pub fn evaluate_narrow(
         self,
         format: MachineIntegerType,
         left: u128,
@@ -1653,7 +1653,7 @@ impl StoredConditionTerm {
     }
 
     /// The program pointer reduction compares integer-derived addresses as unsigned words.
-    pub(crate) fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
+    pub fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
         if matches!(
             left.equality_kind(right),
             PointerEqualityKind::IntegerAddress
@@ -1729,7 +1729,7 @@ impl StoredConditionTerm {
         })
     }
 
-    pub(crate) fn unsigned_word64_order_views(
+    pub fn unsigned_word64_order_views(
         relation: CompareRelation,
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
@@ -1783,8 +1783,8 @@ impl StoredConditionTerm {
 }
 
 impl ProgramType {
-    #[cfg(test)]
-    pub(crate) fn function_pointer_signature(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn function_pointer_signature(
         return_type: Self,
         parameter_types: &[Self],
     ) -> CallbackSignature {
@@ -1798,7 +1798,7 @@ impl ProgramType {
         )
     }
 
-    pub(crate) fn qualified_function_pointer_signature(
+    pub fn qualified_function_pointer_signature(
         return_type: Self,
         return_constant: bool,
         parameters: &[(Self, bool)],
@@ -1924,7 +1924,7 @@ impl ProgramType {
         MachineIntegerType::from_program_type(self).is_some_and(|ty| ty.format().bits() <= 64)
     }
 
-    pub(crate) fn is_bool_or_numeric_up_to_64_bits(self) -> bool {
+    pub fn is_bool_or_numeric_up_to_64_bits(self) -> bool {
         matches!(self, Self::Bool | Self::Float32 | Self::Float64)
             || self.is_integer_up_to_64_bits()
     }
@@ -1934,7 +1934,7 @@ impl ProgramType {
             && (self.is_bool_or_numeric_up_to_64_bits() || matches!(self, Self::Parameter(_)))
     }
 
-    pub(crate) fn is_bool_or_numeric(self) -> bool {
+    pub fn is_bool_or_numeric(self) -> bool {
         matches!(self, Self::Bool | Self::Float32 | Self::Float64)
             || MachineIntegerType::from_program_type(self).is_some()
     }
@@ -1947,14 +1947,14 @@ impl ProgramType {
             )
     }
 
-    pub(crate) fn is_object_pointer(self) -> bool {
+    pub fn is_object_pointer(self) -> bool {
         self.is_pointer() && !matches!(self, Self::FunctionPointer(_))
     }
 
     /// Whether a pointer of type `self` is a value of type `other`. `void *`
     /// converts to and from any object pointer type; so does Click's
     /// untyped [`Self::Pointer`], which states no pointee type at all.
-    pub(crate) fn pointer_types_compatible(self, other: Self) -> bool {
+    pub fn pointer_types_compatible(self, other: Self) -> bool {
         let untyped = |ty| matches!(ty, Self::VoidPointer | Self::Pointer);
         self == other
             || (self.is_object_pointer()
@@ -1962,7 +1962,7 @@ impl ProgramType {
                 && (untyped(self) || untyped(other)))
     }
 
-    pub(crate) fn pointer_to(self) -> Option<Self> {
+    pub fn pointer_to(self) -> Option<Self> {
         match self {
             Self::Parameter(parameter) => Some(Self::ParameterPointer(parameter)),
             Self::ParameterPointer(_) => None,
@@ -2029,12 +2029,12 @@ impl ProgramType {
 
     /// Whether this is a wide pointer type, whose values carry an element
     /// count ([`ProgramType::SlicePointer`]).
-    pub(crate) fn is_slice_pointer(self) -> bool {
+    pub fn is_slice_pointer(self) -> bool {
         matches!(self, Self::SlicePointer(_))
     }
 
     /// `unsigned char *` or `signed char *` (plain `char *` is one of them).
-    pub(crate) fn is_character_pointer(self) -> bool {
+    pub fn is_character_pointer(self) -> bool {
         matches!(self, Self::UInt8Pointer | Self::Int8Pointer)
     }
 
@@ -2116,7 +2116,7 @@ impl ProgramType {
         }
     }
 
-    pub(crate) fn accepts(self, value: &ProgramValue) -> bool {
+    pub fn accepts(self, value: &ProgramValue) -> bool {
         match (self, value.numeric_value()) {
             (Self::Int128, ProgramValue::Int128(term)) => MachineIntegerType::Int128
                 .accepts_wide_operand(MachineOperandView::Shared(term.operand_root())),
@@ -2268,16 +2268,16 @@ impl ProgramType {
                     || matches!(self, Self::Float32 | Self::Float64)))
     }
 
-    pub(crate) fn is_non_pointer_array(self) -> bool {
+    pub fn is_non_pointer_array(self) -> bool {
         !matches!(self, Self::PointerArray(..)) && self.array_elements().is_some()
     }
 
-    pub(crate) fn array_element_type(self) -> Option<Self> {
+    pub fn array_element_type(self) -> Option<Self> {
         self.array_elements().map(|(element, _)| element)
     }
 
     /// The element type and declared length, independent of the byte size.
-    pub(crate) fn array_elements(self) -> Option<(Self, u32)> {
+    pub fn array_elements(self) -> Option<(Self, u32)> {
         Some(match self {
             Self::Int8Array(length) => (Self::Int8, length),
             Self::UInt8Array(length) => (Self::UInt8, length),
@@ -2336,7 +2336,7 @@ impl ProgramType {
 
 /// The variable a scalar C value is, when it is exactly one: a symbolic
 /// binder's or a call result's value, not an expression over one.
-pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable> {
+pub fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(word) = numeric {
         return word.written_variable().copied();
@@ -2350,7 +2350,7 @@ pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<V
 
 impl ProgramValue {
     /// An unconstrained complete C word has identity but no pointer authority.
-    pub(crate) fn complete_word(self, identity: Address) -> Self {
+    pub fn complete_word(self, identity: Address) -> Self {
         if !matches!(self, Self::Int64(_) | Self::UInt64(_)) {
             return self;
         }
@@ -2363,7 +2363,7 @@ impl ProgramValue {
 
     /// Borrow the written operand of an ordinary machine integer.
     /// A complete pointer word requires an explicit numeric projection.
-    pub(crate) fn written_integer_root(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
+    pub fn written_integer_root(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
         let (format, root) = match self {
             Self::UInt64(word) => (MachineIntegerType::UInt64, word.operand_root()),
             Self::Int64(word) => (MachineIntegerType::Int64, word.operand_root()),
@@ -2381,30 +2381,28 @@ impl ProgramValue {
     }
 
     /// Existing view-taking consumers borrow the same typed producer.
-    pub(crate) fn written_integer_operand(
-        &self,
-    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    pub fn written_integer_operand(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         let (format, root) = self.written_integer_root()?;
         Some((format, MachineOperandView::Shared(root)))
     }
 
     /// Mathematical observation, deliberately without a representation record.
-    pub(crate) fn numeric_value(&self) -> &Self {
+    pub fn numeric_value(&self) -> &Self {
         match self {
             Self::PointerInteger(record) => record.numeric.numeric_value(),
             _ => self,
         }
     }
 
-    pub(crate) fn pointer(pointer: Address) -> Self {
+    pub fn pointer(pointer: Address) -> Self {
         Self::typed_pointer(pointer, ProgramType::Int32Pointer)
     }
 
-    pub(crate) fn typed_pointer(pointer: Address, program_type: ProgramType) -> Self {
+    pub fn typed_pointer(pointer: Address, program_type: ProgramType) -> Self {
         Self::Pointer(Pointer::new(pointer, program_type))
     }
 
-    pub(crate) fn retag_pointer(self, program_type: ProgramType) -> Self {
+    pub fn retag_pointer(self, program_type: ProgramType) -> Self {
         match self {
             Self::Pointer(pointer) => Self::Pointer(pointer.with_type(program_type)),
             value => value,
@@ -2413,7 +2411,7 @@ impl ProgramValue {
 
     /// Records the class of the object a pointer value designates; see
     /// [`Pointer::with_object_class`].
-    pub(crate) fn with_pointer_object_class(
+    pub fn with_pointer_object_class(
         self,
         object_class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
@@ -2433,7 +2431,7 @@ impl ProgramValue {
         }
     }
 
-    pub(crate) fn with_contract_pointer_object_class(
+    pub fn with_contract_pointer_object_class(
         self,
         declared: Option<crate::kernel::effective_type::CAccessClass>,
         required: Option<crate::kernel::effective_type::CAccessClass>,
@@ -2460,7 +2458,7 @@ impl ProgramValue {
         }
     }
 
-    pub(crate) fn program_type(&self) -> ProgramType {
+    pub fn program_type(&self) -> ProgramType {
         match self {
             Self::PointerInteger(record) => record.numeric.program_type(),
             Self::Parameter(term) => {
@@ -2706,7 +2704,7 @@ impl Pointer {
     }
 
     /// The selected word of the written conversion `(word) as (T *)`.
-    pub(crate) fn integer_cast_root(&self) -> Option<&KernelTerm> {
+    pub fn integer_cast_root(&self) -> Option<&KernelTerm> {
         self.shared().node().address.integer_address_root()
     }
 }
@@ -2769,7 +2767,7 @@ impl Address {
     /// operand do not intern the null block again. The one build is a fixed
     /// constant and is not charged, so a call costs the same whether or not
     /// this thread built it before.
-    pub(crate) fn null() -> Self {
+    pub fn null() -> Self {
         thread_local! {
             static NULL: Address = crate::instrumentation::without_charging(|| {
                 Address::new("null".into(), AddressOffset::constant(0))
@@ -2789,7 +2787,7 @@ impl Address {
 
     /// Numeric LP64 reconstruction. This application is only an address;
     /// a complete C word carries its independent provenance beside it.
-    pub(crate) fn from_integer_address(bits: MachineOperandView<'_>) -> Option<Self> {
+    pub fn from_integer_address(bits: MachineOperandView<'_>) -> Option<Self> {
         if bits.uint64_constant() == Some(0) {
             return Some(Self::null());
         }
@@ -2848,7 +2846,7 @@ impl Address {
         )
     }
 
-    pub(crate) fn symbolic(variable: Variable) -> Self {
+    pub fn symbolic(variable: Variable) -> Self {
         Address::new(AddressBase::Symbolic(variable), AddressOffset::constant(0))
     }
 
@@ -2868,18 +2866,18 @@ impl Address {
     /// Access observations are retained separately from this identity.
     /// A test's pointer read of a bare memory, at that memory's point.
     /// A caller with a program point uses [`Self::loaded_value_at`].
-    #[cfg(test)]
-    pub(crate) fn loaded_value(memory: &SharedMemory, address: &Address) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn loaded_value(memory: &SharedMemory, address: &Address) -> Self {
         crate::kernel::Load::at(ProgramPoint::unplaced(memory), address).address()
     }
 
     /// The pointer in the whole cell at this program point.
-    pub(crate) fn loaded_value_at(point: &ProgramPoint, address: &Address) -> Self {
+    pub fn loaded_value_at(point: &ProgramPoint, address: &Address) -> Self {
         crate::kernel::Load::at(point.pointer_read_point(address), address).address()
     }
 
     /// The pointer read at this point, or the complete pointer already stored there.
-    pub(crate) fn canonical_loaded_value(at: &ProgramPoint, address: &Address) -> Self {
+    pub fn canonical_loaded_value(at: &ProgramPoint, address: &Address) -> Self {
         if let Some(ProgramValue::Pointer(stored)) = at.seen_memory().memory().known_value(address)
         {
             return stored.address().clone();
@@ -2890,7 +2888,7 @@ impl Address {
     /// Recover the load definition and any subsequent pointer displacement.
     /// The defining address is never reconstructed from this value's block or
     /// from its pointee width.
-    pub(crate) fn as_loaded_value(&self) -> Option<LoadedPointerView> {
+    pub fn as_loaded_value(&self) -> Option<LoadedPointerView> {
         let AddressBase::Load(load) = &self.base else {
             return None;
         };
@@ -2907,7 +2905,7 @@ impl Address {
     /// variable minted for it. The value is the read's own name, whatever
     /// storage held it and whatever its pointee; `None` when `bits` is
     /// neither a load nor a registered load variable.
-    pub(crate) fn loaded_from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+    pub fn loaded_from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         let read = crate::kernel::eval::written_read_operand(operand)?;
         Some(Self::loaded_from_written_read(&read))
     }
@@ -2920,14 +2918,14 @@ impl Address {
         load.address()
     }
 
-    pub(crate) fn symbolic_function(variable: Variable) -> Self {
+    pub fn symbolic_function(variable: Variable) -> Self {
         Address::new(
             AddressBase::FunctionSymbolic(variable),
             AddressOffset::constant(0),
         )
     }
 
-    pub(crate) fn function(name: impl Into<String>) -> Self {
+    pub fn function(name: impl Into<String>) -> Self {
         Address::new(
             AddressBase::Function(name.into()),
             AddressOffset::constant(0),
@@ -2965,7 +2963,7 @@ impl Address {
         self.offset_by_elements(elements, 4)
     }
 
-    pub(crate) fn offset_by_bytes(&self, bytes: u32) -> Self {
+    pub fn offset_by_bytes(&self, bytes: u32) -> Self {
         self.with_offset(AddressOffset::add(
             self.offset.clone(),
             AddressOffset::constant(i64::from(bytes)),
@@ -2974,7 +2972,7 @@ impl Address {
 
     /// The address of a field `offset` into the object here: a byte count,
     /// or a symbolic layout's `offsetof` term added as a byte index.
-    pub(crate) fn offset_by_layout(&self, offset: super::LayoutOffset) -> Self {
+    pub fn offset_by_layout(&self, offset: super::LayoutOffset) -> Self {
         match offset {
             super::LayoutOffset::Bytes(bytes) => self.offset_by_bytes(bytes),
             super::LayoutOffset::Field(..) => self.offset_by_typed_elements(
@@ -3025,14 +3023,14 @@ impl Address {
     /// The non-constant summands of this pointer's offset, sorted. Two
     /// pointers into one block are a constant distance apart only when these
     /// agree, the split [`offset_less_base`] makes.
-    pub(crate) fn symbolic_offset_summands(&self) -> Option<Vec<AddressOffset>> {
+    pub fn symbolic_offset_summands(&self) -> Option<Vec<AddressOffset>> {
         let (summands, _) = offset_summands(&self.offset)?;
         let mut summands = summands.into_iter().cloned().collect::<Vec<_>>();
         summands.sort();
         Some(summands)
     }
 
-    pub(crate) fn offset_from_base(&self, base: &Self) -> Option<AddressOffset> {
+    pub fn offset_from_base(&self, base: &Self) -> Option<AddressOffset> {
         if self.base != base.base {
             return None;
         }
@@ -3043,7 +3041,7 @@ impl Address {
     /// elements of `byte_width` bytes: the index of a wide offset `i *
     /// byte_width`, or a nonnegative constant offset divided out. No
     /// 32-bit reading of an index takes part.
-    pub(crate) fn shared_wide_element_index_from_base(
+    pub fn shared_wide_element_index_from_base(
         &self,
         base: &Self,
         byte_width: u32,
@@ -3068,7 +3066,7 @@ impl Address {
 
     /// The signed word index of this pointer relative to `base`, modulo
     /// `2^32`. Keep the selected producer of each symbolic displacement.
-    pub(crate) fn shared_element_index_from_base_with_width(
+    pub fn shared_element_index_from_base_with_width(
         &self,
         base: &Self,
         byte_width: u32,
@@ -3874,7 +3872,7 @@ mod shift_overflow_refusal_tests {
 /// Every `using` list consults this one rule, so a premise that states such a
 /// fact needs no fact behind it wherever it is listed, and the kernel's
 /// condition decision answers the same comparisons the same way.
-pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool {
+pub fn proposition_holds_without_facts(proposition: &Proposition) -> bool {
     match proposition {
         p if let Some((actual, expected)) = p.literal_condition() => actual == expected,
         Proposition::ConditionIs(condition, value)
@@ -4068,7 +4066,7 @@ impl StoredConditionTerm {
 /// An equality or disequality with its sides swapped. `have a == b` and
 /// `have b == a` establish one fact, so a `using` premise may name either spelling of the
 /// fact the proof holds.
-pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition> {
+pub fn mirrored_equality(proposition: &Proposition) -> Option<Proposition> {
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
@@ -4104,7 +4102,7 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
 /// ([`mirrored_equality`]) is available. Every using list, and every checker
 /// that matches a theorem requirement against listed evidence, asks this and
 /// nothing else, so no site accepts a spelling another refuses.
-pub(crate) fn listed_premise_holds(
+pub fn listed_premise_holds(
     premise: &Proposition,
     available: impl Fn(&Proposition) -> bool,
 ) -> bool {

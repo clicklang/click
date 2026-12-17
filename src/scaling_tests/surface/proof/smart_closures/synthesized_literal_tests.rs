@@ -53,7 +53,7 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
             })
             .collect::<Vec<_>>();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::resolve_solve_premises(&(proof), &premises, &[])
+            crate::surface::proof::ProofSearch::resolve_solve_premises(&(proof), &premises, &[])
         });
         assert!(
             result.is_none(),
@@ -114,7 +114,7 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             let ((surface, events), work) =
                 crate::instrumentation::measure_deterministic_work(|| {
                     crate::instrumentation::collect(|| {
-                        crate::kernel::search::ProofSearch::available_surface_fact(
+                        crate::surface::proof::ProofSearch::available_surface_fact(
                             &(root),
                             &surfaces,
                             fact,

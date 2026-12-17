@@ -60,7 +60,7 @@ fn corner_order(
 
 type ResolvedIntervalBound = (SyntaxProposition, (SyntaxTerm, SyntaxTerm));
 
-impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+impl<'a> crate::surface::proof::ProofSearch<'a> {
     fn resolve_float_interval_bound(
         input: &Proof<'a>,
         bound: &Proposition,

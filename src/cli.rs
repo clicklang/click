@@ -333,19 +333,7 @@ pub fn parse_duration(source: &str) -> Result<Duration, String> {
     )?))
 }
 
-/// Formats a duration canonically so it round-trips through
-/// [`parse_duration`]: whole minutes as `Nm`, whole seconds as `Ns`, and
-/// anything else as `Nms`.
-pub fn format_duration(duration: Duration) -> String {
-    let milliseconds = duration.as_millis();
-    if milliseconds.is_multiple_of(60_000) && milliseconds != 0 {
-        format!("{}m", milliseconds / 60_000)
-    } else if milliseconds.is_multiple_of(1_000) {
-        format!("{}s", milliseconds / 1_000)
-    } else {
-        format!("{milliseconds}ms")
-    }
-}
+pub use crate::instrumentation::format_duration;
 
 /// Formats a measured duration for reports, keeping fractional precision
 /// (for example `1.250s` or `750ms`). This does not round-trip through
