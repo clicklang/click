@@ -446,7 +446,12 @@ each constructor binding in a `match`.
 
 Closing an `ensuring` fact completes that local obligation. A following
 `finish()` can still take the arm out of the join to prove its enclosing
-goal. A refutation must cover the whole arm before it can retire that goal.
+goal. In a pure arm the interpreter switches goals at the written
+`finish()` and continues on the same script cursor. It restores the last
+context covering every case of that arm, since a nested split may have
+established facts only for its survivors. For a deferred outcome the
+interpreter hands the remaining steps to the outcome checker at that point.
+A refutation must cover the whole arm before it can retire that goal.
 
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,

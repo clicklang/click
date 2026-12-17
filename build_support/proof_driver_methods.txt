@@ -54,8 +54,7 @@ run_addressed_linear_script
 run_fixed_state_fact_step
 run_linear_script
 run_proposition_arm
-complete_finishing_proposition_arm
-run_proposition_interface_arm
+join_interface
 run_joining_proposition_cases
 run_return_interface
 run_return_interface_arm
