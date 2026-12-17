@@ -3603,16 +3603,6 @@ fn collect_loops<'a>(
     for_each_numbered_child(statement, |child| collect_loops(child, loops, body_count));
 }
 
-fn for_each_numbered_child<'a>(
-    statement: &'a ProgramStatement,
-    mut visit: impl FnMut(&'a ProgramStatement),
-) {
-    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Source, |child| {
-        visit(child);
-        Ok::<_, std::convert::Infallible>(())
-    });
-}
-
 /// The loops of a certified function that certification executed to their
 /// exit, by source index.
 ///

@@ -3242,9 +3242,20 @@ pub(super) fn for_each_statement_child<'a>(
     });
 }
 
+/// Visit direct children in the order used to number source loops.
+pub(crate) fn for_each_numbered_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
 /// Loop tests distinguish the three traversals. All other statements
 /// have a single child order.
-pub(super) enum StatementOrder {
+pub(crate) enum StatementOrder {
     /// Body, source test region, update.
     Structural,
     /// Execution order, omitting pure decisions for source loop numbering.
@@ -3253,7 +3264,7 @@ pub(super) enum StatementOrder {
     Executable,
 }
 
-pub(super) fn try_for_each_statement_child<'a, E>(
+pub(crate) fn try_for_each_statement_child<'a, E>(
     statement: &'a ProgramStatement,
     order: StatementOrder,
     mut visit: impl FnMut(&'a ProgramStatement) -> Result<(), E>,

@@ -1353,25 +1353,10 @@ impl KernelLoopPaths {
             paths: &mut Vec<Option<Vec<KernelLoopStep>>>,
         ) {
             match statement {
-                ProgramStatement::Loop {
-                    test: loop_test,
-                    update,
-                    body,
-                    ..
-                } => {
-                    let test = loop_test.source_region();
+                ProgramStatement::Loop { .. } => {
                     paths.push(Some(path.clone()));
-                    // A loop inside another is not one a walk lowers alone.
-                    paths.extend(std::iter::repeat_n(
-                        None,
-                        count_kernel_loops(body)
-                            + test
-                                .as_ref()
-                                .map_or(0, |test| count_kernel_loops(&test.statement))
-                            + update
-                                .as_ref()
-                                .map_or(0, |update| count_kernel_loops(update)),
-                    ));
+                    // Only the outer loop can be lowered alone.
+                    paths.extend(std::iter::repeat_n(None, nested_loop_count(statement)));
                 }
                 ProgramStatement::Seq(statements) => {
                     for (index, statement) in statements.iter().enumerate() {
@@ -1829,84 +1814,22 @@ pub(in crate::surface) fn kernel_loop_by_index<'a>(
 ) -> Option<&'a ProgramStatement> {
     #[cfg(test)]
     LOOP_LOOKUP_NODES.with(|count| count.set(count.get() + 1));
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let loop_index = *next_loop_index;
-            *next_loop_index += 1;
-            if loop_index == target {
-                Some(statement)
-            } else {
-                test.filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
-                    .and_then(|test| kernel_loop_by_index(&test.statement, target, next_loop_index))
-                    .or_else(|| kernel_loop_by_index(body, target, next_loop_index))
-                    .or_else(|| {
-                        update.as_ref().and_then(|update| {
-                            kernel_loop_by_index(update, target, next_loop_index)
-                        })
-                    })
-                    .or_else(|| {
-                        test.filter(|test| {
-                            test.position == crate::kernel::LoopTestPosition::AfterBody
-                        })
-                        .and_then(|test| {
-                            kernel_loop_by_index(&test.statement, target, next_loop_index)
-                        })
-                    })
-            }
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        let index = *next_loop_index;
+        *next_loop_index += 1;
+        if index == target {
+            return Some(statement);
         }
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .find_map(|statement| kernel_loop_by_index(statement, target, next_loop_index)),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => kernel_loop_by_index(then_branch, target, next_loop_index)
-            .or_else(|| kernel_loop_by_index(else_branch, target, next_loop_index)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => kernel_loop_by_index(try_body, target, next_loop_index)
-            .or_else(|| kernel_loop_by_index(handler, target, next_loop_index)),
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .find_map(|case| kernel_loop_by_index(&case.body, target, next_loop_index)),
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. } => None,
-        ProgramStatement::EndAutomaticLifetimes { .. } => None,
     }
+    crate::kernel::try_for_each_statement_child(
+        statement,
+        crate::kernel::StatementOrder::Source,
+        |child| match kernel_loop_by_index(child, target, next_loop_index) {
+            Some(found) => Err(found),
+            None => Ok(()),
+        },
+    )
+    .err()
 }
 
 #[cfg(test)]
@@ -1976,26 +1899,14 @@ fn kernel_loop_replaced(
     replacement: &ProgramStatement,
 ) -> Option<ProgramStatement> {
     match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
+        ProgramStatement::Loop { .. } => {
             let index = *next;
             *next += 1;
             if index == target {
                 return Some(replacement.clone());
             }
             // A loop inside another is not one a walk lowers alone.
-            *next += count_kernel_loops(body)
-                + test
-                    .as_ref()
-                    .map_or(0, |test| count_kernel_loops(&test.statement))
-                + update
-                    .as_ref()
-                    .map_or(0, |update| count_kernel_loops(update));
+            *next += nested_loop_count(statement);
             None
         }
         ProgramStatement::Seq(statements) => {
@@ -2038,44 +1949,13 @@ fn kernel_loop_replaced(
 
 /// The loops `kernel_loop_by_index` numbers in `statement`.
 fn count_kernel_loops(statement: &ProgramStatement) -> usize {
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            1 + count_kernel_loops(body)
-                + test
-                    .as_ref()
-                    .map_or(0, |test| count_kernel_loops(&test.statement))
-                + update
-                    .as_ref()
-                    .map_or(0, |update| count_kernel_loops(update))
-        }
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .map(|statement| count_kernel_loops(statement))
-            .sum(),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => count_kernel_loops(then_branch) + count_kernel_loops(else_branch),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => count_kernel_loops(try_body) + count_kernel_loops(handler),
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .map(|case| count_kernel_loops(&case.body))
-            .sum(),
-        _ => 0,
-    }
+    usize::from(matches!(statement, ProgramStatement::Loop { .. })) + nested_loop_count(statement)
+}
+
+fn nested_loop_count(statement: &ProgramStatement) -> usize {
+    let mut count = 0;
+    crate::kernel::for_each_numbered_child(statement, |child| count += count_kernel_loops(child));
+    count
 }
 
 #[allow(clippy::too_many_arguments)]
