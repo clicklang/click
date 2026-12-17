@@ -657,87 +657,86 @@ fn fresh_acquisition_epoch() -> Result<u64, MutexTransitionError> {
 /// initialize a mutex or make a transition executable. Hidden wrapper inputs
 /// remain under the protocol freeze until their occurrences can be bound too.
 pub(super) fn bind_assumed_guard_inputs(
-    mut state: ExecutionState,
+    state: ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
-    use super::borrows::BorrowRefusal;
-    let inputs = state.resources.facts().iter().filter(|fact|
-        matches!(fact.resource(), Resource::MutexGuard(identity) if identity.epoch.is_none()))
-        .cloned().collect::<Vec<_>>();
-    if !inputs.is_empty() && (!state.preserves_mutex_protocols || state.mutex_ledger.is_some()) {
-        return Err(BorrowRefusal::InvalidEvidence);
-    }
-    for fact in inputs {
-        state
-            .resources
-            .unique_owned_occurrence_for_fact(&fact)
-            .ok_or(BorrowRefusal::MissingBacking)?;
-        let Resource::MutexGuard(identity) = fact.resource() else {
-            unreachable!()
-        };
-        // Reject ambiguous or non-unit ownership before allocating an identity.
-        if state.resources.mutex_guard_at(&identity.mutex) != Some(&fact) {
-            return Err(BorrowRefusal::MissingBacking);
-        }
-        let bound = ResourceFact::own(Resource::MutexGuard(super::MutexIdentity {
-            epoch: Some(fresh_acquisition_epoch().map_err(|_| BorrowRefusal::InvalidEvidence)?),
-            mutex: identity.mutex.clone(),
-        }));
-        let inputs = state
-            .mutex_input_reservations
-            .get_or_insert_with(MutexInputReservations::empty);
-        if inputs.guards.contains_key(&identity.mutex) {
-            return Err(BorrowRefusal::InvalidEvidence);
-        }
-        inputs.identity = MutexLedger::fresh_identity();
-        inputs.guards.insert(identity.mutex.clone(), bound.clone());
-        state.resources = state
-            .resources
-            .without_fact_delaying_normalization(&fact, assumptions)
-            .ok_or(BorrowRefusal::MissingBacking)?
-            .try_compose_with_facts_delaying_normalization([bound], assumptions)
-            .map_err(|_| BorrowRefusal::MissingBacking)?;
-    }
-    Ok(state)
+    bind_assumed_inputs(state, assumptions, AssumedInput::Guard)
 }
 
 /// Bind direct lifecycle inputs without initializing runtime storage.
 pub(super) fn bind_assumed_lifetime_inputs(
-    mut state: ExecutionState,
+    state: ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
+    bind_assumed_inputs(state, assumptions, AssumedInput::Lifetime)
+}
+
+#[derive(Clone, Copy)]
+enum AssumedInput {
+    Guard,
+    Lifetime,
+}
+
+fn bind_assumed_inputs(
+    mut state: ExecutionState,
+    assumptions: &PureFactContext,
+    kind: AssumedInput,
+) -> Result<ExecutionState, super::borrows::BorrowRefusal> {
     use super::borrows::BorrowRefusal;
-    let inputs = state.resources.facts().iter().filter(|fact|
-        matches!(fact.resource(), Resource::MutexLive(identity) if identity.epoch.is_none()))
-        .cloned().collect::<Vec<_>>();
+    use AssumedInput::{Guard, Lifetime};
+    let inputs = state
+        .resources
+        .facts()
+        .iter()
+        .filter_map(|fact| {
+            let identity = match (kind, fact.resource()) {
+                (Guard, Resource::MutexGuard(identity))
+                | (Lifetime, Resource::MutexLive(identity)) => identity,
+                _ => return None,
+            };
+            identity
+                .epoch
+                .is_none()
+                .then(|| (fact.clone(), identity.mutex.clone()))
+        })
+        .collect::<Vec<_>>();
     if !inputs.is_empty() && (!state.preserves_mutex_protocols || state.mutex_ledger.is_some()) {
         return Err(BorrowRefusal::InvalidEvidence);
     }
-    for fact in inputs {
+    for (fact, mutex) in inputs {
         state
             .resources
             .unique_owned_occurrence_for_fact(&fact)
             .ok_or(BorrowRefusal::MissingBacking)?;
-        let Resource::MutexLive(identity) = fact.resource() else {
-            unreachable!()
-        };
         // Reject ambiguous or non-unit ownership before allocating an identity.
-        if state.resources.mutex_live_at(&identity.mutex) != Some(&fact) {
+        let owned = match kind {
+            Guard => state.resources.mutex_guard_at(&mutex),
+            Lifetime => state.resources.mutex_live_at(&mutex),
+        };
+        if owned != Some(&fact) {
             return Err(BorrowRefusal::MissingBacking);
         }
-        let bound = MutexInitializationId::fresh()
-            .map_err(|_| BorrowRefusal::IdentitySpaceExhausted)?
-            .description(&identity.mutex);
+        let bound = match kind {
+            Guard => ResourceFact::own(Resource::MutexGuard(super::MutexIdentity {
+                epoch: Some(fresh_acquisition_epoch().map_err(|_| BorrowRefusal::InvalidEvidence)?),
+                mutex: mutex.clone(),
+            })),
+            Lifetime => MutexInitializationId::fresh()
+                .map_err(|_| BorrowRefusal::IdentitySpaceExhausted)?
+                .description(&mutex),
+        };
         let inputs = state
             .mutex_input_reservations
             .get_or_insert_with(MutexInputReservations::empty);
-        if inputs.lifetimes.contains_key(&identity.mutex) {
+        let reservations = match kind {
+            Guard => &mut inputs.guards,
+            Lifetime => &mut inputs.lifetimes,
+        };
+        if reservations.contains_key(&mutex) {
             return Err(BorrowRefusal::InvalidEvidence);
         }
         inputs.identity = MutexLedger::fresh_identity();
-        inputs
-            .lifetimes
-            .insert(identity.mutex.clone(), bound.clone());
+        reservations.insert(mutex, bound.clone());
         state.resources = state
             .resources
             .without_fact_delaying_normalization(&fact, assumptions)
