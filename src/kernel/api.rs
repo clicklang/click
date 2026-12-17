@@ -3242,6 +3242,17 @@ pub(crate) fn for_each_statement_child<'a>(
     });
 }
 
+/// Stop at the first immediate child that matches, in structural order.
+pub(crate) fn any_statement_child(
+    statement: &ProgramStatement,
+    mut matches: impl FnMut(&ProgramStatement) -> bool,
+) -> bool {
+    try_for_each_statement_child(statement, StatementOrder::Structural, |child| {
+        if matches(child) { Err(()) } else { Ok(()) }
+    })
+    .is_err()
+}
+
 /// Visit direct children in the order used to number source loops.
 pub(crate) fn for_each_numbered_child<'a>(
     statement: &'a ProgramStatement,

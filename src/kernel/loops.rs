@@ -8365,46 +8365,14 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CopyAggregate { .. }
         | ProgramStatement::InitializeScalarArray { .. }
         | ProgramStatement::Update { .. } => true,
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .any(|statement| statement_may_write_memory(state, statement)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. }
+        | ProgramStatement::If { .. }
+        | ProgramStatement::Loop { .. }
+        | ProgramStatement::Switch { .. } => {
+            any_statement_child(statement, |child| statement_may_write_memory(state, child))
         }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_may_write_memory(state, try_body)
-                || statement_may_write_memory(state, handler)
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_may_write_memory(state, then_branch)
-                || statement_may_write_memory(state, else_branch)
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_may_write_memory(state, body)
-                || test
-                    .as_ref()
-                    .is_some_and(|test| statement_may_write_memory(state, &test.statement))
-                || update
-                    .as_ref()
-                    .is_some_and(|update| statement_may_write_memory(state, update))
-        }
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .any(|case| statement_may_write_memory(state, &case.body)),
     }
 }
 
