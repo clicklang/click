@@ -680,3 +680,42 @@ fn scoped_private_exit_checks_each_assertion_once() {
     }).count();
     assert_eq!(visits, 2);
 }
+
+/// A checked return has the same continuation ownership as explicit finish.
+/// The assertion outside the resource scope belongs only to the live path.
+#[test]
+fn resource_scope_hands_the_outer_suffix_to_one_survivor() {
+    for split in [
+        "if x == 0 { step(); } else {}",
+        "if x == 0 { finish(); step(); } else {}",
+        "cases { x != 0 => {} x == 0 => { step(); } }",
+    ] {
+        let source = format!(
+            r#"verifying "id.c";
+            resource slot(p: int32*) {{
+                field model: int32;
+                owns p[0..1];
+            }}
+            int32 id(int32* p, int32 x) {{
+                requires x != 0 or x == 0;
+                owns r: slot(p);
+                ensures result == x;
+            }} by {{
+                with(r) {{ {split} }}
+                have x != 0 by close();
+                step();
+            }}"#
+        );
+        let (result, events) = crate::instrumentation::collect(|| {
+            crate::surface::verify_c_sources(
+                &source,
+                &[("id.c", "int id(int *p, int x) { return x; }")],
+            )
+        });
+        result.unwrap_or_else(|error| panic!("{split}: {}", error.report()));
+        let visits = events.iter().filter(|event| {
+            matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
+        }).count();
+        assert_eq!(visits, 1, "{split}");
+    }
+}
