@@ -507,8 +507,12 @@ once the last arm ends. A declined operation stops traversal immediately.
 The sequence interpreter walks sibling nodes of a `maintain` block lazily.
 Each operation extends a single checked proof cursor. The driver enters
 nested regions for arms and scopes, so only nesting increases stack depth.
-At the end of an arm, a live cursor returns to the split that owns it.
-A private iteration exit retains its certificate and stops the sequence.
+As in a function proof, logical children inherit the bounded C arm's
+continuation. A written `finish()` transfers it to that child alone. At
+sequence end the shared interpreter yields a live arm to its join and a
+lexical scope to its restoration. A private exit completes the iteration
+on its own path. The loop checker records the certificate and checks the
+invariants and decrease on each back edge.
 
 The sequence interpreter retains each step’s evidence before deciding
 whether to request another step. A nested split can report private exits
