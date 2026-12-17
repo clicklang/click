@@ -112,17 +112,7 @@ fn slice_returning_calls_name_their_counts() {
         ))),
     )
     .with_contract(Vec::new(), Vec::new(), Vec::new(), Vec::new(), true);
-    let environment = ExecutionEnvironment::new()
-        .with_function(helper.clone())
-        .with_verified_function_rule(VerifiedFunctionRule {
-            pointer_result: None,
-            function: helper,
-            descent_completion: None,
-            concrete_loop_exits: None,
-            loop_semantics: LoopSemantics::Verify,
-            checked_callees: None,
-            applied_tactics: Default::default(),
-        });
+    let environment = crate::kernel::tests::verified_helper_environment(helper);
     let initial = |id: u64| {
         ProgramValue::Pointer(
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
