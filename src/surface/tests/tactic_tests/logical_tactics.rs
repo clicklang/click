@@ -951,11 +951,7 @@ fn rejects_unknown_predicate_call() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_07")]
 fn rejects_same_allocation_with_non_pointer_arguments() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let source = r#"
             verifying "identity.c";
 
@@ -1296,11 +1292,7 @@ fn unfolds_general_sorted_predicate() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_09")]
 fn verifies_click_proposition_logic() {
-    let c_source = r#"
-            int32 identity(int32 x) {
-                return x;
-            }
-        "#;
+    let c_source = IDENTITY_C;
     let click_source = r#"
             verifying "identity.c";
 

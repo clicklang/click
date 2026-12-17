@@ -2,6 +2,29 @@ use super::diagnostics::describe_contract_expression;
 use super::*;
 use crate::kernel::{AlgebraicValueType, int32};
 
+const IDENTITY_C: &str = r#"
+            int32 identity(int32 x) {
+                return x;
+            }
+        "#;
+
+const IDENTITY_C_COMPACT: &str = r#"
+        int32 identity(int32 x) {
+            return x;
+        }
+    "#;
+
+const COUNT_TO_THREE_C: &str = r#"
+            int32 count_to_three() {
+                int32 i;
+                i = 0;
+                while (i < 3) {
+                    i = i + 1;
+                }
+                return i;
+            }
+        "#;
+
 // Expansion fixtures use one-based byte columns.
 fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
     let prefix = &source[..offset];

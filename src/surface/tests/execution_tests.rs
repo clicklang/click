@@ -1186,16 +1186,7 @@ fn applied_user_theorem_completes_without_a_body_rerun() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn verified_loop_summary_completes_without_a_body_rerun() {
-    let c_source = r#"
-            int32 count_to_three() {
-                int32 i;
-                i = 0;
-                while (i < 3) {
-                    i = i + 1;
-                }
-                return i;
-            }
-        "#;
+    let c_source = COUNT_TO_THREE_C;
     let click_source = r#"
             verifying "count_to_three.c";
 
