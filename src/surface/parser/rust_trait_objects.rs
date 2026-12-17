@@ -24,8 +24,8 @@
 use super::*;
 
 use super::object_model::{
-    Interface, OBJECT_RESOURCE, ObjectModel, field_read, instance_clause, mark_refinement,
-    memory_clause, object_clauses, object_declaration, preservation_clause,
+    Interface, OBJECT_RESOURCE, ObjectCoercion, ObjectModel, field_read, mark_refinement,
+    object_clauses, object_declaration, preservation_clause, rename,
 };
 pub(super) use super::object_model::{Spanned, at, ident};
 
@@ -438,26 +438,6 @@ pub(super) fn inherited_ensure(
         },
     );
     clause
-}
-
-/// Each identifier of `map` not after a `.`, renamed.
-pub(super) fn rename(clause: &[Spanned], map: &BTreeMap<String, String>) -> Vec<Spanned> {
-    clause
-        .iter()
-        .enumerate()
-        .map(|(index, (token, position))| match token {
-            Token::Ident(name)
-                if map.contains_key(name)
-                    && !matches!(
-                        index.checked_sub(1).map(|before| &clause[before].0),
-                        Some(Token::Dot)
-                    ) =>
-            {
-                (Token::Ident(map[name].clone()), position.clone())
-            }
-            _ => (token.clone(), position.clone()),
-        })
-        .collect()
 }
 
 pub(super) fn same_tokens(left: &[Spanned], right: &[Spanned]) -> bool {
@@ -1288,21 +1268,7 @@ fn coercion_contracts(
     held: &[(String, Vec<Spanned>)],
     position: &SourcePosition,
 ) -> Vec<Spanned> {
-    let receiver = BTreeMap::from([("self".to_string(), "object".to_string())]);
-    // The resources holding the rest of the object's state go into the
-    // object with the memory, and come back out with it.
-    let resources = |verb: &str| {
-        let mut tokens = Vec::new();
-        for (name, resource) in held {
-            tokens.extend(at(position, vec![ident(verb), ident(name), Token::Colon]));
-            tokens.extend(rename(resource, &receiver));
-            tokens.push((Token::Semicolon, position.clone()));
-        }
-        tokens
-    };
-    use crate::kernel::{
-        ReferenceBindingContract, ReferenceBindingKind, RustBindingContract, RustObjectConversion,
-    };
+    use crate::kernel::{ReferenceBindingContract, RustBindingContract, RustObjectConversion};
     let conversion = RustObjectConversion {
         record: type_name.to_owned(),
         trait_name: trait_name.to_owned(),
@@ -1328,149 +1294,21 @@ fn coercion_contracts(
         tokens.extend(at(position, vec![Token::RParen, Token::LBrace]));
         tokens
     };
-    let instance = |verb: &str| instance_clause(verb, family_use(object, position), position);
-    let memory = |verb: &str| memory_clause(verb, position);
-    let mut tokens = head(ReferenceBindingKind::AcquireMutable);
-    tokens.extend(memory("consumes"));
-    tokens.extend(resources("consumes"));
-    tokens.extend(instance("produces"));
-    for (function, definition) in definitions {
-        tokens.push((ident("ensures"), position.clone()));
-        tokens.extend(field_read(None, function, position));
-        tokens.extend(at(
-            position,
-            vec![
-                Token::EqualEqual,
-                ident("old"),
-                Token::LParen,
-                Token::LParen,
-            ],
-        ));
-        tokens.extend(rename(definition, &receiver));
-        tokens.extend(at(
-            position,
-            vec![Token::RParen, Token::RParen, Token::Semicolon],
-        ));
-    }
-    tokens.push((Token::RBrace, position.clone()));
-    tokens.extend(head(ReferenceBindingKind::ReleaseMutable));
-    tokens.extend(instance("consumes"));
-    tokens.extend(memory("produces"));
-    tokens.extend(resources("produces"));
-    for (function, definition) in definitions {
-        tokens.extend(at(position, vec![ident("ensures"), Token::LParen]));
-        tokens.extend(rename(definition, &receiver));
-        tokens.extend(at(
-            position,
-            vec![
-                Token::RParen,
-                Token::EqualEqual,
-                ident("old"),
-                Token::LParen,
-            ],
-        ));
-        tokens.extend(field_read(None, function, position));
-        tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
-    }
-    tokens.push((Token::RBrace, position.clone()));
-    // Where the reference is shared, the memory stays the caller's, lent to
-    // a resource the pack produces beside the object: while the callee holds
-    // the object nothing changes the memory or hands it over again, so the
-    // caller keeps every field. The unpack gives both up.
-    let loan = Token::RustSharedReferenceLoan(std::sync::Arc::new(conversion.clone()));
-    let loan_clause = |verb: &str, from_view: bool| {
-        let mut clause = vec![
-            ident(verb),
-            loan.clone(),
-            Token::LParen,
-            ident("object"),
-            Token::RParen,
-        ];
-        if from_view {
-            clause.extend([ident("from"), Token::SharedObjectView]);
-        }
-        clause.push(Token::Semicolon);
-        at(position, clause)
-    };
-    tokens.extend(at(
+    let mut loan_type = at(position, vec![Token::Star, ident("const")]);
+    loan_type.extend(path_tokens(type_segments, &BTreeMap::new(), position));
+    ObjectCoercion {
         position,
-        vec![
-            ident("resource"),
-            loan.clone(),
-            Token::LParen,
-            ident("object"),
-            Token::Colon,
-            Token::Star,
-            ident("const"),
-        ],
-    ));
-    tokens.extend(path_tokens(type_segments, &BTreeMap::new(), position));
-    tokens.extend(at(
-        position,
-        vec![
-            Token::RParen,
-            Token::LBrace,
-            ident("views"),
-            Token::Star,
-            ident("object"),
-            Token::Semicolon,
-            Token::RBrace,
-        ],
-    ));
-    tokens.extend(head(ReferenceBindingKind::AcquireShared));
-    tokens.extend(at(
-        position,
-        vec![
-            ident("views"),
-            Token::Star,
-            ident("object"),
-            ident("as"),
-            Token::SharedObjectView,
-            Token::Semicolon,
-        ],
-    ));
-    tokens.extend(resources("consumes"));
-    tokens.extend(loan_clause("produces", true));
-    tokens.extend(instance("produces"));
-    // A definition reading a consumed resource reads it at entry.
-    let entry = if held.is_empty() {
-        Vec::new()
-    } else {
-        vec![ident("old")]
-    };
-    for (function, definition) in definitions {
-        tokens.push((ident("ensures"), position.clone()));
-        tokens.extend(field_read(None, function, position));
-        tokens.push((Token::EqualEqual, position.clone()));
-        tokens.extend(at(position, entry.clone()));
-        tokens.push((Token::LParen, position.clone()));
-        tokens.extend(rename(definition, &receiver));
-        tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
+        receiver: "self",
+        family: family_use(object, position),
+        held,
+        loan: Token::RustSharedReferenceLoan(std::sync::Arc::new(conversion.clone())),
+        loan_type,
     }
-    tokens.push((Token::RBrace, position.clone()));
-    tokens.extend(head(ReferenceBindingKind::ReleaseShared));
-    tokens.extend(loan_clause("consumes", false));
-    tokens.extend(instance("consumes"));
-    // The resources come back holding the object's state, which a shared
-    // reference kept.
-    tokens.extend(resources("produces"));
-    if !held.is_empty() {
-        for (function, definition) in definitions {
-            tokens.extend(at(position, vec![ident("ensures"), Token::LParen]));
-            tokens.extend(rename(definition, &receiver));
-            tokens.extend(at(
-                position,
-                vec![
-                    Token::RParen,
-                    Token::EqualEqual,
-                    ident("old"),
-                    Token::LParen,
-                ],
-            ));
-            tokens.extend(field_read(None, function, position));
-            tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
-        }
-    }
-    tokens.push((Token::RBrace, position.clone()));
-    tokens
+    .contracts(
+        head,
+        definitions
+            .iter()
+            .map(|(name, body)| (name.as_str(), body.as_slice())),
+        std::convert::identity,
+    )
 }

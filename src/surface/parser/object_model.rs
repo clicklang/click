@@ -146,11 +146,7 @@ pub(super) fn preservation_clause(
     (clause, inherited)
 }
 
-pub(super) fn instance_clause(
-    verb: &str,
-    family: Vec<Spanned>,
-    position: &SourcePosition,
-) -> Vec<Spanned> {
+fn instance_clause(verb: &str, family: Vec<Spanned>, position: &SourcePosition) -> Vec<Spanned> {
     let mut tokens = at(position, vec![ident(verb)]);
     tokens.extend(object_resource(None, position));
     tokens.push((Token::Colon, position.clone()));
@@ -167,7 +163,7 @@ pub(super) fn instance_clause(
     tokens
 }
 
-pub(super) fn memory_clause(verb: &str, position: &SourcePosition) -> Vec<Spanned> {
+fn memory_clause(verb: &str, position: &SourcePosition) -> Vec<Spanned> {
     at(
         position,
         vec![ident(verb), Token::Star, ident("object"), Token::Semicolon],
@@ -207,4 +203,198 @@ pub(super) fn object_clauses(
         keeps.extend(at(position, vec![Token::RParen, Token::Semicolon]));
     }
     (owns, keeps)
+}
+
+/// Each identifier of `map` not after a `.`, renamed.
+pub(super) fn rename(clause: &[Spanned], map: &BTreeMap<String, String>) -> Vec<Spanned> {
+    clause
+        .iter()
+        .enumerate()
+        .map(|(index, (token, position))| match token {
+            Token::Ident(name)
+                if map.contains_key(name)
+                    && !matches!(
+                        index.checked_sub(1).map(|before| &clause[before].0),
+                        Some(Token::Dot)
+                    ) =>
+            {
+                (Token::Ident(map[name].clone()), position.clone())
+            }
+            _ => (token.clone(), position.clone()),
+        })
+        .collect()
+}
+
+/// Language-specific spelling of the receiver, its object resource, and
+/// the loan that keeps the caller's memory available for shared access.
+pub(super) struct ObjectCoercion<'a> {
+    pub(super) position: &'a SourcePosition,
+    pub(super) receiver: &'a str,
+    pub(super) family: Vec<Spanned>,
+    pub(super) held: &'a [(String, Vec<Spanned>)],
+    pub(super) loan: Token,
+    pub(super) loan_type: Vec<Spanned>,
+}
+
+impl ObjectCoercion<'_> {
+    pub(super) fn contracts<'a>(
+        self,
+        head: impl Fn(crate::kernel::ReferenceBindingKind) -> Vec<Spanned>,
+        definitions: impl Iterator<Item = (&'a str, &'a [Spanned])> + Clone,
+        shared_return: impl Fn(Vec<Spanned>) -> Vec<Spanned>,
+    ) -> Vec<Spanned> {
+        use crate::kernel::ReferenceBindingKind;
+        let Self {
+            position,
+            receiver,
+            family,
+            held,
+            loan,
+            loan_type,
+        } = self;
+        let receiver = BTreeMap::from([(receiver.to_owned(), "object".to_string())]);
+        let resources = |verb: &str, returning_shared: bool| {
+            let mut tokens = Vec::new();
+            for (name, resource) in held {
+                tokens.extend(at(position, vec![ident(verb), ident(name), Token::Colon]));
+                let resource = rename(resource, &receiver);
+                tokens.extend(if returning_shared {
+                    shared_return(resource)
+                } else {
+                    resource
+                });
+                tokens.push((Token::Semicolon, position.clone()));
+            }
+            tokens
+        };
+        let instance = |verb: &str| instance_clause(verb, family.clone(), position);
+        let memory = |verb: &str| memory_clause(verb, position);
+        let release_fields = |tokens: &mut Vec<Spanned>| {
+            for (function, definition) in definitions.clone() {
+                tokens.extend(at(position, vec![ident("ensures"), Token::LParen]));
+                tokens.extend(rename(definition, &receiver));
+                tokens.extend(at(
+                    position,
+                    vec![
+                        Token::RParen,
+                        Token::EqualEqual,
+                        ident("old"),
+                        Token::LParen,
+                    ],
+                ));
+                tokens.extend(field_read(None, function, position));
+                tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
+            }
+        };
+        let mut tokens = head(ReferenceBindingKind::AcquireMutable);
+        tokens.extend(memory("consumes"));
+        tokens.extend(resources("consumes", false));
+        tokens.extend(instance("produces"));
+        for (function, definition) in definitions.clone() {
+            tokens.push((ident("ensures"), position.clone()));
+            tokens.extend(field_read(None, function, position));
+            tokens.extend(at(
+                position,
+                vec![
+                    Token::EqualEqual,
+                    ident("old"),
+                    Token::LParen,
+                    Token::LParen,
+                ],
+            ));
+            tokens.extend(rename(definition, &receiver));
+            tokens.extend(at(
+                position,
+                vec![Token::RParen, Token::RParen, Token::Semicolon],
+            ));
+        }
+        tokens.push((Token::RBrace, position.clone()));
+        tokens.extend(head(ReferenceBindingKind::ReleaseMutable));
+        tokens.extend(instance("consumes"));
+        tokens.extend(memory("produces"));
+        tokens.extend(resources("produces", false));
+        release_fields(&mut tokens);
+        tokens.push((Token::RBrace, position.clone()));
+        // Where the reference is shared, the memory stays the caller's, lent to
+        // a resource the pack produces beside the object: while the callee holds
+        // the object nothing changes the memory or hands it over again, so the
+        // caller keeps every field. The unpack gives both up.
+        let loan_clause = |verb: &str, from_view: bool| {
+            let mut clause = vec![
+                ident(verb),
+                loan.clone(),
+                Token::LParen,
+                ident("object"),
+                Token::RParen,
+            ];
+            if from_view {
+                clause.extend([ident("from"), Token::SharedObjectView]);
+            }
+            clause.push(Token::Semicolon);
+            at(position, clause)
+        };
+        tokens.extend(at(
+            position,
+            vec![
+                ident("resource"),
+                loan.clone(),
+                Token::LParen,
+                ident("object"),
+                Token::Colon,
+            ],
+        ));
+        tokens.extend(loan_type);
+        tokens.extend(at(
+            position,
+            vec![
+                Token::RParen,
+                Token::LBrace,
+                ident("views"),
+                Token::Star,
+                ident("object"),
+                Token::Semicolon,
+                Token::RBrace,
+            ],
+        ));
+        tokens.extend(head(ReferenceBindingKind::AcquireShared));
+        tokens.extend(at(
+            position,
+            vec![
+                ident("views"),
+                Token::Star,
+                ident("object"),
+                ident("as"),
+                Token::SharedObjectView,
+                Token::Semicolon,
+            ],
+        ));
+        tokens.extend(resources("consumes", false));
+        tokens.extend(loan_clause("produces", true));
+        tokens.extend(instance("produces"));
+        // A definition reading a consumed resource reads it at entry.
+        let entry = if held.is_empty() {
+            Vec::new()
+        } else {
+            vec![ident("old")]
+        };
+        for (function, definition) in definitions.clone() {
+            tokens.push((ident("ensures"), position.clone()));
+            tokens.extend(field_read(None, function, position));
+            tokens.push((Token::EqualEqual, position.clone()));
+            tokens.extend(at(position, entry.clone()));
+            tokens.push((Token::LParen, position.clone()));
+            tokens.extend(rename(definition, &receiver));
+            tokens.extend(at(position, vec![Token::RParen, Token::Semicolon]));
+        }
+        tokens.push((Token::RBrace, position.clone()));
+        tokens.extend(head(ReferenceBindingKind::ReleaseShared));
+        tokens.extend(loan_clause("consumes", false));
+        tokens.extend(instance("consumes"));
+        tokens.extend(resources("produces", true));
+        if !held.is_empty() {
+            release_fields(&mut tokens);
+        }
+        tokens.push((Token::RBrace, position.clone()));
+        tokens
+    }
 }
