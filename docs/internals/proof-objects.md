@@ -449,6 +449,20 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
+Live execution and deferred contract checking share the scope transition
+in `driver/branching.rs`. Live execution borrows the enclosing continuations.
+The contract checker needs to yield one operation at a time, so it keeps
+resumable frames. Each frame registers its resource restorations on entry,
+including when a returned `with` is part of a selected C branch.
+
+A running frame executes its steps and checks its join interface. At
+`finish()` the interpreter marks the nearest arm in constant time. That
+arm runs its remaining private proof and skips the interface. When it
+ends, enclosing frames run only their registered restorations, innermost
+first. No skipped tactic can open a scope. The contract closer runs after
+restoration. Expansion keeps the private proof in its arm and shows any
+named fold needed before the contract claims.
+
 Live function proofs and nested execution arms share one node dispatcher
 and sequence interpreter. The function scope retains unconsumed outcome
 tactics for the final contract check. An arm carries its enclosing split

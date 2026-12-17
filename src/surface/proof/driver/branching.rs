@@ -25,35 +25,235 @@ impl<'s, B, K> ContinuationStack<'s, B, K> {
     pub(in crate::surface::proof) fn depart<S, X>(
         &'s self,
         boundary: &'s B,
-        mut state: S,
-        mut restore: impl FnMut(S, &B) -> Result<S, X>,
+        state: S,
+        restore: impl FnMut(S, &B) -> Result<S, X>,
     ) -> Result<S, X> {
-        let mut pending = Some((boundary, self));
-        while let Some((boundary, stack)) = pending {
-            state = restore(state, boundary)?;
-            pending = stack.parent;
-        }
-        Ok(state)
+        self.walk(boundary, state, None, restore, |_, _, _| {
+            unreachable!("departing arm resumed")
+        })
     }
 
-    /// A live path resumes locally before crossing each boundary. A nested
-    /// split can take the remaining stack, so its caller cannot run it again.
+    /// A nested split can take the remaining stack so its caller cannot
+    /// resume that continuation a second time.
     pub(in crate::surface::proof) fn resume<S, X>(
         &'s self,
         boundary: &'s B,
         state: S,
         local: &K,
+        restore: impl FnMut(S, &B) -> Result<S, X>,
+        run: impl FnMut(S, &K, &mut Option<(&'s B, &'s Self)>) -> Result<S, X>,
+    ) -> Result<S, X> {
+        self.walk(boundary, state, Some(local), restore, run)
+    }
+
+    fn walk<S, X>(
+        &'s self,
+        boundary: &'s B,
+        mut state: S,
+        local: Option<&K>,
         mut restore: impl FnMut(S, &B) -> Result<S, X>,
         mut run: impl FnMut(S, &K, &mut Option<(&'s B, &'s Self)>) -> Result<S, X>,
     ) -> Result<S, X> {
+        let flow = if local.is_some() {
+            Flow::Running
+        } else {
+            Flow::Departing
+        };
+        let mut next = local;
         let mut pending = Some((boundary, self));
-        let mut state = run(state, local, &mut pending)?;
-        while let Some((boundary, stack)) = pending {
-            state = restore(state, boundary)?;
-            pending = stack.parent;
-            state = run(state, stack.next, &mut pending)?;
+        while let Some(action) = flow.next(|| next.take(), || None, || pending.take()) {
+            match action {
+                Action::Run(body) => state = run(state, body, &mut pending)?,
+                Action::Restore((boundary, stack)) => {
+                    state = restore(state, boundary)?;
+                    next = Some(stack.next);
+                    pending = stack.parent;
+                }
+            }
         }
         Ok(state)
+    }
+}
+
+/// The same lexical transition drives borrowed live continuations and
+/// suspended return proofs. A finish retains this arm's remaining steps.
+/// Crossing its boundary changes the parent to restoration only.
+#[derive(Clone, Copy, PartialEq)]
+enum Flow {
+    Running,
+    Finishing,
+    Departing,
+}
+
+enum Action<S, R> {
+    Run(S),
+    Restore(R),
+}
+
+impl Flow {
+    fn next<S, R>(
+        self,
+        step: impl FnOnce() -> Option<S>,
+        interface: impl FnOnce() -> Option<S>,
+        restore: impl FnOnce() -> Option<R>,
+    ) -> Option<Action<S, R>> {
+        if self != Self::Departing
+            && let Some(step) = step()
+        {
+            return Some(Action::Run(step));
+        }
+        if self == Self::Running
+            && let Some(check) = interface()
+        {
+            return Some(Action::Run(check));
+        }
+        restore().map(Action::Restore)
+    }
+}
+
+/// A resumable sequence for drivers that must yield each operation to a
+/// separate checker. The current arm owns its private suffix. On departure
+/// each enclosing sequence drops its remaining operations and runs just
+/// the restorations registered on entry.
+pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B> {
+    frames: Vec<SequenceFrame<'a, T, C, B>>,
+    arm: Option<usize>,
+}
+
+struct SequenceFrame<'a, T, C, B> {
+    steps: SequenceSteps<'a, T>,
+    context: C,
+    // Inline exits also occur in the operation stream. The lexical tail
+    // (an embedded scope close or final closer) runs only on unwinding.
+    restores: Vec<&'a T>,
+    tail: Option<&'a T>,
+    boundary: Option<(B, Option<usize>)>,
+    interface: Option<&'a T>,
+    flow: Flow,
+}
+
+enum SequenceSteps<'a, T> {
+    Root(std::vec::IntoIter<&'a T>),
+    Block(&'a [T]),
+}
+
+pub(in crate::surface::proof) enum SequenceEvent<'a, T, C, B> {
+    Step(&'a T, C, bool),
+    Restore(&'a T, C),
+    End(B, bool),
+}
+
+impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
+    pub(in crate::surface::proof) fn new(
+        steps: impl Iterator<Item = &'a T>,
+        context: C,
+        inherited: impl Fn(&T) -> bool,
+        tail: Option<&'a T>,
+    ) -> Self {
+        let steps: Vec<_> = steps.collect();
+        let restores = steps
+            .iter()
+            .rev()
+            .copied()
+            .filter(|step| inherited(step))
+            .collect();
+        Self {
+            frames: vec![SequenceFrame {
+                steps: SequenceSteps::Root(steps.into_iter()),
+                context,
+                restores,
+                tail,
+                boundary: None,
+                interface: None,
+                flow: Flow::Running,
+            }],
+            arm: None,
+        }
+    }
+
+    pub(in crate::surface::proof) fn enter(
+        &mut self,
+        steps: &'a [T],
+        context: C,
+        boundary: Option<B>,
+        interface: Option<&'a T>,
+    ) {
+        let boundary = boundary.map(|end| (end, self.arm.replace(self.frames.len())));
+        self.frames.push(SequenceFrame {
+            steps: SequenceSteps::Block(steps),
+            context,
+            boundary,
+            interface,
+            restores: Vec::new(),
+            tail: None,
+            flow: Flow::Running,
+        });
+    }
+
+    pub(in crate::surface::proof) fn open(
+        &mut self,
+        body: Option<&'a [T]>,
+        context: C,
+        close: &'a T,
+    ) {
+        if let Some(body) = body {
+            self.enter(body, context, None, None);
+            self.frames.last_mut().expect("new scope").tail = Some(close);
+        } else {
+            self.frames
+                .last_mut()
+                .expect("active sequence")
+                .restores
+                .push(close);
+        }
+    }
+
+    pub(in crate::surface::proof) fn finish(&mut self) -> bool {
+        let Some(arm) = self.arm else { return false };
+        self.frames[arm].flow = Flow::Finishing;
+        true
+    }
+
+    pub(in crate::surface::proof) fn next(&mut self) -> Option<SequenceEvent<'a, T, C, B>> {
+        loop {
+            let frame = self.frames.last_mut()?;
+            let exits = frame.restores.len();
+            let action = frame.flow.next(
+                || match &mut frame.steps {
+                    SequenceSteps::Root(steps) => steps.next().map(|step| (step, false)),
+                    SequenceSteps::Block(steps) => steps.split_first().map(|(step, rest)| {
+                        *steps = rest;
+                        // Count remaining operations without inspecting their syntax.
+                        (step, rest.len() > exits)
+                    }),
+                },
+                || frame.interface.take().map(|check| (check, false)),
+                || frame.restores.pop().or_else(|| frame.tail.take()),
+            );
+            match action {
+                Some(Action::Run((step, has_suffix))) => {
+                    return Some(SequenceEvent::Step(step, frame.context.clone(), has_suffix));
+                }
+                Some(Action::Restore(step)) => {
+                    return Some(SequenceEvent::Restore(step, frame.context.clone()));
+                }
+                None => {}
+            }
+            let frame = self.frames.pop().expect("active sequence");
+            let leaves = frame.flow != Flow::Running;
+            if leaves && let Some(parent) = self.frames.last_mut() {
+                parent.flow = Flow::Departing;
+            }
+            if let Some((end, parent)) = frame.boundary {
+                self.arm = parent;
+                return Some(SequenceEvent::End(end, leaves));
+            }
+        }
+    }
+
+    /// A flat stream can explicitly reach a registered scope exit.
+    pub(in crate::surface::proof) fn restored(&mut self) -> Option<&'a T> {
+        self.frames.last_mut()?.restores.pop()
     }
 }
 
@@ -381,6 +581,75 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_suffix_runs_before_inner_and_outer_restorations() {
+        let mut stack = SequenceStack::new([8, 9].iter(), (), |n| *n == 9, Some(&10));
+        assert!(!stack.finish());
+        stack.open(None, (), &7);
+        stack.enter(&[6], (), Some("outer"), Some(&99));
+        stack.open(None, (), &5);
+        stack.enter(&[1, 2], (), Some("inner"), Some(&98));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Step(1, _, _))));
+        assert!(stack.finish());
+        stack.open(None, (), &3);
+        assert!(matches!(stack.next(), Some(SequenceEvent::Step(2, _, _))));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(3, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("inner", true))
+        ));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(5, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("outer", true))
+        ));
+        for expected in [7, 9, 10] {
+            assert!(matches!(stack.next(), Some(SequenceEvent::Restore(n, _)) if *n == expected));
+        }
+        assert!(stack.next().is_none());
+    }
+
+    #[test]
+    fn continuing_sequence_checks_interface_and_resumes_once() {
+        let mut stack = SequenceStack::new([4].iter(), (), |_| false, None);
+        stack.enter(&[1], (), Some("arm"), Some(&2));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Step(1, _, _))));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Step(2, _, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("arm", false))
+        ));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Step(4, _, _))));
+        assert!(stack.next().is_none());
+    }
+
+    #[test]
+    fn an_inline_scope_exit_is_not_a_shared_suffix() {
+        let mut stack = SequenceStack::new([].iter(), (), |_| false, None);
+        stack.enter(&[1, 2], (), Some("outer"), None);
+        stack.open(None, (), &2);
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::Step(1, _, false))
+        ));
+        stack.enter(&[3], (), Some("inner"), None);
+        assert!(stack.finish());
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::Step(3, _, false))
+        ));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("inner", true))
+        ));
+        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(2, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::End("outer", true))
+        ));
+        assert!(stack.next().is_none());
+    }
 
     #[test]
     fn nested_continuations_restore_in_order_and_only_resume_live_paths() {

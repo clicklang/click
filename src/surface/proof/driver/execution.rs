@@ -1127,8 +1127,8 @@ fn deferred_post_execution_open(
         source_index,
         tactic: PostExecutionTactic::Open {
             resource: Arc::new(resource.clone()),
-            body: deferred_region_with_bindings(body, bindings, embedded)?,
-            close: Some(Arc::new(close)),
+            body: Some(deferred_region_with_bindings(body, bindings, embedded)?),
+            close: Arc::new(close),
         },
     })
 }
@@ -1144,8 +1144,8 @@ fn schedule_return_scope<'a>(
     let mut terminal = false;
     if let PostExecutionTactic::Open {
         resource,
-        body,
-        close: Some(close),
+        body: Some(body),
+        close,
     } = &step.tactic
     {
         proof = proof.defer_post_execution_source_tactic(
@@ -1153,8 +1153,8 @@ fn schedule_return_scope<'a>(
             step.source_index,
             PostExecutionTactic::Open {
                 resource: resource.clone(),
-                body: Arc::new(Vec::new()),
-                close: None,
+                body: None,
+                close: Arc::clone(close),
             },
             capture.as_deref_mut(),
         )?;

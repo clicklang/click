@@ -2092,9 +2092,10 @@ pub(super) enum PostExecutionTactic {
     ResourceStepProved(ProofTactic),
     Open {
         resource: Arc<OpenTarget>,
-        body: DeferredArm,
-        // A separately scheduled scope has its own close in the sequence.
-        close: Option<Arc<DeferredPostExecutionTactic>>,
+        // An inline scope schedules its body in the surrounding sequence.
+        // Both forms register the restoration as soon as the scope opens.
+        body: Option<DeferredArm>,
+        close: Arc<DeferredPostExecutionTactic>,
     },
     CloseOpen {
         resource: OpenTarget,
@@ -2374,7 +2375,9 @@ impl PostExecutionTactic {
                 ..
             } => vec![returned_tactics.as_slice(), threw_tactics.as_slice()],
             Self::Match { arms, .. } => arms.iter().map(|arm| arm.as_slice()).collect(),
-            Self::Open { body, .. } => vec![body.as_slice()],
+            Self::Open {
+                body: Some(body), ..
+            } => vec![body.as_slice()],
             _ => Vec::new(),
         };
         arms.into_iter().flatten()

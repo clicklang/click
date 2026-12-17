@@ -33,7 +33,7 @@ fn advance_return_sequence<'a>(
         interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
             if let PostExecutionTactic::Open {
                 resource,
-                close: None,
+                body: None,
                 ..
             } = &step.tactic
             {
