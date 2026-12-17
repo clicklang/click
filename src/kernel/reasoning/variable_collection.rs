@@ -757,35 +757,50 @@ pub(in crate::kernel) fn bitvector_same_base_nonzero_const_offset(
     false
 }
 
+/// Deep implication chains use an explicit stack. Keep binder handling
+/// specific to each collector and leave shallow recursion to collect_one.
+pub(super) fn collect_across_implications(
+    proposition: &Proposition,
+    variables: &mut BTreeSet<Variable>,
+    collect_one: fn(&Proposition, &mut BTreeSet<Variable>),
+    on_binder: fn(Variable, &mut BTreeSet<Variable>),
+) {
+    let mut current = proposition;
+    for _ in 0..=128 {
+        let Proposition::Implies(_, body) = current else {
+            return collect_one(proposition, variables);
+        };
+        current = body;
+    }
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            Proposition::And(left, right)
+            | Proposition::Or(left, right)
+            | Proposition::Implies(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            Proposition::Not(body) => pending.push(body),
+            Proposition::ForAll { var, body, .. } | Proposition::Exists { var, body, .. } => {
+                on_binder(**var, variables);
+                pending.push(body);
+            }
+            proposition => collect_one(proposition, variables),
+        }
+    }
+}
+
 pub(crate) fn collect_proposition_bitvector_variables(
     proposition: &Proposition,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let mut depth = 0;
-    let mut current = proposition;
-    while let Proposition::Implies(_, body) = current {
-        depth += 1;
-        current = body;
-    }
-    if depth > 128 {
-        let mut pending = vec![proposition];
-        while let Some(proposition) = pending.pop() {
-            match proposition {
-                Proposition::And(left, right)
-                | Proposition::Or(left, right)
-                | Proposition::Implies(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                Proposition::Not(body)
-                | Proposition::ForAll { body, .. }
-                | Proposition::Exists { body, .. } => pending.push(body),
-                proposition => collect_proposition_bitvector_variables_one(proposition, variables),
-            }
-        }
-        return;
-    }
-    collect_proposition_bitvector_variables_one(proposition, variables);
+    collect_across_implications(
+        proposition,
+        variables,
+        collect_proposition_bitvector_variables_one,
+        |_, _| {},
+    );
 }
 
 fn collect_proposition_bitvector_variables_one(

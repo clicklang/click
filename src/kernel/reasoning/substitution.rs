@@ -3205,33 +3205,14 @@ pub(in crate::kernel) fn collect_proposition_bound_variables(
     proposition: &Proposition,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let mut depth = 0;
-    let mut current = proposition;
-    while let Proposition::Implies(_, body) = current {
-        depth += 1;
-        current = body;
-    }
-    if depth > 128 {
-        let mut pending = vec![proposition];
-        while let Some(proposition) = pending.pop() {
-            match proposition {
-                Proposition::And(left, right)
-                | Proposition::Or(left, right)
-                | Proposition::Implies(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                Proposition::Not(body) => pending.push(body),
-                Proposition::ForAll { var, body, .. } | Proposition::Exists { var, body, .. } => {
-                    variables.insert(**var);
-                    pending.push(body);
-                }
-                proposition => collect_proposition_bound_variables_one(proposition, variables),
-            }
-        }
-        return;
-    }
-    collect_proposition_bound_variables_one(proposition, variables);
+    super::variable_collection::collect_across_implications(
+        proposition,
+        variables,
+        collect_proposition_bound_variables_one,
+        |var, variables| {
+            variables.insert(var);
+        },
+    );
 }
 
 fn collect_proposition_bound_variables_one(
