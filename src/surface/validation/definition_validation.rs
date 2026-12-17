@@ -1147,54 +1147,50 @@ fn validate_theorem_definition(
     }
 
     let variables = theorem_type_environment(theorem);
+    let integer_bindings: BinderSet = theorem
+        .parameters()
+        .iter()
+        .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
+        .map(|parameter| parameter.name().to_string())
+        .collect();
     validate_declaration_lambda_bindings(
         theorem.ensures(),
         &variables,
-        &theorem
-            .parameters()
-            .iter()
-            .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-            .map(|parameter| parameter.name().to_string())
-            .collect(),
+        &integer_bindings,
         click_function_types,
         &format!("declaration bindings in theorem `{}`", theorem.name()),
     )?;
-    for requirement in theorem.requires() {
-        let Some(proposition) = requirement.theorem_proposition() else {
-            return Err(ClickError::new(theorem_resource_clause_refusal(
-                theorem.name(),
-            )));
-        };
-        let proposition = &proposition;
-        reject_held_outside_execution(
-            proposition,
-            &format!("requires clause in theorem `{}`", theorem.name()),
-        )?;
+    let validate_clause = |proposition: &SyntaxProposition, clause: &str| {
+        let context = format!("{clause} clause in theorem `{}`", theorem.name());
+        reject_held_outside_execution(proposition, &context)?;
         validate_predicate_calls_in_proposition(
             proposition,
             predicates,
             click_functions,
-            &format!("requires clause in theorem `{}`", theorem.name()),
+            &context,
         )?;
         validate_contract_applications_in_proposition(
             proposition,
             contracts,
             &variables,
             click_function_types,
-            &format!("requires clause in theorem `{}`", theorem.name()),
+            &context,
         )?;
         validate_theorem_proposition_expression_types(
             proposition,
             &variables,
-            &theorem
-                .parameters()
-                .iter()
-                .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
+            &integer_bindings,
             click_function_types,
-            &format!("requires clause in theorem `{}`", theorem.name()),
-        )?;
+            &context,
+        )
+    };
+    for requirement in theorem.requires() {
+        let Some(proposition) = requirement.theorem_proposition() else {
+            return Err(ClickError::new(theorem_resource_clause_refusal(
+                theorem.name(),
+            )));
+        };
+        validate_clause(&proposition, "requires")?;
     }
 
     for ensure in theorem.ensures() {
@@ -1203,35 +1199,7 @@ fn validate_theorem_definition(
                 theorem.name(),
             )));
         };
-        reject_held_outside_execution(
-            proposition,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_predicate_calls_in_proposition(
-            proposition,
-            predicates,
-            click_functions,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_contract_applications_in_proposition(
-            proposition,
-            contracts,
-            &variables,
-            click_function_types,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
-        validate_theorem_proposition_expression_types(
-            proposition,
-            &variables,
-            &theorem
-                .parameters()
-                .iter()
-                .filter(|parameter| matches!(parameter.click_type(), ClickType::Integer))
-                .map(|parameter| parameter.name().to_string())
-                .collect(),
-            click_function_types,
-            &format!("ensures clause in theorem `{}`", theorem.name()),
-        )?;
+        validate_clause(proposition, "ensures")?;
         if theorem.executes.is_none() {
             validate_pure_theorem_proof(theorem.name(), ensure.proof())?;
         }
