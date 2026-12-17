@@ -825,6 +825,10 @@ program point. The join keeps their common facts and checks any written
 `ensuring` interface. A case that returns proves the function's claims
 in its arm. The continuing cases rejoin even when a returning case is
 written between them. See [the mixed switch example](https://github.com/clicklang/click/blob/master/mdtests/switch_joins_continuing_cases.md).
+Inside `maintain`, a switch arm can call `finish()` to prove the rest of
+the iteration privately. At the back edge it owes the loop invariant and
+decrease. Only arms that rejoin owe the switch interface
+(see `mdtests/switch_finish_maintenance.md`).
 Expansion keeps the labeled `branch` and expands the proof in each arm.
 An arm that the checked selector rules out needs no proof.
 

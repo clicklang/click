@@ -2832,6 +2832,7 @@ pub(super) fn append_loop_return_closers(
                         else_proof
                     }
                 }
+                ProofStep::Dispatch { arms, .. } => arms.get_mut(side).ok_or_else(missing)?,
                 ProofStep::Match { arms, .. } => &mut arms.get_mut(side).ok_or_else(missing)?.proof,
                 ProofStep::Loop(clause) => clause.otherwise_proof.as_mut().ok_or_else(missing)?,
                 _ => return Err(missing()),
@@ -2918,6 +2919,16 @@ pub(super) fn append_loop_return_closers(
                     visit(else_proof.steps_mut(), by_loop)?;
                 }
                 ProofStep::Open { proof, .. } => visit(proof.steps_mut(), by_loop)?,
+                ProofStep::Dispatch {
+                    arms, continuation, ..
+                } => {
+                    for arm in arms {
+                        visit(arm.steps_mut(), by_loop)?;
+                    }
+                    if let Some(proof) = continuation {
+                        visit(proof.steps_mut(), by_loop)?;
+                    }
+                }
                 ProofStep::Match {
                     arms, continuation, ..
                 } => {
@@ -3010,6 +3021,17 @@ pub(super) fn checked_loop_step(
                             .as_ref()
                             .and_then(|proof| checked_loop_step(proof.steps(), index, source))
                     })
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::Dispatch {
+                arms, continuation, ..
+            } => {
+                if let Some(found) = arms
+                    .iter()
+                    .chain(continuation.iter().map(Box::as_ref))
+                    .find_map(|arm| checked_loop_step(arm.steps(), index, source))
                 {
                     return Some(found);
                 }

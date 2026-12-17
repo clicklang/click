@@ -112,10 +112,19 @@ impl Flow {
     }
 }
 
+/// A function sequence can hand its final frontier back to the contract
+/// driver. The root of a maintenance proof must complete one iteration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnclosingGoal {
+    Function,
+    Iteration,
+}
+
 /// A live arm may inherit a bounded execution owner across logical splits.
 /// Each child has its own finish permission. Transferring the owner once
 /// lets the private suffix execute outside the original join.
 pub(in crate::surface::proof) struct LiveArm<O, E> {
+    goal: EnclosingGoal,
     owner: Option<O>,
     evidence: Option<E>,
     restore: bool,
@@ -123,8 +132,17 @@ pub(in crate::surface::proof) struct LiveArm<O, E> {
 }
 
 impl<O: Copy, E> LiveArm<O, E> {
-    pub(in crate::surface::proof) fn new(owner: Option<O>, evidence: Option<E>) -> Self {
+    pub(in crate::surface::proof) fn function(owner: Option<O>, evidence: Option<E>) -> Self {
+        Self::new(EnclosingGoal::Function, owner, evidence)
+    }
+
+    pub(in crate::surface::proof) fn iteration(owner: Option<O>, evidence: Option<E>) -> Self {
+        Self::new(EnclosingGoal::Iteration, owner, evidence)
+    }
+
+    fn new(goal: EnclosingGoal, owner: Option<O>, evidence: Option<E>) -> Self {
         Self {
+            goal,
             owner,
             evidence,
             restore: false,
@@ -133,13 +151,13 @@ impl<O: Copy, E> LiveArm<O, E> {
     }
 
     pub(in crate::surface::proof) fn child(&self, evidence: E) -> Self {
-        Self::new(self.owner, Some(evidence))
+        Self::new(self.goal, self.owner, Some(evidence))
     }
 
     pub(in crate::surface::proof) fn scope(&self) -> Self {
         Self {
             restore: true,
-            ..Self::new(self.owner, None)
+            ..Self::new(self.goal, self.owner, None)
         }
     }
 
@@ -147,11 +165,19 @@ impl<O: Copy, E> LiveArm<O, E> {
     /// leave. Only an unfinished arm can offer a live state to a join.
     /// An implicit transfer still needs the owner if a written finish
     /// has not already handed it to the checker.
-    pub(in crate::surface::proof) fn end(&mut self, transferred: bool) -> ControlFlow<Option<O>> {
-        if self.restore || (self.evidence.is_some() && !transferred) {
-            ControlFlow::Continue(())
+    pub(in crate::surface::proof) fn end<S, T>(
+        &mut self,
+        state: S,
+        transferred: bool,
+        complete: impl FnOnce(S, Option<O>) -> T,
+    ) -> ControlFlow<T, S> {
+        let owes_goal = self.flow == Flow::Finishing
+            || transferred
+            || (self.goal == EnclosingGoal::Iteration && self.evidence.is_none());
+        if self.restore || !owes_goal {
+            ControlFlow::Continue(state)
         } else {
-            ControlFlow::Break(self.owner.take())
+            ControlFlow::Break(complete(state, self.owner.take()))
         }
     }
 
@@ -163,10 +189,6 @@ impl<O: Copy, E> LiveArm<O, E> {
         let evidence = self.evidence.take()?;
         self.flow = Flow::Finishing;
         Some((self.owner.take(), evidence))
-    }
-
-    pub(in crate::surface::proof) fn finishing(&self) -> bool {
-        self.flow == Flow::Finishing
     }
 }
 
@@ -643,21 +665,55 @@ mod tests {
 
     #[test]
     fn nested_live_arms_inherit_independent_finish_permissions() {
-        let mut parent = LiveArm::new(Some(7), None::<()>);
+        let mut parent = LiveArm::iteration(Some(7), None::<()>);
         let mut left = parent.child(());
         let mut right = parent.child(());
-        assert!(parent.child(()).end(false).is_continue());
-        assert_eq!(parent.child(()).end(true), ControlFlow::Break(Some(7)));
-        assert!(left.scope().end(true).is_continue());
+        assert!(
+            parent
+                .child(())
+                .end((), false, |_, _| unreachable!())
+                .is_continue()
+        );
+        assert_eq!(
+            parent.child(()).end((), true, |_, owner| owner),
+            ControlFlow::Break(Some(7))
+        );
+        assert!(
+            left.scope()
+                .end((), true, |_, _| unreachable!())
+                .is_continue()
+        );
         assert_eq!(left.finish(), Some((Some(7), ())));
-        assert!(left.finishing());
-        assert_eq!(left.end(false), ControlFlow::Break(None));
+        assert_eq!(
+            left.end((), false, |_, owner| owner),
+            ControlFlow::Break(None)
+        );
         assert_eq!(left.owner(), None);
         assert_eq!(left.finish(), None);
         assert_eq!(right.finish(), Some((Some(7), ())));
         assert_eq!(parent.finish(), None);
-        assert!(!parent.finishing());
         assert_eq!(parent.owner(), Some(7));
+    }
+
+    #[test]
+    fn completion_belongs_to_the_enclosing_goal() {
+        let mut function = LiveArm::function(None::<()>, None::<()>);
+        let mut iteration = LiveArm::iteration(None::<()>, None::<()>);
+        assert_eq!(
+            function.end(1, false, |_, _| unreachable!()),
+            ControlFlow::<(), _>::Continue(1)
+        );
+        assert_eq!(
+            iteration.end(1, false, |state, _| state + 1),
+            ControlFlow::Break(2)
+        );
+        for mut arm in [function.child(()), iteration.child(())] {
+            arm.finish().unwrap();
+            assert_eq!(
+                arm.end(1, false, |state, _| state + 1),
+                ControlFlow::Break(2)
+            );
+        }
     }
 
     #[test]
