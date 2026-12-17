@@ -483,6 +483,25 @@ impl<'a> ProofScope<'a> {
         )
     }
 
+    pub(in crate::surface::proof) fn try_execution_switch_join(
+        &self,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| {
+                matches!(
+                    step,
+                    ProofStep::Dispatch {
+                        labels: DispatchLabels::Switch(_),
+                        ..
+                    }
+                )
+            },
+            advance,
+        )
+    }
+
     pub(in crate::surface::proof) fn try_execution_outcome_join(
         &self,
         advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
@@ -1152,6 +1171,14 @@ impl<'a> ProofScope<'a> {
         closed.certificate_since(&self.body.checkpoint())?;
         let body = closed.certificate();
         self.finish_open_terminal_split(closed, body)
+    }
+
+    /// The direct successor check already retained the partition certificate.
+    /// Both its private exits and its shared suffix restored the instance.
+    pub(in crate::surface::proof) fn finish_restored_partition(
+        &self,
+    ) -> Result<Proof<'a>, ClickError> {
+        self.finish_open_terminal_split(self.body.clone(), self.body.certificate())
     }
 
     fn finish_open_terminal_split(

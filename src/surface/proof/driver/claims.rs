@@ -4965,8 +4965,20 @@ pub(super) fn finish_ordered_proof<'a>(
         retained.steps = surface_steps_from_checked_proof(&proof)?;
         retained
     };
+    // A terminal partition owns its outcome routes even when a resource
+    // scope wraps its certificate. Its private restorations must be attached
+    // to the same leaves as the corresponding outcome proofs.
+    let mut surface_frontier = retained_surface.steps.last();
+    while let Some(ProofStep::Open {
+        proof,
+        deferred_tail: None,
+        ..
+    }) = surface_frontier
+    {
+        surface_frontier = proof.steps().last();
+    }
     let routed_by_arm = matches!(
-        retained_surface.steps.last(),
+        surface_frontier,
         Some(
             ProofStep::Match {
                 continuation: Some(_),
