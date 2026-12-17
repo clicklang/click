@@ -27,12 +27,7 @@ pub(in crate::kernel) fn declared_requirements(
     interface: &FunctionContractInterface,
 ) -> ObjectTypeRequirements {
     let mut analysis = Analysis::new(interface);
-    for proposition in interface
-        .contract_requires()
-        .iter()
-        .chain(interface.contract_ensures())
-        .chain(interface.exceptional_ensures())
-    {
+    for proposition in interface.contract_propositions() {
         analysis.visit(SpecNode::Proposition(proposition));
     }
     analysis.required

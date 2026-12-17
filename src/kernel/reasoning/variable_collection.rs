@@ -2262,21 +2262,10 @@ pub(in crate::kernel) fn collect_program_function_contract_interface_bitvector_v
     interface: &FunctionContractInterface,
     variables: &mut BTreeSet<Variable>,
 ) {
-    for resource in interface
-        .proof_parameters()
-        .iter()
-        .chain(interface.resource_requires())
-        .chain(interface.resource_ensures())
-        .chain(interface.resource_constructors())
-    {
+    for resource in interface.contract_resource_specs() {
         collect_resource_spec_bitvector_variables(resource, variables);
     }
-    for proposition in interface
-        .contract_requires()
-        .iter()
-        .chain(interface.contract_ensures())
-        .chain(interface.exceptional_ensures())
-    {
+    for proposition in interface.contract_propositions() {
         collect_spec_proposition_bitvector_variables(proposition, variables);
     }
     for segment in interface.contract_mutable() {
