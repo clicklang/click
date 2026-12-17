@@ -650,13 +650,11 @@ impl<'a> Proof<'a> {
             .and_then(|value| {
                 if crate::kernel::TypeParameterName::of(&value.algebraic_type) != expected {
                     let describe = |ty: &crate::kernel::AlgebraicType| {
-                        super::super::surface_synthesis::surface_algebraic_type(ty)
-                            .map(|application| {
-                                crate::surface::validation::describe_click_type(
-                                    &ClickType::Algebraic(application),
-                                )
-                            })
-                            .unwrap_or_else(|| ty.name.clone())
+                        let application =
+                            super::super::surface_synthesis::surface_algebraic_type(ty);
+                        crate::surface::validation::describe_click_type(&ClickType::Algebraic(
+                            application,
+                        ))
                     };
                     return Err(format!(
                         "expected {}, got {}",

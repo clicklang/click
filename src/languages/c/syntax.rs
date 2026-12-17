@@ -156,6 +156,49 @@ struct StaticAddress {
     bounds: Option<crate::kernel::SubobjectBounds>,
 }
 
+impl StaticAddress {
+    fn into_pointer_value(self, declared_type: InterfaceType) -> crate::kernel::ProgramValue {
+        crate::kernel::ProgramValue::Pointer(
+            crate::kernel::Pointer::new(self.pointer, declared_type.to_kernel_type())
+                .with_bounds(self.bounds),
+        )
+    }
+}
+
+/// Parsing resolves only the type and qualification. Linking also keeps the
+/// resolved address so the initializer can use it without a second lookup.
+fn checked_static_pointer_initializer<T>(
+    declared_type: InterfaceType,
+    declared_pointee_constant: bool,
+    initializer: &CExpression,
+    resolve: impl FnOnce(&CExpression) -> Option<(InterfaceType, bool, T)>,
+) -> Result<Option<T>, String> {
+    let target = match initializer {
+        CExpression::Int32Literal(0) => return Ok(None),
+        CExpression::AddressOf(target) => resolve(target),
+        _ => None,
+    };
+    let Some((target_type, target_is_constant, resolved)) = target else {
+        return Err("static pointer initializers currently support only null or the address of a declared object or subobject".into());
+    };
+    let Some(expected_type) = target_type.pointer_type() else {
+        return Err(String::from(
+            "static pointer initializers currently support only addresses of scalar objects or scalar subobjects",
+        ));
+    };
+    if expected_type != declared_type {
+        return Err(format!(
+            "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
+        ));
+    }
+    if target_is_constant && !declared_pointee_constant {
+        return Err(String::from(
+            "cannot discard const qualification from a pointer initializer",
+        ));
+    }
+    Ok(Some(resolved))
+}
+
 /// One string literal occurrence, with static storage and a source identity.
 /// `bytes` includes the required terminating NUL byte.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1016,24 +1059,11 @@ fn pointer_array_element(
 ) -> Option<crate::kernel::PointerArrayElement> {
     use crate::kernel::PointerArrayElement as Element;
     Some(match interface_type {
-        InterfaceType::VoidPointer => Element::Void,
         InterfaceType::CharPointer(PlainChar::Unsigned) => Element::UnsignedPlainChar,
         InterfaceType::CharPointer(PlainChar::Signed) => Element::SignedPlainChar,
         InterfaceType::CharPointerPointer(PlainChar::Unsigned) => Element::UnsignedPlainCharPointer,
         InterfaceType::CharPointerPointer(PlainChar::Signed) => Element::SignedPlainCharPointer,
-        InterfaceType::Int8Pointer => Element::Int8,
-        InterfaceType::Int16Pointer => Element::Int16,
-        InterfaceType::Int32Pointer => Element::Int32,
-        InterfaceType::UInt8Pointer => Element::UInt8,
-        InterfaceType::UInt16Pointer => Element::UInt16,
-        InterfaceType::UInt32Pointer => Element::UInt32,
-        InterfaceType::Int64Pointer(_) => Element::Int64,
-        InterfaceType::Int128Pointer => Element::Int128,
-        InterfaceType::UInt64Pointer(_) => Element::UInt64,
-        InterfaceType::UInt128Pointer => Element::UInt128,
-        InterfaceType::Float32Pointer => Element::Float32,
-        InterfaceType::Float64Pointer => Element::Float64,
-        _ => return None,
+        _ => return Element::from_pointer_type(interface_type.to_kernel_type()),
     })
 }
 
@@ -3438,10 +3468,7 @@ impl ImportedFunction {
         if address.interface_type.pointer_type()? != declared_type {
             return None;
         }
-        Some(crate::kernel::ProgramValue::Pointer(
-            crate::kernel::Pointer::new(address.pointer, declared_type.to_kernel_type())
-                .with_bounds(address.bounds),
-        ))
+        Some(address.into_pointer_value(declared_type))
     }
 
     fn validate_static_pointer_initializer(
@@ -3449,36 +3476,17 @@ impl ImportedFunction {
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
         initializer: &CExpression,
-    ) -> Result<(), CSyntaxError> {
-        if matches!(initializer, CExpression::Int32Literal(0)) {
-            return Ok(());
-        }
-        let CExpression::AddressOf(target) = initializer else {
-            return Err(CSyntaxError::new(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let Some(address) = self.static_address_expression(target) else {
-            return Err(CSyntaxError::new(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let Some(expected_type) = address.interface_type.pointer_type() else {
-            return Err(CSyntaxError::new(
-                "static pointer initializers currently support only addresses of scalar objects or scalar subobjects",
-            ));
-        };
-        if expected_type != declared_type {
-            return Err(CSyntaxError::new(format!(
-                "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
-            )));
-        }
-        if address.constant && !declared_pointee_constant {
-            return Err(CSyntaxError::new(
-                "cannot discard const qualification from a pointer initializer",
-            ));
-        }
-        Ok(())
+    ) -> Result<Option<StaticAddress>, CSyntaxError> {
+        checked_static_pointer_initializer(
+            declared_type,
+            declared_pointee_constant,
+            initializer,
+            |target| {
+                let address = self.static_address_expression(target)?;
+                Some((address.interface_type, address.constant, address))
+            },
+        )
+        .map_err(CSyntaxError::new)
     }
 
     /// Revalidates address-valued static initializers after global linkage has
@@ -3498,12 +3506,12 @@ impl ImportedFunction {
         if !global.interface_type().is_pointer() {
             return Ok(None);
         }
-        self.validate_static_pointer_initializer(
+        let address = self.validate_static_pointer_initializer(
             global.interface_type(),
             global.pointee_is_constant(),
             initializer,
         )?;
-        Ok(self.static_address_initializer_value(global.interface_type(), initializer))
+        Ok(address.map(|address| address.into_pointer_value(global.interface_type())))
     }
 
     /// An externally linked pointer array lowered against this translation
@@ -6769,33 +6777,18 @@ fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
         InterfaceType::UInt32 => CExpression::UInt32Literal(0),
         InterfaceType::Int64(_) => CExpression::Int64Literal(0),
         InterfaceType::UInt64(_) => CExpression::UInt64Literal(0),
-        InterfaceType::Int8 | InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
-            CExpression::Int32Literal(0)
-        }
         InterfaceType::Bool
+        | InterfaceType::Int8
         | InterfaceType::Int16
         | InterfaceType::Int32
-        | InterfaceType::UInt16
-        | InterfaceType::Int16Pointer
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::Int32Pointer
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_) => CExpression::Int32Literal(0),
+        | InterfaceType::UInt16 => CExpression::Int32Literal(0),
+        ty if ty.is_pointer()
+            && ty
+                .pointee_type()
+                .is_some_and(InterfaceType::is_click_pointer_element) =>
+        {
+            CExpression::Int32Literal(0)
+        }
         _ => unreachable!("zero initializer called for non-scalar field type"),
     }
 }
@@ -8666,44 +8659,23 @@ impl Parser {
         initializer.clone()
     }
 
-    fn static_address_target(&self, expression: &CExpression) -> Option<(InterfaceType, bool)> {
-        let CExpression::AddressOf(target) = expression else {
-            return None;
-        };
-        self.static_address_expression(target)
-    }
-
     fn validate_static_pointer_initializer(
         &self,
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
         initializer: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        if matches!(initializer, CExpression::Int32Literal(0)) {
-            return Ok(());
-        }
-        let Some((target_type, target_is_constant)) = self.static_address_target(initializer)
-        else {
-            return Err(self.error_here(
-                "static pointer initializers currently support only null or the address of a declared object or subobject",
-            ));
-        };
-        let Some(expected_type) = target_type.pointer_type() else {
-            return Err(self.error_here(
-                "static pointer initializers currently support only addresses of scalar objects or scalar subobjects",
-            ));
-        };
-        if expected_type != declared_type {
-            return Err(self.error_here(format!(
-                "address initializer has type `{expected_type:?}`, but `{declared_type:?}` is required"
-            )));
-        }
-        if target_is_constant && !declared_pointee_constant {
-            return Err(
-                self.error_here("cannot discard const qualification from a pointer initializer")
-            );
-        }
-        Ok(())
+        checked_static_pointer_initializer(
+            declared_type,
+            declared_pointee_constant,
+            initializer,
+            |target| {
+                self.static_address_expression(target)
+                    .map(|(ty, constant)| (ty, constant, ()))
+            },
+        )
+        .map(|_| ())
+        .map_err(|message| self.error_here(message))
     }
 
     /// A function typedef followed by a bare name declares a prototype.

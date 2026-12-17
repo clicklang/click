@@ -69,27 +69,22 @@ impl ExecutionMatchPlan {
     pub(in crate::surface::proof) fn constructor_equality(
         &self,
         index: usize,
-    ) -> Result<SyntaxProposition, ClickError> {
+    ) -> SyntaxProposition {
         let arm = &self.source.arms[index];
         let Some(Proposition::Equal(_, Term::Algebraic(constructor))) =
             self.partition.case_fact(self.case_indices[index])
         else {
             unreachable!()
         };
-        Ok(SyntaxProposition::Comparison {
+        SyntaxProposition::Comparison {
             left: self.source.scrutinee.clone(),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::AlgebraicConstructor {
                 algebraic_type: AlgebraicTypeApplication {
                     rigid: false,
-                    name: constructor.old_form().algebraic_type.name.clone(),
-                    arguments: constructor
-                        .old_form()
-                        .algebraic_type
-                        .arguments
-                        .iter()
-                        .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
-                        .collect::<Result<_, _>>()?,
+                    ..super::super::surface_synthesis::surface_algebraic_type(
+                        &constructor.old_form().algebraic_type,
+                    )
                 },
                 variant: arm.variant.clone(),
                 arguments: arm
@@ -111,7 +106,7 @@ impl ExecutionMatchPlan {
                     })
                     .collect(),
             },
-        })
+        }
     }
 
     /// The surface condition that names one side of a live-arm split: a match
@@ -491,11 +486,14 @@ impl<'a> Proof<'a> {
                             unreachable!()
                         };
                         SyntaxTerm::AlgebraicVariable {
-                            name: name.clone().into(), binder_index: variable.algebraic_binder_index().expect("a case binder is an algebraic binder") as usize,
-                            algebraic_type: AlgebraicTypeApplication {
-                                rigid: value.algebraic_type.rigid, name: value.algebraic_type.name.clone(),
-                                arguments: value.algebraic_type.arguments.iter().map(super::super::pure_theorems::click_type_from_algebraic_value_type).collect::<Result<_,_>>()?,
-                            },
+                            name: name.clone().into(),
+                            binder_index: variable
+                                .algebraic_binder_index()
+                                .expect("a case binder is an algebraic binder")
+                                as usize,
+                            algebraic_type: super::super::surface_synthesis::surface_algebraic_type(
+                                &value.algebraic_type,
+                            ),
                         }
                     }
                     AlgebraicValue::Integer(value) => {
@@ -1120,7 +1118,7 @@ impl<'a> Proof<'a> {
         locals.set_values(plan.bindings[index].clone());
         locals.set_integer_values(plan.integer_bindings[index].clone());
         let arm = &plan.source.arms[index];
-        let surface = plan.constructor_equality(index)?;
+        let surface = plan.constructor_equality(index);
         let case = plan
             .partition
             .case_fact(plan.case_indices[index])
@@ -1981,20 +1979,13 @@ impl<'a> Proof<'a> {
             return None;
         };
         let constructor_type = &constructor.old_form().algebraic_type;
-        let arguments = constructor_type
-            .arguments
-            .iter()
-            .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
-            .collect::<Result<_, _>>()
-            .ok()?;
         Some(SyntaxProposition::Comparison {
             left: source.clone(),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::AlgebraicConstructor {
                 algebraic_type: AlgebraicTypeApplication {
                     rigid: false,
-                    name: constructor_type.name.clone(),
-                    arguments,
+                    ..super::super::surface_synthesis::surface_algebraic_type(constructor_type)
                 },
                 variant: pattern.variant.clone(),
                 arguments: Vec::new(),

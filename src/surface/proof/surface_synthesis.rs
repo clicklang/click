@@ -2287,7 +2287,7 @@ fn synthesize_surface_quantified_proposition(
             let (click_type, carrier) = match sort {
                 Sort::Integer => (ClickType::Integer, folds::BinderCarrier::Integer),
                 Sort::Algebraic(algebraic_type) => (
-                    ClickType::Algebraic(surface_algebraic_type(algebraic_type)?),
+                    ClickType::Algebraic(surface_algebraic_type(algebraic_type)),
                     folds::BinderCarrier::Algebraic,
                 ),
                 _ => {
@@ -7756,7 +7756,7 @@ fn raise_kernel_term_dispatch(
                 .iter()
                 .find(|variant| variant.name == constructor.variant);
             SyntaxTerm::AlgebraicConstructor {
-                algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
+                algebraic_type: surface_algebraic_type(&constructor.algebraic_type),
                 variant: constructor.variant.clone(),
                 arguments: constructor
                     .fields
@@ -16440,7 +16440,7 @@ fn raise_held_algebraic_field(
         children: vec![],
         field: holder.field.to_string(),
         field_index: holder.field_index,
-        click_type: Some(ClickType::Algebraic(surface_algebraic_type(ty)?)),
+        click_type: Some(ClickType::Algebraic(surface_algebraic_type(ty))),
         point_scope: crate::surface::PointScope::Lexical,
     }))
 }
@@ -16967,7 +16967,7 @@ fn synthesize_surface_algebraic_unaudited(
                     field_index: holder.field_index,
                     click_type: Some(ClickType::Algebraic(surface_algebraic_type(
                         &term.algebraic_type,
-                    )?)),
+                    ))),
                     point_scope: crate::surface::PointScope::Lexical,
                 }))
             };
@@ -17021,17 +17021,16 @@ fn synthesize_surface_algebraic_unaudited(
 /// The Surface application of a kernel datatype at its type arguments.
 pub(in crate::surface) fn surface_algebraic_type(
     algebraic_type: &crate::kernel::AlgebraicType,
-) -> Option<AlgebraicTypeApplication> {
-    Some(AlgebraicTypeApplication {
+) -> AlgebraicTypeApplication {
+    AlgebraicTypeApplication {
         rigid: algebraic_type.rigid,
         name: algebraic_type.name.clone(),
         arguments: algebraic_type
             .arguments
             .iter()
-            .map(super::pure_theorems::click_type_from_algebraic_value_type)
-            .collect::<Result<_, _>>()
-            .ok()?,
-    })
+            .map(crate::surface::generics::click_type_from_algebraic_value_type)
+            .collect(),
+    }
 }
 
 /// A place in a call's prepared parameter object: the object's

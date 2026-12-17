@@ -241,31 +241,37 @@ fn input_arguments(
     parameters: &[crate::languages::interface::ImportedParameter],
     required: impl Fn(usize) -> Option<crate::kernel::effective_type::CAccessClass>,
 ) -> Result<Vec<ProgramExpression>, ClickError> {
-    let initial_pointer_argument = |pointer, parameter, index, scope| {
-        initial_pointer_argument(pointer, parameter, index, scope, required(index))
-    };
-    let mut arguments = Vec::new();
+    let mut arguments = Vec::with_capacity(parameters.len());
     for (index, parameter) in parameters.iter().enumerate() {
-        if parameter.is_struct_value() {
-            arguments.push(initial_pointer_argument(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_variable(input_pointer_variable(scope, index)?, 1),
-                ),
-                parameter,
-                index,
-                scope,
-            ));
-            continue;
-        }
-        match parameter.interface_type() {
-            InterfaceType::Parameter(name) => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::symbolic_call_result(
-                        crate::kernel::ProgramType::Parameter(name),
-                        Variable(arguments.len() as u64),
-                    ),
-                ));
+        let variable = Variable(index as u64);
+        let pointer_argument =
+            |address| initial_pointer_argument(address, parameter, index, scope, required(index));
+        let external = |width| {
+            Ok::<_, ClickError>(pointer_argument(Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_variable(input_pointer_variable(scope, index)?, width),
+            )))
+        };
+        let argument = match parameter.interface_type() {
+            _ if parameter.is_struct_value() => external(1)?,
+            InterfaceType::VoidPointer
+            | InterfaceType::VoidPointerPointer
+            | InterfaceType::Pointer => external(1)?,
+            InterfaceType::FunctionPointer(_) => pointer_argument(Address::symbolic_function(
+                input_pointer_variable(scope, index)?,
+            )),
+            ty if ty.is_object_pointer() || matches!(ty, InterfaceType::ParameterPointer(_)) => {
+                // Struct arrays use byte-pointer identity. Their stride belongs to
+                // indexing and resource clauses.
+                let width = if parameter.array_element_width().is_some() {
+                    1
+                } else {
+                    ty.pointee_type()
+                        .expect("pointer parameter has a pointee")
+                        .to_kernel_type()
+                        .byte_width()
+                };
+                external(i64::from(width))?
             }
             // A slice parameter is one wide pointer (`design/rust-slice-values.md`,
             // step 3b). Its data pointer is the external argument a thin
@@ -299,7 +305,7 @@ fn input_arguments(
                 } else {
                     slice
                 };
-                arguments.push(ProgramExpression::value(ProgramValue::Pointer(slice)));
+                ProgramExpression::value(ProgramValue::Pointer(slice))
             }
             InterfaceType::Void => {
                 return Err(ClickError::new(format!(
@@ -307,156 +313,32 @@ fn input_arguments(
                     parameter.name()
                 )));
             }
-            // A `Bool` parameter is a binder of the kernel sort (Stage 5).
-            InterfaceType::Bool => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::ProgramValue::bool_variable(Variable(arguments.len() as u64)),
-                ));
+            ty if ty.array_length().is_some() => {
+                return Err(ClickError::new(format!(
+                    "array parameter `{}` should have lowered to a pointer",
+                    parameter.name()
+                )));
             }
-            InterfaceType::VoidPointer
-            | InterfaceType::VoidPointerPointer
-            | InterfaceType::Pointer => {
-                arguments.push(initial_pointer_argument(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        scale_int32_variable(input_pointer_variable(scope, index)?, 1),
-                    ),
-                    parameter,
-                    index,
-                    scope,
-                ));
-            }
-            InterfaceType::FunctionPointer(_) => {
-                arguments.push(initial_pointer_argument(
-                    Address::symbolic_function(input_pointer_variable(scope, index)?),
-                    parameter,
-                    index,
-                    scope,
-                ));
-            }
-            InterfaceType::Int8Pointer
-            | InterfaceType::Int8PointerPointer
-            | InterfaceType::Int16Pointer
-            | InterfaceType::UInt16Pointer
-            | InterfaceType::Int32Pointer
-            | InterfaceType::CharPointer(_)
-            | InterfaceType::UInt8Pointer
-            | InterfaceType::UInt32Pointer
-            | InterfaceType::Int128Pointer
-            | InterfaceType::Int64Pointer(_)
-            | InterfaceType::UInt128Pointer
-            | InterfaceType::UInt64Pointer(_)
-            | InterfaceType::Int16PointerPointer
-            | InterfaceType::UInt16PointerPointer
-            | InterfaceType::Int32PointerPointer
-            | InterfaceType::CharPointerPointer(_)
-            | InterfaceType::UInt8PointerPointer
-            | InterfaceType::UInt32PointerPointer
-            | InterfaceType::Int128PointerPointer
-            | InterfaceType::Int64PointerPointer(_)
-            | InterfaceType::UInt128PointerPointer
-            | InterfaceType::UInt64PointerPointer(_)
-            | InterfaceType::Float32Pointer
-            | InterfaceType::Float64Pointer
-            | InterfaceType::Float32PointerPointer
-            | InterfaceType::Float64PointerPointer
-            | InterfaceType::ParameterPointer(_) => {
-                let interface_type = parameter.interface_type();
-                // Struct array parameters are lowered to byte pointers in the
-                // kernel, so their symbolic external argument address uses
-                // byte-pointer identity. The struct stride is retained only
-                // when indexing the parameter and lowering its resource
-                // clauses.
-                let element_width = parameter.array_element_width().map_or_else(
-                    || {
-                        interface_type
-                            .pointee_type()
-                            .expect("pointer parameter has a pointee")
-                            .to_kernel_type()
-                            .byte_width()
-                    },
-                    |_| 1,
-                );
-                let pointer = Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_variable(
-                        input_pointer_variable(scope, index)?,
-                        i64::from(element_width),
-                    ),
-                );
-                arguments.push(initial_pointer_argument(pointer, parameter, index, scope));
-            }
-            ty @ (InterfaceType::Int8
-            | InterfaceType::Int16
-            | InterfaceType::Int32
-            | InterfaceType::Char(_)
-            | InterfaceType::UInt8
-            | InterfaceType::UInt16
-            | InterfaceType::UInt32
-            | InterfaceType::Int128
-            | InterfaceType::UInt128) => {
+            ty @ (InterfaceType::Parameter(_)
+            | InterfaceType::Bool
+            | InterfaceType::Float32
+            | InterfaceType::Float64) => ProgramExpression::value(
+                crate::kernel::symbolic_call_result(ty.to_kernel_type(), variable),
+            ),
+            ty @ (InterfaceType::Int64(_) | InterfaceType::UInt64(_)) => ProgramExpression::value(
+                crate::kernel::symbolic_call_result(ty.to_kernel_type(), variable)
+                    .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
+            ),
+            // The other integer inputs retain the shared variable root.
+            ty => {
                 let root = crate::kernel::KernelTerm::variable(
                     crate::kernel::KernelType::Program(ty.to_kernel_type()),
-                    Variable(index as u64),
+                    variable,
                 );
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::ExecutionValue::Shared(root),
-                ));
+                ProgramExpression::value(crate::kernel::ExecutionValue::Shared(root))
             }
-            InterfaceType::Int64(_) => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::MachineIntegerType::Int64
-                        .symbolic_value(Variable(arguments.len() as u64))
-                        .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
-                ));
-            }
-            InterfaceType::UInt64(_) => {
-                arguments.push(ProgramExpression::value(
-                    crate::kernel::MachineIntegerType::UInt64
-                        .symbolic_value(Variable(arguments.len() as u64))
-                        .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
-                ));
-            }
-            InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(crate::kernel::float32(Variable(
-                    arguments.len() as u64,
-                ))));
-            }
-            InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(crate::kernel::float64(Variable(
-                    arguments.len() as u64,
-                ))));
-            }
-            InterfaceType::Int8Array(_) => {
-                return Err(ClickError::new(format!(
-                    "array parameter `{}` should have lowered to a pointer",
-                    parameter.name()
-                )));
-            }
-            InterfaceType::Int32Array(_)
-            | InterfaceType::CharArray(_, _)
-            | InterfaceType::UInt8Array(_)
-            | InterfaceType::Int16Array(_)
-            | InterfaceType::UInt16Array(_)
-            | InterfaceType::UInt32Array(_)
-            | InterfaceType::Int128Array(_)
-            | InterfaceType::Int64Array(_, _)
-            | InterfaceType::UInt128Array(_)
-            | InterfaceType::UInt64Array(_, _)
-            | InterfaceType::Float32Array(_)
-            | InterfaceType::Float64Array(_) => {
-                return Err(ClickError::new(format!(
-                    "array parameter `{}` should have lowered to a pointer",
-                    parameter.name()
-                )));
-            }
-            InterfaceType::PointerArray(_, _, _) => {
-                return Err(ClickError::new(format!(
-                    "array parameter `{}` should have lowered to a pointer",
-                    parameter.name()
-                )));
-            }
-        }
+        };
+        arguments.push(argument);
     }
     Ok(arguments)
 }
