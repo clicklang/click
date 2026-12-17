@@ -72,7 +72,7 @@ src/surface/proof/driver/claims.rs	driver	::fold_produced_resources	driver	1
 src/surface/proof/driver/claims.rs	driver	::prepare_produced_tokens	driver	1
 src/surface/proof/driver/claims.rs	driver	::apply_claim_step	driver	1
 src/surface/proof/driver/execution.rs	driver	::advance_checked_open_scope	driver	2
-src/surface/proof/driver/execution.rs	driver	::advance_focused_execution_region_with_branch_continuation	driver	4
+src/surface/proof/driver/execution.rs	driver	::advance_live_region	driver	4
 src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	driver	6
 src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	try_execute_to_exit	1
 src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	try_execute_until	1
@@ -90,7 +90,6 @@ src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	try_smart
 src/surface/proof/driver/execution.rs	driver	::prove_execution_disjunction	driver	1
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	driver	3
 src/surface/proof/driver/execution.rs	driver	::solve_nested_have	try_solve_closure	2
-src/surface/proof/driver/execution.rs	driver	::try_check_structural_function_proof_inner	driver	3
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_branch_within	driver	2
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_if_within	driver	2
 src/surface/proof/driver/joins.rs	driver	ProofDriver::apply_execution_steps_within	driver	2
