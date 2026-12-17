@@ -4090,21 +4090,6 @@ impl<'a> Proof<'a> {
         self.join_focused_execution_checked(record, true)
     }
 
-    /// Whether one arm of the split reached function exit.
-    pub(in crate::surface::proof) fn arm_at_function_exit(
-        &self,
-        record: &ExecutionSplit<'a>,
-        take_then: bool,
-    ) -> bool {
-        record.arm_id(take_then).is_some_and(|id| {
-            self.state()
-                .open_branches()
-                .get(id)
-                .and_then(|branch| branch.state.execution.as_deref())
-                .is_some_and(|execution| execution.core.frontier.is_at_function_exit())
-        })
-    }
-
     /// How one arm of this split left a loop body, if it did.
     ///
     /// A `break` or `continue` reaches the loop rule directly. The branch

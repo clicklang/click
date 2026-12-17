@@ -85,6 +85,49 @@ pub(in crate::surface::proof) fn try_interpret_arms<A, S, E, X>(
     })
 }
 
+/// A two-way execution fork retains both certificates on one cursor.
+/// An infeasible edge contributes no departure. Only a checked departure
+/// transfers the suffix to the other edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::surface::proof) enum PairRoute {
+    Join,
+    Resume(bool),
+    Complete { all_refuted: bool },
+}
+
+pub(in crate::surface::proof) fn interpret_pair<A, X>(
+    [first, second]: [A; 2],
+    mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<(), ()>>, X>,
+) -> Result<PairRoute, X> {
+    let mut whole_arm_left = false;
+    let result = fold_arms(
+        [(true, first), (false, second)],
+        |(side, arm)| {
+            let checked = check(side, arm)?;
+            // A nested split can retain private exits and still rejoin.
+            whole_arm_left |= checked
+                .as_ref()
+                .is_some_and(|arm| arm.continuation.is_none());
+            Ok::<_, X>(ArmResult {
+                continuation: checked
+                    .as_ref()
+                    .and_then(|arm| arm.continuation)
+                    .map(|()| side),
+                evidence: (),
+                departures: checked.map(|arm| arm.departures).unwrap_or_default(),
+            })
+        },
+        |_, side| Ok(side),
+    )?;
+    Ok(match result.continuation {
+        None => PairRoute::Complete {
+            all_refuted: !result.departures.finished,
+        },
+        Some(side) if whole_arm_left => PairRoute::Resume(side),
+        Some(_) => PairRoute::Join,
+    })
+}
+
 /// A wide split needs the whole surviving set for a balanced join. Only a
 /// mixed split owns the shared suffix inside the split certificate.
 pub(in crate::surface::proof) enum Partition<S> {
@@ -232,6 +275,33 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_transfers_the_suffix_only_when_a_whole_arm_leaves() {
+        let route = |arms| interpret_pair(arms, |_, arm| Ok::<_, ()>(arm)).unwrap();
+        let live = || Some(ArmResult::continuing((), ()));
+        let finished = || Some(ArmResult::continuing((), ()).finish());
+        let refuted = || Some(ArmResult::continuing((), ()).refute());
+        let partial = || {
+            let mut arm = ArmResult::continuing((), ());
+            arm.departures.finished = true;
+            Some(arm)
+        };
+        assert_eq!(route([live(), live()]), PairRoute::Join);
+        assert_eq!(route([partial(), live()]), PairRoute::Join);
+        assert_eq!(route([None, partial()]), PairRoute::Join);
+        assert_eq!(route([live(), None]), PairRoute::Join);
+        assert_eq!(route([finished(), live()]), PairRoute::Resume(false));
+        assert_eq!(route([partial(), refuted()]), PairRoute::Resume(true));
+        assert_eq!(
+            route([finished(), refuted()]),
+            PairRoute::Complete { all_refuted: false }
+        );
+        assert_eq!(
+            route([None, refuted()]),
+            PairRoute::Complete { all_refuted: true }
+        );
+    }
 
     #[test]
     fn wide_partition_excludes_impossible_arms_and_preserves_each_groups_order() {

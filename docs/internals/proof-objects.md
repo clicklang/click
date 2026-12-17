@@ -387,6 +387,19 @@ program points agree. With one survivor, the driver restores the scope
 and checks the interface on that arm. With no survivors, the split
 retains its exit proofs and has no shared continuation.
 
+A C `branch` and a call's `outcomes` use the same two-arm traversal.
+Each edge starts from the proof cursor that retains the preceding edge's
+certificate. An infeasible C edge has no proof to run. If its sibling
+continues, the enclosing sequence keeps the continuation. A checked
+return or refutation instead leaves the surviving edge responsible for
+the suffix. A private exit nested inside an arm does not transfer the
+suffix while that arm still has a live path.
+
+When both edges leave, their proofs cover the split. When both continue,
+execution checks the join at their shared program point. A call outcome
+binding stays inside its arm. Resource scopes restore each departing
+path before it continues outside the scope.
+
 Wide `cases`, live `match`, and `branch` on a C switch use the same
 arm interpreter. It collects the live states before joining them so the
 kernel can merge them in a balanced tree. An excluded alternative keeps
