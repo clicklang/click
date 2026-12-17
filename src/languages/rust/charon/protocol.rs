@@ -7,9 +7,37 @@ pub(super) fn path(name: &a::Name, expected: &[&str]) -> bool {
         && name.name.iter().zip(expected).all(|(part, expected)| matches!(part, a::PathElem::Ident(actual, d) if actual == expected && *d == a::Disambiguator::ZERO))
 }
 pub(super) fn variable(ty: &a::Ty) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 0 && id.index() == 0)
+    bound_type(ty, 0, 0)
+}
+
+pub(super) fn bound_type(ty: &a::Ty, binder: usize, slot: usize) -> bool {
+    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == binder && id.index() == slot)
 }
 impl Adapter<'_> {
+    pub(super) fn opaque_argument<'t>(
+        &self,
+        ty: &'t a::Ty,
+        regions: usize,
+    ) -> Option<(&a::TypeDecl, &'t a::Ty)> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        if decl.item_meta.is_local
+            || !matches!(decl.src, a::TypeSource::Normal)
+            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
+            || decl.generics.regions.len() != regions
+            || r.generics.regions.len() != regions
+            || decl.generics.types.len() != 1
+            || r.generics.types.len() != 1
+            || !decl.generics.const_generics.is_empty()
+            || !r.generics.const_generics.is_empty()
+        {
+            return None;
+        }
+        Some((decl, &r.generics.types[0]))
+    }
+
     fn protocol_reference(&self, ty: &a::Ty) -> Option<bool> {
         match ty.kind() {
             a::TyKind::Ref(_, p, kind)

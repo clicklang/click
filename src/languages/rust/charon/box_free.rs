@@ -70,79 +70,24 @@ impl Adapter<'_> {
             if !self.box_drop_call(call)? {
                 continue;
             }
-            let [a::Operand::Move(reference)] = call.args.as_slice() else {
-                return Err(unsupported("`Box` drop operand"));
-            };
-            let Some(reference) = reference.as_local() else {
-                return Err(unsupported("`Box` drop operand"));
-            };
-            // The borrow the call takes, `reference = &mut b`, in the call's
-            // own block.
-            let Some((borrow, boxed)) =
-                block
-                    .statements
-                    .iter()
-                    .enumerate()
-                    .find_map(|(position, statement)| match &statement.kind {
-                        u::StatementKind::Assign(
-                            target,
-                            a::Rvalue::Ref {
-                                place,
-                                kind: a::BorrowKind::Mut | a::BorrowKind::TwoPhaseMut,
-                                ..
-                            },
-                        ) if target.as_local() == Some(reference) => {
-                            Some((position, place.clone()))
-                        }
-                        _ => None,
-                    })
-            else {
-                return Err(unsupported("`Box` drop of a box it does not borrow here"));
-            };
+            let (borrow, boxed) = call_borrow::CallBorrow::find(
+                block,
+                call,
+                "`Box` drop",
+                "`Box` drop of a box it does not borrow here",
+            )?;
             if boxed.as_local().is_none() || !matches!(self.ty(&boxed.ty), Ok(Type::Box { .. })) {
                 return Err(unsupported("`Box` drop of this place"));
             }
-            // The borrow serves the call alone.
-            let mentions = |item: &dyn Fn(&mut dyn FnMut(&a::LocalId))| {
-                let mut found = false;
-                item(&mut |local| found |= *local == reference);
-                found
-            };
-            for (other_index, other) in current.body.iter().enumerate() {
-                for (position, statement) in other.statements.iter().enumerate() {
-                    if (other_index == index && position == borrow)
-                        || matches!(statement.kind,
-                            u::StatementKind::StorageLive(l) | u::StatementKind::StorageDead(l)
-                                if l == reference)
-                    {
-                        continue;
-                    }
-                    if mentions(&|visit| statement.dyn_visit(|l: &a::LocalId| visit(l))) {
-                        return Err(unsupported("`Box` drop borrow used elsewhere"));
-                    }
-                }
-                if other_index != index
-                    && mentions(&|visit| other.terminator.dyn_visit(|l: &a::LocalId| visit(l)))
-                {
-                    return Err(unsupported("`Box` drop borrow used elsewhere"));
-                }
-            }
-            let mut rewritten = current.clone();
-            rewritten.locals.locals[reference].ty = a::Ty::mk_unit();
-            let block = &mut rewritten.body[u::BlockId::from_usize(index)];
-            block.statements.remove(borrow);
+            let block = borrow.remove(
+                body_copy.get_or_insert_with(|| body.clone()),
+                index,
+                "`Box` drop borrow used elsewhere",
+            )?;
             let u::TerminatorKind::Call { call, .. } = &mut block.terminator.kind else {
                 unreachable!()
             };
             call.args = vec![a::Operand::Move(boxed)];
-            for other in rewritten.body.iter_mut() {
-                other.statements.retain(|statement| {
-                    !matches!(statement.kind,
-                        u::StatementKind::StorageLive(l) | u::StatementKind::StorageDead(l)
-                            if l == reference)
-                });
-            }
-            body_copy = Some(rewritten);
         }
         Ok(body_copy)
     }

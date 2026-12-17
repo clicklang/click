@@ -16,9 +16,31 @@ fn render_importer_names(
     resolve: impl Fn(&str) -> Option<String>,
     on_candidate: impl Fn(),
 ) -> String {
+    render_identifiers(
+        text,
+        |rest| rest.find(prefix),
+        on_candidate,
+        |output, id| {
+            let path = resolve(id)?;
+            output.push_str(&path);
+            Some(())
+        },
+    )
+    .0
+}
+
+// Charge every candidate before testing its boundary. A renderer that
+// declines an identifier leaves the output untouched.
+fn render_identifiers(
+    text: &str,
+    find: impl Fn(&str) -> Option<usize>,
+    on_candidate: impl Fn(),
+    render: impl Fn(&mut String, &str) -> Option<()>,
+) -> (String, bool) {
+    let mut changed = false;
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find(prefix) {
+    while let Some(start) = find(rest) {
         on_candidate();
         let preceded_by_identifier = rest[..start]
             .bytes()
@@ -31,17 +53,15 @@ fn render_importer_names(
             .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
             .unwrap_or(candidate.len());
         let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| resolve(identifier))
-            .flatten()
-        {
-            Some(path) => output.push_str(&path),
-            None => output.push_str(identifier),
+        if !preceded_by_identifier && render(&mut output, identifier).is_some() {
+            changed = true;
+        } else {
+            output.push_str(identifier);
         }
         rest = &candidate[end..];
     }
     output.push_str(rest);
-    output
+    (output, changed)
 }
 
 /// The language a program's sources are written in.

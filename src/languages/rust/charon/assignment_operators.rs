@@ -26,9 +26,6 @@ fn rhs_name(ty: &Type) -> Result<String, String> {
         }
     })
 }
-fn trait_variable(ty: &a::Ty, index: usize) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 1 && id.index() == index)
-}
 impl Adapter<'_> {
     pub(super) fn assignment_operator_name(&self, f: &a::FunDecl) -> Result<String, String> {
         let a::FunSource::TraitImpl {
@@ -74,32 +71,15 @@ impl Adapter<'_> {
             || tr.methods.iter().take(2).count() != 1
             || item_id.index() != 0
             || method.skip_binder.name.0 != method_name
-            || !matches!(method.skip_binder.signature.inputs.as_slice(), [receiver, rhs] if matches!(receiver.kind(), a::TyKind::Ref(_, self_ty, a::RefKind::Mut) if trait_variable(self_ty, 0)) && trait_variable(rhs, 1))
+            || !matches!(method.skip_binder.signature.inputs.as_slice(), [receiver, rhs] if matches!(receiver.kind(), a::TyKind::Ref(_, self_ty, a::RefKind::Mut) if protocol::bound_type(self_ty, 1, 0)) && protocol::bound_type(rhs, 1, 1))
             || !method.skip_binder.signature.output.is_unit()
             || method.skip_binder.signature.is_unsafe
             || method.skip_binder.signature.is_variadic
             || method.skip_binder.signature.abi != a::Abi::Rust
-            || !imp.item_meta.is_local
-            || imp.is_unsafe
-            || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
-            || imp.impl_trait.id != trait_ref.id
+            || !local_trait_method(f, imp, trait_ref.id, *item_id)
             || imp.impl_trait.generics.types.len() != 2
             || !imp.impl_trait.generics.const_generics.is_empty()
-            || !imp.generics.types.is_empty()
-            || !imp.generics.const_generics.is_empty()
             || imp.methods.iter().take(2).count() != 1
-            || imp
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.id != f.def_id)
-            || !f.item_meta.is_local
-            || !matches!(f.body, a::Body::Unstructured(_))
-            || f.signature.is_unsafe
-            || f.signature.is_variadic
-            || f.signature.abi != a::Abi::Rust
-            || !f.generics.types.is_empty()
-            || !f.generics.const_generics.is_empty()
             || (!self.crate_mode && f.item_meta.name.name.len() != 3)
             || !local_impl_method_path(
                 &f.item_meta.name,

@@ -57,7 +57,7 @@ impl Adapter<'_> {
                 &["core", "default", "Default", "default"],
             )
             || !method.skip_binder.signature.inputs.is_empty()
-            || !matches!(method.skip_binder.signature.output.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 1 && id.index() == 0)
+            || !protocol::bound_type(&method.skip_binder.signature.output, 1, 0)
             || method.skip_binder.signature.is_unsafe
             || method.skip_binder.signature.is_variadic
             || method.skip_binder.signature.abi != a::Abi::Rust

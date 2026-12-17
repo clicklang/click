@@ -9,27 +9,14 @@ use super::*;
 impl Adapter<'_> {
     /// The element of an `Enumerate<Iter<'_, T>>` over a slice of integers.
     pub(super) fn enumerate_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        if decl.item_meta.is_local
-            || !path(
-                &decl.item_meta.name,
-                &["core", "iter", "adapters", "enumerate", "Enumerate"],
-            )
-            || !matches!(decl.src, a::TypeSource::Normal)
-            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
-            || !decl.generics.regions.is_empty()
-            || !r.generics.regions.is_empty()
-            || decl.generics.types.len() != 1
-            || r.generics.types.len() != 1
-            || !decl.generics.const_generics.is_empty()
-            || !r.generics.const_generics.is_empty()
-        {
+        let (decl, argument) = self.opaque_argument(ty, 0)?;
+        if !path(
+            &decl.item_meta.name,
+            &["core", "iter", "adapters", "enumerate", "Enumerate"],
+        ) {
             return None;
         }
-        self.shared_iterator_element(&r.generics.types[0], false)
+        self.shared_iterator_element(argument, false)
     }
 
     /// Whether `ty` is an `Enumerate` instance, at a type parameter with

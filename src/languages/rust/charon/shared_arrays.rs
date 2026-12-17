@@ -16,49 +16,24 @@ impl Adapter<'_> {
         ty: &'t a::Ty,
         template: bool,
     ) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        if decl.item_meta.is_local
-            || !path(&decl.item_meta.name, &["core", "slice", "iter", "Iter"])
-            || !matches!(decl.src, a::TypeSource::Normal)
-            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
-            || decl.generics.regions.len() != 1
-            || r.generics.regions.len() != 1
-            || decl.generics.types.len() != 1
-            || r.generics.types.len() != 1
-            || !decl.generics.const_generics.is_empty()
-            || !r.generics.const_generics.is_empty()
-        {
+        let (decl, argument) = self.opaque_argument(ty, 1)?;
+        if !path(&decl.item_meta.name, &["core", "slice", "iter", "Iter"]) {
             return None;
         }
-        scalar(self, &r.generics.types[0], template).then_some(&r.generics.types[0])
+        scalar(self, argument, template).then_some(argument)
     }
     pub(super) fn shared_option_element<'t>(
         &self,
         ty: &'t a::Ty,
         template: bool,
     ) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        if decl.item_meta.is_local
-            || decl.item_meta.lang_item != Some(LangItem::Option)
+        let (decl, argument) = self.opaque_argument(ty, 0)?;
+        if decl.item_meta.lang_item != Some(LangItem::Option)
             || !path(&decl.item_meta.name, &["core", "option", "Option"])
-            || !matches!(decl.src, a::TypeSource::Normal)
-            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
-            || !decl.generics.regions.is_empty()
-            || !r.generics.regions.is_empty()
-            || decl.generics.types.len() != 1
-            || r.generics.types.len() != 1
-            || !decl.generics.const_generics.is_empty()
-            || !r.generics.const_generics.is_empty()
         {
             return None;
         }
-        let a::TyKind::Ref(_, element, a::RefKind::Shared) = r.generics.types[0].kind() else {
+        let a::TyKind::Ref(_, element, a::RefKind::Shared) = argument.kind() else {
             return None;
         };
         scalar(self, element, template).then_some(element)

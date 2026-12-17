@@ -11,11 +11,6 @@ use super::protocol::path;
 use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
 
-fn bound_parameter(ty: &a::Ty) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-        if depth.index == 0 && id.index() == 0)
-}
-
 impl Adapter<'_> {
     fn option_declaration(&self, id: a::TypeDeclId) -> bool {
         self.krate.type_decls.get(id).is_some_and(|decl| {
@@ -60,7 +55,7 @@ impl Adapter<'_> {
         else {
             return Ok(None);
         };
-        if !self.option_of(&imp.impl_trait.generics.types[0], bound_parameter)
+        if !self.option_of(&imp.impl_trait.generics.types[0], protocol::variable)
             || (kind == TryCall::FromResidual
                 && !self.option_residual(&imp.impl_trait.generics.types[1]))
         {
@@ -72,13 +67,13 @@ impl Adapter<'_> {
         let output = &callee.signature.output;
         let declared = match kind {
             TryCall::Branch => {
-                self.option_of(input, bound_parameter)
+                self.option_of(input, protocol::variable)
                     && self
                         .option_control_flow(output)
-                        .is_some_and(bound_parameter)
+                        .is_some_and(protocol::variable)
             }
             TryCall::FromResidual => {
-                self.option_residual(input) && self.option_of(output, bound_parameter)
+                self.option_residual(input) && self.option_of(output, protocol::variable)
             }
         };
         if !declared || call.args.len() != 1 {

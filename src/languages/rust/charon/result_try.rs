@@ -19,12 +19,6 @@ use super::protocol::path;
 use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
 
-/// Whether `ty` is the impl's type parameter number `index`.
-fn bound(ty: &a::Ty, index: usize) -> bool {
-    matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-        if depth.index == 0 && id.index() == index)
-}
-
 impl Adapter<'_> {
     /// The `Ok` and `Err` types of a `core::result::Result<O, E>`, whatever
     /// they are.
@@ -84,6 +78,7 @@ impl Adapter<'_> {
         else {
             return Ok(None);
         };
+        let bound = |ty: &a::Ty, slot| protocol::bound_type(ty, 0, slot);
         let self_type = imp.impl_trait.generics.types.as_raw_slice().first();
         let self_declared = self_type
             .and_then(|ty| self.result_arguments(ty))

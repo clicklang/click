@@ -60,28 +60,15 @@ impl Adapter<'_> {
     /// integer `T`, or with `template` of the declaration's own type
     /// parameter.
     pub(super) fn range_element<'t>(&self, ty: &'t a::Ty, template: bool) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        if decl.item_meta.is_local
-            || !(path(&decl.item_meta.name, &["core", "ops", "range", "Range"])
-                || path(
-                    &decl.item_meta.name,
-                    &["core", "ops", "range", "RangeInclusive"],
-                ))
-            || !matches!(decl.src, a::TypeSource::Normal)
-            || !matches!(decl.kind, a::TypeDeclKind::Opaque)
-            || !decl.generics.regions.is_empty()
-            || !r.generics.regions.is_empty()
-            || decl.generics.types.len() != 1
-            || r.generics.types.len() != 1
-            || !decl.generics.const_generics.is_empty()
-            || !r.generics.const_generics.is_empty()
+        let (decl, element) = self.opaque_argument(ty, 0)?;
+        if !(path(&decl.item_meta.name, &["core", "ops", "range", "Range"])
+            || path(
+                &decl.item_meta.name,
+                &["core", "ops", "range", "RangeInclusive"],
+            ))
         {
             return None;
         }
-        let element = &r.generics.types[0];
         let admitted = if template {
             variable(element)
         } else {

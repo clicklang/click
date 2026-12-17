@@ -2705,24 +2705,12 @@ fn conditional_paths(
                 &truthiness.facts,
                 &truthiness.obligations,
             );
-            for mut path in evaluate_conditional_operand(|| {
+            for path in evaluate_conditional_operand(|| {
                 evaluate_expression_value_paths(state, branch, &branch_assumptions, budget)
             })? {
-                guard_conditional_arithmetic(&truthiness.facts, &mut path.obligations);
-                let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                    &truthiness.facts,
-                    &truthiness.obligations,
-                    &path.facts,
-                    &path.obligations,
-                    assumptions,
-                ) else {
-                    continue;
-                };
-                paths.push(ExecutionValuePath {
-                    facts,
-                    obligations,
-                    ..path.map_value(ExecutionValue::retain_pointer_result)
-                });
+                if let Some(path) = truthiness.merge_branch(path, assumptions) {
+                    paths.push(path.map_value(ExecutionValue::retain_pointer_result));
+                }
             }
         }
     }
