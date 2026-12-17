@@ -1300,36 +1300,35 @@ fn validate_resource_definition<'a>(
             )));
         }
     }
-    if let Some(condition) = composite_body.condition() {
-        if proposition_contains_old_expression(condition) {
+    let validate_proposition = |proposition: &SyntaxProposition, context: &str| {
+        if proposition_contains_old_expression(proposition) {
             return Err(ClickError::new(format!(
-                "`old(...)` is not available inside resource `{}` condition",
-                definition.name()
+                "`old(...)` is not available inside {context}"
             )));
         }
-        if proposition_contains_at_expression(condition) {
+        if proposition_contains_at_expression(proposition) {
             return Err(ClickError::new(format!(
-                "`at(...)` is not available inside resource `{}` condition",
-                definition.name()
+                "`at(...)` is not available inside {context}"
             )));
         }
-        validate_predicate_calls_in_proposition(
-            condition,
-            predicates,
-            click_functions,
-            &format!("resource `{}` condition", definition.name()),
-        )?;
+        validate_predicate_calls_in_proposition(proposition, predicates, click_functions, context)?;
         validate_contract_applications_in_proposition(
-            condition,
+            proposition,
             contracts,
             &variables,
             click_function_types,
-            &format!("resource `{}` condition", definition.name()),
+            context,
         )?;
         validate_proposition_expression_types(
-            condition,
+            proposition,
             &variables,
             click_function_types,
+            context,
+        )
+    };
+    if let Some(condition) = composite_body.condition() {
+        validate_proposition(
+            condition,
             &format!("resource `{}` condition", definition.name()),
         )?;
         let mut reads = Vec::new();
@@ -1373,38 +1372,9 @@ fn validate_resource_definition<'a>(
     }
     let facts = composite_body.facts();
     for (index, fact) in facts.iter().enumerate() {
-        reject_held_outside_execution(fact, &format!("resource `{}` fact", definition.name()))?;
-        if proposition_contains_old_expression(fact) {
-            return Err(ClickError::new(format!(
-                "`old(...)` is not available inside resource `{}` fact",
-                definition.name()
-            )));
-        }
-        if proposition_contains_at_expression(fact) {
-            return Err(ClickError::new(format!(
-                "`at(...)` is not available inside resource `{}` fact",
-                definition.name()
-            )));
-        }
-        validate_predicate_calls_in_proposition(
-            fact,
-            predicates,
-            click_functions,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
-        validate_contract_applications_in_proposition(
-            fact,
-            contracts,
-            &variables,
-            click_function_types,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
-        validate_proposition_expression_types(
-            fact,
-            &variables,
-            click_function_types,
-            &format!("resource `{}` fact", definition.name()),
-        )?;
+        let context = format!("resource `{}` fact", definition.name());
+        reject_held_outside_execution(fact, &context)?;
+        validate_proposition(fact, &context)?;
         validate_resource_fact_memory_read_authority(
             definition,
             composite_body,
