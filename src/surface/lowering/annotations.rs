@@ -10125,16 +10125,9 @@ pub(super) fn resolve_region_view_read(
         crate::kernel::ResourceFieldType::Program(field_type) => ClickType::Program(
             crate::surface::generics::interface_type_from_program_type(*field_type),
         ),
-        crate::kernel::ResourceFieldType::Algebraic(field_type) => {
-            let Some(application) =
-                crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type)
-            else {
-                return Some(Err(format!(
-                    "`{spelled}.{field}` has a type no Surface term spells"
-                )));
-            };
-            ClickType::Algebraic(application)
-        }
+        crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
+            crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
+        ),
     };
     Some(Ok(crate::surface::ResourceFieldAccess {
         owner: spelled,

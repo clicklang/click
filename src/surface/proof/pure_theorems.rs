@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::AlgebraicValueType;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::check_program_function_contract_refinement_obligations;
@@ -819,12 +818,6 @@ fn prepare_pure_induction_setup(
     }))
 }
 
-pub(super) fn click_type_from_algebraic_value_type(
-    value_type: &AlgebraicValueType,
-) -> Result<ClickType, ClickError> {
-    Ok(generics::click_type_from_algebraic_value_type(value_type))
-}
-
 pub(super) fn pure_theorem_context(
     theorem: &TheoremDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -1020,90 +1013,10 @@ fn theorem_symbolic_value(
     if let Some((program_type, element_width)) = theorem_parameter_pointer_shape(interface_type) {
         return theorem_parameter_pointer(program_type, element_width, pointer_variable);
     }
-    match interface_type {
-        InterfaceType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
-        InterfaceType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
-        InterfaceType::Parameter(name) => {
-            crate::kernel::symbolic_call_result(ProgramType::Parameter(name), variable)
-        }
-        InterfaceType::ParameterPointer(name) => {
-            crate::kernel::symbolic_call_result(ProgramType::ParameterPointer(name), variable)
-        }
-        // A slice parameter is one value named by its binder
-        // (`design/rust-slice-values.md`).
-        InterfaceType::Slice(element) => {
-            crate::kernel::symbolic_call_result(ProgramType::SlicePointer(element), variable)
-        }
-        InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
-        // A `Bool` parameter is a binder of the kernel sort (Stage 5),
-        // carried as its cast to `uint8` (rule C1).
-        InterfaceType::Bool => ProgramValue::bool_variable(variable),
-        InterfaceType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
-        InterfaceType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
-        InterfaceType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
-        InterfaceType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
-        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-            MachineIntegerType::UInt8.symbolic_value(variable)
-        }
-        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-            MachineIntegerType::Int8.symbolic_value(variable)
-        }
-        InterfaceType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
-        InterfaceType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
-        InterfaceType::Int64(_) => MachineIntegerType::Int64.symbolic_value(variable),
-        InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
-        InterfaceType::Float32 => crate::kernel::float32(variable),
-        InterfaceType::Float64 => crate::kernel::float64(variable),
-        InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
-            Address::symbolic_function(variable),
-            interface_type.to_kernel_type(),
-        ),
-        InterfaceType::VoidPointer
-        | InterfaceType::VoidPointerPointer
-        | InterfaceType::Pointer
-        | InterfaceType::Int8Pointer
-        | InterfaceType::Int8Array(_)
-        | InterfaceType::Int16Pointer
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::UInt16Array(_)
-        | InterfaceType::Int32Pointer
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_)
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::UInt32Array(_)
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::UInt64Array(_, _)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt128Array(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float32Array(_)
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Float64Array(_)
-        | InterfaceType::Int8PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer
-        | InterfaceType::PointerArray(_, _, _) => {
-            unreachable!("an external-argument pointer parameter is built from its shape")
-        }
+    if interface_type == InterfaceType::Void {
+        unreachable!("pure theorem parameters cannot be void");
     }
+    crate::kernel::symbolic_call_result(interface_type.to_kernel_type(), variable)
 }
 
 /// The external-argument pointer a theorem parameter of this type is: its
