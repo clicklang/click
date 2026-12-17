@@ -15554,89 +15554,16 @@ impl ResourceSpec {
             expression: &mut ProgramExpression,
             resolve: &impl Fn(&str) -> Option<BindingName>,
         ) {
-            match expression {
-                ProgramExpression::StringLiteral(_)
-                | ProgramExpression::Value(_)
-                | ProgramExpression::FunctionAddress(_)
-                | ProgramExpression::StepResult { .. } => {}
-                ProgramExpression::Variable(name) => {
-                    if let BindingName::Named(spelling) = name
-                        && let Some(bound) = resolve(spelling)
-                    {
-                        *name = bound;
-                    }
+            if let ProgramExpression::Variable(name) = expression {
+                if let BindingName::Named(spelling) = name
+                    && let Some(bound) = resolve(spelling)
+                {
+                    *name = bound;
                 }
-                ProgramExpression::Cast { expression, .. }
-                | ProgramExpression::Negate(expression)
-                | ProgramExpression::FloatNegate(expression)
-                | ProgramExpression::FloatClassification { expression, .. }
-                | ProgramExpression::AddressOf(expression)
-                | ProgramExpression::CheckedObjectAddress(expression)
-                | ProgramExpression::PointerOffsetBytes {
-                    pointer: expression,
-                    ..
-                }
-                | ProgramExpression::Subobject {
-                    pointer: expression,
-                    ..
-                }
-                | ProgramExpression::Not(expression)
-                | ProgramExpression::BitwiseNot(expression)
-                | ProgramExpression::Load(expression)
-                | ProgramExpression::TypedLoad {
-                    pointer: expression,
-                    ..
-                }
-                | ProgramExpression::EnumField {
-                    value: expression, ..
-                }
-                | ProgramExpression::EnumIs {
-                    value: expression, ..
-                }
-                | ProgramExpression::SliceLength(expression)
-                | ProgramExpression::SliceData(expression) => resolve_expr(expression, resolve),
-                ProgramExpression::Ternary {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    resolve_expr(condition, resolve);
-                    resolve_expr(then_branch, resolve);
-                    resolve_expr(else_branch, resolve);
-                }
-                ProgramExpression::LessThan(left, right)
-                | ProgramExpression::LessEqual(left, right)
-                | ProgramExpression::GreaterThan(left, right)
-                | ProgramExpression::GreaterEqual(left, right)
-                | ProgramExpression::Equal(left, right)
-                | ProgramExpression::NotEqual(left, right)
-                | ProgramExpression::And(left, right)
-                | ProgramExpression::Or(left, right)
-                | ProgramExpression::Add(left, right)
-                | ProgramExpression::Subtract(left, right)
-                | ProgramExpression::Multiply(left, right)
-                | ProgramExpression::Divide(left, right)
-                | ProgramExpression::Remainder(left, right)
-                | ProgramExpression::ShiftLeft(left, right)
-                | ProgramExpression::RustShiftLeft(left, right)
-                | ProgramExpression::RustShiftRight(left, right)
-                | ProgramExpression::ShiftRight(left, right)
-                | ProgramExpression::BitwiseAnd(left, right)
-                | ProgramExpression::BitwiseOr(left, right)
-                | ProgramExpression::BitwiseXor(left, right)
-                | ProgramExpression::Index(left, right)
-                | ProgramExpression::SliceFromRawParts {
-                    data: left,
-                    count: right,
-                } => {
-                    resolve_expr(left, resolve);
-                    resolve_expr(right, resolve);
-                }
-                ProgramExpression::EnumConstruct { fields, .. } => {
-                    for field in fields {
-                        resolve_expr(field, resolve);
-                    }
-                }
+            } else {
+                crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+                    resolve_expr(child, resolve);
+                });
             }
         }
         fn resolve_segment(

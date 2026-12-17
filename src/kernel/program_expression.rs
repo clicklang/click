@@ -28,52 +28,79 @@ pub(crate) fn any_child<'a>(
     .is_err()
 }
 
-/// Visit direct children in source order up to and including the first error.
-pub(crate) fn try_for_each_child<'a, E>(
-    expression: &'a ProgramExpression,
-    mut inner: impl FnMut(&'a ProgramExpression) -> Result<(), E>,
-) -> Result<(), E> {
-    use ProgramExpression::*;
-    match expression {
-        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {
-            Ok(())
+// Match ergonomics give each visitor the same children in the same order,
+// with the borrow type of its parent.
+macro_rules! child_visitor {
+    ($name:ident, $borrow:ty) => {
+        /// Visit direct children in source order up to and including the first error.
+        pub(crate) fn $name<'a, E>(
+            expression: $borrow,
+            mut inner: impl FnMut($borrow) -> Result<(), E>,
+        ) -> Result<(), E> {
+            use ProgramExpression::*;
+            match expression {
+                StringLiteral(_)
+                | Value(_)
+                | Variable(_)
+                | FunctionAddress(_)
+                | StepResult { .. } => Ok(()),
+                Cast { expression, .. } => inner(expression),
+                Negate(expression)
+                | FloatNegate(expression)
+                | FloatClassification { expression, .. }
+                | EnumField {
+                    value: expression, ..
+                }
+                | EnumIs {
+                    value: expression, ..
+                }
+                | SliceLength(expression)
+                | SliceData(expression) => inner(expression),
+                EnumConstruct { fields, .. } => {
+                    for field in fields {
+                        inner(field)?;
+                    }
+                    Ok(())
+                }
+                Ternary {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    inner(condition)?;
+                    inner(then_branch)?;
+                    inner(else_branch)
+                }
+                AddressOf(body) | CheckedObjectAddress(body) => inner(body),
+                PointerOffsetBytes { pointer, .. }
+                | Subobject { pointer, .. }
+                | TypedLoad { pointer, .. } => inner(pointer),
+                Not(body) | BitwiseNot(body) | Load(body) => inner(body),
+                crate::kernel::binary_c_expression!(left, right)
+                | SliceFromRawParts {
+                    data: left,
+                    count: right,
+                } => {
+                    inner(left)?;
+                    inner(right)
+                }
+            }
         }
-        Cast { expression, .. } => inner(expression),
-        Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression) => inner(expression),
-        EnumConstruct { fields, .. } => fields.iter().try_for_each(inner),
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            inner(condition)?;
-            inner(then_branch)?;
-            inner(else_branch)
-        }
-        AddressOf(body) | CheckedObjectAddress(body) => inner(body),
-        PointerOffsetBytes { pointer, .. }
-        | Subobject { pointer, .. }
-        | TypedLoad { pointer, .. } => inner(pointer),
-        Not(body) | BitwiseNot(body) | Load(body) => inner(body),
-        crate::kernel::binary_c_expression!(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            inner(left)?;
-            inner(right)
-        }
-    }
+    };
+}
+
+child_visitor!(try_for_each_child, &'a ProgramExpression);
+child_visitor!(try_for_each_child_mut, &'a mut ProgramExpression);
+
+/// Visit direct children mutably in source order.
+pub(crate) fn for_each_child_mut(
+    expression: &mut ProgramExpression,
+    mut visit: impl FnMut(&mut ProgramExpression),
+) {
+    let Ok(()) = try_for_each_child_mut(expression, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
 }
 
 pub(super) fn collect_variables(

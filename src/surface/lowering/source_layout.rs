@@ -363,7 +363,9 @@ fn volatile_load_types<'e>(
             }
             pending.push((expression, value, true));
             let first = pending.len();
-            for_each_operand(expression, |child, value| pending.push((child, value, false)));
+            for_each_operand(expression, |child, value| {
+                pending.push((child, value, false))
+            });
             // Pop this node's operands in evaluation order.
             pending[first..].reverse();
         }
