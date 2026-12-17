@@ -600,6 +600,22 @@ of one of them is then a full Click build.
 
 ### Measurement evidence
 
+- **Two-crate acceptance on 2026-12-17.** At `ed50e4faa4` on top of
+  `91b01ae26e`, each run used a fresh four-CPU cgroup with 8,000,000,000
+  bytes, Rust 1.98.1 and nextest 0.9.146. Dependency sources and pinned
+  frontends were prepared. With an empty Cargo target the full gate passed
+  in 27m54s including 21m20s of compilation. This exceeded the ten-minute
+  reporting budget. The cgroup reached its limit and reclaimed file cache.
+  Sampled once per second, the Surface and kernel test compilers peaked at
+  6.85 and 7.59 GB RSS.
+  The unchanged rerun passed in 6m29s at 3.05 GB. Touching `src/surface.rs`
+  reused the kernel library and kernel test executable. That run passed in
+  9m44s at 7.27 GB including a 3m17s rebuild. All three runs recorded
+  zero swap use and zero OOM events. Each passed 10,445 unit/API tests and
+  five fixture tests covering 5,807 mdtests and 60 example projects. Comparing
+  both binaries with the single-crate inventory accounted for every upstream
+  test, including five relocations. Two tests were added and the same 940
+  were ignored.
 - **Optimization comparison on 2026-12-17.** At `a75038f824`, optimizing both
   workspace packages at level 1 passed the same 8 GB gate in 31m00s cold
   and 4m14s unchanged. Touching `src/surface.rs` reused both kernel artifacts

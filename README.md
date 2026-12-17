@@ -250,6 +250,8 @@ to publish. The `site-preview` workflow builds them for validation only.
 Click verifies existing C as written: a proof failure is not permission to
 refactor working C into a verifier-friendly shape
 ([What Click proves](docs/concepts/what-click-proves.md#existing-c-comes-first)).
-`scripts/check.sh` is the full gate that CI runs. Read the
+`scripts/check.sh` is the full gate that CI runs. See the
+[8 GB setup](docs/internals/testing.md#memory-and-disk-in-cloud-sessions)
+to run it without swap and require both frontends. Read the
 [contribution workflow](docs/internals/contributing.md) before opening a pull
 request; agents also follow [AGENTS.md](AGENTS.md).
