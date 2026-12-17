@@ -10,6 +10,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn assert_constant_work<T: PartialEq + std::fmt::Debug>(samples: &[T]) {
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}
+
 /// The tactic name under which the implicit closer proving a simple tactic's
 /// open requirement is profiled, at that tactic's site. A bare simple tactic
 /// is not a selectable expansion site, so its claim is expanded instead.

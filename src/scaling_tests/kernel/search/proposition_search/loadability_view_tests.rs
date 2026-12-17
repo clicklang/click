@@ -60,10 +60,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
         assert!(work <= 20, "the exhausted planner kept walking: {work}");
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

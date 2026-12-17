@@ -244,10 +244,7 @@ fn unknown_left_tag_bound_does_not_visit_the_right_dag() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

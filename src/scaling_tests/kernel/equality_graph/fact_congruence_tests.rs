@@ -314,8 +314,5 @@ fn simplified_pointer_read_retention_ignores_unrelated_facts() {
     let samples =
         [0, 16, 64, 256].map(|unrelated| simplified_pointer_read_retention_work(8, unrelated));
     assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

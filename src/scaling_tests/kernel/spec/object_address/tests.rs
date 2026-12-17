@@ -21,8 +21,5 @@ fn typed_address_evaluation_does_not_walk_ambient_locals() {
         ));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }

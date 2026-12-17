@@ -241,10 +241,7 @@ fn connected_condition_selection_scales_linearly_in_chain_and_context() {
             complete.push(total);
         }
         if !grow_chain {
-            assert!(
-                samples.iter().all(|work| *work == samples[0]),
-                "{samples:?}"
-            );
+            crate::instrumentation::assert_constant_work(&samples);
             assert!(
                 complete.iter().all(|work| *work == complete[0]),
                 "{complete:?}"

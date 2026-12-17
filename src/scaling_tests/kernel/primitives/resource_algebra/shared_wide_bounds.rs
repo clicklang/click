@@ -34,10 +34,7 @@ fn rebased_wide_bounds_retain_cold_coordinate_dags() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

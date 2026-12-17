@@ -248,10 +248,7 @@ fn integer_alpha_index_reads_arithmetic_only_folds_without_export() {
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             samples.push(work);
         }
-        assert!(
-            samples.iter().all(|work| *work == samples[0]),
-            "{samples:?}"
-        );
+        crate::instrumentation::assert_constant_work(&samples);
         assert!(
             samples[0] <= 50 * depth + 200,
             "depth={depth}, work={samples:?}"

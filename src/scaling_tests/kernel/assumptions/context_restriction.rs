@@ -74,10 +74,7 @@ fn restricting_one_condition_does_not_hash_unselected_pointer_reads() {
         work
     });
     eprintln!("restriction beside typed pointer reads: {samples:?}");
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]

@@ -1761,10 +1761,7 @@ fn releasing_one_produced_view_ignores_unrelated_resources() {
         );
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1828,10 +1825,7 @@ fn releasing_one_produced_view_ignores_other_pieces_sharing_its_hold() {
         assert!(state.resources().contains_exact_representation(&view));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1891,10 +1885,7 @@ fn consuming_a_borrowing_composite_ignores_unrelated_resources() {
         assert!(!recovered.ledger.has_active_memory_borrows());
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
 
 #[test]
@@ -1949,8 +1940,5 @@ fn folding_a_held_view_ignores_equal_owner_observations() {
         assert_eq!(selected.unwrap(), Some((Some(occurrence), binding.clone())));
         samples.push(work);
     }
-    assert!(
-        samples.iter().all(|work| *work == samples[0]),
-        "{samples:?}"
-    );
+    crate::instrumentation::assert_constant_work(&samples);
 }
