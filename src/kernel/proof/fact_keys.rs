@@ -1306,6 +1306,24 @@ fn alpha_registered_load_descriptor_fingerprint(
     hasher.finish()
 }
 
+fn intern_bound_load(
+    bindings: &mut AlphaBindings,
+    retained_state: AlphaStateKey,
+    pointer: AlphaAddressKey,
+    decoding: AlphaLoadDecoding,
+) -> Option<AlphaRegisteredLoadId> {
+    let interner = match bindings.load_interner.clone() {
+        Some(interner) => interner,
+        None => {
+            let interner = alpha_registered_load_interner()?;
+            bindings.load_interner = Some(interner.clone());
+            interner
+        }
+    };
+    alpha_work_checkpoint(bindings, 1)?;
+    intern_alpha_registered_load(&interner, retained_state, pointer, decoding)
+}
+
 fn intern_alpha_registered_load(
     interner: &Arc<std::sync::Mutex<AlphaRegisteredLoadInterner>>,
     retained_state: AlphaStateKey,
@@ -2485,17 +2503,8 @@ fn alpha_registered_load_pointer_with_bindings<const ALLOW_LOADS: bool>(
         let retained_state = alpha_read_state_key(&point, bindings)?;
         let pointer =
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(&pointer, bindings, next_binder)?;
-        let interner = match bindings.load_interner.clone() {
-            Some(interner) => interner,
-            None => {
-                let interner = alpha_registered_load_interner()?;
-                bindings.load_interner = Some(interner.clone());
-                interner
-            }
-        };
-        alpha_work_checkpoint(bindings, 1)?;
-        let load_id = intern_alpha_registered_load(
-            &interner,
+        let load_id = intern_bound_load(
+            bindings,
             retained_state,
             pointer,
             AlphaLoadDecoding::Read(kind),
@@ -2540,17 +2549,8 @@ fn alpha_pointer_load_with_bindings<const ALLOW_LOADS: bool>(
         retained_state.key = AlphaStateIdentity::Read(point.read_key());
         let address =
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(load.cell(), bindings, next_binder)?;
-        let interner = match bindings.load_interner.clone() {
-            Some(interner) => interner,
-            None => {
-                let interner = alpha_registered_load_interner()?;
-                bindings.load_interner = Some(interner.clone());
-                interner
-            }
-        };
-        alpha_work_checkpoint(bindings, 1)?;
-        let load_id = intern_alpha_registered_load(
-            &interner,
+        let load_id = intern_bound_load(
+            bindings,
             retained_state,
             address,
             AlphaLoadDecoding::Pointer,
@@ -3096,23 +3096,12 @@ fn alpha_machine_read_key<const ALLOW_LOADS: bool>(
         let retained_state = alpha_read_state_key(point, bindings)?;
         let pointer =
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(address, bindings, next_binder)?;
-        let interner = match bindings.load_interner.clone() {
-            Some(interner) => interner,
-            None => {
-                let interner = alpha_registered_load_interner()?;
-                bindings.load_interner = Some(interner.clone());
-                interner
-            }
-        };
-        alpha_work_checkpoint(bindings, 1)?;
-        return Some(AlphaBitvectorKey::RegisteredLoad(
-            intern_alpha_registered_load(
-                &interner,
-                retained_state,
-                pointer,
-                AlphaLoadDecoding::Read(kind),
-            )?,
-        ));
+        return Some(AlphaBitvectorKey::RegisteredLoad(intern_bound_load(
+            bindings,
+            retained_state,
+            pointer,
+            AlphaLoadDecoding::Read(kind),
+        )?));
     }
     let pointer = Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
         address,
