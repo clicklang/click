@@ -1,6 +1,29 @@
 use super::*;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType, StoredProgramValue};
 
+#[track_caller]
+fn assert_function_return(
+    theorem: &crate::kernel::Theorem,
+    state: crate::kernel::ExecutionState,
+    function: crate::kernel::ProgramFunction,
+    arguments: Vec<crate::kernel::ProgramExpression>,
+    value: crate::kernel::StoredExecutionValue,
+    final_state: crate::kernel::ExecutionState,
+) {
+    assert_eq!(
+        theorem.proposition(),
+        &crate::kernel::Proposition::ProgramFunctionVerifies {
+            state: Box::new(state),
+            function: Box::new(function),
+            arguments,
+            outcome: crate::kernel::FunctionOutcome::Return {
+                value,
+                state: Box::new(final_state),
+            },
+        }
+    );
+}
+
 #[test]
 fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
     let unit = syntax::parse_translation_unit_for_source(
@@ -5746,17 +5769,13 @@ fn c_embedded_struct_field_access_lowers_to_nested_scalar_offset() {
     )
     .expect("nested embedded field access should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -6331,17 +6350,13 @@ fn c_enum_field_comparison_lowers_named_constant() {
     )
     .expect("enum comparison should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(1).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(1).into(),
+        final_state,
     );
 }
 
@@ -7310,17 +7325,13 @@ fn c_syntax_targets_kernel_struct_field_store() {
     )
     .expect("parsed struct setter should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(5).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(5).into(),
+        final_state,
     );
 }
 
@@ -7508,17 +7519,13 @@ fn c_syntax_targets_kernel_store_and_load_function_call() {
     )
     .expect("parsed store/load function call should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(9).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(9).into(),
+        final_state,
     );
 }
 
@@ -7652,17 +7659,13 @@ fn c_syntax_targets_kernel_array_index_store() {
     )
     .expect("parsed array-index store should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -7723,17 +7726,13 @@ fn c_syntax_targets_kernel_address_of_array_index() {
     )
     .expect("parsed address-of array-index should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(23).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(23).into(),
+        final_state,
     );
 }
 
@@ -9699,17 +9698,13 @@ fn c_struct_inline_scalar_array_field_supports_indexed_load_and_store() {
     )
     .expect("indexed inline scalar array access should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::uint8(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::uint8(7).into(),
+        final_state,
     );
 }
 
@@ -9766,17 +9761,13 @@ fn c_struct_multidimensional_scalar_array_field_flattens_row_major() {
     )
     .expect("multidimensional indexed scalar array access should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -9916,17 +9907,13 @@ fn c_struct_scalar_array_element_address_executes_at_element_width() {
     )
     .expect("address of an inline scalar array element should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -9996,17 +9983,13 @@ fn c_struct_byte_array_element_address_executes_at_byte_width() {
     )
     .expect("address of an inline byte array element should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::uint8(9).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::uint8(9).into(),
+        final_state,
     );
 }
 
@@ -10106,17 +10089,13 @@ fn c_embedded_struct_array_field_preserves_stride_and_accesses_leaf() {
     )
     .expect("indexed embedded struct fields should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -10217,17 +10196,13 @@ fn c_multidimensional_embedded_struct_array_preserves_row_major_stride() {
     )
     .expect("multidimensional embedded struct fields should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(7).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(7).into(),
+        final_state,
     );
 }
 
@@ -12749,17 +12724,13 @@ fn c_struct_pointer_indirection_updates_one_pointer_cell() {
     )
     .expect("struct pointer-to-pointer store should execute");
 
-    assert_eq!(
-        theorem.proposition(),
-        &crate::kernel::Proposition::ProgramFunctionVerifies {
-            state: Box::new(state),
-            function: Box::new(function),
-            arguments,
-            outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::int32(42).into(),
-                state: Box::new(final_state),
-            },
-        }
+    assert_function_return(
+        &theorem,
+        state,
+        function,
+        arguments,
+        crate::kernel::int32(42).into(),
+        final_state,
     );
 }
 
