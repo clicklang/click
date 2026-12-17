@@ -118,6 +118,7 @@ impl Flow {
 enum EnclosingGoal {
     Function,
     Iteration,
+    Proposition,
 }
 
 /// A live arm may inherit a bounded execution owner across logical splits.
@@ -190,6 +191,54 @@ impl<O: Copy, E> LiveArm<O, E> {
         self.flow = Flow::Finishing;
         Some((self.owner.take(), evidence))
     }
+}
+
+pub(in crate::surface::proof) enum ScriptStep<E> {
+    Run,
+    Finish(E),
+    AfterClose,
+}
+
+impl<E> LiveArm<(), E> {
+    pub(in crate::surface::proof) fn proposition(target: E) -> Self {
+        Self::new(EnclosingGoal::Proposition, None, Some(target))
+    }
+}
+
+/// An interface can close before its enclosing arm. Keep the same source
+/// iterator while switching to the private goal. A checker handing control
+/// back to a deferred outcome stops at the transition itself.
+pub(in crate::surface::proof) fn interpret_script<T, E>(
+    mut arm: Option<&mut LiveArm<(), E>>,
+    steps: impl IntoIterator<Item = T>,
+    is_finish: impl Fn(&T) -> bool,
+    mut check: impl FnMut(T, ScriptStep<E>) -> Result<ArmResult<(), ()>, ClickError>,
+) -> Result<(), ClickError> {
+    let mut closed = false;
+    interpret_sequence_with_evidence((), (), steps, |(), (), step| {
+        let event = if is_finish(&step)
+            && let Some((_, target)) = arm.as_deref_mut().and_then(LiveArm::finish)
+        {
+            closed = false;
+            ScriptStep::Finish(target)
+        } else if closed {
+            ScriptStep::AfterClose
+        } else {
+            ScriptStep::Run
+        };
+        let running = matches!(event, ScriptStep::Run);
+        let result = check(step, event)?;
+        if running
+            && result.continuation.is_none()
+            && (result.departures.finished || result.departures.refuted)
+        {
+            // A subsequent operation must be the transition or a diagnostic.
+            closed = true;
+            return Ok(ArmResult::continuing((), ()));
+        }
+        Ok(result)
+    })?;
+    Ok(())
 }
 
 /// A resumable sequence for drivers that must yield each operation to a
@@ -662,6 +711,29 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_interface_can_transfer_once_on_the_same_cursor() {
+        let mut arm = LiveArm::proposition("outer");
+        let mut visited = Vec::new();
+        interpret_script(
+            Some(&mut arm),
+            0..3,
+            |i| *i == 1,
+            |i, event| {
+                visited.push(i);
+                let result = ArmResult::continuing((), ());
+                match (i, event) {
+                    (0, ScriptStep::Run) | (2, ScriptStep::Run) => Ok(result.finish()),
+                    (1, ScriptStep::Finish("outer")) => Ok(result),
+                    _ => panic!("unexpected transition at step {i}"),
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(visited, [0, 1, 2]);
+        assert!(arm.end((), false, |_, _| ()).is_break());
+    }
 
     #[test]
     fn nested_live_arms_inherit_independent_finish_permissions() {
