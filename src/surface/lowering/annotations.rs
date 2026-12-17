@@ -8224,6 +8224,10 @@ impl AnnotationLowerer<'_> {
         expression: &ProgramExpression,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
+        let boxed = |child: &ProgramExpression| {
+            self.lower_program_expression_to_spec(child, environment)
+                .map(Box::new)
+        };
         // Construction binds the return object's address at entry. Its storage
         // can be named before the result value is in scope.
         if !environment.contract_result_in_scope
@@ -8294,11 +8298,8 @@ impl AnnotationLowerer<'_> {
             // An inline array decays to its logical address without reading
             // its elements. Preserve that rule when taking an element's address.
             return Ok(SpecExpression::PointerOffset {
-                pointer: Box::new(SpecExpression::PointerCoercion(
-                    Box::new(self.lower_program_expression_to_spec(base, environment)?),
-                    pointer_type,
-                )),
-                elements: Box::new(self.lower_program_expression_to_spec(index, environment)?),
+                pointer: Box::new(SpecExpression::PointerCoercion(boxed(base)?, pointer_type)),
+                elements: boxed(index)?,
                 byte_width: element_type.byte_width(),
             });
         }
@@ -8312,8 +8313,8 @@ impl AnnotationLowerer<'_> {
             // Taking an element's address retains its physical stride,
             // including the concrete layout of a generic struct pointee.
             return Ok(SpecExpression::PointerOffset {
-                pointer: Box::new(self.lower_program_expression_to_spec(base, environment)?),
-                elements: Box::new(self.lower_program_expression_to_spec(index, environment)?),
+                pointer: boxed(base)?,
+                elements: boxed(index)?,
                 byte_width,
             });
         }
@@ -8374,7 +8375,7 @@ impl AnnotationLowerer<'_> {
             }
             return Ok(SpecExpression::ObjectAddress(Box::new(
                 crate::kernel::SpecObjectAddress {
-                    base: Box::new(self.lower_program_expression_to_spec(base, environment)?),
+                    base: boxed(base)?,
                     steps,
                     value_type: *value_type,
                     volatile: *volatile,
@@ -8396,12 +8397,12 @@ impl AnnotationLowerer<'_> {
                 environment,
             ),
             ProgramExpression::Subobject { pointer, width } => Ok(SpecExpression::Subobject {
-                pointer: Box::new(self.lower_program_expression_to_spec(pointer, environment)?),
+                pointer: boxed(pointer)?,
                 width: *width,
             }),
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
                 Ok(SpecExpression::PointerOffset {
-                    pointer: Box::new(self.lower_program_expression_to_spec(pointer, environment)?),
+                    pointer: boxed(pointer)?,
                     elements: Box::new(layout_offset_elements(*bytes)),
                     byte_width: 1,
                 })
@@ -8418,12 +8419,8 @@ impl AnnotationLowerer<'_> {
                     _ => None,
                 } {
                     return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_program_expression_to_spec(pointer, environment)?,
-                        ),
-                        elements: Box::new(
-                            self.lower_program_expression_to_spec(offset, environment)?,
-                        ),
+                        pointer: boxed(pointer)?,
+                        elements: boxed(offset)?,
                         byte_width: 1,
                     });
                 }
@@ -8431,12 +8428,8 @@ impl AnnotationLowerer<'_> {
                     self.program_expression_array_element_width(left, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_program_expression_to_spec(left, environment)?,
-                        ),
-                        elements: Box::new(
-                            self.lower_program_expression_to_spec(right, environment)?,
-                        ),
+                        pointer: boxed(left)?,
+                        elements: boxed(right)?,
                         byte_width: element_width,
                     });
                 }
@@ -8444,19 +8437,12 @@ impl AnnotationLowerer<'_> {
                     self.program_expression_array_element_width(right, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_program_expression_to_spec(right, environment)?,
-                        ),
-                        elements: Box::new(
-                            self.lower_program_expression_to_spec(left, environment)?,
-                        ),
+                        pointer: boxed(right)?,
+                        elements: boxed(left)?,
                         byte_width: element_width,
                     });
                 }
-                Ok(SpecExpression::Add(
-                    Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                    Box::new(self.lower_program_expression_to_spec(right, environment)?),
-                ))
+                Ok(SpecExpression::Add(boxed(left)?, boxed(right)?))
             }
             ProgramExpression::Subtract(left, right) => {
                 let void_step = self.pointee_less_program_operand(left, environment)
@@ -8477,67 +8463,50 @@ impl AnnotationLowerer<'_> {
                         .is_none()
                 {
                     return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_program_expression_to_spec(left, environment)?,
-                        ),
+                        pointer: boxed(left)?,
                         elements: Box::new(SpecExpression::Subtract(
                             Box::new(SpecExpression::int32_literal(0)),
-                            Box::new(self.lower_program_expression_to_spec(right, environment)?),
+                            boxed(right)?,
                         )),
                         byte_width: element_width,
                     });
                 }
-                Ok(SpecExpression::Subtract(
-                    Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                    Box::new(self.lower_program_expression_to_spec(right, environment)?),
-                ))
+                Ok(SpecExpression::Subtract(boxed(left)?, boxed(right)?))
             }
-            ProgramExpression::Multiply(left, right) => Ok(SpecExpression::Multiply(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::Divide(left, right) => Ok(SpecExpression::Divide(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::Remainder(left, right) => Ok(SpecExpression::Remainder(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::ShiftLeft(left, right) => Ok(SpecExpression::ShiftLeft(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::RustShiftLeft(left, right) => Ok(SpecExpression::RustShiftLeft(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::ShiftRight(left, right) => Ok(SpecExpression::ShiftRight(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::RustShiftRight(left, right) => Ok(SpecExpression::RustShiftRight(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::BitwiseAnd(left, right) => Ok(SpecExpression::BitwiseAnd(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::BitwiseOr(left, right) => Ok(SpecExpression::BitwiseOr(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::BitwiseXor(left, right) => Ok(SpecExpression::BitwiseXor(
-                Box::new(self.lower_program_expression_to_spec(left, environment)?),
-                Box::new(self.lower_program_expression_to_spec(right, environment)?),
-            )),
-            ProgramExpression::Negate(expression) => Ok(SpecExpression::Negate(Box::new(
-                self.lower_program_expression_to_spec(expression, environment)?,
-            ))),
-            ProgramExpression::BitwiseNot(expression) => Ok(SpecExpression::BitwiseNot(Box::new(
-                self.lower_program_expression_to_spec(expression, environment)?,
-            ))),
+            ProgramExpression::Multiply(left, right) => {
+                Ok(SpecExpression::Multiply(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::Divide(left, right) => {
+                Ok(SpecExpression::Divide(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::Remainder(left, right) => {
+                Ok(SpecExpression::Remainder(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::ShiftLeft(left, right) => {
+                Ok(SpecExpression::ShiftLeft(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::RustShiftLeft(left, right) => {
+                Ok(SpecExpression::RustShiftLeft(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::ShiftRight(left, right) => {
+                Ok(SpecExpression::ShiftRight(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::RustShiftRight(left, right) => {
+                Ok(SpecExpression::RustShiftRight(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::BitwiseAnd(left, right) => {
+                Ok(SpecExpression::BitwiseAnd(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::BitwiseOr(left, right) => {
+                Ok(SpecExpression::BitwiseOr(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::BitwiseXor(left, right) => {
+                Ok(SpecExpression::BitwiseXor(boxed(left)?, boxed(right)?))
+            }
+            ProgramExpression::Negate(expression) => Ok(SpecExpression::Negate(boxed(expression)?)),
+            ProgramExpression::BitwiseNot(expression) => {
+                Ok(SpecExpression::BitwiseNot(boxed(expression)?))
+            }
             // Keep scalar operands in the selected environment, including
             // historical range bounds. Raw C evaluation would read live locals
             // under an `at` proposition. Recursive lowering also preserves a
@@ -8562,8 +8531,7 @@ impl AnnotationLowerer<'_> {
                             .is_some())
                 || target_type.is_pointer() =>
             {
-                let value =
-                    Box::new(self.lower_program_expression_to_spec(expression, environment)?);
+                let value = boxed(expression)?;
                 Ok(
                     if *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion {
                         SpecExpression::PointerCoercion(value, *target_type)
@@ -8575,8 +8543,8 @@ impl AnnotationLowerer<'_> {
             ProgramExpression::Index(base, index) => {
                 let element_type = self.known_pointee_type(base, environment)?;
                 let pointer = SpecExpression::PointerOffset {
-                    pointer: Box::new(self.lower_program_expression_to_spec(base, environment)?),
-                    elements: Box::new(self.lower_program_expression_to_spec(index, environment)?),
+                    pointer: boxed(base)?,
+                    elements: boxed(index)?,
                     byte_width: element_type.byte_width(),
                 };
                 Ok(SpecExpression::MemoryLoad {
@@ -8632,14 +8600,14 @@ impl AnnotationLowerer<'_> {
                 }
                 Ok(SpecExpression::MemoryLoad {
                     point: environment.current_point.clone(),
-                    pointer: Box::new(self.lower_program_expression_to_spec(pointer, environment)?),
+                    pointer: boxed(pointer)?,
                     value_type: *value_type,
                     exact: false,
                 })
             }
             ProgramExpression::Load(pointer) => Ok(SpecExpression::MemoryLoad {
                 point: environment.current_point.clone(),
-                pointer: Box::new(self.lower_program_expression_to_spec(pointer, environment)?),
+                pointer: boxed(pointer)?,
                 value_type: self.known_pointee_type(pointer, environment)?,
                 exact: false,
             }),
@@ -8651,16 +8619,12 @@ impl AnnotationLowerer<'_> {
             ProgramExpression::SliceLength(slice)
                 if environment.reference_state.is_some() || environment.at_function_entry =>
             {
-                Ok(SpecExpression::SliceLength(Box::new(
-                    self.lower_program_expression_to_spec(slice, environment)?,
-                )))
+                Ok(SpecExpression::SliceLength(boxed(slice)?))
             }
             ProgramExpression::SliceData(slice)
                 if environment.reference_state.is_some() || environment.at_function_entry =>
             {
-                Ok(SpecExpression::SliceData(Box::new(
-                    self.lower_program_expression_to_spec(slice, environment)?,
-                )))
+                Ok(SpecExpression::SliceData(boxed(slice)?))
             }
             expression => {
                 let expression = if environment.contract_result_in_scope {

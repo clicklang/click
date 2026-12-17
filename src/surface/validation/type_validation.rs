@@ -5196,6 +5196,8 @@ fn validate_contract_expression_calls(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
+    let validate =
+        |child: &SyntaxTerm| validate_contract_expression_calls(child, click_functions, context);
     if deep_literal_add_type(expression).is_some() {
         return Ok(());
     }
@@ -5206,20 +5208,18 @@ fn validate_contract_expression_calls(
         && matches!(function.as_ref(), SyntaxTerm::Binding(_))
     {
         for argument in arguments {
-            validate_contract_expression_calls(argument, click_functions, context)?;
+            validate(argument)?;
         }
         return Ok(());
     }
     if let Some(reduced) = lambdas::reduce_head(expression).map_err(ClickError::new)? {
         if let SyntaxTerm::Let { value, .. } = expression {
-            validate_contract_expression_calls(value, click_functions, context)?;
+            validate(value)?;
         }
-        return validate_contract_expression_calls(&reduced, click_functions, context);
+        return validate(&reduced);
     }
     match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            validate_contract_expression_calls(value, click_functions, context)
-        }
+        SyntaxTerm::IntegerContext(value) => validate(value),
 
         SyntaxTerm::Proposition(proposition) => validate_proposition_calls(
             proposition,
@@ -5233,42 +5233,38 @@ fn validate_contract_expression_calls(
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => {
-            validate_contract_expression_calls(body, click_functions, context)
-        }
+        SyntaxTerm::Lambda { body, .. } => validate(body),
         SyntaxTerm::Apply { .. } => Err(ClickError::new("application needs a concrete lambda")),
 
         SyntaxTerm::IntegerLiteral(_) => Ok(()),
         SyntaxTerm::CUnary { operand: inner, .. }
         | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => {
-            validate_contract_expression_calls(inner, click_functions, context)
-        }
+        | SyntaxTerm::Negate(inner) => validate(inner),
         SyntaxTerm::ResourceField(_)
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_) => Ok(()),
         SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
             for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
+                validate(argument)?;
             }
             Ok(())
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            validate_contract_expression_calls(scrutinee, click_functions, context)?;
+            validate(scrutinee)?;
             for arm in arms {
-                validate_contract_expression_calls(&arm.body, click_functions, context)?;
+                validate(&arm.body)?;
             }
             Ok(())
         }
         SyntaxTerm::SequenceLiteral(elements) => {
             for element in elements {
-                validate_contract_expression_calls(element, click_functions, context)?;
+                validate(element)?;
             }
             Ok(())
         }
         SyntaxTerm::SequenceConcat(left, right) => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
+            validate(left)?;
+            validate(right)
         }
         SyntaxTerm::QualifiedC { .. }
         | SyntaxTerm::ProgramExpression(_)
@@ -5277,7 +5273,7 @@ fn validate_contract_expression_calls(
             ResourceClause::Declared { arguments, .. } => {
                 for argument in arguments {
                     if !matches!(argument, SyntaxTerm::ResourceWildcard) {
-                        validate_contract_expression_calls(argument, click_functions, context)?;
+                        validate(argument)?;
                     }
                 }
                 Ok(())
@@ -5287,34 +5283,26 @@ fn validate_contract_expression_calls(
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
             "`_` is only valid inside a `count(...)` resource pattern",
         )),
-        SyntaxTerm::Field { base, .. } => {
-            validate_contract_expression_calls(base, click_functions, context)
-        }
+        SyntaxTerm::Field { base, .. } => validate(base),
         SyntaxTerm::ArrayIndex { base, .. } => {
-            validate_contract_expression_calls(base, click_functions, context)?;
+            validate(base)?;
             Ok(())
         }
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => {
-            validate_contract_expression_calls(body, click_functions, context)
-        }
-        SyntaxTerm::At { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
+        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => validate(body),
+        SyntaxTerm::At { expression, .. } => validate(expression),
         crate::surface::binary_contract_expression!(left, right) => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
+            validate(left)?;
+            validate(right)
         }
-        SyntaxTerm::BitwiseNot(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
+        SyntaxTerm::BitwiseNot(expression) => validate(expression),
         SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
         } => {
             validate_if_condition_proposition(condition, click_functions, context)?;
-            validate_contract_expression_calls(then_branch, click_functions, context)?;
-            validate_contract_expression_calls(else_branch, click_functions, context)
+            validate(then_branch)?;
+            validate(else_branch)
         }
         SyntaxTerm::RangeFold {
             start,
@@ -5323,14 +5311,14 @@ fn validate_contract_expression_calls(
             body,
             ..
         } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_contract_expression_calls(initial, click_functions, context)?;
-            validate_contract_expression_calls(body, click_functions, context)
+            validate(start)?;
+            validate(end)?;
+            validate(initial)?;
+            validate(body)
         }
         SyntaxTerm::Let { value, body, .. } => {
-            validate_contract_expression_calls(value, click_functions, context)?;
-            validate_contract_expression_calls(body, click_functions, context)
+            validate(value)?;
+            validate(body)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(
             "the method `{method}` was not resolved by its receiver's type"
@@ -5355,7 +5343,7 @@ fn validate_contract_expression_calls(
                 )));
             }
             for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
+                validate(argument)?;
             }
             Ok(())
         }

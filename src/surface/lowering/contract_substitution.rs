@@ -3806,15 +3806,15 @@ fn substitute_contract_expression_node(
     expression: &SyntaxTerm,
     substitutions: &ContractSubstitutions<'_>,
 ) -> Result<SyntaxTerm, String> {
+    let boxed =
+        |child: &SyntaxTerm| substitute_contract_expression_in(child, substitutions).map(Box::new);
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = expression
         && let Some(value) = substitutions.program_value(name)
     {
         return Ok(value.clone());
     }
     match expression {
-        SyntaxTerm::IntegerContext(value) => Ok(SyntaxTerm::IntegerContext(Box::new(
-            substitute_contract_expression_in(value, substitutions)?,
-        ))),
+        SyntaxTerm::IntegerContext(value) => Ok(SyntaxTerm::IntegerContext(boxed(value)?)),
 
         SyntaxTerm::Proposition(proposition) => Ok(SyntaxTerm::Proposition(Box::new(
             substitute_click_proposition_in(proposition, substitutions)?,
@@ -3856,7 +3856,7 @@ fn substitute_contract_expression_node(
             function,
             arguments,
         } => Ok(SyntaxTerm::Apply {
-            function: Box::new(substitute_contract_expression_in(function, substitutions)?),
+            function: boxed(function)?,
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_contract_expression_in(argument, substitutions))
@@ -3897,7 +3897,7 @@ fn substitute_contract_expression_node(
             volatile,
             pointee_constant,
         } => Ok(SyntaxTerm::MemoryLoad {
-            pointer: Box::new(substitute_contract_expression_in(pointer, substitutions)?),
+            pointer: boxed(pointer)?,
             value_type: *value_type,
             volatile: *volatile,
             pointee_constant: *pointee_constant,
@@ -3932,12 +3932,8 @@ fn substitute_contract_expression_node(
                 None => access.clone(),
             },
         )),
-        SyntaxTerm::Negate(inner) => Ok(SyntaxTerm::Negate(Box::new(
-            substitute_contract_expression_in(inner, substitutions)?,
-        ))),
-        SyntaxTerm::Exact(inner) => Ok(SyntaxTerm::Exact(Box::new(
-            substitute_contract_expression_in(inner, substitutions)?,
-        ))),
+        SyntaxTerm::Negate(inner) => Ok(SyntaxTerm::Negate(boxed(inner)?)),
+        SyntaxTerm::Exact(inner) => Ok(SyntaxTerm::Exact(boxed(inner)?)),
         SyntaxTerm::AlgebraicVariable { name, .. } => Ok(substitutions
             .value(name)
             .cloned()
@@ -3959,7 +3955,7 @@ fn substitute_contract_expression_node(
                 .collect::<Result<Vec<_>, _>>()?,
         }),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => Ok(SyntaxTerm::AlgebraicMatch {
-            scrutinee: Box::new(substitute_contract_expression_in(scrutinee, substitutions)?),
+            scrutinee: boxed(scrutinee)?,
             arms: arms
                 .iter()
                 .map(|arm| prepare_contract_match_arm(arm, substitutions))
@@ -3971,10 +3967,9 @@ fn substitute_contract_expression_node(
                 .map(|element| substitute_contract_expression_in(element, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
         )),
-        SyntaxTerm::SequenceConcat(left, right) => Ok(SyntaxTerm::SequenceConcat(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
+        SyntaxTerm::SequenceConcat(left, right) => {
+            Ok(SyntaxTerm::SequenceConcat(boxed(left)?, boxed(right)?))
+        }
         SyntaxTerm::QualifiedC { .. } | SyntaxTerm::ProgramBinding(_) => Ok(expression.clone()),
         SyntaxTerm::ArrayIndex {
             base,
@@ -3982,7 +3977,7 @@ fn substitute_contract_expression_node(
             dimensions,
             lowered,
         } => Ok(SyntaxTerm::ArrayIndex {
-            base: Box::new(substitute_contract_expression_in(base, substitutions)?),
+            base: boxed(base)?,
             indexes: indexes
                 .iter()
                 .map(|index| substitute_contract_expression_in(index, substitutions))
@@ -4089,70 +4084,43 @@ fn substitute_contract_expression_node(
         SyntaxTerm::Old(_) | SyntaxTerm::At { .. } if substitutions.contract_result_only => {
             Ok(expression.clone())
         }
-        SyntaxTerm::Old(expression) => Ok(SyntaxTerm::Old(Box::new(
-            substitute_contract_expression_in(expression, substitutions)?,
-        ))),
+        SyntaxTerm::Old(expression) => Ok(SyntaxTerm::Old(boxed(expression)?)),
         SyntaxTerm::At {
             selector,
             expression,
         } => Ok(SyntaxTerm::At {
             selector: selector.clone(),
-            expression: Box::new(substitute_contract_expression_in(
-                expression,
-                substitutions,
-            )?),
+            expression: boxed(expression)?,
         }),
-        SyntaxTerm::Add(left, right) => Ok(SyntaxTerm::Add(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::Subtract(left, right) => Ok(SyntaxTerm::Subtract(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::Multiply(left, right) => Ok(SyntaxTerm::Multiply(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::Divide(left, right) => Ok(SyntaxTerm::Divide(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::Remainder(left, right) => Ok(SyntaxTerm::Remainder(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::ShiftLeft(left, right) => Ok(SyntaxTerm::ShiftLeft(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::RustShiftLeft(left, right) => Ok(SyntaxTerm::RustShiftLeft(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::ShiftRight(left, right) => Ok(SyntaxTerm::ShiftRight(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::RustShiftRight(left, right) => Ok(SyntaxTerm::RustShiftRight(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::BitwiseAnd(left, right) => Ok(SyntaxTerm::BitwiseAnd(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::BitwiseOr(left, right) => Ok(SyntaxTerm::BitwiseOr(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::BitwiseXor(left, right) => Ok(SyntaxTerm::BitwiseXor(
-            Box::new(substitute_contract_expression_in(left, substitutions)?),
-            Box::new(substitute_contract_expression_in(right, substitutions)?),
-        )),
-        SyntaxTerm::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(Box::new(
-            substitute_contract_expression_in(expression, substitutions)?,
-        ))),
+        SyntaxTerm::Add(left, right) => Ok(SyntaxTerm::Add(boxed(left)?, boxed(right)?)),
+        SyntaxTerm::Subtract(left, right) => Ok(SyntaxTerm::Subtract(boxed(left)?, boxed(right)?)),
+        SyntaxTerm::Multiply(left, right) => Ok(SyntaxTerm::Multiply(boxed(left)?, boxed(right)?)),
+        SyntaxTerm::Divide(left, right) => Ok(SyntaxTerm::Divide(boxed(left)?, boxed(right)?)),
+        SyntaxTerm::Remainder(left, right) => {
+            Ok(SyntaxTerm::Remainder(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::ShiftLeft(left, right) => {
+            Ok(SyntaxTerm::ShiftLeft(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::RustShiftLeft(left, right) => {
+            Ok(SyntaxTerm::RustShiftLeft(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::ShiftRight(left, right) => {
+            Ok(SyntaxTerm::ShiftRight(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::RustShiftRight(left, right) => {
+            Ok(SyntaxTerm::RustShiftRight(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::BitwiseAnd(left, right) => {
+            Ok(SyntaxTerm::BitwiseAnd(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::BitwiseOr(left, right) => {
+            Ok(SyntaxTerm::BitwiseOr(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::BitwiseXor(left, right) => {
+            Ok(SyntaxTerm::BitwiseXor(boxed(left)?, boxed(right)?))
+        }
+        SyntaxTerm::BitwiseNot(expression) => Ok(SyntaxTerm::BitwiseNot(boxed(expression)?)),
         SyntaxTerm::Index(base, index) => Ok(substituted_index(
             substitute_contract_expression_in(base, substitutions)?,
             substitute_contract_expression_in(index, substitutions)?,
@@ -4165,14 +4133,8 @@ fn substitute_contract_expression_node(
             else_branch,
         } => Ok(SyntaxTerm::If {
             condition: Box::new(substitute_click_proposition_in(condition, substitutions)?),
-            then_branch: Box::new(substitute_contract_expression_in(
-                then_branch,
-                substitutions,
-            )?),
-            else_branch: Box::new(substitute_contract_expression_in(
-                else_branch,
-                substitutions,
-            )?),
+            then_branch: boxed(then_branch)?,
+            else_branch: boxed(else_branch)?,
         }),
         SyntaxTerm::RangeFold {
             start,
@@ -4188,9 +4150,9 @@ fn substitute_contract_expression_node(
             let (accumulator, item, body) =
                 prepare_contract_range_fold_body(accumulator, item, body, &scoped)?;
             Ok(SyntaxTerm::RangeFold {
-                start: Box::new(substitute_contract_expression_in(start, substitutions)?),
-                end: Box::new(substitute_contract_expression_in(end, substitutions)?),
-                initial: Box::new(substitute_contract_expression_in(initial, substitutions)?),
+                start: boxed(start)?,
+                end: boxed(end)?,
+                initial: boxed(initial)?,
                 accumulator,
                 item,
                 body: Box::new(body),
@@ -4207,7 +4169,7 @@ fn substitute_contract_expression_node(
             Ok(SyntaxTerm::Let {
                 name,
                 click_type: click_type.clone(),
-                value: Box::new(substitute_contract_expression_in(value, substitutions)?),
+                value: boxed(value)?,
                 body: Box::new(body),
             })
         }
@@ -4216,7 +4178,7 @@ fn substitute_contract_expression_node(
             method,
             arguments,
         } => Ok(SyntaxTerm::MethodCall {
-            receiver: Box::new(substitute_contract_expression_in(receiver, substitutions)?),
+            receiver: boxed(receiver)?,
             method: method.clone(),
             arguments: arguments
                 .iter()
