@@ -3,6 +3,7 @@ use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, Departures, PairRoute, Partition, Survivors, interpret_binary, interpret_pair,
     interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
+    try_interpret_sequence,
 };
 
 #[cfg(test)]
@@ -1973,15 +1974,68 @@ fn interpret_execution_cases<'a>(
     Ok(Ok(CaseProgress::Joined(joined, true)))
 }
 
+/// Follow sibling links lazily. Arm bodies belong to the split that
+/// checks them, and a departed path never asks for its next sibling.
+fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalProofNode> {
+    std::iter::once(node).chain(std::iter::from_fn(move || {
+        node = node.continuation()?.as_ref();
+        Some(node)
+    }))
+}
+
+enum ExecutionNext<'n> {
+    Sibling,
+    Enter(&'n InternalProofNode),
+    Complete,
+}
+
+/// Most nodes fall through to their sibling. A split may consume the suffix
+/// or transfer control to a remaining arm at this same stack depth. Replacing
+/// the iterator discards the old suffix, so it cannot be scheduled twice.
+fn interpret_execution_sequence<'a, 'n>(
+    proof: Proof<'a>,
+    region: &'n InternalProofNode,
+    mut advance: impl FnMut(Proof<'a>, &'n InternalProofNode) -> Driven<(Proof<'a>, ExecutionNext<'n>)>,
+) -> Driven<Proof<'a>> {
+    let result = try_interpret_sequence(
+        region_nodes(region),
+        proof,
+        Iterator::next,
+        |mut nodes, proof, node| {
+            let (proof, next) = match advance(proof, node) {
+                Ok(Ok(checked)) => checked,
+                Ok(Err(reason)) => return Err(Ok(reason)),
+                Err(error) => return Err(Err(error)),
+            };
+            if let ExecutionNext::Enter(arm) = next {
+                nodes = region_nodes(arm);
+            }
+            let checked = ArmResult::continuing(nodes, proof);
+            Ok(if checked.evidence.ends_with_frontier_close() {
+                checked.refute()
+            } else if matches!(next, ExecutionNext::Complete) {
+                checked.finish()
+            } else {
+                checked
+            })
+        },
+    );
+    match result {
+        Ok(checked) => Ok(Ok(checked.evidence)),
+        Err(Ok(reason)) => Ok(Err(reason)),
+        Err(Err(error)) => Err(error),
+    }
+}
+
 /// Checks one function proof containing supported top-level resource scopes
 /// and execution branches without exporting any checked structure back into
 /// parallel semantic state. Linear prefixes, structural bodies and joins,
 /// intervening continuations, the frame, and the outcome suffix remain one
 /// persistent Proof lineage; a miss publishes neither semantic state nor
 /// expansion metadata.
-fn try_check_structural_function_proof_inner<'a>(
-    mut proof: Proof<'a>,
-    program: &InternalProofNode,
+fn try_check_structural_function_proof_inner<'a, 'n>(
+    proof: Proof<'a>,
+    program: &'n InternalProofNode,
     constants: &ExecutionProofConstants,
     generated_by_source_index: Option<usize>,
     staged_expansion_capture: &mut Option<ExpansionCapture>,
@@ -1989,13 +2043,12 @@ fn try_check_structural_function_proof_inner<'a>(
 ) -> Driven<Proof<'a>> {
     let proof_site = constants.proof_site.clone();
     let owning_source_index = generated_by_source_index.unwrap_or(usize::MAX);
-    let mut current = program;
     let mut remaining = Vec::new();
     let mut saw_structure = false;
-    loop {
+    let advance = |mut proof: Proof<'a>, current: &'n InternalProofNode| {
         if proof.ends_with_frontier_close() {
             saw_structure = true;
-            break;
+            return Ok(Ok((proof, ExecutionNext::Complete)));
         }
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
         // its own planning and joins charge its budget, not the enclosing one.
@@ -2025,8 +2078,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 {
                     proof = deferred;
                     saw_structure = true;
-                    current = continuation;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
@@ -2043,11 +2095,9 @@ fn try_check_structural_function_proof_inner<'a>(
                 ));
                 proof = next;
                 saw_structure = true;
-                current = if used_continuation {
-                    &DONE_PROOF
-                } else {
-                    continuation
-                };
+                if used_continuation {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
             InternalProofNode::Cases {
                 index,
@@ -2071,8 +2121,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         staged_expansion_capture.as_mut(),
                     ));
                     saw_structure = true;
-                    current = continuation;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 proof = proof.prepare_entry_interface()?;
@@ -2092,9 +2141,11 @@ fn try_check_structural_function_proof_inner<'a>(
                 ));
                 proof = joined;
                 saw_structure = true;
-                current = if consumed { &DONE_PROOF } else { continuation };
+                if consumed {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
-            InternalProofNode::Done => break,
+            InternalProofNode::Done => return Ok(Ok((proof, ExecutionNext::Complete))),
             InternalProofNode::Linear {
                 tactics,
                 continuation,
@@ -2115,7 +2166,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 if !unconsumed.is_empty() {
                     if matches!(continuation.as_ref(), InternalProofNode::Done) {
                         remaining = unconsumed;
-                        break;
+                        return Ok(Ok((proof, ExecutionNext::Complete)));
                     }
                     // Post-exit outcome tactics from this linear run precede
                     // more structure (a post-execution `if`). Defer them onto
@@ -2130,7 +2181,6 @@ fn try_check_structural_function_proof_inner<'a>(
                     }
                     saw_structure = true;
                 }
-                current = continuation;
             }
             InternalProofNode::Open {
                 index,
@@ -2148,8 +2198,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         open,
                         staged_expansion_capture.as_mut(),
                     )?;
-                    current = continuation;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let scope = proof.begin_open(resource.clone(), *source_index)?;
@@ -2163,8 +2212,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 )) {
                     Some(ScopedSplitAdvance::Terminal(terminal)) => {
                         proof = terminal;
-                        current = &DONE_PROOF;
-                        continue;
+                        return Ok(Ok((proof, ExecutionNext::Complete)));
                     }
                     Some(ScopedSplitAdvance::Scope(scope)) => scope,
                     None => driven!(advance_checked_open_scope(
@@ -2176,7 +2224,6 @@ fn try_check_structural_function_proof_inner<'a>(
                     )),
                 };
                 proof = scope.driver().complete_scope()?;
-                current = continuation;
             }
             InternalProofNode::Branch {
                 index,
@@ -2234,11 +2281,9 @@ fn try_check_structural_function_proof_inner<'a>(
                             .to_proof_tactics(),
                     );
                 }
-                current = if consumed_continuation {
-                    &DONE_PROOF
-                } else {
-                    continuation
-                };
+                if consumed_continuation {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -2260,7 +2305,9 @@ fn try_check_structural_function_proof_inner<'a>(
                 ));
                 proof = advanced;
                 saw_structure = true;
-                current = if consumed { &DONE_PROOF } else { continuation };
+                if consumed {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -2300,7 +2347,9 @@ fn try_check_structural_function_proof_inner<'a>(
                 ));
                 proof = joined;
                 saw_structure = true;
-                current = if consumed { &DONE_PROOF } else { continuation };
+                if consumed {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
             InternalProofNode::If {
                 index,
@@ -2325,8 +2374,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         staged_expansion_capture.as_mut(),
                     ));
                     saw_structure = true;
-                    current = continuation;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 proof = proof
                     .with_execution_tactic_index(*index)?
@@ -2377,8 +2425,7 @@ fn try_check_structural_function_proof_inner<'a>(
                             ));
                             proof = next;
                             saw_structure = true;
-                            current = arm_continuation;
-                            continue;
+                            return Ok(Ok((proof, ExecutionNext::Enter(arm_continuation))));
                         }
                     }
                     let arms = driven!(advance_checked_branch_arms(
@@ -2400,12 +2447,10 @@ fn try_check_structural_function_proof_inner<'a>(
                         .restore_execution_tactic_attribution(&owner)?;
                     proof.note_trace_join_continuation_arm(arms.continuation_arm);
                     saw_structure = true;
-                    current = if arms.consumed_continuation {
-                        &DONE_PROOF
-                    } else {
-                        continuation
-                    };
-                    continue;
+                    if arms.consumed_continuation {
+                        return Ok(Ok((proof, ExecutionNext::Complete)));
+                    }
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 if ensuring.is_none()
                     && let Some((then_steps, else_steps)) = expanded_steps
@@ -2417,8 +2462,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         &else_steps,
                     )?;
                     saw_structure = true;
-                    current = continuation;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 proof = proof.prepare_entry_interface()?;
                 let arm_steps = match (
@@ -2479,10 +2523,15 @@ fn try_check_structural_function_proof_inner<'a>(
                 ));
                 proof = joined;
                 saw_structure = true;
-                current = if consumed { &DONE_PROOF } else { continuation };
+                if consumed {
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
+                }
             }
         }
-    }
+        Ok(Ok((proof, ExecutionNext::Sibling)))
+    };
+    let mut proof = driven!(interpret_execution_sequence(proof, program, advance));
+    saw_structure |= proof.ends_with_frontier_close();
     check_verification_deadline()?;
     if !proof.is_at_function_exit() {
         if remaining.is_empty()
@@ -2815,15 +2864,6 @@ pub(in crate::surface::proof) enum MaintenanceRoute<'r, 'a> {
     Arm,
     Branch(&'r ExecutionSplit<'a>),
     Scope,
-}
-
-/// Follow sibling links lazily. Arm bodies belong to the split that
-/// checks them, and a departed path never asks for its next sibling.
-fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalProofNode> {
-    std::iter::once(node).chain(std::iter::from_fn(move || {
-        node = node.continuation()?.as_ref();
-        Some(node)
-    }))
 }
 
 /// Run a maintenance block once. Nested arms return their live frontier
@@ -4806,10 +4846,10 @@ fn resolve_completed_siblings<'a>(
 /// inside a continuing arm (charged at that arm's level). Once a first case
 /// has exited, its remaining else case is walked here with a retained join
 /// record, so a sequence of early returns does not grow the Rust stack.
-fn advance_focused_execution_region_with_branch_continuation<'a>(
-    mut proof: Proof<'a>,
+fn advance_focused_execution_region_with_branch_continuation<'a, 'n>(
+    proof: Proof<'a>,
     enclosing_record: Option<&ExecutionSplit<'a>>,
-    region: &InternalProofNode,
+    region: &'n InternalProofNode,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4823,14 +4863,13 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return decline_region_depth();
     }
-    let mut region = region;
     let mut branch_continuation = branch_continuation;
     let mut enclosing_record = enclosing_record;
     let mut departed = false;
     let mut siblings = Vec::new();
-    loop {
+    let advance = |mut proof: Proof<'a>, region: &'n InternalProofNode| {
         if proof.ends_with_frontier_close() {
-            return resolve_completed_siblings(proof, siblings);
+            return Ok(Ok((proof, ExecutionNext::Complete)));
         }
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
         // its own planning and joins charge its budget, not the enclosing one.
@@ -4865,9 +4904,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     )?
                 {
                     proof = deferred;
-                    region = continuation;
                     branch_continuation = None;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
                 let at_match = proof.with_execution_tactic_index(*index)?;
@@ -4889,21 +4927,17 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 // A rejoined `match` leaves its continuation to run once.
                 proof = matched.restore_execution_tactic_attribution(&owner)?;
                 if consumed {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
             }
             InternalProofNode::Done => {
                 if departed {
                     proof = driven!(finish_terminal_if_arm(proof));
                 }
-                return resolve_completed_siblings(proof, siblings);
+                return Ok(Ok((proof, ExecutionNext::Complete)));
             }
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
+            InternalProofNode::Linear { tactics, .. } => {
                 // Consume the transition at the written position. A nested
                 // split owns a separate route and cannot change this one.
                 let start = usize::from(std::mem::take(&mut skip_first));
@@ -4950,7 +4984,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         branch_continuation = None;
                     }
                 }
-                region = continuation;
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -4973,9 +5006,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 ));
                 proof = advanced.restore_execution_tactic_attribution(&owner)?;
                 if consumed {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
             }
             InternalProofNode::Branch {
@@ -5014,9 +5046,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     );
                 }
                 if consumed_continuation {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
             }
             InternalProofNode::Open {
@@ -5024,7 +5055,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 source_index,
                 resource,
                 body,
-                continuation,
+                ..
             } => {
                 if proof.is_at_function_exit() {
                     let open = post_execution_open(&proof, *index, *source_index, resource, body)?;
@@ -5034,9 +5065,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         open,
                         expansion_capture.as_deref_mut(),
                     )?;
-                    region = continuation;
                     branch_continuation = None;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
                 let opened = proof.with_execution_tactic_index(*index)?;
@@ -5052,7 +5082,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     .driver()
                     .complete_scope()?
                     .restore_execution_tactic_attribution(&owner)?;
-                region = continuation;
                 branch_continuation = None;
             }
             InternalProofNode::CallOutcomes {
@@ -5096,9 +5125,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 ));
                 proof = joined;
                 if consumed {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
             }
             InternalProofNode::Cases {
@@ -5122,9 +5150,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         else_branch,
                         expansion_capture.as_deref_mut(),
                     ));
-                    region = continuation;
                     branch_continuation = None;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
                 let proof_at_cases = proof
@@ -5148,11 +5175,10 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 ));
                 proof = joined.restore_execution_tactic_attribution(&owner)?;
                 if consumed {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
-                continue;
+                return Ok(Ok((proof, ExecutionNext::Sibling)));
             }
             InternalProofNode::If {
                 index,
@@ -5176,9 +5202,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         else_branch,
                         expansion_capture.as_deref_mut(),
                     ));
-                    region = continuation;
                     branch_continuation = None;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
                 let mut proof_at_if = proof
@@ -5228,8 +5253,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                                 owning_source_index,
                             ));
                             proof = next;
-                            region = arm_continuation;
-                            continue;
+                            return Ok(Ok((proof, ExecutionNext::Enter(arm_continuation))));
                         }
                     }
                     let arms = driven!(advance_checked_branch_arms(
@@ -5250,13 +5274,11 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         .join_focused_execution_split(&record, arms.empty, arms.join_interface)?
                         .restore_execution_tactic_attribution(&owner)?;
                     proof.note_trace_join_continuation_arm(arms.continuation_arm);
-                    region = if arms.consumed_continuation {
-                        &DONE_PROOF
-                    } else {
-                        continuation
-                    };
                     branch_continuation = None;
-                    continue;
+                    if arms.consumed_continuation {
+                        return Ok(Ok((proof, ExecutionNext::Enter(&DONE_PROOF))));
+                    }
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 if ensuring.is_none()
                     && let Some((then_steps, else_steps)) = expanded_steps
@@ -5266,9 +5288,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         .driver()
                         .apply_expanded_execution_if(condition, &then_steps, &else_steps)?
                         .restore_execution_tactic_attribution(&owner)?;
-                    region = continuation;
                     branch_continuation = None;
-                    continue;
+                    return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let proof_at_if = proof_at_if.prepare_entry_interface()?;
                 let arm_steps = match (
@@ -5334,27 +5355,27 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     CaseProgress::ContinueRight(right) => {
                         siblings.push((record, owner));
                         proof = right;
-                        region = continuation;
-                        continue;
+                        return Ok(Ok((proof, ExecutionNext::Sibling)));
                     }
                     CaseProgress::Tail(right) => {
                         siblings.push((record, owner));
                         proof = right;
-                        region = else_branch;
                         route = Some(FinishRoute::Dispatch);
                         skip_first = consumed_leading_steps;
-                        continue;
+                        return Ok(Ok((proof, ExecutionNext::Enter(else_branch))));
                     }
                 };
                 proof = joined.restore_execution_tactic_attribution(&owner)?;
                 if consumed {
-                    return resolve_completed_siblings(proof, siblings);
+                    return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                region = continuation;
                 branch_continuation = None;
             }
         }
-    }
+        Ok(Ok((proof, ExecutionNext::Sibling)))
+    };
+    let proof = driven!(interpret_execution_sequence(proof, region, advance));
+    resolve_completed_siblings(proof, siblings)
 }
 
 // Leaves and internal splits synthesized for a switch are not source sites.

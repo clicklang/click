@@ -448,6 +448,13 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
+Live function proofs and nested execution arms use the same sequence
+interpreter. A checked node normally advances to its next sibling.
+A split that already ran the suffix ends the sequence. When a remaining
+arm takes over, its nodes replace the pending sequence at the same stack
+depth. Completed siblings are resolved from the innermost split outwards
+once the last arm ends. A declined operation stops traversal immediately.
+
 The sequence interpreter walks sibling nodes of a `maintain` block lazily.
 Each operation extends a single checked proof cursor. The driver enters
 nested regions for arms and scopes, so only nesting increases stack depth.

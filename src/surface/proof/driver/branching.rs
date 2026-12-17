@@ -238,14 +238,14 @@ fn fold_arms<A, S, T, E, X>(
 /// Consume each operation once, including the one that ends the block.
 /// A nested fork may have private exits and still supply a continuation.
 /// Do not even request the next operation once the last path has left.
-pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
+pub(in crate::surface::proof) fn try_interpret_sequence<S, T, E, X>(
     mut state: S,
     mut evidence: E,
-    steps: impl IntoIterator<Item = T>,
-    mut advance: impl FnMut(S, E, T) -> Result<ArmResult<S, E>, ClickError>,
-) -> Result<ArmResult<S, E>, ClickError> {
+    mut next: impl FnMut(&mut S) -> Option<T>,
+    mut advance: impl FnMut(S, E, T) -> Result<ArmResult<S, E>, X>,
+) -> Result<ArmResult<S, E>, X> {
     let mut departures = Departures::default();
-    for step in steps {
+    while let Some(step) = next(&mut state) {
         let checked = advance(state, evidence, step)?;
         let Some(next) = checked.continuation else {
             return Ok(checked.after(departures));
@@ -259,6 +259,17 @@ pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
         departures,
         evidence,
     })
+}
+
+/// A fixed sequence takes the next operation from its source iterator.
+pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
+    state: S,
+    evidence: E,
+    steps: impl IntoIterator<Item = T>,
+    advance: impl FnMut(S, E, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, E>, ClickError> {
+    let mut steps = steps.into_iter();
+    try_interpret_sequence(state, evidence, |_| steps.next(), advance)
 }
 
 /// Independent step certificates accumulate in source order. Drivers that
@@ -361,6 +372,22 @@ mod tests {
         };
         assert_eq!(live, [2, 4, 0]);
         assert_eq!(finished, [5, 1]);
+    }
+
+    #[test]
+    fn sequence_transfer_replaces_the_old_suffix_and_preserves_declines() {
+        let mut visited = Vec::new();
+        let result = try_interpret_sequence(0..3, (), Iterator::next, |mut steps, (), step| {
+            visited.push(step);
+            match step {
+                1 => steps = 3..6,
+                4 => return Err("declined"),
+                _ => {}
+            }
+            Ok(ArmResult::continuing(steps, ()))
+        });
+        assert!(matches!(result, Err("declined")));
+        assert_eq!(visited, [0, 1, 3, 4]);
     }
 
     #[test]
