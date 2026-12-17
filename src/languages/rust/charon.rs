@@ -5,6 +5,7 @@ mod array_lengths_tests;
 mod assignment_operators;
 mod box_free;
 mod box_place_drop;
+mod call_borrow;
 mod chunks;
 mod closures;
 mod constants;
@@ -836,6 +837,32 @@ impl Adapter<'_> {
         Ok(encoded)
     }
 }
+fn local_trait_method(
+    f: &a::FunDecl,
+    imp: &a::TraitImpl,
+    trait_id: a::TraitDeclId,
+    item: a::TraitMethodId,
+) -> bool {
+    imp.item_meta.is_local
+        && !imp.is_unsafe
+        && !imp.is_negative
+        && matches!(imp.src, a::TraitImplSource::Normal)
+        && imp.impl_trait.id == trait_id
+        && imp.generics.types.is_empty()
+        && imp.generics.const_generics.is_empty()
+        && imp
+            .methods
+            .get(item)
+            .is_some_and(|m| m.skip_binder.id == f.def_id)
+        && f.item_meta.is_local
+        && matches!(f.body, a::Body::Unstructured(_))
+        && !f.signature.is_unsafe
+        && !f.signature.is_variadic
+        && f.signature.abi == a::Abi::Rust
+        && f.generics.types.is_empty()
+        && f.generics.const_generics.is_empty()
+}
+
 fn local_impl_method_path(name: &a::Name, krate: &str, id: a::TraitImplId, method: &str) -> bool {
     let n = name.name.len();
     n >= 3

@@ -52,7 +52,7 @@ impl Adapter<'_> {
             && callee.generics.const_generics.is_empty()
             && callee.generics.trait_clauses.len() == pointer.generics.trait_refs.len()
             && declared.trait_.skip_binder.id == id
-            && matches!(declared.trait_.skip_binder.generics.types.as_raw_slice(), [ty] if matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id)) if depth.index == 1 && id.index() == 0))
+            && matches!(declared.trait_.skip_binder.generics.types.as_raw_slice(), [ty] if protocol::bound_type(ty, 1, 0))
             && self.krate.trait_decls.get(id).is_some_and(|decl| {
                 !decl.item_meta.is_local
                     && protocol::path(&decl.item_meta.name, &["core", "str", "traits", "FromStr"])
@@ -92,10 +92,7 @@ impl Adapter<'_> {
         }
         // The method's type parameter is one binder farther out in
         // the trait clause than in the function signature.
-        let is_parameter = |ty: &a::Ty| {
-            matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-                if depth.index == 1 && id.index() == 0)
-        };
+        let is_parameter = |ty: &a::Ty| protocol::bound_type(ty, 1, 0);
         let mut witnesses = callee
             .generics
             .trait_clauses
@@ -253,12 +250,16 @@ impl Adapter<'_> {
             || !pointer.generics.const_generics.is_empty()
             || callee.generics.types.len() != 2
             || callee.signature.inputs.len() != 2
-            || !callee.signature.inputs.iter().enumerate().all(|(index, input)| {
-                matches!(input.kind(), a::TyKind::Ref(_, inner, a::RefKind::Shared)
+            || !callee
+                .signature
+                .inputs
+                .iter()
+                .enumerate()
+                .all(|(index, input)| {
+                    matches!(input.kind(), a::TyKind::Ref(_, inner, a::RefKind::Shared)
                     if matches!(inner.kind(), a::TyKind::Ref(_, parameter, a::RefKind::Shared)
-                        if matches!(parameter.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
-                            if depth.index == 0 && id.index() == index)))
-            })
+                        if protocol::bound_type(parameter, 0, index)))
+                })
             || call.args.len() != 2
             || self.ty(&callee.signature.output)? != Type::Bool
             || self.ty(&call.dest.ty)? != Type::Bool

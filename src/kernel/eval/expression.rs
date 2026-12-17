@@ -3118,6 +3118,24 @@ fn evaluate_program_enum_is_paths(
     Ok(paths)
 }
 
+impl TruthinessPath {
+    pub(super) fn merge_branch<V>(
+        &self,
+        mut path: ExpressionPath<V>,
+        assumptions: &PureFactContext,
+    ) -> Option<ExpressionPath<V>> {
+        guard_conditional_arithmetic(&self.facts, &mut path.obligations);
+        (path.facts, path.obligations) = merge_execution_pure_facts_and_obligations(
+            &self.facts,
+            &self.obligations,
+            &path.facts,
+            &path.obligations,
+            assumptions,
+        )?;
+        Some(path)
+    }
+}
+
 fn evaluate_program_conditional_paths(
     state: &ExecutionState,
     condition: &ProgramExpression,
@@ -3128,21 +3146,17 @@ fn evaluate_program_conditional_paths(
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let mut paths = Vec::new();
     for condition_path in evaluate_program_condition_paths(state, condition, assumptions, budget)? {
-        let ExpressionPath {
-            outcome,
-            facts,
-            obligations,
-        } = condition_path;
-        let ExpressionOutcome::Value(value) = outcome else {
-            paths.push(ExpressionPath {
-                outcome,
-                facts,
-                obligations,
-            });
+        let ExpressionOutcome::Value(value) = condition_path.outcome else {
+            paths.push(condition_path);
             continue;
         };
 
-        for truthiness in program_truthiness_paths(value, facts, obligations, assumptions) {
+        for truthiness in program_truthiness_paths(
+            value,
+            condition_path.facts,
+            condition_path.obligations,
+            assumptions,
+        ) {
             let branch = if truthiness.is_true {
                 then_branch
             } else {
@@ -3153,24 +3167,12 @@ fn evaluate_program_conditional_paths(
                 &truthiness.facts,
                 &truthiness.obligations,
             );
-            for mut branch_path in evaluate_conditional_operand(|| {
+            for branch_path in evaluate_conditional_operand(|| {
                 evaluate_program_expression_paths(state, branch, &branch_assumptions, budget)
             })? {
-                guard_conditional_arithmetic(&truthiness.facts, &mut branch_path.obligations);
-                let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                    &truthiness.facts,
-                    &truthiness.obligations,
-                    &branch_path.facts,
-                    &branch_path.obligations,
-                    assumptions,
-                ) else {
-                    continue;
-                };
-                paths.push(ExpressionPath {
-                    outcome: branch_path.outcome,
-                    facts,
-                    obligations,
-                });
+                if let Some(path) = truthiness.merge_branch(branch_path, assumptions) {
+                    paths.push(path);
+                }
             }
         }
     }

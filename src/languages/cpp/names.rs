@@ -234,39 +234,20 @@ fn display_record_names(text: &str) -> std::borrow::Cow<'_, str> {
     if table.is_empty() {
         return std::borrow::Cow::Borrowed(text);
     }
-    let mut output = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut rest = text;
-    while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
-        crate::instrumentation::record_deterministic_work(1);
-        let preceded_by_identifier = rest[..start]
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-        output.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        let end = candidate
-            .bytes()
-            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-            .unwrap_or(candidate.len());
-        let identifier = &candidate[..end];
-        match (!preceded_by_identifier)
-            .then(|| table.get(identifier))
-            .flatten()
-        {
-            Some(path) => {
-                // C++ writes the record by its path alone.
-                if output.ends_with("struct ") {
-                    output.truncate(output.len() - "struct ".len());
-                }
-                output.push_str(path);
-                changed = true;
+    let (output, changed) = crate::languages::render_identifiers(
+        text,
+        |rest| rest.find(|c: char| c.is_ascii_alphabetic() || c == '_'),
+        || crate::instrumentation::record_deterministic_work(1),
+        |output, id| {
+            let path = table.get(id)?;
+            // C++ writes the record by its path alone.
+            if output.ends_with("struct ") {
+                output.truncate(output.len() - "struct ".len());
             }
-            None => output.push_str(identifier),
-        }
-        rest = &candidate[end..];
-    }
-    output.push_str(rest);
+            output.push_str(path);
+            Some(())
+        },
+    );
     if changed {
         std::borrow::Cow::Owned(output)
     } else {
