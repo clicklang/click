@@ -1353,25 +1353,10 @@ impl KernelLoopPaths {
             paths: &mut Vec<Option<Vec<KernelLoopStep>>>,
         ) {
             match statement {
-                ProgramStatement::Loop {
-                    test: loop_test,
-                    update,
-                    body,
-                    ..
-                } => {
-                    let test = loop_test.source_region();
+                ProgramStatement::Loop { .. } => {
                     paths.push(Some(path.clone()));
-                    // A loop inside another is not one a walk lowers alone.
-                    paths.extend(std::iter::repeat_n(
-                        None,
-                        count_kernel_loops(body)
-                            + test
-                                .as_ref()
-                                .map_or(0, |test| count_kernel_loops(&test.statement))
-                            + update
-                                .as_ref()
-                                .map_or(0, |update| count_kernel_loops(update)),
-                    ));
+                    // Only the outer loop can be lowered alone.
+                    paths.extend(std::iter::repeat_n(None, nested_loop_count(statement)));
                 }
                 ProgramStatement::Seq(statements) => {
                     for (index, statement) in statements.iter().enumerate() {
@@ -1404,81 +1389,58 @@ impl KernelLoopPaths {
         Self { paths }
     }
 
-    /// `body`, the body these paths were read from, with the loop numbered
-    /// `target` replaced by `replacement`: what [`kernel_loop_replaced`]
-    /// returns, without walking the statements before the loop.
-    fn replaced(
+    /// Return the rebuilt body and the original loop found along the path.
+    fn replaced<'a>(
         &self,
-        body: &ProgramStatement,
+        body: &'a ProgramStatement,
         target: usize,
         replacement: &ProgramStatement,
-    ) -> Option<ProgramStatement> {
-        fn at(
-            statement: &ProgramStatement,
+    ) -> Option<(ProgramStatement, &'a ProgramStatement)> {
+        fn at<'a>(
+            statement: &'a ProgramStatement,
             path: &[KernelLoopStep],
             replacement: &ProgramStatement,
-        ) -> Option<ProgramStatement> {
+        ) -> Option<(ProgramStatement, &'a ProgramStatement)> {
             #[cfg(test)]
             KERNEL_LOOP_REPLACEMENT_STEPS.with(|count| count.set(count.get() + 1));
             let Some((step, path)) = path.split_first() else {
                 return matches!(statement, ProgramStatement::Loop { .. })
-                    .then(|| replacement.clone());
+                    .then(|| (replacement.clone(), statement));
             };
             match (step, statement) {
                 (KernelLoopStep::Statement(index), ProgramStatement::Seq(statements)) => {
-                    let replaced = at(statements.get(*index)?, path, replacement)?;
-                    Some(ProgramStatement::Seq(
-                        statements.with_statement(*index, std::sync::Arc::new(replaced)),
-                    ))
+                    let (child, original) = at(statements.get(*index)?, path, replacement)?;
+                    let items = statements.with_statement(*index, std::sync::Arc::new(child));
+                    Some((ProgramStatement::Seq(items), original))
                 }
                 (
-                    KernelLoopStep::Then,
+                    KernelLoopStep::Then | KernelLoopStep::Else,
                     ProgramStatement::If {
                         condition,
                         then_branch,
                         else_branch,
                     },
-                ) => Some(ProgramStatement::If {
-                    condition: condition.clone(),
-                    then_branch: Box::new(at(then_branch, path, replacement)?),
-                    else_branch: else_branch.clone(),
-                }),
-                (
-                    KernelLoopStep::Else,
-                    ProgramStatement::If {
-                        condition,
-                        then_branch,
-                        else_branch,
-                    },
-                ) => Some(ProgramStatement::If {
-                    condition: condition.clone(),
-                    then_branch: then_branch.clone(),
-                    else_branch: Box::new(at(else_branch, path, replacement)?),
-                }),
+                ) => {
+                    let (then_branch, else_branch, original) = if *step == KernelLoopStep::Then {
+                        let (child, original) = at(then_branch, path, replacement)?;
+                        (Box::new(child), else_branch.clone(), original)
+                    } else {
+                        let (child, original) = at(else_branch, path, replacement)?;
+                        (then_branch.clone(), Box::new(child), original)
+                    };
+                    Some((
+                        ProgramStatement::If {
+                            condition: condition.clone(),
+                            then_branch,
+                            else_branch,
+                        },
+                        original,
+                    ))
+                }
                 _ => None,
             }
         }
         at(body, self.paths.get(target)?.as_ref()?, replacement)
-    }
-
-    /// The loop at `target`'s path in `body`, when there is one.
-    fn loop_at<'a>(
-        &self,
-        body: &'a ProgramStatement,
-        target: usize,
-    ) -> Option<&'a ProgramStatement> {
-        let mut statement = body;
-        for step in self.paths.get(target)?.as_ref()? {
-            statement = match (step, statement) {
-                (KernelLoopStep::Statement(index), ProgramStatement::Seq(statements)) => {
-                    statements.get(*index)?
-                }
-                (KernelLoopStep::Then, ProgramStatement::If { then_branch, .. }) => then_branch,
-                (KernelLoopStep::Else, ProgramStatement::If { else_branch, .. }) => else_branch,
-                _ => return None,
-            };
-        }
-        matches!(statement, ProgramStatement::Loop { .. }).then_some(statement)
     }
 }
 
@@ -1735,7 +1697,8 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     let paths = previous
         .kernel_loop_paths
         .get_or_init(|| std::sync::Arc::new(KernelLoopPaths::of(previous.function.body())));
-    let Some(body) = paths.replaced(previous.function.body(), loop_index, &lowered) else {
+    let Some((body, original)) = paths.replaced(previous.function.body(), loop_index, &lowered)
+    else {
         return Ok(None);
     };
     #[cfg(debug_assertions)]
@@ -1752,10 +1715,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     // The paths still hold for `body` when the lowered loop holds as many
     // loops as the one it replaced.
     let kernel_loop_paths = std::sync::OnceLock::new();
-    if paths
-        .loop_at(previous.function.body(), loop_index)
-        .is_some_and(|replaced| count_kernel_loops(replaced) == count_kernel_loops(&lowered))
-    {
+    if count_kernel_loops(original) == count_kernel_loops(&lowered) {
         let _ = kernel_loop_paths.set(paths.clone());
     }
     // `body` numbers every loop before `lowered` as `previous.function`
@@ -1829,84 +1789,22 @@ pub(in crate::surface) fn kernel_loop_by_index<'a>(
 ) -> Option<&'a ProgramStatement> {
     #[cfg(test)]
     LOOP_LOOKUP_NODES.with(|count| count.set(count.get() + 1));
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            let loop_index = *next_loop_index;
-            *next_loop_index += 1;
-            if loop_index == target {
-                Some(statement)
-            } else {
-                test.filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
-                    .and_then(|test| kernel_loop_by_index(&test.statement, target, next_loop_index))
-                    .or_else(|| kernel_loop_by_index(body, target, next_loop_index))
-                    .or_else(|| {
-                        update.as_ref().and_then(|update| {
-                            kernel_loop_by_index(update, target, next_loop_index)
-                        })
-                    })
-                    .or_else(|| {
-                        test.filter(|test| {
-                            test.position == crate::kernel::LoopTestPosition::AfterBody
-                        })
-                        .and_then(|test| {
-                            kernel_loop_by_index(&test.statement, target, next_loop_index)
-                        })
-                    })
-            }
+    if matches!(statement, ProgramStatement::Loop { .. }) {
+        let index = *next_loop_index;
+        *next_loop_index += 1;
+        if index == target {
+            return Some(statement);
         }
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .find_map(|statement| kernel_loop_by_index(statement, target, next_loop_index)),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => kernel_loop_by_index(then_branch, target, next_loop_index)
-            .or_else(|| kernel_loop_by_index(else_branch, target, next_loop_index)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => kernel_loop_by_index(try_body, target, next_loop_index)
-            .or_else(|| kernel_loop_by_index(handler, target, next_loop_index)),
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .find_map(|case| kernel_loop_by_index(&case.body, target, next_loop_index)),
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. } => None,
-        ProgramStatement::EndAutomaticLifetimes { .. } => None,
     }
+    crate::kernel::try_for_each_statement_child(
+        statement,
+        crate::kernel::StatementOrder::Source,
+        |child| match kernel_loop_by_index(child, target, next_loop_index) {
+            Some(found) => Err(found),
+            None => Ok(()),
+        },
+    )
+    .err()
 }
 
 #[cfg(test)]
@@ -1976,26 +1874,14 @@ fn kernel_loop_replaced(
     replacement: &ProgramStatement,
 ) -> Option<ProgramStatement> {
     match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
+        ProgramStatement::Loop { .. } => {
             let index = *next;
             *next += 1;
             if index == target {
                 return Some(replacement.clone());
             }
             // A loop inside another is not one a walk lowers alone.
-            *next += count_kernel_loops(body)
-                + test
-                    .as_ref()
-                    .map_or(0, |test| count_kernel_loops(&test.statement))
-                + update
-                    .as_ref()
-                    .map_or(0, |update| count_kernel_loops(update));
+            *next += nested_loop_count(statement);
             None
         }
         ProgramStatement::Seq(statements) => {
@@ -2038,44 +1924,13 @@ fn kernel_loop_replaced(
 
 /// The loops `kernel_loop_by_index` numbers in `statement`.
 fn count_kernel_loops(statement: &ProgramStatement) -> usize {
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            1 + count_kernel_loops(body)
-                + test
-                    .as_ref()
-                    .map_or(0, |test| count_kernel_loops(&test.statement))
-                + update
-                    .as_ref()
-                    .map_or(0, |update| count_kernel_loops(update))
-        }
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .map(|statement| count_kernel_loops(statement))
-            .sum(),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => count_kernel_loops(then_branch) + count_kernel_loops(else_branch),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => count_kernel_loops(try_body) + count_kernel_loops(handler),
-        ProgramStatement::Switch { cases, .. } => cases
-            .iter()
-            .map(|case| count_kernel_loops(&case.body))
-            .sum(),
-        _ => 0,
-    }
+    usize::from(matches!(statement, ProgramStatement::Loop { .. })) + nested_loop_count(statement)
+}
+
+fn nested_loop_count(statement: &ProgramStatement) -> usize {
+    let mut count = 0;
+    crate::kernel::for_each_numbered_child(statement, |child| count += count_kernel_loops(child));
+    count
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4235,41 +4090,10 @@ fn collect_local_pointer_element_types(
             ProgramStatement::Seq(statements) => {
                 // The pair nodes beyond the first the tree held.
                 crate::instrumentation::record_deterministic_work(statements.len() - 2);
-                pending.extend(statements.iter().map(|statement| statement.as_ref()))
-            }
-            ProgramStatement::If {
-                then_branch,
-                else_branch,
-                ..
-            } => pending.extend([then_branch.as_ref(), else_branch.as_ref()]),
-            ProgramStatement::Loop {
-                test: loop_test,
-                update,
-                body,
-                ..
-            } => {
-                let test = loop_test.source_region();
-                pending.push(body);
-                if let Some(test) = test {
-                    pending.push(&test.statement);
-                }
-                if let Some(update) = update {
-                    pending.push(update);
-                }
-            }
-
-            ProgramStatement::TryCatchInt32 {
-                try_body, handler, ..
-            }
-            | ProgramStatement::UnwindCleanup {
-                body: try_body,
-                cleanup: handler,
-            } => pending.extend([try_body.as_ref(), handler.as_ref()]),
-            ProgramStatement::Switch { cases, .. } => {
-                pending.extend(cases.iter().map(|case| case.body.as_ref()))
             }
             _ => {}
         }
+        crate::kernel::for_each_statement_child(statement, |child| pending.push(child));
     }
 }
 
@@ -4324,85 +4148,27 @@ pub(crate) fn typed_loop_source_bindings(
                     }
                 }
             }
-            ProgramStatement::Loop {
-                test, update, body, ..
-            } => {
+            ProgramStatement::Loop { .. } => {
                 let index = *next_loop;
                 *next_loop += 1;
                 result.insert(index, visible.clone());
+                // A loop's test, body and update share a nested scope.
                 let mut nested = visible.clone();
                 let mut nested_previous = previous.clone();
-                let source_test = test.source_region();
-                if let Some(test) = source_test
-                    .as_ref()
-                    .filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
-                {
-                    visit(
-                        &test.statement,
-                        &mut nested,
-                        &mut nested_previous,
-                        next_loop,
-                        result,
-                    );
-                }
-                visit(body, &mut nested, &mut nested_previous, next_loop, result);
-                if let Some(update) = update {
-                    visit(update, &mut nested, &mut nested_previous, next_loop, result);
-                }
-                if let Some(test) = source_test
-                    .as_ref()
-                    .filter(|test| test.position == crate::kernel::LoopTestPosition::AfterBody)
-                {
-                    visit(
-                        &test.statement,
-                        &mut nested,
-                        &mut nested_previous,
-                        next_loop,
-                        result,
-                    );
-                }
+                crate::kernel::for_each_numbered_child(statement, |child| {
+                    visit(child, &mut nested, &mut nested_previous, next_loop, result);
+                });
             }
-            ProgramStatement::If {
-                then_branch,
-                else_branch,
-                ..
-            }
-            | ProgramStatement::TryCatchInt32 {
-                try_body: then_branch,
-                handler: else_branch,
-                ..
-            }
-            | ProgramStatement::UnwindCleanup {
-                body: then_branch,
-                cleanup: else_branch,
-            } => {
+            // Branches and handlers each start with the incoming bindings.
+            _ => crate::kernel::for_each_numbered_child(statement, |child| {
                 visit(
-                    then_branch,
+                    child,
                     &mut visible.clone(),
                     &mut previous.clone(),
                     next_loop,
                     result,
                 );
-                visit(
-                    else_branch,
-                    &mut visible.clone(),
-                    &mut previous.clone(),
-                    next_loop,
-                    result,
-                );
-            }
-            ProgramStatement::Switch { cases, .. } => {
-                for case in cases {
-                    visit(
-                        &case.body,
-                        &mut visible.clone(),
-                        &mut previous.clone(),
-                        next_loop,
-                        result,
-                    );
-                }
-            }
-            _ => {}
+            }),
         }
     }
 

@@ -2,7 +2,7 @@ use super::*;
 
 /// Visit right operands from the outside in, then the leftmost operand.
 /// Check the depth before parsing literals on the ordinary shallow path.
-pub(super) fn deep_add_operands(
+pub(in crate::surface) fn deep_add_operands(
     expression: &SyntaxTerm,
 ) -> Option<impl Iterator<Item = &SyntaxTerm>> {
     let spine = std::iter::successors(Some(expression), |term| match term {
@@ -462,23 +462,26 @@ fn validate_scoped_integer_proposition_one(
             // carrier check: algebraic validation has already resolved each
             // constructor binding, while this pass intentionally has no
             // datatype schema to distinguish same-named C and Integer fields.
-            let has_range_fold =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::RangeFold)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::RangeFold);
-            let has_algebraic_match =
-                contains_scoped_expression_shape(left, ScopedExpressionShape::AlgebraicMatch)
-                    || contains_scoped_expression_shape(
-                        right,
-                        ScopedExpressionShape::AlgebraicMatch,
-                    );
-            let has_lambda = contains_scoped_expression_shape(left, ScopedExpressionShape::Lambda)
-                || contains_scoped_expression_shape(right, ScopedExpressionShape::Lambda);
-            // The kind scan gives a conditional with a C-valued branch no
-            // kind, so it cannot tell an Integer branch beside a C one;
-            // the scoped pass types each branch and refuses that mix.
-            let has_untyped_conditional = (left_kind.is_none() || right_kind.is_none())
-                && (contains_scoped_expression_shape(left, ScopedExpressionShape::Conditional)
-                    || contains_scoped_expression_shape(right, ScopedExpressionShape::Conditional));
+            let mut has_range_fold = false;
+            let mut has_algebraic_match = false;
+            let mut has_conditional = false;
+            // A lambda alone requires scoped inference. Otherwise gather
+            // the remaining shape information in the same pass.
+            let has_lambda = [left, right].into_iter().any(|operand| {
+                any_scoped_shape(operand, &mut |shape| {
+                    match shape {
+                        ScopedExpressionShape::Lambda => return true,
+                        ScopedExpressionShape::RangeFold => has_range_fold = true,
+                        ScopedExpressionShape::AlgebraicMatch => has_algebraic_match = true,
+                        ScopedExpressionShape::Conditional => has_conditional = true,
+                    }
+                    false
+                })
+            });
+            // A conditional with an untyped branch needs the scoped check
+            // to reject mixed Integer and C branches.
+            let has_untyped_conditional =
+                has_conditional && (left_kind.is_none() || right_kind.is_none());
             if !has_lambda
                 && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
@@ -941,117 +944,28 @@ enum ScopedExpressionShape {
 }
 
 fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpressionShape) -> bool {
+    any_scoped_shape(expression, &mut |found| found == shape)
+}
+
+fn any_scoped_shape(
+    expression: &SyntaxTerm,
+    visit: &mut impl FnMut(ScopedExpressionShape) -> bool,
+) -> bool {
     if deep_literal_add_type(expression).is_some() {
         return false;
     }
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_scoped_expression_shape(value, shape),
-
-        SyntaxTerm::Proposition(_) => false,
-        SyntaxTerm::Resource(_) => false,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => {
-            shape == ScopedExpressionShape::Lambda || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            shape == ScopedExpressionShape::Lambda
-                || contains_scoped_expression_shape(function, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            shape == ScopedExpressionShape::AlgebraicMatch
-                || contains_scoped_expression_shape(scrutinee, shape)
-                || arms
-                    .iter()
-                    .any(|arm| contains_scoped_expression_shape(&arm.body, shape))
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            shape == ScopedExpressionShape::RangeFold
-                || contains_scoped_expression_shape(start, shape)
-                || contains_scoped_expression_shape(end, shape)
-                || contains_scoped_expression_shape(initial, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. }
-        | SyntaxTerm::SequenceLiteral(arguments)
-        | SyntaxTerm::Call { arguments, .. } => arguments
-            .iter()
-            .any(|argument| contains_scoped_expression_shape(argument, shape)),
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contains_scoped_expression_shape(receiver, shape)
-                || arguments
-                    .iter()
-                    .any(|argument| contains_scoped_expression_shape(argument, shape))
-        }
-        SyntaxTerm::SequenceConcat(left, right)
-        | SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right)
-        | SyntaxTerm::Divide(left, right)
-        | SyntaxTerm::Remainder(left, right)
-        | SyntaxTerm::ShiftLeft(left, right)
-        | SyntaxTerm::RustShiftLeft(left, right)
-        | SyntaxTerm::ShiftRight(left, right)
-        | SyntaxTerm::RustShiftRight(left, right)
-        | SyntaxTerm::BitwiseAnd(left, right)
-        | SyntaxTerm::BitwiseOr(left, right)
-        | SyntaxTerm::BitwiseXor(left, right)
-        | SyntaxTerm::Index(left, right) => {
-            contains_scoped_expression_shape(left, shape)
-                || contains_scoped_expression_shape(right, shape)
-        }
-        SyntaxTerm::Field { base, .. }
-        | SyntaxTerm::CUnary { operand: base, .. }
-        | SyntaxTerm::MemoryLoad { pointer: base, .. }
-        | SyntaxTerm::Negate(base)
-        | SyntaxTerm::Old(base)
-        | SyntaxTerm::Exact(base)
-        | SyntaxTerm::At {
-            expression: base, ..
-        }
-        | SyntaxTerm::BitwiseNot(base) => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_scoped_expression_shape(base, shape),
-        SyntaxTerm::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            shape == ScopedExpressionShape::Conditional
-                || contains_scoped_expression_shape(then_branch, shape)
-                || contains_scoped_expression_shape(else_branch, shape)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_scoped_expression_shape(value, shape)
-                || contains_scoped_expression_shape(body, shape)
-        }
-        SyntaxTerm::IntegerLiteral(_)
-        | SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_)
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceCount(_)
-        | SyntaxTerm::ResourceWildcard => false,
-    }
+    let shape = match expression {
+        SyntaxTerm::ResourceCount(_) => return false,
+        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => Some(ScopedExpressionShape::Lambda),
+        SyntaxTerm::AlgebraicMatch { .. } => Some(ScopedExpressionShape::AlgebraicMatch),
+        SyntaxTerm::RangeFold { .. } => Some(ScopedExpressionShape::RangeFold),
+        SyntaxTerm::If { .. } => Some(ScopedExpressionShape::Conditional),
+        _ => None,
+    };
+    shape.is_some_and(&mut *visit)
+        || AnalysisInput::Term(expression).any_child(
+            |child| matches!(child, AnalysisInput::Term(term) if any_scoped_shape(term, visit)),
+        )
 }
 
 fn contains_integer_expression_signal(
@@ -5006,81 +4920,33 @@ fn validate_proposition_calls(
 ) -> Result<(), ClickError> {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::Value(expression) => {
-                validate_contract_expression_calls(expression, click_functions, context)
-            }
-
-            SyntaxProposition::Comparison { left, right, .. } => {
-                validate_contract_expression_calls(left, click_functions, context)?;
-                validate_contract_expression_calls(right, click_functions, context)
-            }
-            SyntaxProposition::FloatClassification { expression, .. } => {
-                validate_contract_expression_calls(expression, click_functions, context)
-            }
-            SyntaxProposition::Separate { left, right } => {
-                validate_resource_subject_calls(left, click_functions, context)?;
-                validate_resource_subject_calls(right, click_functions, context)
-            }
-            SyntaxProposition::ResourceViewable { resource } => {
-                validate_resource_subject_calls(resource, click_functions, context)
-            }
-            SyntaxProposition::Contains { parent, child } => {
-                validate_resource_subject_calls(parent, click_functions, context)?;
-                validate_resource_subject_calls(child, click_functions, context)
-            }
-            // Lowered program expressions cannot contain Click calls.
-            SyntaxProposition::Loadable { .. } => Ok(()),
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            } => validate_contract_expression_calls(expression, click_functions, context),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-                Ok(())
-            }
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::At {
-                proposition: body, ..
-            }
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. } => {
-                pending.push(body);
-                Ok(())
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                validate_contract_expression_calls(start, click_functions, context)?;
-                validate_contract_expression_calls(end, click_functions, context)?;
-                pending.push(body);
-                Ok(())
-            }
-            SyntaxProposition::PredicateCall { name, arguments } => {
-                match policy {
-                    PredicateCalls::IfCondition if name != "ieee_eq" => {
-                        return Err(ClickError::new(format!(
-                            "predicate call `{name}` is not supported in `if` expression condition in {context}"
-                        )));
-                    }
-                    PredicateCalls::Declared(predicates) => {
-                        validate_predicate_arity(name, arguments.len(), predicates, context)?
-                    }
-                    PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
+        if let SyntaxProposition::PredicateCall { name, arguments } = proposition {
+            match policy {
+                PredicateCalls::IfCondition if name != "ieee_eq" => {
+                    return Err(ClickError::new(format!(
+                        "predicate call `{name}` is not supported in `if` expression condition in {context}"
+                    )));
                 }
-                for argument in arguments {
-                    validate_contract_expression_calls(argument, click_functions, context)?;
+                PredicateCalls::Declared(predicates) => {
+                    validate_predicate_arity(name, arguments.len(), predicates, context)?
                 }
+                PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
+            }
+        }
+        let first = pending.len();
+        AnalysisInput::Proposition(proposition).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => {
+                validate_contract_expression_calls(term, click_functions, context)
+            }
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+            AnalysisInput::Proposition(prop) => {
+                pending.push(prop);
                 Ok(())
             }
-        }?;
+        })?;
+        pending[first..].reverse();
     }
     Ok(())
 }
@@ -5219,56 +5085,8 @@ fn validate_contract_expression_calls(
         return validate(&reduced);
     }
     match expression {
-        SyntaxTerm::IntegerContext(value) => validate(value),
-
-        SyntaxTerm::Proposition(proposition) => validate_proposition_calls(
-            proposition,
-            click_functions,
-            context,
-            PredicateCalls::ArgumentsOnly,
-        ),
-        SyntaxTerm::Resource(subject) => {
-            validate_resource_subject_calls(subject, click_functions, context)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(()),
-        SyntaxTerm::Lambda { body, .. } => validate(body),
         SyntaxTerm::Apply { .. } => Err(ClickError::new("application needs a concrete lambda")),
 
-        SyntaxTerm::IntegerLiteral(_) => Ok(()),
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => validate(inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => Ok(()),
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                validate(argument)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            validate(scrutinee)?;
-            for arm in arms {
-                validate(&arm.body)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                validate(element)?;
-            }
-            Ok(())
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            validate(left)?;
-            validate(right)
-        }
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_) => Ok(()),
         SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
             ResourceClause::Declared { arguments, .. } => {
                 for argument in arguments {
@@ -5283,18 +5101,6 @@ fn validate_contract_expression_calls(
         SyntaxTerm::ResourceWildcard => Err(ClickError::new(
             "`_` is only valid inside a `count(...)` resource pattern",
         )),
-        SyntaxTerm::Field { base, .. } => validate(base),
-        SyntaxTerm::ArrayIndex { base, .. } => {
-            validate(base)?;
-            Ok(())
-        }
-        SyntaxTerm::Old(body) | SyntaxTerm::Exact(body) => validate(body),
-        SyntaxTerm::At { expression, .. } => validate(expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            validate(left)?;
-            validate(right)
-        }
-        SyntaxTerm::BitwiseNot(expression) => validate(expression),
         SyntaxTerm::If {
             condition,
             then_branch,
@@ -5303,22 +5109,6 @@ fn validate_contract_expression_calls(
             validate_if_condition_proposition(condition, click_functions, context)?;
             validate(then_branch)?;
             validate(else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            validate(start)?;
-            validate(end)?;
-            validate(initial)?;
-            validate(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            validate(value)?;
-            validate(body)
         }
         SyntaxTerm::MethodCall { method, .. } => Err(ClickError::new(format!(
             "the method `{method}` was not resolved by its receiver's type"
@@ -5342,11 +5132,20 @@ fn validate_contract_expression_calls(
                     arguments.len()
                 )));
             }
-            for argument in arguments {
-                validate(argument)?;
-            }
-            Ok(())
+            arguments.iter().try_for_each(validate)
         }
+        _ => AnalysisInput::Term(expression).try_for_each_child(|child| match child {
+            AnalysisInput::Term(term) => validate(term),
+            AnalysisInput::Proposition(prop) => validate_proposition_calls(
+                prop,
+                click_functions,
+                context,
+                PredicateCalls::ArgumentsOnly,
+            ),
+            AnalysisInput::Resource(subject) => {
+                validate_resource_subject_calls(subject, click_functions, context)
+            }
+        }),
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::surface::validation::AnalysisInput;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -2491,13 +2492,7 @@ pub(in crate::surface) fn collect_contract_expression_referenced_bindings<N: Ref
         }
         return;
     }
-    let mut depth = 0;
-    let mut current = expression;
-    while let SyntaxTerm::Add(left, _) = current {
-        depth += 1;
-        current = left;
-    }
-    if depth > 128 {
+    if crate::surface::validation::deep_add_operands(expression).is_some() {
         let mut pending = vec![expression];
         while let Some(expression) = pending.pop() {
             match expression {
@@ -2529,19 +2524,6 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
     names: &mut BTreeSet<N>,
 ) {
     match expression {
-        SyntaxTerm::IntegerContext(value) => {
-            collect_contract_expression_referenced_bindings(value, names)
-        }
-
-        SyntaxTerm::Proposition(proposition) => {
-            collect_click_proposition_referenced_bindings(proposition, names)
-        }
-        SyntaxTerm::Resource(subject) => {
-            collect_resource_subject_referenced_bindings(subject, names)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => {}
         SyntaxTerm::Lambda {
             parameters, body, ..
         } => {
@@ -2552,28 +2534,9 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
             }
             names.extend(captures);
         }
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            collect_contract_expression_referenced_bindings(function, names);
-            for argument in arguments {
-                collect_contract_expression_referenced_bindings(argument, names);
-            }
-        }
-
-        SyntaxTerm::ResourceField(_) | SyntaxTerm::IntegerLiteral(_) => {}
-        SyntaxTerm::Negate(inner) | SyntaxTerm::Exact(inner) => {
-            collect_contract_expression_referenced_bindings(inner, names);
-        }
         SyntaxTerm::AlgebraicVariable { name, .. } => {
             if let Some(name) = N::binder(name) {
                 names.insert(name);
-            }
-        }
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_referenced_bindings(argument, names);
             }
         }
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
@@ -2588,15 +2551,6 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
                 names.extend(arm_names);
             }
         }
-        SyntaxTerm::SequenceLiteral(elements) => {
-            for element in elements {
-                collect_contract_expression_referenced_bindings(element, names);
-            }
-        }
-        SyntaxTerm::SequenceConcat(left, right) => {
-            collect_contract_expression_referenced_bindings(left, names);
-            collect_contract_expression_referenced_bindings(right, names);
-        }
         // A qualified C object is referenced under its qualified spelling as
         // well as through whatever its lowering names, so a body that reads
         // one is seen to mention it (`reject_pure_bodies_reading_c_objects`).
@@ -2604,17 +2558,8 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
             names.insert(name.clone().into());
             collect_program_expression_referenced_bindings(lowered, names);
         }
-        SyntaxTerm::CUnary { operand, .. }
-        | SyntaxTerm::MemoryLoad {
-            pointer: operand, ..
-        } => {
-            collect_contract_expression_referenced_bindings(operand, names);
-        }
         SyntaxTerm::ProgramExpression(expression) => {
             collect_program_expression_referenced_bindings(expression, names);
-        }
-        SyntaxTerm::Field { base, .. } => {
-            collect_contract_expression_referenced_bindings(base, names);
         }
         SyntaxTerm::ArrayIndex { base, indexes, .. } => {
             collect_contract_expression_referenced_bindings(base, names);
@@ -2624,33 +2569,6 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
         }
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
             names.insert(name.clone().into());
-        }
-        SyntaxTerm::ResourceCount(resource) => {
-            if let ResourceClause::Declared { arguments, .. } = resource.as_ref() {
-                for argument in arguments {
-                    collect_contract_expression_referenced_bindings(argument, names);
-                }
-            }
-        }
-        SyntaxTerm::ResourceWildcard => {}
-        SyntaxTerm::Old(expression) | SyntaxTerm::BitwiseNot(expression) => {
-            collect_contract_expression_referenced_bindings(expression, names);
-        }
-        SyntaxTerm::At { expression, .. } => {
-            collect_contract_expression_referenced_bindings(expression, names);
-        }
-        crate::surface::binary_contract_expression!(left, right) => {
-            collect_contract_expression_referenced_bindings(left, names);
-            collect_contract_expression_referenced_bindings(right, names);
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_click_proposition_referenced_bindings(condition, names);
-            collect_contract_expression_referenced_bindings(then_branch, names);
-            collect_contract_expression_referenced_bindings(else_branch, names);
         }
         SyntaxTerm::RangeFold {
             start,
@@ -2681,22 +2599,23 @@ fn collect_contract_expression_referenced_bindings_one<N: ReferencedBinding>(
                 names.insert(name);
             }
         }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            collect_contract_expression_referenced_bindings(receiver, names);
-            for argument in arguments {
-                collect_contract_expression_referenced_bindings(argument, names);
-            }
-        }
-        SyntaxTerm::Call { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_referenced_bindings(argument, names);
-            }
-        }
+        _ => collect_referenced_children(AnalysisInput::Term(expression), names),
     }
+}
+
+fn collect_referenced_children<N: ReferencedBinding>(
+    input: AnalysisInput<'_>,
+    names: &mut BTreeSet<N>,
+) {
+    input.for_each_child(|child| match child {
+        AnalysisInput::Term(term) => collect_contract_expression_referenced_bindings(term, names),
+        AnalysisInput::Proposition(prop) => {
+            collect_click_proposition_referenced_bindings(prop, names)
+        }
+        AnalysisInput::Resource(subject) => {
+            collect_resource_subject_referenced_bindings(subject, names)
+        }
+    });
 }
 
 fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
@@ -2782,50 +2701,11 @@ fn collect_click_proposition_referenced_bindings_one<N: ReferencedBinding>(
     names: &mut BTreeSet<N>,
 ) {
     match proposition {
-        SyntaxProposition::Value(expression) => {
-            collect_contract_expression_referenced_bindings(expression, names)
-        }
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            collect_contract_expression_referenced_bindings(left, names);
-            collect_contract_expression_referenced_bindings(right, names);
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            collect_contract_expression_referenced_bindings(expression, names);
-        }
-        SyntaxProposition::Separate { left, right } => {
-            collect_resource_subject_referenced_bindings(left, names);
-            collect_resource_subject_referenced_bindings(right, names);
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            collect_resource_subject_referenced_bindings(parent, names);
-            collect_resource_subject_referenced_bindings(child, names);
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            collect_resource_subject_referenced_bindings(resource, names);
-        }
         SyntaxProposition::Loadable { segment } => {
             for expression in [&segment.base, &segment.start, &segment.end] {
                 collect_program_expression_referenced_bindings(expression, names);
             }
         }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => {
-            collect_contract_expression_referenced_bindings(expression, names);
-        }
-        SyntaxProposition::At { proposition, .. } => {
-            collect_click_proposition_referenced_bindings(proposition, names);
-        }
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            collect_click_proposition_referenced_bindings(left, names);
-            collect_click_proposition_referenced_bindings(right, names);
-        }
-        SyntaxProposition::Not(body) => collect_click_proposition_referenced_bindings(body, names),
         SyntaxProposition::ForAll { name, body, .. }
         | SyntaxProposition::Exists { name, body, .. } => {
             let previous = N::binder(name).is_some_and(|name| N::leave_scope(names, &name));
@@ -2860,11 +2740,7 @@ fn collect_click_proposition_referenced_bindings_one<N: ReferencedBinding>(
         }
         SyntaxProposition::PredicateCall { name, .. }
             if crate::kernel::TerminationAtomKind::from_spelling(name).is_some() => {}
-        SyntaxProposition::PredicateCall { arguments, .. } => {
-            for argument in arguments {
-                collect_contract_expression_referenced_bindings(argument, names);
-            }
-        }
+        _ => collect_referenced_children(AnalysisInput::Proposition(proposition), names),
     }
 }
 

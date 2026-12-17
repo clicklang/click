@@ -2622,58 +2622,17 @@ pub(super) fn declared_pointer_locals(
     let mut pointers = BTreeMap::<crate::kernel::BindingName, bool>::new();
     let mut pending = vec![body];
     while let Some(statement) = pending.pop() {
-        match statement {
-            ProgramStatement::Declare {
-                name, program_type, ..
-            } => {
-                let pointer = program_type.is_pointer();
-                pointers
-                    .entry(name.binding().clone())
-                    .and_modify(|existing| *existing &= pointer)
-                    .or_insert(pointer);
-            }
-            ProgramStatement::Seq(statements) => {
-                pending.extend(statements.iter().map(|item| &**item))
-            }
-            ProgramStatement::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                pending.push(then_branch);
-                pending.push(else_branch);
-            }
-            ProgramStatement::Loop {
-                test: loop_test,
-                update,
-                body,
-                ..
-            } => {
-                let test = loop_test.source_region();
-                pending.push(body);
-                if let Some(test) = test {
-                    pending.push(&test.statement);
-                }
-                if let Some(update) = update {
-                    pending.push(update);
-                }
-            }
-
-            ProgramStatement::TryCatchInt32 {
-                try_body, handler, ..
-            }
-            | ProgramStatement::UnwindCleanup {
-                body: try_body,
-                cleanup: handler,
-            } => {
-                pending.push(try_body);
-                pending.push(handler);
-            }
-            ProgramStatement::Switch { cases, .. } => {
-                pending.extend(cases.iter().map(|case| &*case.body))
-            }
-            _ => {}
+        if let ProgramStatement::Declare {
+            name, program_type, ..
+        } = statement
+        {
+            let pointer = program_type.is_pointer();
+            pointers
+                .entry(name.binding().clone())
+                .and_modify(|existing| *existing &= pointer)
+                .or_insert(pointer);
         }
+        crate::kernel::for_each_statement_child(statement, |child| pending.push(child));
     }
     pointers
         .into_iter()

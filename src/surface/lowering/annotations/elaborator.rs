@@ -139,16 +139,9 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> bool {
-        let mut depth = 0;
-        let mut current = expression;
-        while let SyntaxTerm::Add(left, right) = current {
-            if !matches!(right.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
-                break;
-            }
-            depth += 1;
-            current = left;
-        }
-        if depth > 128 && matches!(current, SyntaxTerm::IntegerLiteral(_)) {
+        if crate::surface::validation::deep_add_operands(expression).is_some_and(|mut operands| {
+            operands.all(|term| matches!(term, SyntaxTerm::IntegerLiteral(_)))
+        }) {
             return false;
         }
         self.contract_expression_click_type(expression, typing)

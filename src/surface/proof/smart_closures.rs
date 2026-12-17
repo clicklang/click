@@ -199,119 +199,6 @@ fn is_reflexive_pointer_equality(mut proposition: &Proposition) -> bool {
         if *value == positive && condition.is_reflexive_pointer_equality())
 }
 
-fn collect_signed_surface_terms<'a>(expression: &'a SyntaxTerm, terms: &mut Vec<&'a SyntaxTerm>) {
-    let mut pending = vec![expression];
-    while let Some(expression) = pending.pop() {
-        terms.push(expression);
-        match expression {
-            SyntaxTerm::IntegerContext(value) => pending.push(value),
-
-            SyntaxTerm::Proposition(proposition) => {
-                collect_signed_surface_proposition_terms(proposition, terms)
-            }
-            SyntaxTerm::Resource(_) => {}
-            SyntaxTerm::Lambda { .. } => {}
-            SyntaxTerm::Apply {
-                function,
-                arguments,
-            } => {
-                pending.push(function);
-                pending.extend(arguments);
-            }
-
-            SyntaxTerm::CUnary { operand: inner, .. }
-            | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-            | SyntaxTerm::Negate(inner)
-            | SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            }
-            | SyntaxTerm::BitwiseNot(inner) => pending.push(inner),
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right)
-            | SyntaxTerm::Divide(left, right)
-            | SyntaxTerm::Remainder(left, right)
-            | SyntaxTerm::ShiftLeft(left, right)
-            | SyntaxTerm::RustShiftLeft(left, right)
-            | SyntaxTerm::ShiftRight(left, right)
-            | SyntaxTerm::RustShiftRight(left, right)
-            | SyntaxTerm::BitwiseAnd(left, right)
-            | SyntaxTerm::BitwiseOr(left, right)
-            | SyntaxTerm::BitwiseXor(left, right)
-            | SyntaxTerm::SequenceConcat(left, right)
-            | SyntaxTerm::Index(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxTerm::AlgebraicConstructor { arguments, .. }
-            | SyntaxTerm::Call { arguments, .. }
-            | SyntaxTerm::SequenceLiteral(arguments) => {
-                for argument in arguments {
-                    pending.push(argument);
-                }
-            }
-            SyntaxTerm::MethodCall {
-                receiver,
-                arguments,
-                ..
-            } => {
-                pending.push(receiver);
-                for argument in arguments {
-                    pending.push(argument);
-                }
-            }
-            SyntaxTerm::Field { base, .. } | SyntaxTerm::ArrayIndex { base, .. } => {
-                pending.push(base)
-            }
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                pending.push(then_branch);
-                pending.push(else_branch);
-                collect_signed_surface_proposition_terms(condition, terms);
-            }
-            SyntaxTerm::RangeFold {
-                start,
-                end,
-                initial,
-                body,
-                ..
-            } => {
-                pending.push(body);
-                pending.push(initial);
-                pending.push(end);
-                pending.push(start);
-            }
-            SyntaxTerm::Let { value, body, .. } => {
-                pending.push(body);
-                pending.push(value);
-            }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                pending.push(scrutinee);
-                for arm in arms {
-                    pending.push(&arm.body);
-                }
-            }
-            SyntaxTerm::QualifiedC { .. }
-            | SyntaxTerm::ResourceField(_)
-            | SyntaxTerm::AlgebraicVariable { .. }
-            | SyntaxTerm::Binding(_)
-            | SyntaxTerm::ProgramExpression(_)
-            | SyntaxTerm::ProgramBinding(_)
-            | SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. }
-            | SyntaxTerm::ResourceCount(_)
-            | SyntaxTerm::ResourceWildcard
-            | SyntaxTerm::IntegerLiteral(_) => {}
-        }
-    }
-}
-
 // Arithmetic combinations may mix states. Put each selector on its
 // operands so generated comparisons keep those states when combined.
 fn surface_comparison_with_anchored_operands(proposition: &SyntaxProposition) -> SyntaxProposition {
@@ -370,51 +257,45 @@ fn collect_signed_surface_proposition_terms<'a>(
     proposition: &'a SyntaxProposition,
     terms: &mut Vec<&'a SyntaxTerm>,
 ) {
-    let mut pending = vec![proposition];
-    while let Some(proposition) = pending.pop() {
-        match proposition {
-            SyntaxProposition::Value(expression) => collect_signed_surface_terms(expression, terms),
-            SyntaxProposition::Comparison { left, right, .. } => {
-                collect_signed_surface_terms(left, terms);
-                collect_signed_surface_terms(right, terms);
+    use crate::surface::validation::AnalysisInput::{Proposition, Resource, Term};
+    let mut pending = vec![Proposition(proposition)];
+    while let Some(input) = pending.pop() {
+        if let Term(term) = input {
+            terms.push(term);
+        }
+        match input {
+            Term(SyntaxTerm::Lambda { .. } | SyntaxTerm::ResourceCount(_))
+            | Proposition(SyntaxProposition::PredicateCall { .. })
+            | Resource(_) => continue,
+            // The condition is visited first, then the else and then arms.
+            Term(SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            }) => {
+                pending.push(Term(then_branch));
+                pending.push(Term(else_branch));
+                pending.push(Proposition(condition));
+                continue;
             }
-            SyntaxProposition::Defined { expression }
-            | SyntaxProposition::IsA {
-                pointer: expression,
-                ..
-            }
-            | SyntaxProposition::FloatClassification { expression, .. } => {
-                collect_signed_surface_terms(expression, terms)
-            }
-            SyntaxProposition::At { proposition, .. }
-            | SyntaxProposition::Not(proposition)
-            | SyntaxProposition::ForAll {
-                body: proposition, ..
-            }
-            | SyntaxProposition::Exists {
-                body: proposition, ..
-            } => pending.push(proposition),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            SyntaxProposition::RangeAll {
-                start, end, body, ..
-            }
-            | SyntaxProposition::RangeAny {
-                start, end, body, ..
-            } => {
-                collect_signed_surface_terms(start, terms);
-                collect_signed_surface_terms(end, terms);
-                pending.push(body);
-            }
-            SyntaxProposition::Separate { .. }
-            | SyntaxProposition::ResourceViewable { .. }
-            | SyntaxProposition::Contains { .. }
-            | SyntaxProposition::Loadable { .. }
-            | SyntaxProposition::PredicateCall { .. } => {}
+            _ => {}
+        }
+        let first = pending.len();
+        input.for_each_child(|child| pending.push(child));
+        // Argument lists and match arms have historically been popped
+        // last-to-first. Other inputs are visited in written order.
+        if !matches!(
+            input,
+            Term(
+                SyntaxTerm::Apply { .. }
+                    | SyntaxTerm::MethodCall { .. }
+                    | SyntaxTerm::Call { .. }
+                    | SyntaxTerm::SequenceLiteral(_)
+                    | SyntaxTerm::AlgebraicConstructor { .. }
+                    | SyntaxTerm::AlgebraicMatch { .. }
+            )
+        ) {
+            pending[first..].reverse();
         }
     }
 }

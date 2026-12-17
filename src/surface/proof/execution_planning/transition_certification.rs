@@ -710,67 +710,12 @@ pub(in crate::surface::proof) fn certified_loop_exit_transitions_with_proven_pha
 }
 
 pub(in crate::surface::proof) fn statement_contains_call(statement: &ProgramStatement) -> bool {
-    match statement {
+    matches!(
+        statement,
         ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. } => true,
-        ProgramStatement::Seq(statements) => statements
-            .iter()
-            .any(|statement| statement_contains_call(statement)),
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => statement_contains_call(try_body) || statement_contains_call(handler),
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => statement_contains_call(then_branch) || statement_contains_call(else_branch),
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_contains_call(body)
-                || test
-                    .as_ref()
-                    .is_some_and(|test| statement_contains_call(&test.statement))
-                || update
-                    .as_ref()
-                    .is_some_and(|update| statement_contains_call(update))
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            cases.iter().any(|case| statement_contains_call(&case.body))
-        }
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::Update { .. } => false,
-        ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
-    }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. }
+    ) || crate::kernel::any_statement_child(statement, statement_contains_call)
 }
 
 #[allow(clippy::too_many_arguments)]

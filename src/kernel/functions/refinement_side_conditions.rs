@@ -917,74 +917,15 @@ pub(super) fn statement_writes_aggregate_parameter(
                 *unknown_write = true;
             }
         }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                statement_writes_aggregate_parameter(
-                    statement,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            statement_writes_aggregate_parameter(
-                then_branch,
-                parameter_name,
-                writes,
-                unknown_write,
-            );
-            statement_writes_aggregate_parameter(
-                else_branch,
-                parameter_name,
-                writes,
-                unknown_write,
-            );
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_writes_aggregate_parameter(try_body, parameter_name, writes, unknown_write);
-            statement_writes_aggregate_parameter(handler, parameter_name, writes, unknown_write);
-        }
-
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            statement_writes_aggregate_parameter(body, parameter_name, writes, unknown_write);
-            if let Some(test) = test {
-                statement_writes_aggregate_parameter(
-                    &test.statement,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
-            if let Some(update) = update {
-                statement_writes_aggregate_parameter(update, parameter_name, writes, unknown_write);
-            }
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                statement_writes_aggregate_parameter(
-                    &case.body,
-                    parameter_name,
-                    writes,
-                    unknown_write,
-                );
-            }
+        ProgramStatement::Seq(_)
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. }
+        | ProgramStatement::If { .. }
+        | ProgramStatement::Loop { .. }
+        | ProgramStatement::Switch { .. } => {
+            crate::kernel::for_each_statement_child(statement, |child| {
+                statement_writes_aggregate_parameter(child, parameter_name, writes, unknown_write);
+            })
         }
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }

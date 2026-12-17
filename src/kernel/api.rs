@@ -3222,7 +3222,7 @@ impl LoopTestRegion {
 
 /// Visit immediate source statements in structural order. Pure loop
 /// decisions belong to their loop and have no source statement number.
-pub(super) fn for_each_statement_child<'a>(
+pub fn for_each_statement_child<'a>(
     statement: &'a ProgramStatement,
     mut visit: impl FnMut(&'a ProgramStatement),
 ) {
@@ -3232,9 +3232,31 @@ pub(super) fn for_each_statement_child<'a>(
     });
 }
 
+/// Stop at the first immediate child that matches, in structural order.
+pub fn any_statement_child(
+    statement: &ProgramStatement,
+    mut matches: impl FnMut(&ProgramStatement) -> bool,
+) -> bool {
+    try_for_each_statement_child(statement, StatementOrder::Structural, |child| {
+        if matches(child) { Err(()) } else { Ok(()) }
+    })
+    .is_err()
+}
+
+/// Visit direct children in the order used to number source loops.
+pub fn for_each_numbered_child<'a>(
+    statement: &'a ProgramStatement,
+    mut visit: impl FnMut(&'a ProgramStatement),
+) {
+    let Ok(()) = try_for_each_statement_child(statement, StatementOrder::Source, |child| {
+        visit(child);
+        Ok::<_, std::convert::Infallible>(())
+    });
+}
+
 /// Loop tests distinguish the three traversals. All other statements
 /// have a single child order.
-pub(super) enum StatementOrder {
+pub enum StatementOrder {
     /// Body, source test region, update.
     Structural,
     /// Execution order, omitting pure decisions for source loop numbering.
@@ -3243,7 +3265,7 @@ pub(super) enum StatementOrder {
     Executable,
 }
 
-pub(super) fn try_for_each_statement_child<'a, E>(
+pub fn try_for_each_statement_child<'a, E>(
     statement: &'a ProgramStatement,
     order: StatementOrder,
     mut visit: impl FnMut(&'a ProgramStatement) -> Result<(), E>,
