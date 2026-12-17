@@ -72,7 +72,8 @@ fn completing_a_body_retires_only_its_own_declared_cell() {
         .unwrap();
         let root = WholeContractRoot::open_in_program(entry, &program.bodies()).unwrap();
         let attempt = root.begin_attempt();
-        prove_strategy(attempt.root(), execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(attempt.root(), execution)
+            .publish(false);
         attempt.commit();
         let (body, work) =
             crate::instrumentation::measure_deterministic_work(|| root.finish().unwrap());

@@ -303,49 +303,51 @@ mod tests {
         (WholeContractRoot::open(entry).unwrap(), execution)
     }
 
-    fn prove_strategy(
-        root: &WholeContractRoot,
-        execution: CheckedFunctionExecution,
-    ) -> CompletedContractExecution {
-        let core = execution.open_outcome(0).unwrap();
-        let mut closing = ContractClosingContext::new(&execution).open(0, &core);
-        for goal in [
-            ContractClosingGoal::ReturnedResources,
-            ContractClosingGoal::AllocationLifetime,
-            ContractClosingGoal::WriteFootprint,
-        ] {
-            closing = closing.fixture_close_goal(goal);
+    impl CompletedContractExecution {
+        pub(in crate::kernel) fn fixture_completed_execution(
+            root: &WholeContractRoot,
+            execution: CheckedFunctionExecution,
+        ) -> CompletedContractExecution {
+            let core = execution.open_outcome(0).unwrap();
+            let mut closing = ContractClosingContext::new(&execution).open(0, &core);
+            for goal in [
+                ContractClosingGoal::ReturnedResources,
+                ContractClosingGoal::AllocationLifetime,
+                ContractClosingGoal::WriteFootprint,
+            ] {
+                closing = closing.fixture_close_goal(goal);
+            }
+            let mut goal =
+                FunctionOutcomeObligation::new(0, Arc::new(OutcomeProofState::new(core, ())));
+            goal.claims = Some(OutcomeClaimGoals::open([], false));
+            goal.closing = Some(closing);
+            let proof: ProofObject<
+                (),
+                crate::kernel::proof::ProofObligation<(), Arc<OutcomeProofState<()>>>,
+                (),
+            > = ProofObject::root(
+                (),
+                ProofBranch::new(
+                    crate::kernel::proof::ProofObligation::FunctionOutcome(goal),
+                    ProofBranchState {
+                        facts: PureFactStore::default(),
+                        execution: None,
+                    },
+                ),
+            );
+            let mut owner = proof
+                .open_contract_execution(
+                    execution,
+                    Some(root),
+                    std::iter::once(proof.focused_branch()),
+                )
+                .unwrap();
+            proof
+                .complete_function_outcome_in_execution(&proof, &mut owner)
+                .unwrap()
+                .finish_contract_execution(owner)
+                .unwrap()
         }
-        let mut goal =
-            FunctionOutcomeObligation::new(0, Arc::new(OutcomeProofState::new(core, ())));
-        goal.claims = Some(OutcomeClaimGoals::open([], false));
-        goal.closing = Some(closing);
-        let proof: ProofObject<
-            (),
-            crate::kernel::proof::ProofObligation<(), Arc<OutcomeProofState<()>>>,
-            (),
-        > = ProofObject::root(
-            (),
-            ProofBranch::new(
-                crate::kernel::proof::ProofObligation::FunctionOutcome(goal),
-                ProofBranchState {
-                    facts: PureFactStore::default(),
-                    execution: None,
-                },
-            ),
-        );
-        let mut owner = proof
-            .open_contract_execution(
-                execution,
-                Some(root),
-                std::iter::once(proof.focused_branch()),
-            )
-            .unwrap();
-        proof
-            .complete_function_outcome_in_execution(&proof, &mut owner)
-            .unwrap()
-            .finish_contract_execution(owner)
-            .unwrap()
     }
 
     fn finish_program(
@@ -392,7 +394,8 @@ mod tests {
         let _pending =
             WholeContractRoot::open_in_program(entry.clone(), &program.bodies()).unwrap();
         let unrelated = WholeContractRoot::open(entry).unwrap();
-        prove_strategy(&unrelated, execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(&unrelated, execution)
+            .publish(false);
         let unrelated_body = unrelated.finish().unwrap();
         assert!(
             matches!(
@@ -481,7 +484,8 @@ mod tests {
         .unwrap();
         let root = WholeContractRoot::open_in_program(entry, &program.bodies()).unwrap();
         let attempt = root.begin_attempt();
-        prove_strategy(attempt.root(), execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(attempt.root(), execution)
+            .publish(false);
         attempt.commit();
         let body = root.finish().unwrap();
         let mut shadow = body.termination_rule().clone();
@@ -529,7 +533,8 @@ mod tests {
         );
         let root = WholeContractRoot::open_in_program(entry, &program.bodies()).unwrap();
         let attempt = root.begin_attempt();
-        prove_strategy(attempt.root(), execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(attempt.root(), execution)
+            .publish(false);
         attempt.commit();
         let body = root.finish().unwrap();
         assert!(
@@ -549,7 +554,8 @@ mod tests {
         let (root, execution) = fixture();
         assert!(root.finish().is_err());
         let attempt = root.begin_attempt();
-        prove_strategy(attempt.root(), execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(attempt.root(), execution)
+            .publish(false);
         assert!(
             attempt
                 .root
@@ -579,7 +585,8 @@ mod tests {
     fn failed_and_sibling_scripts_preserve_the_parent_and_each_other() {
         let (root, execution) = fixture();
         let failed = root.begin_attempt();
-        prove_strategy(failed.root(), execution.clone()).publish(false);
+        CompletedContractExecution::fixture_completed_execution(failed.root(), execution.clone())
+            .publish(false);
         drop(failed);
         assert!(
             root.finish().is_err(),
@@ -596,7 +603,8 @@ mod tests {
         );
         let selected = root.begin_attempt();
         let sibling = root.begin_attempt();
-        prove_strategy(selected.root(), execution).publish(false);
+        CompletedContractExecution::fixture_completed_execution(selected.root(), execution)
+            .publish(false);
         selected.commit();
         assert!(root.finish().is_ok());
         assert!(
@@ -618,7 +626,8 @@ mod tests {
         let (root, execution) = fixture();
         let other = WholeContractRoot::open(root.plan.entry.clone()).unwrap();
         let attempt = root.begin_attempt();
-        let completed = prove_strategy(attempt.root(), execution);
+        let completed =
+            CompletedContractExecution::fixture_completed_execution(attempt.root(), execution);
         assert!(other.finish().is_err());
         completed.publish(false);
         attempt.commit();
