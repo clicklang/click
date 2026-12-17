@@ -44,7 +44,7 @@ impl<'a> Proof<'a> {
 impl<'a> ProofScope<'a> {
     // A plain search result changes only the body. Open-scope steps and
     // execution descendants explicitly record their own introduced facts.
-    fn replacing_body(&self, body: Proof<'a>) -> ProofScope<'a> {
+    pub(in crate::surface::proof) fn replacing_body(&self, body: Proof<'a>) -> ProofScope<'a> {
         ProofScope {
             root: self.root.clone(),
             structure: self.structure.clone(),

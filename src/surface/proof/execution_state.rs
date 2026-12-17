@@ -1584,6 +1584,7 @@ pub(super) fn synthesize_surface_alternatives_with_returns(
                 terminal_choices: terminal_choices.get(index),
                 step: 0,
                 choice: 0,
+                inside_finishing_arm: false,
                 boolean_return: boolean_returns.get(index).copied().flatten(),
             })
             .collect(),
@@ -1614,6 +1615,7 @@ struct SurfacePathCursor<'p> {
     terminal_choices: Option<&'p Result<Vec<SurfacePathChoice>, String>>,
     step: usize,
     choice: usize,
+    inside_finishing_arm: bool,
     boolean_return: Option<bool>,
 }
 
@@ -1687,6 +1689,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 step: 0,
                 choice: 0,
                 terminal_choices: None,
+                inside_finishing_arm: false,
                 boolean_return: None,
             });
         }
@@ -1755,6 +1758,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                         terminal_choices: None,
                         step: 0,
                         choice: 0,
+                        inside_finishing_arm: path.inside_finishing_arm,
                         boolean_return: path.boolean_return,
                     })
                 })
@@ -1809,7 +1813,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     let mut prefix = prefix.to_vec();
 
     if let SurfacePathSelector::Open(resource) = &first_choice.selector {
-        let (body, continuations) = synthesize_scoped_body(then_paths, false)?;
+        let (body, continuations) = synthesize_scoped_body(then_paths)?;
         prefix.push(ProofStep::Open {
             resource: (**resource).clone(),
             proof: body,
@@ -1830,7 +1834,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 if paths.is_empty() {
                     Ok(ProofCertificate::pruned_execution_arm())
                 } else if scoped {
-                    let (body, rest) = synthesize_scoped_body(paths, true)?;
+                    let (body, rest) = synthesize_scoped_body(paths)?;
                     continuations.extend(rest);
                     Ok(*body)
                 } else {
@@ -1874,7 +1878,11 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 .iter()
                 .position(|step| matches!(step, ProofStep::Finish))
             {
-                arm.remove(marker);
+                // Eliding a decided inner split still leaves its enclosing
+                // logical arm responsible for switching to the contract.
+                if !chosen[0].inside_finishing_arm {
+                    arm.remove(marker);
+                }
                 prefix.extend(arm);
                 return Ok(prefix);
             }
@@ -1957,8 +1965,8 @@ fn synthesize_scoped_split<'p>(
     then_paths: Vec<SurfacePathCursor<'p>>,
     else_paths: Vec<SurfacePathCursor<'p>>,
 ) -> Result<Vec<ProofStep>, String> {
-    let (then_proof, mut continuations) = synthesize_scoped_body(then_paths, true)?;
-    let (else_proof, else_continuations) = synthesize_scoped_body(else_paths, true)?;
+    let (then_proof, mut continuations) = synthesize_scoped_body(then_paths)?;
+    let (else_proof, else_continuations) = synthesize_scoped_body(else_paths)?;
     continuations.extend(else_continuations);
     let (condition, ensuring) = match selector {
         SurfacePathSelector::Proposition(condition) => (condition, None),
@@ -1990,7 +1998,6 @@ fn synthesize_scoped_split<'p>(
 /// Split each path at the checked end of this lexical scope.
 fn synthesize_scoped_body(
     paths: Vec<SurfacePathCursor<'_>>,
-    retain_finishing_suffix: bool,
 ) -> Result<(Box<ProofCertificate>, Vec<SurfacePathCursor<'_>>), String> {
     let mut bodies = Vec::with_capacity(paths.len());
     let mut continuations = Vec::with_capacity(paths.len());
@@ -1998,9 +2005,16 @@ fn synthesize_scoped_body(
         let end = path.choices[path.choice - 1]
             .scope_end
             .ok_or_else(|| "a retained proof scope has no checked end".to_string())?;
-        if retain_finishing_suffix && end.finishes {
+        if end.finishes {
             // Its contract closer belongs to the private arm.
-            bodies.push(path);
+            bodies.push(SurfacePathCursor {
+                inside_finishing_arm: path.inside_finishing_arm
+                    || !matches!(
+                        path.choices[path.choice - 1].selector,
+                        SurfacePathSelector::Open(_)
+                    ),
+                ..path
+            });
             continue;
         }
         let choice_end = path.choice + end.nested_choices;
@@ -2078,7 +2092,9 @@ pub(super) enum PostExecutionTactic {
     ResourceStepProved(ProofTactic),
     Open {
         resource: Arc<OpenTarget>,
-        body: DeferredArm,
+        // An inline scope schedules its body in the surrounding sequence.
+        // Both forms register the restoration as soon as the scope opens.
+        body: Option<DeferredArm>,
         close: Arc<DeferredPostExecutionTactic>,
     },
     CloseOpen {
@@ -2129,7 +2145,6 @@ pub(super) enum PostExecutionTactic {
     Match {
         source: Arc<ProofMatch>,
         arms: Vec<DeferredArm>,
-        routes_finish: bool,
         /// A local join on one returned state, with previously refuted
         /// constructors indexed by written arm.
         exclusions: Option<Arc<[Option<ProofCertificate>]>>,
@@ -2360,7 +2375,9 @@ impl PostExecutionTactic {
                 ..
             } => vec![returned_tactics.as_slice(), threw_tactics.as_slice()],
             Self::Match { arms, .. } => arms.iter().map(|arm| arm.as_slice()).collect(),
-            Self::Open { body, .. } => vec![body.as_slice()],
+            Self::Open {
+                body: Some(body), ..
+            } => vec![body.as_slice()],
             _ => Vec::new(),
         };
         arms.into_iter().flatten()
