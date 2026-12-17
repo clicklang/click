@@ -395,37 +395,10 @@ pub(in crate::kernel) fn pointer_offsets_match_from_memory_derivations(
     right: &AddressOffset,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left == right {
-        return true;
-    }
-    match (left.view(), right.view()) {
-        (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-            pointer_offsets_match_from_memory_derivations(left_a, right_a, assumptions)
-                && pointer_offsets_match_from_memory_derivations(left_b, right_b, assumptions)
-        }
-        (
-            OffsetView::Int32Scaled {
-                index: left,
-                byte_width: left_width,
-            },
-            OffsetView::Int32Scaled {
-                index: right,
-                byte_width: right_width,
-            },
-        ) => {
-            left_width == right_width
-                && (int32_operand_values_equal_for_memory_resolution(
-                    left.operand_view(),
-                    right.operand_view(),
-                    assumptions,
-                ) || explicit_atomic_equality_from_memory_derivations_views(
-                    left.operand_view(),
-                    right.operand_view(),
-                    assumptions,
-                ))
-        }
-        _ => false,
-    }
+    left.matches_with_int32_indices(right, &|a, b| {
+        int32_operand_values_equal_for_memory_resolution(a, b, assumptions)
+            || explicit_atomic_equality_from_memory_derivations_views(a, b, assumptions)
+    })
 }
 
 fn pointer_offsets_match_for_resource_check(

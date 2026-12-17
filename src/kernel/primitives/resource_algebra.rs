@@ -12029,33 +12029,7 @@ fn pointer_offsets_equal_with_load_bridging(
     right: &AddressOffset,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left == right {
-        return true;
-    }
-    match (left.view(), right.view()) {
-        (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-            pointer_offsets_equal_with_load_bridging(left_a, right_a, assumptions)
-                && pointer_offsets_equal_with_load_bridging(left_b, right_b, assumptions)
-        }
-        (
-            OffsetView::Int32Scaled {
-                index: left_value,
-                byte_width: left_width,
-            },
-            OffsetView::Int32Scaled {
-                index: right_value,
-                byte_width: right_width,
-            },
-        ) => {
-            left_width == right_width
-                && range_endpoint_views_equal(
-                    left_value.operand_view(),
-                    right_value.operand_view(),
-                    assumptions,
-                )
-        }
-        _ => false,
-    }
+    left.matches_with_int32_indices(right, &|a, b| range_endpoint_views_equal(a, b, assumptions))
 }
 
 /// A range as its physical byte footprint: width 1, based at its first byte.
