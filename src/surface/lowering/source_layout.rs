@@ -657,6 +657,75 @@ fn finish_loop_phase_regions(data: &mut SourceExecutionLayoutData) {
     }
 }
 
+/// Redirect an arm's final statement to the enclosing continuation and
+/// record the region it exits. Nested arms that end at this same point
+/// must also exit the enclosing region.
+fn redirect_control_successor(
+    layout: &mut SourceExecutionLayoutData,
+    last_statement_index: usize,
+    exited_if_index: usize,
+    continuation_node: usize,
+) {
+    // A statement already redirected for this `if` was redirected,
+    // with everything it ends, by an earlier visit: an arm can be
+    // reached again through each nested `if` it closes, and
+    // revisiting it doubled the walk at every level of nesting.
+    if layout
+        .exited_branch_regions
+        .get(&last_statement_index)
+        .is_some_and(|exited| exited.contains(&exited_if_index))
+    {
+        return;
+    }
+    let Some(region) = layout.statements.get_mut(&last_statement_index) else {
+        return;
+    };
+    region.continuation_node = continuation_node;
+    let try_lasts = if let SourceStatementKind::Try {
+        after_try_statement_index,
+        try_last_statement_index,
+        handler_last_statement_index,
+        ..
+    } = &mut region.kind
+    {
+        *after_try_statement_index = continuation_node;
+        Some([*try_last_statement_index, *handler_last_statement_index])
+    } else {
+        None
+    };
+    layout
+        .exited_branch_regions
+        .entry(last_statement_index)
+        .or_default()
+        .push(exited_if_index);
+    layout
+        .arm_lasts_by_exited_region
+        .entry(exited_if_index)
+        .or_default()
+        .push(last_statement_index);
+    if let Some(lasts) = try_lasts {
+        for last in lasts {
+            redirect_control_successor(layout, last, exited_if_index, continuation_node);
+        }
+    } else if matches!(
+        region.kind,
+        SourceStatementKind::If { .. } | SourceStatementKind::Switch
+    ) {
+        // In statement order, each statement once: what the scan of
+        // every statement's list returned.
+        let mut arm_lasts: Vec<usize> = layout
+            .arm_lasts_by_exited_region
+            .get(&last_statement_index)
+            .cloned()
+            .unwrap_or_default();
+        arm_lasts.sort_unstable();
+        arm_lasts.dedup();
+        for arm_last in arm_lasts {
+            redirect_control_successor(layout, arm_last, exited_if_index, continuation_node);
+        }
+    }
+}
+
 impl SourceExecutionLayout {
     /// A refusal's note for a `call(function, j)` that names none of
     /// `regions` when some of them call an instance of `function` at type
@@ -758,74 +827,6 @@ impl SourceExecutionLayout {
             ..Default::default()
         };
         let mut next_statement_index = 0;
-
-        fn redirect_control_successor(
-            layout: &mut SourceExecutionLayoutData,
-            last_statement_index: usize,
-            exited_if_index: usize,
-            continuation_node: usize,
-        ) {
-            // A statement already redirected for this `if` was redirected,
-            // with everything it ends, by an earlier visit: an arm can be
-            // reached again through each nested `if` it closes, and
-            // revisiting it doubled the walk at every level of nesting.
-            if layout
-                .exited_branch_regions
-                .get(&last_statement_index)
-                .is_some_and(|exited| exited.contains(&exited_if_index))
-            {
-                return;
-            }
-            let Some(region) = layout.statements.get_mut(&last_statement_index) else {
-                return;
-            };
-            region.continuation_node = continuation_node;
-            let try_lasts = if let SourceStatementKind::Try {
-                after_try_statement_index,
-                try_last_statement_index,
-                handler_last_statement_index,
-                ..
-            } = &mut region.kind
-            {
-                *after_try_statement_index = continuation_node;
-                Some([*try_last_statement_index, *handler_last_statement_index])
-            } else {
-                None
-            };
-            layout
-                .exited_branch_regions
-                .entry(last_statement_index)
-                .or_default()
-                .push(exited_if_index);
-            layout
-                .arm_lasts_by_exited_region
-                .entry(exited_if_index)
-                .or_default()
-                .push(last_statement_index);
-            if let Some(lasts) = try_lasts {
-                for last in lasts {
-                    redirect_control_successor(layout, last, exited_if_index, continuation_node);
-                }
-            } else if let SourceStatementKind::If { .. } = region.kind {
-                // In statement order, each statement once: what the scan of
-                // every statement's list returned.
-                let mut arm_lasts: Vec<usize> = layout
-                    .arm_lasts_by_exited_region
-                    .get(&last_statement_index)
-                    .cloned()
-                    .unwrap_or_default();
-                arm_lasts.sort_unstable();
-                arm_lasts.dedup();
-                for arm_last in arm_lasts {
-                    redirect_control_successor(
-                        layout,
-                        arm_last,
-                        exited_if_index,
-                        continuation_node,
-                    );
-                }
-            }
-        }
 
         fn last_non_skip(statement: &ProgramStatement) -> Option<&ProgramStatement> {
             match statement {
@@ -1869,64 +1870,6 @@ impl SourceExecutionLayout {
                         );
                         statement_index
                     }
-                }
-            }
-        }
-        /// Redirects the control successor of an arm's last statement to the
-        /// enclosing `if`'s continuation and records the completed branch
-        /// region. When that last statement is itself an `if`, its own arms'
-        /// tails complete both branch regions at once, recursively.
-        fn redirect_control_successor(
-            layout: &mut SourceExecutionLayoutData,
-            last_statement_index: usize,
-            exited_if_index: usize,
-            continuation_node: usize,
-        ) {
-            // A statement already redirected for this `if` was redirected,
-            // with everything it ends, by an earlier visit: an arm can be
-            // reached again through each nested `if` it closes, and
-            // revisiting it doubled the walk at every level of nesting.
-            if layout
-                .exited_branch_regions
-                .get(&last_statement_index)
-                .is_some_and(|exited| exited.contains(&exited_if_index))
-            {
-                return;
-            }
-            let Some(region) = layout.statements.get_mut(&last_statement_index) else {
-                return;
-            };
-            region.continuation_node = continuation_node;
-            layout
-                .exited_branch_regions
-                .entry(last_statement_index)
-                .or_default()
-                .push(exited_if_index);
-            layout
-                .arm_lasts_by_exited_region
-                .entry(exited_if_index)
-                .or_default()
-                .push(last_statement_index);
-            if matches!(
-                region.kind,
-                SourceStatementKind::If { .. } | SourceStatementKind::Switch
-            ) {
-                // In statement order, each statement once: what the scan of
-                // every statement's list returned.
-                let mut arm_lasts: Vec<usize> = layout
-                    .arm_lasts_by_exited_region
-                    .get(&last_statement_index)
-                    .cloned()
-                    .unwrap_or_default();
-                arm_lasts.sort_unstable();
-                arm_lasts.dedup();
-                for arm_last in arm_lasts {
-                    redirect_control_successor(
-                        layout,
-                        arm_last,
-                        exited_if_index,
-                        continuation_node,
-                    );
                 }
             }
         }
