@@ -532,18 +532,20 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             )?;
             variables.remove(&view.index);
         }
-        for requirement in function.requires() {
-            if let Some(proposition) = requirement.proposition() {
-                let context = format!("requires clause in `{}`", function.signature().name());
+        let validate_proposition =
+            |proposition: &SyntaxProposition,
+             clause: &str,
+             variables: &BinderMap<InterfaceType>| {
+                let context = format!("{clause} clause in `{}`", function.signature().name());
                 validate_contract_proposition_names(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &function.program_object_names,
-                    "requires",
+                    clause,
                     &context,
                 )?;
                 refuse_a_local_outside_the_body(proposition, function, &context)?;
-                if proposition_names_a_point_after_entry(proposition) {
+                if clause == "requires" && proposition_names_a_point_after_entry(proposition) {
                     return Err(ClickError::new(format!(
                         "`at(...)` past `function.entry`, and call results or parameters, name \
                          points of `{}`'s body, which a requirement precedes; they are not \
@@ -561,19 +563,19 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                 validate_contract_applications_in_proposition(
                     proposition,
                     &contracts,
-                    &requires_type_environment,
+                    variables,
                     &click_function_types,
                     &context,
                 )?;
                 refuse_bool_literal_comparisons(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &click_function_types,
                     &context,
                 )?;
                 validate_theorem_proposition_expression_types(
                     proposition,
-                    &requires_type_environment,
+                    variables,
                     &BinderSet::new(),
                     &click_function_types,
                     &context,
@@ -591,7 +593,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     } else {
                         error
                     }
-                })?;
+                })
+            };
+        for requirement in function.requires() {
+            if let Some(proposition) = requirement.proposition() {
+                validate_proposition(proposition, "requires", &requires_type_environment)?;
             } else if let Requirement::Resource(resource) = requirement {
                 validate_resource_clause(
                     resource,
@@ -608,61 +614,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         for ensure in function.ensures() {
             match ensure.ensure() {
                 Ensure::Proposition(proposition) => {
-                    let context = format!("ensures clause in `{}`", function.signature().name());
-                    validate_contract_proposition_names(
-                        proposition,
-                        &ensures_type_environment,
-                        &function.program_object_names,
-                        "ensures",
-                        &context,
-                    )?;
-                    refuse_a_local_outside_the_body(proposition, function, &context)?;
-                    reject_held_outside_execution(proposition, &context)?;
-                    validate_predicate_calls_in_proposition(
-                        proposition,
-                        &proposition_calls,
-                        click_functions,
-                        &context,
-                    )?;
-                    validate_contract_applications_in_proposition(
-                        proposition,
-                        &contracts,
-                        &ensures_type_environment,
-                        &click_function_types,
-                        &context,
-                    )?;
-                    refuse_bool_literal_comparisons(
-                        proposition,
-                        &ensures_type_environment,
-                        &click_function_types,
-                        &context,
-                    )?;
-                    // The Integer-aware entry point, not the C-only one:
-                    // an `ensures` may name an Integer Click function
-                    // exactly as every other clause may, and the C-only
-                    // validator would type such a comparison against C
-                    // scalars alone and refuse it.
-                    validate_theorem_proposition_expression_types(
-                        proposition,
-                        &ensures_type_environment,
-                        &BinderSet::new(),
-                        &click_function_types,
-                        &context,
-                    )
-                    .map_err(|error| {
-                        if function.is_external() && function.signature().has_abstract_types() {
-                            let name = function.signature().name();
-                            error
-                                .with_context(
-                                    crate::surface::verification::generic_interface_abstract_type_context(
-                                        name,
-                                    ),
-                                )
-                                .at_declaration(name)
-                        } else {
-                            error
-                        }
-                    })?;
+                    validate_proposition(proposition, "ensures", &ensures_type_environment)?;
                 }
                 Ensure::Resource(resource) => {
                     let context = format!("ensures clause in `{}`", function.signature().name());
