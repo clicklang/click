@@ -1,6 +1,7 @@
 //! A split retains evidence from every arm, including arms which left the
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
+use std::ops::ControlFlow;
 
 /// Pending lexical continuations, shared by all arms at a split. Each
 /// boundary borrows its parent, so entering a scope is constant work.
@@ -117,6 +118,7 @@ impl Flow {
 pub(in crate::surface::proof) struct LiveArm<O, E> {
     owner: Option<O>,
     evidence: Option<E>,
+    restore: bool,
     flow: Flow,
 }
 
@@ -125,7 +127,31 @@ impl<O: Copy, E> LiveArm<O, E> {
         Self {
             owner,
             evidence,
+            restore: false,
             flow: Flow::Running,
+        }
+    }
+
+    pub(in crate::surface::proof) fn child(&self, evidence: E) -> Self {
+        Self::new(self.owner, Some(evidence))
+    }
+
+    pub(in crate::surface::proof) fn scope(&self) -> Self {
+        Self {
+            restore: true,
+            ..Self::new(self.owner, None)
+        }
+    }
+
+    /// At sequence end, a lexical scope must restore before control can
+    /// leave. Only an unfinished arm can offer a live state to a join.
+    /// An implicit transfer still needs the owner if a written finish
+    /// has not already handed it to the checker.
+    pub(in crate::surface::proof) fn end(&mut self, transferred: bool) -> ControlFlow<Option<O>> {
+        if self.restore || (self.evidence.is_some() && !transferred) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(self.owner.take())
         }
     }
 
@@ -618,13 +644,17 @@ mod tests {
     #[test]
     fn nested_live_arms_inherit_independent_finish_permissions() {
         let mut parent = LiveArm::new(Some(7), None::<()>);
-        let mut left = LiveArm::new(parent.owner(), Some("left"));
-        let mut right = LiveArm::new(parent.owner(), Some("right"));
-        assert_eq!(left.finish(), Some((Some(7), "left")));
+        let mut left = parent.child(());
+        let mut right = parent.child(());
+        assert!(parent.child(()).end(false).is_continue());
+        assert_eq!(parent.child(()).end(true), ControlFlow::Break(Some(7)));
+        assert!(left.scope().end(true).is_continue());
+        assert_eq!(left.finish(), Some((Some(7), ())));
         assert!(left.finishing());
+        assert_eq!(left.end(false), ControlFlow::Break(None));
         assert_eq!(left.owner(), None);
         assert_eq!(left.finish(), None);
-        assert_eq!(right.finish(), Some((Some(7), "right")));
+        assert_eq!(right.finish(), Some((Some(7), ())));
         assert_eq!(parent.finish(), None);
         assert!(!parent.finishing());
         assert_eq!(parent.owner(), Some(7));

@@ -764,9 +764,10 @@ carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 
-Write `finish();` in a C branch arm. In a function proof, you can also
-write it inside a nested proof `if`, `cases`, or `match` (see
-`mdtests/finish_nested_c_branch.md` and `mdtests/finish_nested_c_dispatch.md`).
+Write `finish();` in a C branch arm. In a function proof or a loop's
+`maintain` block, you can also write it inside a nested proof `if`, `cases`,
+or `match` (see `mdtests/finish_nested_c_branch.md`,
+`mdtests/finish_nested_c_dispatch.md` and `mdtests/finish_nested_maintenance.md`).
 The remaining tactics in that arm can step privately through the rest of
 the C arm and the shared code. They prove the function's postconditions or,
 in `maintain`, finish the enclosing iteration. A C return also leaves the join. Prove its
