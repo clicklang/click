@@ -96,7 +96,10 @@ trait VariableSubstitution {
         cell.with_native_value(self.program_value(cell.native()))
     }
 
-    fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression;
+    fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression {
+        walk_program_expression(self, expression)
+    }
+
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory;
     fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm;
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression;
@@ -473,9 +476,6 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         }
         self.program_value(&value.native()).into()
     }
-    fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression {
-        substitute_bitvector_variable_in_program_expression(expression, self.from, self.operand())
-    }
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
         substitute_bitvector_variable_in_memory(memory, self.from, self.operand())
     }
@@ -574,9 +574,6 @@ impl VariableSubstitution for PointerSubstitution<'_> {
             return rewritten.into();
         }
         self.program_value(&value.native()).into()
-    }
-    fn program_expression(&self, expression: &ProgramExpression) -> ProgramExpression {
-        substitute_pointer_variable_in_program_expression(expression, self.from, self.to)
     }
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
         substitute_pointer_variable_in_memory(memory, self.from, self.to)
@@ -5741,16 +5738,19 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
     from: Variable,
     to: &KernelTerm,
 ) -> ProgramExpression {
-    let boxed = |child: &ProgramExpression| {
-        Box::new(substitute_bitvector_variable_in_program_expression(
-            child, from, to,
-        ))
-    };
+    BitvectorSubstitution::from_operand(from, to).program_expression(expression)
+}
+
+fn walk_program_expression<S: VariableSubstitution + ?Sized>(
+    substitution: &S,
+    expression: &ProgramExpression,
+) -> ProgramExpression {
+    let boxed = |child| Box::new(substitution.program_expression(child));
     match expression {
         ProgramExpression::StringLiteral(_) => expression.clone(),
-        ProgramExpression::Value(value) => ProgramExpression::value(
-            BitvectorSubstitution::from_operand(from, to).stored_program_value(value.value()),
-        ),
+        ProgramExpression::Value(value) => {
+            ProgramExpression::value(substitution.stored_program_value(value.value()))
+        }
         ProgramExpression::Variable(name) => ProgramExpression::Variable(name.clone()),
         ProgramExpression::FunctionAddress(name) => {
             ProgramExpression::FunctionAddress(name.clone())
@@ -5804,7 +5804,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression(
             variant: variant.clone(),
             fields: fields
                 .iter()
-                .map(|field| substitute_bitvector_variable_in_program_expression(field, from, to))
+                .map(|field| substitution.program_expression(field))
                 .collect(),
         },
         ProgramExpression::EnumField {
@@ -7842,212 +7842,6 @@ fn substitute_pointer_variable_in_pointer(
     }
 }
 
-fn substitute_pointer_variable_in_program_expression(
-    expression: &ProgramExpression,
-    from: Variable,
-    to: &Address,
-) -> ProgramExpression {
-    match expression {
-        ProgramExpression::Value(value) => ProgramExpression::value(
-            PointerSubstitution { from, to }.stored_program_value(value.value()),
-        ),
-        ProgramExpression::Variable(_)
-        | ProgramExpression::StringLiteral(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => expression.clone(),
-        ProgramExpression::Cast {
-            expression,
-            target_type,
-            integer_mode,
-            pointee_struct,
-            pointee_struct_size,
-            pointee_volatile,
-            pointee_constant,
-            explicit_qualification,
-        } => ProgramExpression::Cast {
-            expression: Box::new(substitute_pointer_variable_in_program_expression(
-                expression, from, to,
-            )),
-            target_type: *target_type,
-            integer_mode: *integer_mode,
-            pointee_struct: pointee_struct.clone(),
-            pointee_struct_size: *pointee_struct_size,
-            pointee_volatile: *pointee_volatile,
-            pointee_constant: *pointee_constant,
-            explicit_qualification: *explicit_qualification,
-        },
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => ProgramExpression::Ternary {
-            condition: Box::new(substitute_pointer_variable_in_program_expression(
-                condition, from, to,
-            )),
-            then_branch: Box::new(substitute_pointer_variable_in_program_expression(
-                then_branch,
-                from,
-                to,
-            )),
-            else_branch: Box::new(substitute_pointer_variable_in_program_expression(
-                else_branch,
-                from,
-                to,
-            )),
-        },
-        ProgramExpression::FloatClassification {
-            expression,
-            classification,
-        } => ProgramExpression::FloatClassification {
-            expression: Box::new(substitute_pointer_variable_in_program_expression(
-                expression, from, to,
-            )),
-            classification: *classification,
-        },
-        ProgramExpression::Negate(expression) => ProgramExpression::Negate(Box::new(
-            substitute_pointer_variable_in_program_expression(expression, from, to),
-        )),
-        ProgramExpression::FloatNegate(expression) => ProgramExpression::FloatNegate(Box::new(
-            substitute_pointer_variable_in_program_expression(expression, from, to),
-        )),
-        ProgramExpression::EnumConstruct {
-            enum_type,
-            variant,
-            fields,
-        } => ProgramExpression::EnumConstruct {
-            enum_type: *enum_type,
-            variant: variant.clone(),
-            fields: fields
-                .iter()
-                .map(|field| substitute_pointer_variable_in_program_expression(field, from, to))
-                .collect(),
-        },
-        ProgramExpression::EnumField {
-            value,
-            variant,
-            index,
-        } => ProgramExpression::EnumField {
-            value: Box::new(substitute_pointer_variable_in_program_expression(
-                value, from, to,
-            )),
-            variant: variant.clone(),
-            index: *index,
-        },
-        ProgramExpression::EnumIs { value, variant } => ProgramExpression::EnumIs {
-            value: Box::new(substitute_pointer_variable_in_program_expression(
-                value, from, to,
-            )),
-            variant: variant.clone(),
-        },
-        ProgramExpression::SliceLength(slice) => ProgramExpression::SliceLength(Box::new(
-            substitute_pointer_variable_in_program_expression(slice, from, to),
-        )),
-        ProgramExpression::SliceData(slice) => ProgramExpression::SliceData(Box::new(
-            substitute_pointer_variable_in_program_expression(slice, from, to),
-        )),
-        ProgramExpression::SliceFromRawParts { data, count } => {
-            ProgramExpression::SliceFromRawParts {
-                data: Box::new(substitute_pointer_variable_in_program_expression(
-                    data, from, to,
-                )),
-                count: Box::new(substitute_pointer_variable_in_program_expression(
-                    count, from, to,
-                )),
-            }
-        }
-        ProgramExpression::AddressOf(body) => ProgramExpression::AddressOf(Box::new(
-            substitute_pointer_variable_in_program_expression(body, from, to),
-        )),
-        ProgramExpression::CheckedObjectAddress(body) => {
-            ProgramExpression::CheckedObjectAddress(Box::new(
-                substitute_pointer_variable_in_program_expression(body, from, to),
-            ))
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(substitute_pointer_variable_in_program_expression(
-                    pointer, from, to,
-                )),
-                bytes: *bytes,
-            }
-        }
-        ProgramExpression::Subobject { pointer, width } => ProgramExpression::Subobject {
-            pointer: Box::new(substitute_pointer_variable_in_program_expression(
-                pointer, from, to,
-            )),
-            width: *width,
-        },
-        ProgramExpression::Load(body) => ProgramExpression::Load(Box::new(
-            substitute_pointer_variable_in_program_expression(body, from, to),
-        )),
-        ProgramExpression::TypedLoad {
-            pointer,
-            value_type,
-            volatile,
-            pointee_constant,
-            access_class,
-            source,
-        } => ProgramExpression::TypedLoad {
-            pointer: Box::new(substitute_pointer_variable_in_program_expression(
-                pointer, from, to,
-            )),
-            value_type: *value_type,
-            volatile: *volatile,
-            pointee_constant: *pointee_constant,
-            access_class: access_class.clone(),
-            source: source.clone(),
-        },
-        ProgramExpression::Not(body) | ProgramExpression::BitwiseNot(body) => {
-            let body = Box::new(substitute_pointer_variable_in_program_expression(
-                body, from, to,
-            ));
-            match expression {
-                ProgramExpression::Not(_) => ProgramExpression::Not(body),
-                ProgramExpression::BitwiseNot(_) => ProgramExpression::BitwiseNot(body),
-                _ => unreachable!("the combined unary expression arm is exhaustive"),
-            }
-        }
-        crate::kernel::binary_c_expression!(left, right) => {
-            let left = Box::new(substitute_pointer_variable_in_program_expression(
-                left, from, to,
-            ));
-            let right = Box::new(substitute_pointer_variable_in_program_expression(
-                right, from, to,
-            ));
-            match expression {
-                ProgramExpression::LessThan(_, _) => ProgramExpression::LessThan(left, right),
-                ProgramExpression::LessEqual(_, _) => ProgramExpression::LessEqual(left, right),
-                ProgramExpression::GreaterThan(_, _) => ProgramExpression::GreaterThan(left, right),
-                ProgramExpression::GreaterEqual(_, _) => {
-                    ProgramExpression::GreaterEqual(left, right)
-                }
-                ProgramExpression::Equal(_, _) => ProgramExpression::Equal(left, right),
-                ProgramExpression::NotEqual(_, _) => ProgramExpression::NotEqual(left, right),
-                ProgramExpression::And(_, _) => ProgramExpression::And(left, right),
-                ProgramExpression::Or(_, _) => ProgramExpression::Or(left, right),
-                ProgramExpression::Add(_, _) => ProgramExpression::Add(left, right),
-                ProgramExpression::Subtract(_, _) => ProgramExpression::Subtract(left, right),
-                ProgramExpression::Multiply(_, _) => ProgramExpression::Multiply(left, right),
-                ProgramExpression::Divide(_, _) => ProgramExpression::Divide(left, right),
-                ProgramExpression::Remainder(_, _) => ProgramExpression::Remainder(left, right),
-                ProgramExpression::ShiftLeft(_, _) => ProgramExpression::ShiftLeft(left, right),
-                ProgramExpression::RustShiftLeft(_, _) => {
-                    ProgramExpression::RustShiftLeft(left, right)
-                }
-                ProgramExpression::ShiftRight(_, _) => ProgramExpression::ShiftRight(left, right),
-                ProgramExpression::RustShiftRight(_, _) => {
-                    ProgramExpression::RustShiftRight(left, right)
-                }
-                ProgramExpression::BitwiseAnd(_, _) => ProgramExpression::BitwiseAnd(left, right),
-                ProgramExpression::BitwiseOr(_, _) => ProgramExpression::BitwiseOr(left, right),
-                ProgramExpression::BitwiseXor(_, _) => ProgramExpression::BitwiseXor(left, right),
-                ProgramExpression::Index(_, _) => ProgramExpression::Index(left, right),
-                _ => unreachable!("the combined binary expression arm is exhaustive"),
-            }
-        }
-    }
-}
-
 pub(crate) fn substitute_pointer_variable_in_memory(
     memory: &SymbolicMemory,
     from: Variable,
@@ -8442,7 +8236,7 @@ fn substitute_pointer_variable_in_spec_expression(
                 .collect(),
         },
         SpecExpression::ProgramExpression(expression) => SpecExpression::ProgramExpression(
-            substitute_pointer_variable_in_program_expression(expression, from, to),
+            PointerSubstitution { from, to }.program_expression(expression),
         ),
         SpecExpression::CountedResourceCount { name, arguments } => {
             SpecExpression::CountedResourceCount {
