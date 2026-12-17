@@ -180,6 +180,7 @@ template<class T> bool Stack<T>::pop(T& out) {
             reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
                     reveal(length(List<T>::Nil));
@@ -192,6 +193,7 @@ template<class T> bool Stack<T>::pop(T& out) {
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     let after = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
                     have to_integer(old(this->count)) == length(tail_items) + 1 by deduce(

@@ -210,11 +210,13 @@ template<class T> bool Stack<T>::pop(T& out) {
             );
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     have this->head == old(this->head->next) by close();
                     let after = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
