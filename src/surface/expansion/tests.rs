@@ -4749,13 +4749,7 @@ theorem client(xs: List<int32>) {
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn resource_and_theorem_name_namespaces_roundtrip_with_commented_imports() {
     let markdown = mdtest_markdown("source_name_spelling_uses_parser_bindings.md");
-    let source = markdown
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::surface::tests::click_fixture_source(&markdown);
     let sources = [("keep.c", "void keep(int32* p) { }")];
     verify_c_sources(source, &sources).unwrap();
     for label in [

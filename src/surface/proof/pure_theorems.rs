@@ -4015,13 +4015,7 @@ mod tests {
     #[test]
     fn obtained_machine_witness_scope_retains_authority_and_expands() {
         let fixture = include_str!("../../../mdtests/obtain_pure_witness_scope.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let verified = verify_instantiation_theorem(source)
             .expect("obtained witnesses must resolve in later pure tactics");
         assert!(verified.kernel_authority.is_some());

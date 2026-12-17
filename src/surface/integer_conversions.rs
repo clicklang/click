@@ -1682,13 +1682,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 0.8s in the parallel gate"]
     fn rounded_integer_library_derivations_expand_and_reverify() {
         let fixture = include_str!("../../mdtests/integer_rounded_product_bounds.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in [
             "ensures value * d <= n by {",
@@ -1786,13 +1780,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 1.0s in the parallel gate"]
     fn multiply_order_and_fee_bounds_expand_and_reject_missing_evidence() {
         let fixture = include_str!("../../mdtests/integer_multiply_order.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in [
             "ensures a * factor <= b * factor",
@@ -1835,13 +1823,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 1.5s in the parallel gate"]
     fn scaled_quotient_derivations_expand_reverify_and_preserve_guards() {
         let fixture = include_str!("../../mdtests/integer_quotient_bound.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in [
             "ensures bound <= truncating_quotient(n, d) by {",
@@ -1876,13 +1858,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 1.1s in the parallel gate"]
     fn negated_integer_order_arithmetic_expands_and_reverifies() {
         let fixture = include_str!("../../mdtests/integer_negated_order_arithmetic.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in ["ensures 0 <= n", "ensures n <= 0"] {
             let expanded = crate::surface::claim_labels::expand_claim(source, &[], label);
@@ -1901,13 +1877,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 1.7s in the parallel gate"]
     fn strict_scaled_quotient_bounds_expand_and_reject_missing_guards() {
         let fixture = include_str!("../../mdtests/integer_quotient_strict_bound.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in [
             "ensures bound < truncating_quotient(n, d) by {",
@@ -1951,13 +1921,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 4.0s in the parallel gate"]
     fn correction_endpoint_lemmas_expand_and_reject_missing_evidence() {
         let fixture = include_str!("../../mdtests/integer_correction_endpoint_bounds.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         verify_c_sources(source, &[]).unwrap();
         for label in [
             "ensures lower + 1 <= q",

@@ -25,6 +25,17 @@ const COUNT_TO_THREE_C: &str = r#"
             }
         "#;
 
+#[track_caller]
+pub(super) fn click_fixture_source(fixture: &str) -> &str {
+    fixture
+        .split("```click\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap()
+}
+
 // Expansion fixtures use one-based byte columns.
 fn source_coordinates(source: &str, offset: usize) -> (usize, usize) {
     let prefix = &source[..offset];
@@ -450,13 +461,7 @@ int32 read(int32* p, int32 expected) {
 
 fn tree_node_init_fixture() -> (&'static str, Vec<(&'static str, &'static str)>) {
     let fixture = include_str!("../../mdtests/resource_tree_node_init.md");
-    let source = fixture
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::surface::tests::click_fixture_source(fixture);
     let c = fixture
         .split("```c filename=resource_tree_node_init.c\n")
         .nth(1)
@@ -472,13 +477,7 @@ fn tree_node_init_fixture() -> (&'static str, Vec<(&'static str, &'static str)>)
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn integer_resource_match_binding_verifies_and_expands() {
     let fixture = include_str!("../../mdtests/integer_resource_match_binding.md");
-    let source = fixture
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+    let source = crate::surface::tests::click_fixture_source(fixture);
     let c = fixture
         .split("```c filename=integer_resource_match_binding.c\n")
         .nth(1)
@@ -561,13 +560,9 @@ fn tree_node_init_rejects_invalid_models_and_ownership() {
 }
 
 fn independent_children_source() -> &'static str {
-    include_str!("../../mdtests/resource_independent_children.md")
-        .split("```click\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap()
+    crate::surface::tests::click_fixture_source(include_str!(
+        "../../mdtests/resource_independent_children.md"
+    ))
 }
 
 const INDEPENDENT_CHILDREN_C: &[(&str, &str)] = &[(

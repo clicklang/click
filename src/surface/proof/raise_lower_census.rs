@@ -286,13 +286,7 @@ mod tests {
             .split("```")
             .next()
             .unwrap();
-        let click = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let click = crate::surface::tests::click_fixture_source(fixture);
         let click = click.replace(
             "    step();\n    close();",
             "    have p != 0 implies p->left == p->left by { intro() { close(); } }\n    step();\n    close();",
@@ -326,13 +320,7 @@ mod tests {
     #[test]
     fn reflexive_algebraic_comparisons_raise_the_same_after_lowering_and_rewrite() {
         let fixture = include_str!("../../../mdtests/reflexive_algebraic_comparisons.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -366,13 +354,7 @@ mod tests {
     #[test]
     fn algebraic_match_reconstruction_raises_after_lowering_and_rewrite() {
         let fixture = include_str!("../../../mdtests/algebraic_match_reconstruction.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -414,13 +396,7 @@ mod tests {
     #[test]
     fn known_constructor_algebraic_match_raises_after_lowering_and_rewrite() {
         let fixture = include_str!("../../../mdtests/algebraic_match_on_known_constructor.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -445,13 +421,7 @@ mod tests {
     #[test]
     fn known_int32_match_keeps_the_same_comparison_after_rewrite() {
         let fixture = include_str!("../../../mdtests/int32_match_on_known_constructor.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -509,13 +479,7 @@ mod tests {
     #[test]
     fn known_int32_matches_keep_order_after_lowering_and_rewrite() {
         let fixture = include_str!("../../../mdtests/int32_match_order_on_known_constructor.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -616,13 +580,7 @@ mod tests {
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn known_integer_matches_keep_order_after_lowering_and_rewrite() {
         let fixture = include_str!("../../../mdtests/integer_match_order_on_known_constructor.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -678,13 +636,7 @@ mod tests {
     #[test]
     fn closed_integer_and_algebraic_comparisons_raise_both_arms() {
         let fixture = include_str!("../../../mdtests/closed_integer_and_algebraic_conditionals.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -739,13 +691,7 @@ mod tests {
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn closed_word_equality_guards_keep_their_conditional() {
         let fixture = include_str!("../../../mdtests/closed_word_equality_conditionals.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -790,13 +736,7 @@ mod tests {
     #[test]
     fn closed_float_predicates_raise_with_their_arithmetic() {
         let fixture = include_str!("../../../mdtests/closed_float_arithmetic_keeps_operators.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -842,13 +782,7 @@ mod tests {
     fn simple_int32_range_folds_raise_bounds_seed_and_body() {
         let fixture =
             include_str!("../../../mdtests/pure_empty_int32_range_folds_keep_structure.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -930,13 +864,7 @@ mod tests {
     fn short_int32_range_fold_raises_before_computation() {
         let fixture =
             include_str!("../../../mdtests/pure_short_int32_range_folds_keep_structure.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -978,13 +906,7 @@ mod tests {
     fn pure_sequence_membership_raises_after_intro_and_rewrite() {
         let fixture =
             include_str!("../../../mdtests/pure_sequence_membership_keeps_concatenation.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[])
                 .map(|_| ())
@@ -1034,13 +956,7 @@ mod tests {
     fn pure_sequence_comparison_raises_with_its_concatenation() {
         let fixture =
             include_str!("../../../mdtests/pure_sequence_equality_keeps_concatenation.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -1073,13 +989,7 @@ mod tests {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn pure_uint64_sequences_raise_after_intro_and_rewrite() {
         let fixture = include_str!("../../../mdtests/pure_uint64_sequences_keep_structure.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
@@ -1175,13 +1085,7 @@ void keep(int32* p) {
     }
 
     fn check_algebraic_condition_fixture(fixture: &str) {
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_click_theorems(source).unwrap();
         });
@@ -1228,13 +1132,7 @@ void keep(int32* p) {
                 "../../../mdtests/a_proof_binder_has_its_type_for_constructor_inference.md"
             ),
         ] {
-            let source = fixture
-                .split("```click\n")
-                .nth(1)
-                .unwrap()
-                .split("```")
-                .next()
-                .unwrap();
+            let source = crate::surface::tests::click_fixture_source(fixture);
             let lines = capture(|| {
                 crate::surface::verify_click_theorems(source).unwrap();
             });
@@ -1268,13 +1166,7 @@ theorem only_element(v: int32, x: int32) {
     #[test]
     fn boolean_function_unfold_facts_and_goals_have_exact_surface_forms() {
         let fixture = include_str!("../../../mdtests/a_bool_pure_function_states_a_claim.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let lines = capture(|| {
             crate::surface::verify_click_theorems(source).unwrap();
         });
@@ -1296,13 +1188,7 @@ theorem only_element(v: int32, x: int32) {
     #[test]
     fn boolean_function_proof_expands_and_rechecks_without_implicit_search() {
         let fixture = include_str!("../../../mdtests/a_bool_pure_function_states_a_claim.md");
-        let source = fixture
-            .split("```click\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
+        let source = crate::surface::tests::click_fixture_source(fixture);
         let expanded =
             crate::surface::claim_labels::expand_claim(source, &[], "ensures choose(flag, x) by {");
         crate::surface::proof::without_implicit_solve(|| {
