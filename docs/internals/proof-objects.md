@@ -448,6 +448,12 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
+The sequence interpreter walks sibling nodes of a `maintain` block lazily.
+Each operation extends a single checked proof cursor. The driver enters
+nested regions for arms and scopes, so only nesting increases stack depth.
+At the end of an arm, a live cursor returns to the split that owns it.
+A private iteration exit retains its certificate and stops the sequence.
+
 The sequence interpreter retains each step’s evidence before deciding
 whether to request another step. A nested split can report private exits
 and refutations alongside a live state. Only that state advances through

@@ -238,30 +238,41 @@ fn fold_arms<A, S, T, E, X>(
 /// Consume each operation once, including the one that ends the block.
 /// A nested fork may have private exits and still supply a continuation.
 /// Do not even request the next operation once the last path has left.
-pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
+pub(in crate::surface::proof) fn interpret_sequence_with_evidence<S, T, E>(
     mut state: S,
+    mut evidence: E,
     steps: impl IntoIterator<Item = T>,
-    mut advance: impl FnMut(S, T) -> Result<ArmResult<S, E>, ClickError>,
-) -> Result<ArmResult<S, Vec<E>>, ClickError> {
-    let mut evidence = Vec::new();
+    mut advance: impl FnMut(S, E, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, E>, ClickError> {
     let mut departures = Departures::default();
     for step in steps {
-        let checked = advance(state, step)?;
-        evidence.push(checked.evidence);
-        departures |= checked.departures;
+        let checked = advance(state, evidence, step)?;
         let Some(next) = checked.continuation else {
-            return Ok(ArmResult {
-                continuation: None,
-                departures,
-                evidence,
-            });
+            return Ok(checked.after(departures));
         };
+        departures |= checked.departures;
+        evidence = checked.evidence;
         state = next;
     }
     Ok(ArmResult {
         continuation: Some(state),
         departures,
         evidence,
+    })
+}
+
+/// Independent step certificates accumulate in source order. Drivers that
+/// extend one checked proof can thread it directly through the same loop.
+pub(in crate::surface::proof) fn interpret_sequence<S, T, E>(
+    state: S,
+    steps: impl IntoIterator<Item = T>,
+    mut advance: impl FnMut(S, T) -> Result<ArmResult<S, E>, ClickError>,
+) -> Result<ArmResult<S, Vec<E>>, ClickError> {
+    interpret_sequence_with_evidence(state, Vec::new(), steps, |state, mut evidence, step| {
+        Ok(advance(state, step)?.map(|item| {
+            evidence.push(item);
+            evidence
+        }))
     })
 }
 
@@ -350,6 +361,32 @@ mod tests {
         };
         assert_eq!(live, [2, 4, 0]);
         assert_eq!(finished, [5, 1]);
+    }
+
+    #[test]
+    fn sequence_threads_one_cursor_across_private_exits() {
+        struct Cursor(usize);
+        let result = interpret_sequence_with_evidence(
+            (),
+            Cursor(0),
+            0..10_000,
+            |(), Cursor(position), step| {
+                assert_eq!(position, step);
+                let mut checked = ArmResult::continuing((), Cursor(position + 1));
+                if step == 0 {
+                    checked.departures.finished = true;
+                }
+                Ok(if step == 9_999 {
+                    checked.refute()
+                } else {
+                    checked
+                })
+            },
+        )
+        .unwrap();
+        assert!(result.continuation.is_none());
+        assert!(result.departures.finished && result.departures.refuted);
+        assert_eq!(result.evidence.0, 10_000);
     }
 
     #[test]

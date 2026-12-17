@@ -2,7 +2,7 @@ use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, Departures, PairRoute, Partition, Survivors, interpret_binary, interpret_pair,
-    interpret_partition, try_interpret_arms,
+    interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
 };
 
 #[cfg(test)]
@@ -2817,12 +2817,21 @@ pub(in crate::surface::proof) enum MaintenanceRoute<'r, 'a> {
     Scope,
 }
 
+/// Follow sibling links lazily. Arm bodies belong to the split that
+/// checks them, and a departed path never asks for its next sibling.
+fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalProofNode> {
+    std::iter::once(node).chain(std::iter::from_fn(move || {
+        node = node.continuation()?.as_ref();
+        Some(node)
+    }))
+}
+
 /// Run a maintenance block once. Nested arms return their live frontier
 /// to the split that owns them. Only the parent runs the shared suffix.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn advance_preservation_region<'a>(
-    mut proof: Proof<'a>,
-    mut node: &InternalProofNode,
+    proof: Proof<'a>,
+    node: &InternalProofNode,
     mut route: MaintenanceRoute<'_, 'a>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -2831,12 +2840,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
     leaves: &mut Vec<Proof<'a>>,
     tree: &mut IterationProof,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
-    mut last_tactic: Option<(usize, &'static str)>,
+    last_tactic: MaintenanceLocation,
 ) -> Result<MaintenanceResult<'a>, ClickError> {
-    let mut departures = Departures::default();
-    // Sibling continuations stay in one preservation region. Walking them
-    // here keeps the native stack bounded by actual proof nesting.
-    loop {
+    let advance = |mut last_tactic, mut proof: Proof<'a>, node: &InternalProofNode| {
         check_verification_deadline()?;
         if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
             let tactics = deferred_post_execution_region(node).map_err(|reason| {
@@ -2869,9 +2875,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
             }
             tree.leaf(&proof, leaves.len())?;
             leaves.push(proof.clone());
-            return Ok(ArmResult::continuing(None, proof)
-                .finish()
-                .after(departures));
+            return Ok(ArmResult::continuing(None, proof).finish());
         }
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
         // its own planning and joins charge its budget, not the enclosing one.
@@ -2932,9 +2936,8 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     if !ends_after_split(continuation) {
                         return Err(result.evidence.step_error("every live `match` arm finishes this iteration; move the following tactics into the arms"));
                     }
-                    return Ok(result.after(departures));
+                    return Ok(result);
                 }
-                departures |= result.departures;
                 proof = result.evidence;
                 if continuing.len() == 1
                     && let Some(assertions) = &proof_match.ensuring
@@ -2962,7 +2965,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     )?;
                 }
                 tree.resume(slots, &proof)?;
-                node = continuation;
                 let description = if continuing
                     .iter()
                     .all(|&i| matches!(arms[i], InternalProofNode::Done))
@@ -2971,8 +2973,8 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 } else {
                     "match"
                 };
-                last_tactic = Some((*index, description));
-                continue;
+                Ok(ArmResult::continuing(Some((*index, description)), proof)
+                    .after(result.departures))
             }
             InternalProofNode::Done => {
                 // A `return` completes this preservation path immediately.  The
@@ -2986,9 +2988,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 if terminal_return {
                     tree.leaf(&proof, leaves.len())?;
                     leaves.push(proof.clone());
-                    return Ok(ArmResult::continuing(None, proof)
-                        .finish()
-                        .after(departures));
+                    return Ok(ArmResult::continuing(None, proof).finish());
                 }
                 if matches!(route, MaintenanceRoute::Branch(_) | MaintenanceRoute::Scope)
                     || (matches!(route, MaintenanceRoute::Arm)
@@ -2997,7 +2997,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 == LoopControlExit::BodyEnd))
                 {
                     tree.capture(&proof)?;
-                    return Ok(ArmResult::continuing(last_tactic, proof).after(departures));
+                    return Ok(ArmResult::continuing(last_tactic, proof));
                 }
                 if !proof.is_at_region_boundary() {
                     // One certified iteration is a path that reaches the
@@ -3029,9 +3029,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 walk_failure: Some(error.raw_summary().to_string()),
                             }),
                         }
-                        return Ok(ArmResult::continuing(None, proof)
-                            .finish()
-                            .after(departures));
+                        return Ok(ArmResult::continuing(None, proof).finish());
                     }
                     return Err(ClickError::new(format!(
                         "`{claim_label}` must execute exactly one complete loop-body iteration, ending at the body's end, a `continue`, a `break`, or the loop's test when it is false"
@@ -3039,14 +3037,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 }
                 tree.leaf(&proof, leaves.len())?;
                 leaves.push(proof.clone());
-                return Ok(ArmResult::continuing(None, proof)
-                    .finish()
-                    .after(departures));
+                return Ok(ArmResult::continuing(None, proof).finish());
             }
             InternalProofNode::Linear {
                 tactics,
                 continuation,
             } => {
+                let mut departures = Departures::default();
                 for (offset, indexed) in tactics.iter().enumerate() {
                     if matches!(indexed.tactic, ProofTactic::Finish) {
                         if let MaintenanceRoute::Branch(record) = route {
@@ -3307,8 +3304,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     }
                     last_tactic = Some((indexed.index, tactic_name(&indexed.tactic)));
                 }
-                node = continuation;
-                continue;
+                Ok(ArmResult::continuing(last_tactic, proof).after(departures))
             }
             InternalProofNode::If {
                 index,
@@ -3414,21 +3410,17 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         }
                     },
                 )?;
-                let Some(at) = result.continuation else {
+                if result.continuation.is_none() {
                     if !ends_after_split(continuation) {
                         return Err(proof.step_error("every live arm finishes this iteration; move the following tactics into the arms"));
                     }
-                    return Ok(result.after(departures));
+                    return Ok(result);
                 };
-                last_tactic = at;
-                departures |= result.departures;
-                proof = result.evidence;
-                tree.resume(slots, &proof)?;
+                tree.resume(slots, &result.evidence)?;
                 if disjunction {
                     crate::surface::proof::note_preservation_cases_rejoined(*index);
                 }
-                node = continuation;
-                continue;
+                Ok(result)
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -3455,13 +3447,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 if consumed {
                     tree.leaf(&proof, leaves.len())?;
                     leaves.push(proof.clone());
-                    return Ok(ArmResult::continuing(None, proof)
-                        .finish()
-                        .after(departures));
+                    return Ok(ArmResult::continuing(None, proof).finish());
                 }
-                node = continuation;
-                last_tactic = Some((*index, "branch"));
-                continue;
+                Ok(ArmResult::continuing(Some((*index, "branch")), proof))
             }
             InternalProofNode::Branch {
                 index,
@@ -3494,13 +3482,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             "every live `branch` arm leaves this iteration; move the following tactics into the arms",
                         ));
                     }
-                    return Ok(advanced.after(departures));
+                    return Ok(advanced);
                 }
-                departures |= advanced.departures;
-                proof = advanced.evidence;
-                node = continuation;
-                last_tactic = Some((*index, "branch"));
-                continue;
+                advanced.try_map_state(|_| Ok(Some((*index, "branch"))))
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -3583,14 +3567,10 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     if !ends_after_split(continuation) {
                         return Err(owner.no_split_continuation("outcomes"));
                     }
-                    return Ok(result.after(departures));
+                    return Ok(result);
                 }
-                departures |= result.departures;
-                proof = result.evidence;
-                tree.resume(slots, &proof)?;
-                node = continuation;
-                last_tactic = Some((*index, "outcomes"));
-                continue;
+                tree.resume(slots, &result.evidence)?;
+                Ok(result)
             }
             InternalProofNode::Open {
                 index,
@@ -3620,15 +3600,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 "no path leaves this `with` block at a live frontier",
                             ));
                         }
-                        return Ok(scope.after(departures));
+                        return Ok(scope);
                     }
-                    departures |= scope.departures;
                     proof = scope
                         .evidence
                         .leave_maintenance_resource_scope(Some(resource))?;
-                    node = continuation;
-                    last_tactic = Some((*index, "with"));
-                    continue;
+                    return Ok(ArmResult::continuing(Some((*index, "with")), proof)
+                        .after(scope.departures));
                 }
                 let scope = proof.begin_open(resource.clone(), *source_index)?;
                 let Ok(scope) = advance_checked_open_scope(
@@ -3644,12 +3622,11 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     )));
                 };
                 proof = scope.driver().complete_scope()?;
-                node = continuation;
-                last_tactic = Some((*index, "with"));
-                continue;
+                Ok(ArmResult::continuing(Some((*index, "with")), proof))
             }
-        };
-    }
+        }
+    };
+    interpret_sequence_with_evidence(last_tactic, proof, region_nodes(node), advance)
 }
 
 /// C arms start at their own bounded frontiers. Only a written finish
