@@ -4284,12 +4284,7 @@ fn substitute_program_expression_as_contract_with_numerals_in(
                     .and_then(|word| word.written_input_view().written_word32()) =>
         {
             let signed = bits as i32;
-            let literal = SyntaxTerm::IntegerLiteral(i64::from(signed).unsigned_abs().to_string());
-            Ok(if signed < 0 {
-                SyntaxTerm::Negate(Box::new(literal))
-            } else {
-                literal
-            })
+            Ok(SyntaxTerm::signed_literal(signed))
         }
         ProgramExpression::Cast {
             expression: operand,

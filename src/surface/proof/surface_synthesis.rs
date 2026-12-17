@@ -4988,12 +4988,7 @@ fn synthesize_surface_atomic_proposition(
                 // A narrow word's value is a fixed-size number, read
                 // without a `BigInt` conversion.
                 let value = literal.constant_at(format)?.to_i128()?;
-                let magnitude = SyntaxTerm::IntegerLiteral(value.unsigned_abs().to_string());
-                return Some(if value < 0 {
-                    SyntaxTerm::Negate(Box::new(magnitude))
-                } else {
-                    magnitude
-                });
+                return Some(SyntaxTerm::signed_literal(value));
             }
             raise_written_word(term, parameter_binding, state, bound_variables)
         };
