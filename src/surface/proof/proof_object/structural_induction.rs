@@ -260,14 +260,25 @@ impl<'a> Proof<'a> {
             return Ok(self.clone());
         }
         let equality = self.structural_case_equality(source, arm);
-        if self
-            .surface_goal()
-            .and_then(|goal| rewrite_click_proposition_by_surface_equality(goal, &equality))
-            .is_none()
+        // A goal that does not mention the scrutinee has nothing to
+        // specialize; the kernel rewrite says so from the kernel goal.
+        let Some(goal) = self.goal() else {
+            return Ok(self.clone());
+        };
+        // The equality is lowered once, in the written order `rewrite` uses.
+        let kernel_equality = crate::kernel::KernelTerm::with_written_address_order(|| {
+            self.lower_cited_surface_proposition(&equality, "`rewrite` equality")
+        })?;
+        if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(goal, &kernel_equality)
         {
             return Ok(self.clone());
         }
-        let mut transition = self.apply_pure_rewrite(&equality)?;
+        let mut transition = self.finish_rewrite(
+            Box::new(goal.clone()),
+            Box::new(kernel_equality),
+            &equality,
+            || self.diagnostic_naming_tables(),
+        )?;
         transition.clear_existential_projection();
         let state = self.publish_checked_transition(transition)?;
         Ok(self.with_kernel_state(state))
