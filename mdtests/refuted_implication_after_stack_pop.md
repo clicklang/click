@@ -121,11 +121,13 @@ bool pop(struct stack* s, int32* out) {
             );
             match tail_items {
                 List::Nil => {
+                    finish();
                     unfold(tail);
                     let after = fold(nodes(s->head), { items: List<int32>::Nil });
                     close();
                 },
                 List::Cons(next_value, next_items) => {
+                    finish();
                     let { tail: next } = unfold(tail);
                     let after = fold(nodes(s->head), { items: List::Cons(next_value, next_items), tail: next });
                     close();
