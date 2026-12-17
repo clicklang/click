@@ -2569,6 +2569,13 @@ impl InterfaceType {
     }
 }
 
+pub(crate) fn integer_array_element(
+    ty: crate::kernel::ProgramType,
+) -> Option<crate::kernel::ProgramType> {
+    ty.array_element_type()
+        .filter(|&element| crate::kernel::MachineIntegerType::from_program_type(element).is_some())
+}
+
 pub(super) fn pointer_array_element_type(
     element: crate::kernel::PointerArrayElement,
     rank: LongRank,

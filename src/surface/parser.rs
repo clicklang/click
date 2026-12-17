@@ -15216,21 +15216,17 @@ impl Parser {
         field_name: &str,
         field: &ResolvedField,
     ) -> ContractSegment {
-        let array = match field.interface_type {
-            InterfaceType::Int32Array(length) => Some((length, 4, ProgramType::Int32)),
-            InterfaceType::Int64Array(_, length) => Some((length, 8, ProgramType::Int64)),
-            InterfaceType::Int128Array(length) => Some((length, 16, ProgramType::Int128)),
-            InterfaceType::UInt64Array(_, length) => Some((length, 8, ProgramType::UInt64)),
-            InterfaceType::UInt128Array(length) => Some((length, 16, ProgramType::UInt128)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, length)
-            | InterfaceType::UInt8Array(length) => Some((length, 1, ProgramType::UInt8)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Signed, length)
-            | InterfaceType::Int8Array(length) => Some((length, 1, ProgramType::Int8)),
-            InterfaceType::Float32Array(length) => Some((length, 4, ProgramType::Float32)),
-            InterfaceType::Float64Array(length) => Some((length, 8, ProgramType::Float64)),
-            _ => None,
+        // Whole-field segments also support signed byte arrays.
+        let element = match field.interface_type {
+            InterfaceType::Int8Array(_) => Some(ProgramType::Int8),
+            ty => inline_array_element(ty),
         };
-        if let Some((length, element_width, element_type)) = array {
+        if let Some(element_type) = element {
+            let length = field
+                .interface_type
+                .array_length()
+                .expect("inline array length");
+            let element_width = element_type.byte_width();
             let field_base =
                 crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
             return ContractSegment {

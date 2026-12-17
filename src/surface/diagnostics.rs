@@ -8515,19 +8515,7 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
     }) {
         return None;
     }
-    let element_type = match value_type {
-        ProgramType::Int8Array(_) => ProgramType::Int8,
-        ProgramType::UInt8Array(_) => ProgramType::UInt8,
-        ProgramType::Int16Array(_) => ProgramType::Int16,
-        ProgramType::UInt16Array(_) => ProgramType::UInt16,
-        ProgramType::Int32Array(_) => ProgramType::Int32,
-        ProgramType::UInt32Array(_) => ProgramType::UInt32,
-        ProgramType::Int64Array(_) => ProgramType::Int64,
-        ProgramType::UInt64Array(_) => ProgramType::UInt64,
-        ProgramType::Int128Array(_) => ProgramType::Int128,
-        ProgramType::UInt128Array(_) => ProgramType::UInt128,
-        _ => return None,
-    };
+    let element_type = crate::languages::interface::integer_array_element(*value_type)?;
     let index = crate::surface::lowering::contract_expression_as_program_expression(index)?;
     let pointer = ProgramExpression::Add(
         Box::new(ProgramExpression::Cast {

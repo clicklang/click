@@ -704,74 +704,31 @@ impl Parser {
         };
 
         if !interface_type.is_pointer()
+            && !interface_type.is_common_by_value_field()
             && !matches!(
                 interface_type,
-                InterfaceType::Bool
-                    | InterfaceType::Int8
-                    | InterfaceType::Int16
-                    | InterfaceType::Int32
-                    | InterfaceType::Char(_)
-                    | InterfaceType::UInt8
-                    | InterfaceType::UInt16
-                    | InterfaceType::UInt32
-                    | InterfaceType::Int64(_)
-                    | InterfaceType::UInt64(_)
-                    | InterfaceType::Float32
-                    | InterfaceType::Float64
-                    | InterfaceType::Int32Pointer
-                    | InterfaceType::CharPointer(_)
-                    | InterfaceType::UInt8Pointer
-                    | InterfaceType::Float32Pointer
-                    | InterfaceType::Float64Pointer
-                    | InterfaceType::Int32PointerPointer
-                    | InterfaceType::CharPointerPointer(_)
-                    | InterfaceType::UInt8PointerPointer
-                    | InterfaceType::Float32PointerPointer
-                    | InterfaceType::Float64PointerPointer
-                    | InterfaceType::Int32Array(_)
-                    | InterfaceType::UInt32Array(_)
-                    | InterfaceType::Int128Array(_)
-                    | InterfaceType::Int64Array(_, _)
-                    | InterfaceType::UInt128Array(_)
-                    | InterfaceType::UInt64Array(_, _)
-                    | InterfaceType::CharArray(_, _)
-                    | InterfaceType::UInt8Array(_)
-                    | InterfaceType::Float32Array(_)
-                    | InterfaceType::Float64Array(_)
-                    | InterfaceType::PointerArray(_, _, _)
+                InterfaceType::Bool | InterfaceType::PointerArray(..)
             )
         {
             return Err(self.error_here(format!(
                 "struct `{struct_name}` fields currently support modeled scalars, fixed arrays, and pointer fields",
             )));
         }
-        let (field_size, field_alignment) = match interface_type {
-            InterfaceType::Int32Array(length) | InterfaceType::UInt32Array(length) => (
-                length.checked_mul(4).ok_or_else(|| {
+        // Floating arrays use the ABI's saturating size. Integer and pointer
+        // arrays must fit the layout before the next field is placed.
+        let (field_size, field_alignment) = match interface_type.to_kernel_type().array_elements() {
+            Some((element, length))
+                if !matches!(
+                    element,
+                    crate::kernel::ProgramType::Float32 | crate::kernel::ProgramType::Float64
+                ) =>
+            {
+                let width = element.byte_width();
+                let size = length.checked_mul(width).ok_or_else(|| {
                     self.error_here(format!("struct `{struct_name}` layout is too large"))
-                })?,
-                4,
-            ),
-            InterfaceType::Int64Array(_, length) | InterfaceType::UInt64Array(_, length) => (
-                length.checked_mul(8).ok_or_else(|| {
-                    self.error_here(format!("struct `{struct_name}` layout is too large"))
-                })?,
-                8,
-            ),
-            InterfaceType::Int128Array(length) | InterfaceType::UInt128Array(length) => (
-                length.checked_mul(16).ok_or_else(|| {
-                    self.error_here(format!("struct `{struct_name}` layout is too large"))
-                })?,
-                16,
-            ),
-            InterfaceType::CharArray(_, length) => (length, 1),
-            InterfaceType::UInt8Array(length) => (length, 1),
-            InterfaceType::PointerArray(_, _, length) => (
-                length.checked_mul(8).ok_or_else(|| {
-                    self.error_here(format!("struct `{struct_name}` layout is too large"))
-                })?,
-                8,
-            ),
+                })?;
+                (size, width)
+            }
             _ => self.abi.size_and_alignment(interface_type),
         };
         Ok((
