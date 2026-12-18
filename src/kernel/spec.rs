@@ -2883,42 +2883,24 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let selected = scrutinee
+        .algebraic_type
+        .match_variants(
+            arms,
+            |arm| &arm.variant,
+            |arm, schema| spec_integer_match_arm_is_well_formed(schema, arm),
+        )
+        .ok_or(ExecutionLimit::Paths)?;
     let scrutinee_paths =
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?;
     let mut result = Vec::new();
     for scrutinee_path in scrutinee_paths {
         let mut facts = scrutinee_path.facts;
         let mut obligations = scrutinee_path.obligations;
-        if arms.len() != scrutinee_path.value.algebraic_type().variants().len()
-            || scrutinee_path
-                .value
-                .algebraic_type()
-                .variants()
-                .iter()
-                .any(|schema| arms.iter().filter(|arm| arm.variant == schema.name).count() != 1)
-            || arms.iter().any(|arm| {
-                scrutinee_path
-                    .value
-                    .algebraic_type()
-                    .variants()
-                    .iter()
-                    .find(|schema| schema.name == arm.variant)
-                    .is_none_or(|schema| !spec_integer_match_arm_is_well_formed(schema, arm))
-            })
-        {
-            return Err(ExecutionLimit::Paths);
-        }
         let mut lowered_arms = Vec::with_capacity(arms.len());
         let binder_level = budget.match_binder_level();
-        for arm in arms {
+        for &(arm, schema) in &selected {
             budget.restore_match_binder_level(binder_level);
-            let schema = scrutinee_path
-                .value
-                .algebraic_type()
-                .variants()
-                .iter()
-                .find(|schema| schema.name == arm.variant)
-                .ok_or(ExecutionLimit::Paths)?;
             let bindings = symbolic_algebraic_match_binders_in(
                 scrutinee_path.value.algebraic_type(),
                 schema,
@@ -3534,9 +3516,8 @@ fn evaluate_spec_algebraic_non_call_in(
             false,
         ),
         SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {
-            if !spec_algebraic_result_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_algebraic_match_arms(&scrutinee.algebraic_type, arms)
+                .ok_or(ExecutionLimit::Paths)?;
             let mut result = Vec::new();
             let mut pure_match = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -3561,17 +3542,8 @@ fn evaluate_spec_algebraic_non_call_in(
                     let facts = scrutinee_path.facts.clone();
                     let obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants()
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let bindings = symbolic_algebraic_match_binders_in(
                             scrutinee_path.value.algebraic_type(),
                             schema,
@@ -3701,12 +3673,7 @@ fn evaluate_spec_algebraic_non_call_in(
             Ok(result)
         }
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
-            let Some(schema) = expression
-                .algebraic_type
-                .variants()
-                .iter()
-                .find(|schema| schema.name == *variant)
-            else {
+            let Some(schema) = expression.algebraic_type.variant(variant) else {
                 return Err(ExecutionLimit::Paths);
             };
             if schema.fields.len() != fields.len() {
@@ -4021,24 +3988,15 @@ fn evaluate_spec_algebraic_value_at_state_in(
     }
 }
 
-fn spec_algebraic_result_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicResultMatchArm],
-) -> bool {
-    !algebraic_type.is_rigid()
-        && arms.len() == algebraic_type.variants().len()
-        && algebraic_type.variants().iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.binding_types == variant.fields && arm.bindings_are_well_formed()
-                    })
-        })
+fn select_algebraic_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    arms: &'a [SpecAlgebraicResultMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicResultMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| arm.binding_types == variant.fields && arm.bindings_are_well_formed(),
+    )
 }
 
 /// Store evaluated operands and newly produced arm witnesses in their common form.
@@ -4170,25 +4128,20 @@ fn spec_scalar_match_is_pure_int32(
         && super::functions::spec_algebraic_expression_is_obligation_free(scrutinee)
 }
 
-fn spec_scalar_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicMatchArm],
-) -> bool {
-    !algebraic_type.is_rigid()
-        && arms.len() == algebraic_type.variants().len()
-        && algebraic_type.variants().iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.bindings.len() == variant.fields.len()
-                            && arm.binding_types == variant.fields
-                    })
-        })
+fn select_scalar_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    arms: &'a [SpecAlgebraicMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| {
+            let mut names = BTreeSet::new();
+            arm.bindings.len() == variant.fields.len()
+                && arm.binding_types == variant.fields
+                && arm.bindings.iter().all(|name| names.insert(name))
+        },
+    )
 }
 
 fn algebraic_case_paths_in(
@@ -7184,9 +7137,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             obligations: Vec::new(),
         }],
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
-            if !spec_scalar_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_scalar_match_arms(&scrutinee.algebraic_type, arms)
+                .ok_or(ExecutionLimit::Paths)?;
             let mut paths = Vec::new();
             let mut pure_int32 = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -7208,17 +7160,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants()
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let mut variables = Vec::with_capacity(schema.fields.len());
                         let bindings = symbolic_algebraic_fields(
                             scrutinee_path.value.algebraic_type(),

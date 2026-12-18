@@ -4779,11 +4779,7 @@ impl AlgebraicTerm {
         let AlgebraicTermNode::Constructor { variant, fields } = &self.node else {
             return None;
         };
-        let schema = self
-            .algebraic_type
-            .variants()
-            .iter()
-            .find(|schema| schema.name == *variant)?;
+        let schema = self.algebraic_type.variant(variant)?;
         (schema.fields.len() == fields.len()
             && schema.fields.iter().zip(fields).all(|(expected, field)| {
                 field.is_well_formed_for(expected, &self.algebraic_type.schemas)

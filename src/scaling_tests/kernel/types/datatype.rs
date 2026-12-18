@@ -54,3 +54,45 @@ fn resolution_and_grounding_follow_the_declaration_graph() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn constructor_selection_and_exhaustiveness_use_the_declaration_index() {
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let variants: Vec<_> = (0..count)
+            .map(|i| AlgebraicVariantType {
+                name: format!("V{:03}", (i * 7) % count),
+                fields: vec![AlgebraicValueType::Integer],
+            })
+            .collect();
+        let mut names: Vec<_> = variants.iter().rev().map(|v| v.name.clone()).collect();
+        let ty = AlgebraicType::single("Choice".into(), vec![], variants.into()).unwrap();
+        let (selected, fixed) = measure_deterministic_work(|| ty.variant("V000"));
+        assert_eq!(selected.unwrap().name, "V000");
+        assert!(ty.variant("missing").is_none());
+        let (arms, all) =
+            measure_deterministic_work(|| ty.match_variants(&names, String::as_str, |_, _| true));
+        let arms = arms.unwrap();
+        assert_eq!(arms.len(), count);
+        assert!(
+            arms.iter()
+                .zip(&names)
+                .all(|((_, def), name)| &def.name == name)
+        );
+        assert!(
+            ty.match_variants(&names[..count - 1], String::as_str, |_, _| true)
+                .is_none()
+        );
+        names[1] = names[0].clone();
+        assert!(
+            ty.match_variants(&names, String::as_str, |_, _| true)
+                .is_none()
+        );
+        assert!(fixed > 0 && all >= count);
+        samples.push((fixed, all));
+    }
+    for pair in samples.windows(2) {
+        let [a, b] = pair else { unreachable!() };
+        assert!(b.0 <= a.0 + 2 && b.1 <= 6 * a.1, "{samples:?}");
+    }
+}

@@ -179,10 +179,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     }
     // Missing IDs, mismatched carriers, and duplicate field names cannot
     // authorize an ambiguous payload substitution.
-    assert!(spec_algebraic_result_match_arms_are_well_formed(
-        &ty,
-        std::slice::from_ref(&arm)
-    ));
+    assert!(select_algebraic_match_arms(&ty, std::slice::from_ref(&arm)).is_some());
     for metadata in [
         vec![],
         vec![None],
@@ -190,10 +187,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     ] {
         let mut bad = arm.clone();
         bad.binding_variables = metadata;
-        assert!(!spec_algebraic_result_match_arms_are_well_formed(
-            &ty,
-            &[bad]
-        ));
+        assert!(select_algebraic_match_arms(&ty, &[bad]).is_none());
     }
     let pair_ty = AlgebraicType::single(
         "Pair".into(),
@@ -209,27 +203,15 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     pair_arm.bindings = vec!["a".into(), "b".into()];
     pair_arm.binding_types = vec![AlgebraicValueType::Integer; 2];
     pair_arm.binding_variables = vec![Some(Variable(1)), Some(Variable(2))];
-    assert!(spec_algebraic_result_match_arms_are_well_formed(
-        &pair_ty,
-        &[pair_arm.clone()]
-    ));
+    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm.clone()]).is_some());
     pair_arm.binding_variables = vec![Some(Variable(1)); 2];
-    assert!(!spec_algebraic_result_match_arms_are_well_formed(
-        &pair_ty,
-        &[pair_arm.clone()]
-    ));
+    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm.clone()]).is_none());
     pair_arm.binding_variables = vec![Some(Variable(1)), Some(Variable(2))];
     pair_arm.bindings = vec!["a".into(), "a".into()];
-    assert!(!spec_algebraic_result_match_arms_are_well_formed(
-        &pair_ty,
-        &[pair_arm]
-    ));
+    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm]).is_none());
     let mut bad = arm;
     bad.binding_types = vec![AlgebraicValueType::Program(ProgramType::Int32)];
-    assert!(!spec_algebraic_result_match_arms_are_well_formed(
-        &ty,
-        &[bad]
-    ));
+    assert!(select_algebraic_match_arms(&ty, &[bad]).is_none());
 }
 
 fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {

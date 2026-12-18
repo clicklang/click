@@ -15,12 +15,24 @@ pub struct AlgebraicType {
     pub(in crate::kernel) schemas: AlgebraicSchemas,
 }
 
-#[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
 struct Definition {
     root: AlgebraicValueType,
     variants: Arc<[AlgebraicVariantType]>,
     component: Option<Interned<Component>>,
     primitive: bool,
+    // A permutation, derived once, preserves declaration order for display
+    // and gives logarithmic lookup without copying names or field lists.
+    by_name: Box<[usize]>,
+}
+
+impl Hash for Definition {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.root.hash(state);
+        self.variants.hash(state);
+        self.component.hash(state);
+        self.primitive.hash(state);
+    }
 }
 
 impl std::fmt::Debug for Definition {
@@ -54,7 +66,17 @@ impl Definition {
                 1 + variant.name.len() + variant.fields.len(),
             );
         }
+        let mut by_name = if variants.len() > 1 {
+            (0..variants.len()).collect::<Box<[_]>>()
+        } else {
+            Box::default()
+        };
+        by_name.sort_unstable_by(|&left, &right| {
+            crate::instrumentation::record_deterministic_work(1);
+            variants[left].name.cmp(&variants[right].name)
+        });
         Interned::new(Self {
+            by_name,
             root,
             variants,
             component,
@@ -205,6 +227,7 @@ impl AlgebraicType {
                 variants: Arc::from([]),
                 component: None,
                 primitive: true,
+                by_name: Box::default(),
             }),
             schemas: AlgebraicSchemas::empty(),
         }
@@ -246,6 +269,52 @@ impl AlgebraicType {
 
     pub fn variants(&self) -> &[AlgebraicVariantType] {
         &self.definition.variants
+    }
+
+    fn variant_index(&self, name: &str) -> Option<usize> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = &self.definition.by_name;
+        if index.is_empty() {
+            return (self.variants().first()?.name == name).then_some(0);
+        }
+        let position = index
+            .binary_search_by(|&i| {
+                crate::instrumentation::record_deterministic_work(1);
+                self.variants()[i].name.as_str().cmp(name)
+            })
+            .ok()?;
+        Some(index[position])
+    }
+
+    /// Select a constructor in this declaration without scanning its siblings.
+    pub fn variant(&self, name: &str) -> Option<&AlgebraicVariantType> {
+        Some(&self.variants()[self.variant_index(name)?])
+    }
+
+    /// Require a nonempty, exhaustive match. Select field declarations
+    /// once in the written arm order. No match can eliminate a rigid name
+    /// or inspect an opaque primitive, even with an empty list of arms.
+    pub(in crate::kernel) fn match_variants<'d, 'a, A>(
+        &'d self,
+        arms: &'a [A],
+        select: impl Fn(&A) -> &str,
+        accepts: impl Fn(&A, &AlgebraicVariantType) -> bool,
+    ) -> Option<Vec<(&'a A, &'d AlgebraicVariantType)>> {
+        if arms.is_empty() || arms.len() != self.variants().len() || self.is_rigid() {
+            return None;
+        }
+        let mut seen = vec![false; arms.len()];
+        arms.iter()
+            .map(|arm| {
+                let i = self.variant_index(select(arm))?;
+                let variant = &self.variants()[i];
+                crate::instrumentation::record_deterministic_work(1 + variant.fields.len());
+                if std::mem::replace(&mut seen[i], true) || !accepts(arm, variant) {
+                    return None;
+                }
+                Some((arm, variant))
+            })
+            .collect()
     }
 
     pub fn shared_variants(&self) -> Arc<[AlgebraicVariantType]> {

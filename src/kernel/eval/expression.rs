@@ -2559,9 +2559,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
 ) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
     let algebraic_type = enum_type.algebraic_type();
     let declared = algebraic_type
-        .variants()
-        .iter()
-        .find(|declared| declared.name == variant)
+        .variant(variant)
         .map(|declared| declared.fields.clone());
     let mut paths = Vec::new();
     for path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
@@ -4796,10 +4794,7 @@ fn program_expression_field_type(
         return None;
     };
     let algebraic_type = name.algebraic_type();
-    let declared = algebraic_type
-        .variants()
-        .iter()
-        .find(|declared| declared.name == variant)?;
+    let declared = algebraic_type.variant(variant)?;
     match declared.fields.get(index)? {
         AlgebraicValueType::Program(field) => Some(*field),
         _ => None,

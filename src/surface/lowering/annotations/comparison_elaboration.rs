@@ -1149,9 +1149,7 @@ impl AnnotationLowerer<'_> {
                     .map(|arm| {
                         let fields = scrutinee
                             .algebraic_type
-                            .variants()
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
+                            .variant(&arm.variant)
                             .map(|variant| variant.fields.clone())
                             .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
                         let body_environment =
@@ -1717,9 +1715,7 @@ impl AnnotationLowerer<'_> {
                 for arm in arms {
                     let fields = scrutinee
                         .algebraic_type
-                        .variants()
-                        .iter()
-                        .find(|variant| variant.name == arm.variant)
+                        .variant(&arm.variant)
                         .map(|variant| variant.fields.clone())
                         .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
                     let body_environment =
@@ -2171,9 +2167,7 @@ impl AnnotationLowerer<'_> {
             for arm in arms {
                 let fields = scrutinee
                     .algebraic_type
-                    .variants()
-                    .iter()
-                    .find(|variant| variant.name == arm.variant)
+                    .variant(&arm.variant)
                     .map(|variant| variant.fields.clone())
                     .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
                 let body_environment =
@@ -5985,10 +5979,7 @@ impl Elaborator<'_> {
         let field_types = arms
             .iter()
             .map(|arm| {
-                let schema = kernel
-                    .variants()
-                    .iter()
-                    .find(|schema| schema.name == arm.variant)?;
+                let schema = kernel.variant(&arm.variant)?;
                 (seen.insert(arm.variant.clone()) && arm.bindings.len() == schema.fields.len())
                     .then(|| schema.fields.clone())
             })
@@ -6364,13 +6355,7 @@ impl Elaborator<'_> {
         let schema = (!algebraic_type.rigid)
             .then(|| super::algebraic_kernel_type(self.definitions.functions, algebraic_type).ok())
             .flatten()
-            .and_then(|kernel| {
-                kernel
-                    .variants()
-                    .iter()
-                    .find(|schema| schema.name == *variant)
-                    .map(|schema| schema.fields.clone())
-            })
+            .and_then(|kernel| kernel.variant(variant).map(|schema| schema.fields.clone()))
             .filter(|fields| fields.len() == arguments.len());
         let Some(field_types) = schema else {
             return unelaborated("constructor");

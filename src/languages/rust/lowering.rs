@@ -211,9 +211,7 @@ fn nested_enum_field_type(
 ) -> Result<Option<InterfaceType>, String> {
     let enum_type = EnumTypes::get(name)?.algebraic_type();
     let Some(AlgebraicValueType::Application(field)) = enum_type
-        .variants()
-        .iter()
-        .find(|declared| declared.name == variant)
+        .variant(variant)
         .and_then(|declared| declared.fields.get(index))
     else {
         return Ok(None);
@@ -231,9 +229,7 @@ fn enum_construct(
     let enum_type = EnumTypes::get(name)?;
     let declared = enum_type
         .algebraic_type()
-        .variants()
-        .iter()
-        .find(|declared| declared.name == variant)
+        .variant(variant)
         .map(|declared| declared.fields.clone())
         .ok_or_else(|| format!("unknown variant `{variant}` of a Rust enum"))?;
     // A field is converted to its declared type as an assignment is.

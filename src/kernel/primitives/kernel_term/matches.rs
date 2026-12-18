@@ -335,11 +335,7 @@ impl KernelConstructor {
         if !self.algebraic_type.has_consistent_root_schema() {
             return None;
         }
-        let schema = self
-            .algebraic_type
-            .variants()
-            .iter()
-            .find(|v| v.name == self.variant)?;
+        let schema = self.algebraic_type.variant(&self.variant)?;
         (schema.fields.len() == self.fields.len()).then_some(schema)
     }
 

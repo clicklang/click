@@ -6676,11 +6676,7 @@ impl<'a> TermRewrite<'a> {
             return None;
         };
         let arm = arms.iter().find(|arm| arm.variant == *variant)?;
-        let schema = scrutinee
-            .algebraic_type
-            .variants()
-            .iter()
-            .find(|schema| schema.name == *variant)?;
+        let schema = scrutinee.algebraic_type.variant(variant)?;
         self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
             Some(rewrite.algebraic(&arm.body))
         })
