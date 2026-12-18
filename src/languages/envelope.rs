@@ -138,28 +138,15 @@ impl Entry {
                 old.checked_identity(language, name)?;
             }
         }
-        for (name, source) in old.sources {
-            self.sources.entry(name).or_insert(source);
-        }
         section["sources"] = sources;
-        Ok(Self::new(
-            language,
-            self.unit,
-            self.frontend,
-            self.sources
-                .into_iter()
-                .map(|(name, source)| {
-                    (
-                        name,
-                        SourceParts {
-                            inputs: source.inputs,
-                            artifact: source.artifact,
-                        },
-                    )
-                })
-                .collect(),
-            section,
-        ))
+        *self.section_slot(language) = Some(section);
+        let mut sources = old.sources;
+        sources.append(&mut self.sources);
+        for (name, source) in &mut sources {
+            source.identity = self.identity_of(language, name, &source.inputs, &source.artifact);
+        }
+        self.sources = sources;
+        Ok(self)
     }
 
     /// Reads a unit's entry, refusing one in an earlier shape or for another
