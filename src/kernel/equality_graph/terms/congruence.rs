@@ -96,19 +96,14 @@ fn root_call_argument(root: &crate::kernel::KernelTerm) -> Option<RootCallArgume
         return (!root.requires_native_argument_input() && root.written_argument().is_none())
             .then_some(RootCallArgument::Machine(*ty, format, root));
     }
-    if let KernelTermNode::ArrayReference {
-        point,
-        pointer,
-        element_type,
-    } = root.node()
-    {
+    if let KernelTermNode::ArrayReference { point, pointer } = root.node() {
         let view = pointer
             .pointer_payload()
             .and_then(SharedPointer::written_view)?;
         return Some(RootCallArgument::Array(
             ArgumentTag::Array(
                 point.as_ref().map(ProgramPoint::congruence_read_key),
-                *element_type,
+                root.ty().array_reference_element()?,
             ),
             view,
         ));
@@ -3191,7 +3186,8 @@ mod root_bool_call_tests {
             .shared()
             .clone(),
         );
-        let array = KernelTerm::shared_array_reference(None, pointer.clone(), ProgramType::Int32);
+        let array =
+            KernelTerm::shared_array_reference(None, pointer.clone(), ProgramType::Int32).unwrap();
         vec![machine, pointer, array]
     }
 

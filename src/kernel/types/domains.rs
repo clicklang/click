@@ -22,10 +22,11 @@ impl KernelType {
     /// Results stored directly on a KernelTerm. An array reference
     /// appears only in an argument slot. Sequences own a separate rope.
     pub(in crate::kernel) fn is_term_result(&self) -> bool {
-        !matches!(
-            self,
-            Self::Program(ProgramType::Void) | Self::ArrayRef(_) | Self::Sequence(_)
-        )
+        match self {
+            Self::Bool | Self::Integer | Self::Algebraic(_) => true,
+            Self::Program(ty) => *ty != ProgramType::Void && !ty.is_non_pointer_array(),
+            Self::ArrayRef(_) | Self::Sequence(_) => false,
+        }
     }
 
     /// The source has distinct storage and logical Boolean producers.
@@ -36,6 +37,19 @@ impl KernelType {
                 (self, actual),
                 (Self::Program(ProgramType::Bool), Self::Bool)
             )
+    }
+
+    /// A specification array argument selects an addressable cell type.
+    /// Its point of observation and address belong to the term.
+    pub fn array_reference(element: ProgramType) -> Option<Self> {
+        element.pointer_to().map(|_| Self::ArrayRef(element))
+    }
+
+    pub fn array_reference_element(&self) -> Option<ProgramType> {
+        match self {
+            Self::ArrayRef(ty) => Some(*ty),
+            _ => None,
+        }
     }
 
     pub fn machine_integer(format: MachineIntegerType) -> Self {
@@ -311,6 +325,22 @@ mod tests {
             domain.symbolic_address(variable),
             Address::symbolic(variable)
         );
+    }
+
+    #[test]
+    fn descriptors_and_non_values_cannot_become_variable_roots() {
+        use crate::kernel::{ArrayCell, KernelTerm, PureFunctionSignature};
+        for ty in [
+            KernelType::Program(ProgramType::Void),
+            KernelType::Program(ProgramType::Array(ArrayCell::Int32, 2)),
+            KernelType::ArrayRef(ProgramType::Int32),
+            KernelType::Sequence(SequenceType::EMPTY),
+        ] {
+            assert!(KernelTerm::try_variable(ty.clone(), Variable(45)).is_none());
+            assert!(PureFunctionSignature::new("bad".into(), vec![], ty).is_err());
+        }
+        assert!(KernelType::array_reference(ProgramType::Int32).is_some());
+        assert!(KernelType::array_reference(ProgramType::Void).is_none());
     }
 
     #[test]

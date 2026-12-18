@@ -47,9 +47,8 @@ impl PureFunctionSignature {
         }
         for (i, ty) in parameters.iter().enumerate() {
             let valid = match ty {
-                KernelType::Program(ProgramType::Void) | KernelType::Sequence(_) => false,
-                KernelType::ArrayRef(element) => element.pointer_to().is_some(),
-                _ => true,
+                KernelType::ArrayRef(element) => KernelType::array_reference(*element).is_some(),
+                _ => ty.is_term_result(),
             };
             if !valid {
                 return Err(format!(

@@ -321,10 +321,39 @@ fn a_null_array_argument_is_formed_at_no_state() {
     };
     let array = |point: &crate::kernel::ProgramPoint, pointer: &KernelTerm| {
         KernelTerm::shared_array_reference(Some(point.clone()), pointer.clone(), ProgramType::Int32)
+            .unwrap()
     };
     let null = pointer(Address::null());
     assert_eq!(array(&empty, &null), array(&other, &null));
+    // A null address can be used at two cell types. It never erases
+    // the distinction between the references or between their keys.
+    let ints = array(&empty, &null);
+    let bytes =
+        KernelTerm::shared_array_reference(Some(other.clone()), null.clone(), ProgramType::UInt8)
+            .unwrap();
+    assert_ne!(ints, bytes);
+    assert_ne!(
+        KernelTerm::observe_pointer_argument(&ints),
+        KernelTerm::observe_pointer_argument(&bytes)
+    );
+    assert_eq!(bytes.ty(), &KernelType::ArrayRef(ProgramType::UInt8));
+    let exported = KernelTermExport::default().argument(&bytes).unwrap();
+    assert_eq!(exported.value_type(), *bytes.ty());
+    assert!(matches!(
+        exported,
+        PureFunctionArgument::ArrayRef { point: None, .. }
+    ));
     let symbolic = pointer(Address::symbolic(Variable(1008601)));
+    assert!(
+        KernelTerm::shared_array_reference(None, symbolic.clone(), ProgramType::UInt8).is_none()
+    );
+    assert!(
+        KernelTerm::shared_array_reference(None, symbolic.clone(), ProgramType::Void).is_none()
+    );
+    assert!(
+        KernelTerm::shared_array_reference(None, KernelTerm::int32_literal(2), ProgramType::Int32)
+            .is_none()
+    );
     assert_ne!(array(&empty, &symbolic), array(&other, &symbolic));
 }
 

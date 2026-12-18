@@ -1298,7 +1298,7 @@ pub(in crate::kernel) fn collect_algebraic_root_bitvector_variables(
                 }
             }
             (_, KernelTermNode::ProgramParameter { operand }) => pending.push(operand),
-            (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { point, pointer, .. }) => {
+            (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { point, pointer }) => {
                 if let Some(point) = point {
                     collect_read_point(&point.seen_memory(), variables);
                 }

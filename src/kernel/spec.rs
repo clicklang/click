@@ -8670,7 +8670,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                 }
                 Some(SpecPoint::At(point)) => Some(point.clone()),
             };
-            Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
+            evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
                 pointer,
                 assumptions,
@@ -8690,19 +8690,22 @@ fn evaluate_spec_pure_function_argument_paths_in(
                         element_type: *element_type,
                     })
                 } else {
-                    SpecCallArgument::Shared(KernelTerm::shared_array_reference(
-                        version,
-                        path.value.common_operand(),
-                        *element_type,
-                    ))
+                    SpecCallArgument::Shared(
+                        KernelTerm::shared_array_reference(
+                            version,
+                            path.value.common_operand(),
+                            *element_type,
+                        )
+                        .ok_or(ExecutionLimit::Paths)?,
+                    )
                 };
-                SpecPureFunctionArgumentPath {
+                Ok(SpecPureFunctionArgumentPath {
                     value,
                     facts: path.facts,
                     obligations: path.obligations,
-                }
+                })
             })
-            .collect())
+            .collect()
         }
     }
 }
