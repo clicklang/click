@@ -8909,8 +8909,29 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         while outcome && let SyntaxProposition::And(left, _) = comparison {
             comparison = left;
         }
+        // These observations can surround either operand of a raised
+        // comparison. Look through them only to select a read. The
+        // rewrite and final check still use the complete original goal.
+        fn observed(mut term: &SyntaxTerm) -> &SyntaxTerm {
+            loop {
+                match term {
+                    SyntaxTerm::Call { name, arguments }
+                        if name == "to_integer" && arguments.len() == 1 =>
+                    {
+                        term = &arguments[0]
+                    }
+                    SyntaxTerm::CUnary {
+                        operand,
+                        op: CUnaryOp::Cast(CastShape { target_type, .. }),
+                    } if MachineIntegerType::from_program_type(*target_type).is_some() => {
+                        term = operand
+                    }
+                    _ => return term,
+                }
+            }
+        }
         fn is_integer_literal(expression: &SyntaxTerm) -> bool {
-            match expression {
+            match observed(expression) {
                 SyntaxTerm::IntegerLiteral(_) => true,
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
                     value.machine_literal().is_some()
@@ -8949,6 +8970,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if *operator == ComparisonOperator::In {
             return Ok(None);
         }
+        let (left, right) = (observed(left), observed(right));
         let field_bound = *operator == ComparisonOperator::LessEqual;
         fn operand_against_literal<'e>(
             left: &'e SyntaxTerm,
@@ -9069,7 +9091,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             SyntaxTerm::BitwiseAnd(read, mask)
                 if *operator == ComparisonOperator::Equal
                     && matches!(left, SyntaxTerm::BitwiseAnd(..))
-                    && matches!(mask.as_ref(), SyntaxTerm::IntegerLiteral(_))
+                    && is_integer_literal(mask)
                     && matches!(read.as_ref(), SyntaxTerm::Field { .. }) =>
             {
                 read.as_ref()
