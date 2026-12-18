@@ -91,38 +91,21 @@ impl PreparedCppImport {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug)]
 struct Config {
-    #[serde(skip)]
     interfaces: std::collections::BTreeSet<String>,
-    schema: u32,
-    language: String,
-    standard: String,
-    target: String,
     exceptions: bool,
-    #[serde(default)]
     exception_behavior: CppExceptionBehavior,
     rtti: bool,
-    exporter: String,
-    compilation_database: String,
-    working_directory: String,
     source: String,
     logical_source: String,
     dependencies: Vec<String>,
-    function: String,
-    #[serde(default)]
     library_assertions: Vec<CppLibraryAssertion>,
     /// The class templates verified once for every type argument, with
     /// their type parameters' names: `Stack<T>`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     templates: Vec<String>,
     artifact: String,
-    #[serde(skip)]
     directory: PathBuf,
-    /// Every selected function: `function` for a per-sidecar config, or a
-    /// project unit source's `functions`.
-    #[serde(skip)]
     functions: Vec<String>,
 }
 
@@ -1024,26 +1007,21 @@ fn exporter_resource_directory(
 }
 
 fn validate_config(config: &Config) -> Result<(), String> {
-    if config.schema != CONFIG_SCHEMA
-        || config.language != LANGUAGE
-        || config.standard != STANDARD
-        || config.target != TARGET
-    {
-        return Err(format!(
-            "C++ import config must use schema {CONFIG_SCHEMA}, Clang {STANDARD} for {TARGET}"
-        ));
-    }
     if !matches!(config.exception_behavior, CppExceptionBehavior::NormalOnly) && !config.exceptions
     {
         return Err("exception import requires C++ exceptions enabled".into());
     }
     for (label, value) in [
-        ("exporter", config.exporter.as_str()),
-        ("compilation database", config.compilation_database.as_str()),
-        ("working directory", config.working_directory.as_str()),
         ("source", config.source.as_str()),
         ("logical source", config.logical_source.as_str()),
-        ("function", config.function.as_str()),
+        (
+            "function",
+            config
+                .functions
+                .first()
+                .map(String::as_str)
+                .unwrap_or_default(),
+        ),
         ("artifact", config.artifact.as_str()),
     ] {
         if value.is_empty() || value.as_bytes().contains(&0) {
@@ -1051,7 +1029,6 @@ fn validate_config(config: &Config) -> Result<(), String> {
         }
     }
     validate_relative_path(&config.source, "source")?;
-    validate_relative_path(&config.compilation_database, "compilation database")?;
     validate_relative_path(&config.logical_source, "logical source")?;
     validate_relative_path(&config.artifact, "artifact")?;
     let mut previous_dependency: Option<&str> = None;
@@ -1370,22 +1347,12 @@ impl UnitConfig {
         })?;
         let config = Config {
             interfaces: self.interfaces.clone(),
-            schema: CONFIG_SCHEMA,
-            language: LANGUAGE.into(),
-            standard: STANDARD.into(),
-            target: TARGET.into(),
             exceptions: self.exceptions,
             exception_behavior: source.exception_behavior,
             rtti: self.rtti,
-            // A unit names no exporter, database or working directory of its
-            // own: the export receives them directly.
-            exporter: "unit".into(),
-            compilation_database: "unit".into(),
-            working_directory: ".".into(),
             source: source.translation_unit.clone(),
             logical_source: source.logical_source.clone(),
             dependencies: source.dependencies.clone(),
-            function: source.functions.first().cloned().unwrap_or_default(),
             library_assertions: source.library_assertions.clone(),
             templates: source.templates.clone(),
             artifact: source.artifact.clone(),

@@ -27,7 +27,6 @@ use crate::languages::inputs::{
 };
 use crate::source::write_file_atomically;
 
-const SCHEMA: u32 = 1;
 const LOCK_SCHEMA: u32 = 3;
 const MAX_CONFIG_BYTES: usize = 1 << 20;
 const MAX_SOURCES: usize = 4096;
@@ -126,86 +125,15 @@ impl PreparedCImport {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-    schema: u32,
-    #[serde(skip, default = "default_target")]
-    target: CTarget,
-    /// The project's optimization level, which every source is prepared for.
-    #[serde(skip)]
-    optimization: COptimization,
+/// A project unit with paths resolved for capture or replay.
+#[derive(Debug)]
+struct Config<'a> {
+    unit: &'a UnitConfig,
     compiler: PathBuf,
     working_directory: String,
-    environment: Environment,
-    /// A named compiler-option profile; see `option_profile`. Omitted, only
-    /// the preprocessing options and the target's fixed arguments are
-    /// accepted.
-    #[serde(default)]
-    option_profile: Option<String>,
-    sources: Vec<SourceConfig>,
-    #[serde(skip)]
-    config_directory: PathBuf,
-    #[serde(skip)]
-    lock_path: PathBuf,
-    #[serde(skip)]
-    config_path: PathBuf,
-    #[serde(skip)]
-    config_bytes_sha256: String,
-    /// Where this configuration came from: a per-sidecar import file, or a
-    /// unit of `click.project.json`.
-    #[serde(skip)]
-    origin: ConfigOrigin,
-    /// A project unit's source root when it lies outside the project
-    /// directory, so its files are rechecked as the project's own are.
-    #[serde(skip)]
+    config_directory: &'a Path,
+    /// An external unit root needs its own dependency checks on replay.
     unit_directory: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug, Default)]
-enum ConfigOrigin {
-    #[default]
-    File,
-    ProjectUnit(String),
-}
-
-fn default_target() -> CTarget {
-    CTarget::SUPPORTED
-}
-
-impl Config {
-    fn c_target(&self) -> CTarget {
-        self.target
-    }
-
-    // Likewise, a configured profile name was resolved by validate_config.
-    fn profile(&self) -> Option<&'static OptionProfile> {
-        self.option_profile.as_deref().map(|name| {
-            OptionProfile::named(name, self.c_target()).expect("validated option profile")
-        })
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Environment {
-    allow: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SourceConfig {
-    logical_source: String,
-    path: String,
-    args: Vec<String>,
-    artifact: String,
-    /// `"dependency-closure"` imports only the declarations the unit's own
-    /// function definitions depend on; see `projection`. Omitted, the whole
-    /// translation unit is imported.
-    #[serde(default)]
-    projection: Option<String>,
-    #[serde(default)]
-    functions: Vec<String>,
 }
 
 /// Match switches at argument positions, excluding operands of paired options.
@@ -467,7 +395,7 @@ impl Drop for ClickHeaderDir {
 
 #[derive(Clone, Debug)]
 struct Context<'a> {
-    config: &'a Config,
+    config: &'a Config<'a>,
     click_headers: &'a ClickHeaderDir,
     invocation_sha256: String,
     toolchain: ToolchainIdentity,
@@ -520,6 +448,7 @@ pub(crate) struct UnitSource {
     pub args: Vec<String>,
     /// The artifact's path relative to the project root.
     pub artifact: String,
+    /// With dependency-closure projection only selected roots and their dependencies are imported.
     pub projection: Option<String>,
     pub functions: Vec<String>,
 }
@@ -541,7 +470,7 @@ pub(crate) fn prepare_unit(
 /// the labels. Loading compares that digest only with the lock's own
 /// recorded fields and resolves dependencies by stripping the recorded root,
 /// so the labelled lock loads from any checkout.
-fn portable_lock(config: &Config, lock: Lock) -> Result<Lock, String> {
+fn portable_lock(config: &Config<'_>, lock: Lock) -> Result<Lock, String> {
     let project = PathBuf::from(&lock.config_directory);
     let unit = lock.unit_directory.as_ref().map(PathBuf::from);
     let mut roots = vec![("$project", project.as_path())];
@@ -553,11 +482,11 @@ fn portable_lock(config: &Config, lock: Lock) -> Result<Lock, String> {
     let mut lock: Lock = serde_json::from_str(&labels.to_portable(&text))
         .map_err(|e| format!("encode import lock: {e}"))?;
     lock.invocation_sha256 = invocation_digest_parts(
-        config.target,
-        config.optimization,
+        config.unit.target,
+        config.unit.optimization,
         &lock.compiler_path,
         &lock.working_directory,
-        &config.environment.allow,
+        &config.unit.environment,
         &lock.toolchain,
     );
     Ok(lock)
@@ -581,100 +510,89 @@ pub(crate) fn load_unit(
     Ok(prepared)
 }
 
-fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config, String> {
-    let project_root = unit
+fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config<'_>, String> {
+    let config_directory = unit
         .project_file
         .parent()
-        .ok_or("project file has no parent directory")?
-        .to_path_buf();
-    let mut config = Config {
-        schema: SCHEMA,
-        target: unit.target,
-        optimization: unit.optimization,
-        compiler: unit.compiler.clone(),
-        working_directory: unit.root.clone(),
-        environment: Environment {
-            allow: unit.environment.clone(),
-        },
-        option_profile: unit.option_profile.clone(),
-        sources: unit
-            .sources
-            .iter()
-            .map(|source| SourceConfig {
-                logical_source: source.path.clone(),
-                path: source.path.clone(),
-                args: source.args.clone(),
-                artifact: source.artifact.clone(),
-                projection: source.projection.clone(),
-                functions: source.functions.clone(),
-            })
-            .collect(),
-        config_directory: project_root,
-        lock_path: unit.lock_path.clone(),
-        config_path: unit.project_file.clone(),
-        config_bytes_sha256: unit.unit_digest.clone(),
-        origin: ConfigOrigin::ProjectUnit(unit.unit_name.clone()),
-        unit_directory: None,
+        .ok_or("project file has no parent directory")?;
+    // Check the exact driver spelling even on replay, which does not require GCC.
+    if !matches!(
+        unit.compiler.to_str(),
+        Some("/usr/bin/gcc" | "/usr/bin/x86_64-linux-gnu-gcc-13")
+    ) {
+        return Err(
+            "unsupported C compiler. Use /usr/bin/gcc or /usr/bin/x86_64-linux-gnu-gcc-13".into(),
+        );
+    }
+    let compiler = match use_for {
+        ConfigUse::Prepare => {
+            fs::canonicalize(&unit.compiler).map_err(|e| format!("resolve compiler: {e}"))?
+        }
+        ConfigUse::Load => unit.compiler.clone(),
     };
-    normalize_config(&mut config, use_for)?;
-    let unit_root = fs::canonicalize(&config.working_directory).map_err(|error| {
+    let working_directory = absolute_path(Path::new(&unit.root), config_directory)?
+        .to_string_lossy()
+        .into_owned();
+    let unit_root = fs::canonicalize(&working_directory).map_err(|error| {
         format!(
             "resolve the root `{}` of unit `{}`: {error}",
             unit.root, unit.unit_name
         )
     })?;
-    let project_root = fs::canonicalize(&config.config_directory)
+    let project_root = fs::canonicalize(config_directory)
         .map_err(|error| format!("resolve project root: {error}"))?;
-    if !unit_root.starts_with(&project_root) {
-        config.unit_directory = Some(unit_root);
-    }
+    let config = Config {
+        unit,
+        compiler,
+        working_directory,
+        config_directory,
+        unit_directory: (!unit_root.starts_with(project_root)).then_some(unit_root),
+    };
     validate_config(&config, use_for)?;
     Ok(config)
 }
 
-fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, String> {
+fn load_locked(config: &Config<'_>, lock: &Lock) -> Result<Vec<PreparedCImport>, String> {
     let locked_by_name = validate_lock_shape(lock, config)?;
-    if lock.option_profile != config.option_profile {
+    if lock.option_profile != config.unit.option_profile {
         return Err("import lock option profile does not match the import config".into());
     }
-    if lock.config_sha256 != config.config_bytes_sha256 {
-        return Err(match &config.origin {
-            ConfigOrigin::File => "import lock does not match the import config".into(),
-            ConfigOrigin::ProjectUnit(name) => format!(
-                "the project lock for unit `{name}` does not match its description in `click.project.json`; run `click capture` to prepare it again"
-            ),
-        });
+    if lock.config_sha256 != config.unit.unit_digest {
+        return Err(format!(
+            "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
+            config.unit.unit_name
+        ));
     }
     if lock.unit_directory.is_some() != config.unit_directory.is_some() {
         return Err("import lock unit root does not match the project".into());
     }
     if lock.invocation_sha256
         != invocation_digest_parts(
-            config.target,
-            config.optimization,
+            config.unit.target,
+            config.unit.optimization,
             &lock.compiler_path,
             &lock.working_directory,
-            &config.environment.allow,
+            &config.unit.environment,
             &lock.toolchain,
         )
     {
         return Err("compiler invocation identity differs from the import lock".into());
     }
     if let Some(catalog) = &lock.click_header_catalog_sha256
-        && *catalog != system_headers::catalog_digest(config.c_target())
+        && *catalog != system_headers::catalog_digest(config.unit.target)
     {
         return Err(format!(
             "Click's system headers for {} changed since this import lock was prepared; run `click capture` to prepare the import against them",
-            config.target.name()
+            config.unit.target.name()
         ));
     }
     let mut header_digests = None;
-    let mut prepared = Vec::with_capacity(config.sources.len());
+    let mut prepared = Vec::with_capacity(config.unit.sources.len());
     let mut artifact_bytes = 0usize;
-    for source in &config.sources {
+    for source in &config.unit.sources {
         let locked = locked_by_name
-            .get(source.logical_source.as_str())
-            .ok_or_else(|| format!("lock has no source `{}`", source.logical_source))?;
+            .get(source.path.as_str())
+            .ok_or_else(|| format!("lock has no source `{}`", source.path))?;
         validate_locked_source(source, locked, config, lock, &mut header_digests)?;
         let artifact_path = resolve_artifact(config, &source.artifact)?;
         let existing = read_stable(
@@ -712,19 +630,19 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
             .map_err(|reason| {
                 format!(
                     "dependency-closure projection of `{}`: {reason}",
-                    source.logical_source
+                    source.path
                 )
             })?
             .text;
         }
         prepared.push(PreparedCImport {
             inner: Arc::new(PreparedInner {
-                target: config.c_target(),
-                logical_source: source.logical_source.clone(),
+                target: config.unit.target,
+                logical_source: source.path.clone(),
                 source: clean,
                 source_map: map,
                 identity: String::new(),
-                promises: if config.optimization.optimizes() {
+                promises: if config.unit.optimization.optimizes() {
                     PromiseAttributes::Refuse
                 } else {
                     PromiseAttributes::Accept
@@ -737,24 +655,24 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
 
 /// Runs the compiler for every source and returns the lock with the
 /// artifacts it describes, without writing either.
-fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String> {
-    let click_headers = materialize_click_headers(config.c_target())?;
+fn build_lock(config: &Config<'_>) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String> {
+    let click_headers = materialize_click_headers(config.unit.target)?;
     let context = make_context(config, &click_headers)?;
-    let mut results = Vec::with_capacity(config.sources.len());
+    let mut results = Vec::with_capacity(config.unit.sources.len());
     let mut artifact_bytes = 0usize;
-    for source in &config.sources {
+    for source in &config.unit.sources {
         let result = preprocess(&context, source)?;
         charge_artifact_bytes(&mut artifact_bytes, result.artifact.len())?;
         results.push((source, result));
     }
     verify_roots(&context)?;
-    let config_directory = fs::canonicalize(&config.config_directory)
+    let config_directory = fs::canonicalize(config.config_directory)
         .map_err(|error| format!("resolve project root: {error}"))?;
     let mut locked = Vec::with_capacity(results.len());
     let mut artifacts = Vec::with_capacity(results.len());
     for (source, result) in results {
         locked.push(LockedSource {
-            logical_source: source.logical_source.clone(),
+            logical_source: source.path.clone(),
             path: source.path.clone(),
             args: source.args.clone(),
             functions: source.functions.clone(),
@@ -771,14 +689,14 @@ fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String
     }
     let lock = Lock {
         schema: LOCK_SCHEMA,
-        config_sha256: config.config_bytes_sha256.clone(),
+        config_sha256: config.unit.unit_digest.clone(),
         target: CTarget::TRIPLE.to_string(),
-        mode: config.target.mode().to_string(),
+        mode: config.unit.target.mode().to_string(),
         compiler_path: config.compiler.to_string_lossy().into_owned(),
         working_directory: config.working_directory.clone(),
         config_directory: config_directory.to_string_lossy().into_owned(),
         invocation_sha256: context.invocation_sha256,
-        option_profile: config.option_profile.clone(),
+        option_profile: config.unit.option_profile.clone(),
         click_header_catalog_sha256: Some(click_headers.catalog_sha256.clone()),
         unit_directory: config
             .unit_directory
@@ -791,10 +709,10 @@ fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String
 }
 
 fn make_context<'a>(
-    config: &'a Config,
+    config: &'a Config<'a>,
     click_headers: &'a ClickHeaderDir,
 ) -> Result<Context<'a>, String> {
-    if current_config_digest(config)? != config.config_bytes_sha256 {
+    if current_config_digest(config)? != config.unit.unit_digest {
         return Err("import config changed while it was being loaded".into());
     }
     let roots = canonicalize_roots(&explicit_roots(config)?)?;
@@ -802,7 +720,7 @@ fn make_context<'a>(
     let (toolchain, toolchain_generation) = discover_toolchain(config)?;
     let invocation_sha256 = invocation_digest(config, &toolchain);
     let before = inventory_roots(&roots, &exclusions)?;
-    if current_config_digest(config)? != config.config_bytes_sha256 {
+    if current_config_digest(config)? != config.unit.unit_digest {
         return Err("import config changed while the source inventory was recorded".into());
     }
     Ok(Context {
@@ -819,16 +737,11 @@ fn make_context<'a>(
 
 /// The digest of the configuration as it now stands on disk, to detect a
 /// change during preparation.
-fn current_config_digest(config: &Config) -> Result<String, String> {
-    match &config.origin {
-        ConfigOrigin::File => file_digest(&config.config_path),
-        ConfigOrigin::ProjectUnit(name) => {
-            crate::project::Project::load(&config.config_path)?.unit_digest(name)
-        }
-    }
+fn current_config_digest(config: &Config<'_>) -> Result<String, String> {
+    crate::project::Project::load(&config.unit.project_file)?.unit_digest(&config.unit.unit_name)
 }
 
-fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocessed, String> {
+fn preprocess(context: &Context<'_>, source: &UnitSource) -> Result<Preprocessed, String> {
     let invocation_source = Path::new(&source.path);
     let source_path = resolve_source(context.config, &source.path)?;
     let canonical_source = path_identity(&source_path)?;
@@ -851,7 +764,7 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
     }
     let dep_path = unique_temp_path("click-import-deps", ".d")?;
     let _cleanup = RemoveFile(dep_path.clone());
-    let mut args = fixed_args(context.config.c_target(), context.config.optimization);
+    let mut args = fixed_args(context.config.unit.target, context.config.unit.optimization);
     if has_switch(&source.args, "-std=c89") {
         // Use the dialect passed by the build and its native feature-test
         // macros. The old modeled-header profile synthesizes POSIX and pthread.
@@ -862,7 +775,7 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
             )
         });
     }
-    append_user_args(&mut args, source, context.config)?;
+    args.extend_from_slice(&source.args);
     // Click's headers take the C library's place in GCC's search order:
     // after every `-iquote`, `-I`, and `-isystem` directory the project
     // configures, so a project header found first is used, as GCC would.
@@ -881,7 +794,7 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
         &context.config.compiler,
         &args,
         Path::new(&context.config.working_directory),
-        &context.config.environment.allow,
+        &context.config.unit.environment,
         limits(),
     ) {
         Ok(output) => output,
@@ -889,7 +802,7 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
             let _ = fs::remove_file(&dep_path);
             return Err(format!(
                 "preprocess {}: {}",
-                source.logical_source,
+                source.path,
                 explain_compiler_diagnostic(&error, context.click_headers, context.config)
             ));
         }
@@ -928,7 +841,7 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
     )?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
-    let project_root = fs::canonicalize(&context.config.config_directory)
+    let project_root = fs::canonicalize(context.config.config_directory)
         .map_err(|error| format!("resolve project root: {error}"))?;
     Ok(Preprocessed {
         local_dependencies: relative_dependencies(&dependencies, Some(&project_root)),
@@ -963,13 +876,13 @@ fn relative_dependencies(
 }
 
 fn validate_locked_source(
-    source: &SourceConfig,
+    source: &UnitSource,
     locked: &LockedSource,
-    config: &Config,
+    config: &Config<'_>,
     lock: &Lock,
     header_digests: &mut Option<BTreeMap<&'static str, String>>,
 ) -> Result<(), String> {
-    if locked.logical_source != source.logical_source
+    if locked.logical_source != source.path
         || locked.path != source.path
         || locked.args != source.args
         || locked.functions != source.functions
@@ -977,7 +890,7 @@ fn validate_locked_source(
     {
         return Err(format!(
             "lock source entry for {} does not match config",
-            source.logical_source
+            source.path
         ));
     }
     let source_path = resolve_source(config, &source.path)?;
@@ -1003,10 +916,7 @@ fn validate_locked_source(
     }
     let unit_root = config.unit_directory.as_deref();
     for (base, inventory) in [
-        (
-            Some(config.config_directory.as_path()),
-            &locked.local_dependencies,
-        ),
+        (Some(config.config_directory), &locked.local_dependencies),
         (unit_root, &locked.unit_dependencies),
     ] {
         for (relative, expected) in inventory {
@@ -1032,12 +942,12 @@ fn validate_locked_source(
     }
     if !locked.click_headers.is_empty() {
         let current = header_digests
-            .get_or_insert_with(|| system_headers::modeled_header_digests(config.c_target()));
+            .get_or_insert_with(|| system_headers::modeled_header_digests(config.unit.target));
         for (name, digest) in &locked.click_headers {
             if current.get(name.as_str()) != Some(digest) {
                 return Err(format!(
                     "Click's <{name}> changed since the import lock for `{}` was prepared; run `click capture` to prepare it again",
-                    source.logical_source
+                    source.path
                 ));
             }
         }
@@ -1075,29 +985,6 @@ fn fixed_args(target: CTarget, optimization: COptimization) -> Vec<String> {
     }
     args
 }
-fn append_user_args(
-    out: &mut Vec<String>,
-    source: &SourceConfig,
-    config: &Config,
-) -> Result<(), String> {
-    let args = &source.args;
-    validate_source_args(source, config)?;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        out.push(arg.clone());
-        if matches!(
-            arg.as_str(),
-            "-D" | "-U" | "-I" | "-iquote" | "-isystem" | "-include"
-        ) {
-            i += 1;
-            out.push(args[i].clone());
-        }
-        i += 1;
-    }
-    Ok(())
-}
-
 fn parse_dependencies(
     bytes: &[u8],
     source: &Path,
@@ -1265,11 +1152,11 @@ fn rewrite_click_header_markers(
 fn explain_compiler_diagnostic(
     diagnostic: &str,
     headers: &ClickHeaderDir,
-    config: &Config,
+    config: &Config<'_>,
 ) -> String {
     let mut message = diagnostic.replace(&format!("{}/", headers.root_text), "<click>/");
     if message.contains("No such file or directory") {
-        let target = config.c_target();
+        let target = config.unit.target;
         message.push_str(&format!(
             "\nnote: the system headers Click supplies for {} are <{}>; see {}. Project headers are found through -iquote, -I, and -isystem directories",
             target.name(),
@@ -1331,10 +1218,7 @@ fn dep_tokens(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
-    if config.schema != SCHEMA {
-        return Err(format!("unsupported import schema {}", config.schema));
-    }
+fn validate_config(config: &Config<'_>, use_for: ConfigUse) -> Result<(), String> {
     if matches!(use_for, ConfigUse::Prepare) {
         let meta = fs::metadata(&config.compiler)
             .map_err(|e| format!("compiler {}: {e}", config.compiler.display()))?;
@@ -1342,7 +1226,7 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
             return Err("compiler path is not a regular file".into());
         }
     }
-    for (key, value) in &config.environment.allow {
+    for (key, value) in &config.unit.environment {
         let allowed = match key.as_str() {
             "PATH" => value == "/usr/bin:/bin",
             "LC_ALL" | "LANG" => matches!(value.as_str(), "C" | "POSIX"),
@@ -1357,30 +1241,29 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
             ));
         }
     }
-    if let Some(name) = &config.option_profile {
-        OptionProfile::named(name, config.c_target())?;
-    }
-    if config.sources.is_empty() || config.sources.len() > MAX_SOURCES {
+    let profile = config
+        .unit
+        .option_profile
+        .as_deref()
+        .map(|name| OptionProfile::named(name, config.unit.target))
+        .transpose()?;
+    if config.unit.sources.is_empty() || config.unit.sources.len() > MAX_SOURCES {
         return Err("import source count is outside bounds".into());
     }
     let mut logical = HashSet::new();
     let mut paths = BTreeSet::new();
     let mut artifacts = BTreeSet::new();
-    let config_identity = path_identity(&config.config_path)?;
-    reject_symlink_components(&lock_path_from_config(config))?;
-    let lock_identity = path_identity(&lock_path_from_config(config))?;
-    for source in &config.sources {
-        if source.logical_source.is_empty() || source.path.is_empty() || source.artifact.is_empty()
-        {
+    let config_identity = path_identity(&config.unit.project_file)?;
+    reject_symlink_components(&config.unit.lock_path)?;
+    let lock_identity = path_identity(&config.unit.lock_path)?;
+    for source in &config.unit.sources {
+        if source.path.is_empty() || source.artifact.is_empty() {
             return Err("source logical_source, path, and artifact must be non-empty".into());
         }
-        if !logical.insert(source.logical_source.clone()) {
-            return Err(format!(
-                "duplicate logical source {}",
-                source.logical_source
-            ));
+        if !logical.insert(&source.path) {
+            return Err(format!("duplicate logical source {}", source.path));
         }
-        validate_source_args(source, config)?;
+        validate_source_args(source, config, profile)?;
         if let Some(projection) = &source.projection
             && projection != super::projection::DEPENDENCY_CLOSURE
         {
@@ -1394,13 +1277,13 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
             if !super::projection::valid_function_root(name) {
                 return Err(format!(
                     "source `{}`: invalid C function root `{name}`",
-                    source.logical_source
+                    source.path
                 ));
             }
             if !function_names.insert(name) {
                 return Err(format!(
                     "source `{}`: duplicate C function root `{name}`",
-                    source.logical_source
+                    source.path
                 ));
             }
         }
@@ -1430,23 +1313,27 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_source_args(source: &SourceConfig, config: &Config) -> Result<(), String> {
+fn validate_source_args(
+    source: &UnitSource,
+    config: &Config<'_>,
+    profile: Option<&OptionProfile>,
+) -> Result<(), String> {
     crate::languages::compiler_process::check_operand(&source.path)?;
     if has_switch(&source.args, "-fvisibility=hidden")
         && !source.functions.iter().any(|name| !name.contains(':'))
     {
         return Err(format!(
             "source `{}`: `-fvisibility=hidden` requires explicit function roots",
-            source.logical_source
+            source.path
         ));
     }
     validate_args(
         &source.args,
-        config.c_target(),
-        config.optimization,
-        config.profile(),
+        config.unit.target,
+        config.unit.optimization,
+        profile,
     )
-    .map_err(|error| format!("source `{}`: {error}", source.logical_source))
+    .map_err(|error| format!("source `{}`: {error}", source.path))
 }
 
 fn validate_args(
@@ -1584,38 +1471,11 @@ fn reject_profile_define(value: &str, target: CTarget, c89: bool) -> Result<(), 
     Ok(())
 }
 
-fn normalize_config(config: &mut Config, use_for: ConfigUse) -> Result<(), String> {
-    // Select a system driver by exact spelling before any project-relative
-    // resolution. Replay validates the profile without needing GCC installed.
-    config.compiler = match config.compiler.to_str() {
-        Some("/usr/bin/gcc") => PathBuf::from("/usr/bin/gcc"),
-        Some("/usr/bin/x86_64-linux-gnu-gcc-13") => {
-            PathBuf::from("/usr/bin/x86_64-linux-gnu-gcc-13")
-        }
-        _ => {
-            return Err(
-                "unsupported C compiler. Use /usr/bin/gcc or /usr/bin/x86_64-linux-gnu-gcc-13"
-                    .into(),
-            );
-        }
-    };
-    if matches!(use_for, ConfigUse::Prepare) {
-        config.compiler =
-            fs::canonicalize(&config.compiler).map_err(|e| format!("resolve compiler: {e}"))?;
-    }
-    config.working_directory = absolute_path(
-        Path::new(&config.working_directory),
-        &config.config_directory,
-    )?
-    .to_string_lossy()
-    .into_owned();
-    Ok(())
-}
-fn explicit_roots(config: &Config) -> Result<Vec<PathBuf>, String> {
+fn explicit_roots(config: &Config<'_>) -> Result<Vec<PathBuf>, String> {
     let mut roots = BTreeSet::new();
     roots.insert(PathBuf::from(&config.working_directory));
-    roots.insert(config.config_path.clone());
-    for source in &config.sources {
+    roots.insert(config.unit.project_file.clone());
+    for source in &config.unit.sources {
         let source_path = resolve_source(config, &source.path)?;
         roots.insert(
             source_path
@@ -1676,17 +1536,15 @@ fn canonicalize_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     Ok(canonical.into_iter().collect())
 }
 
-fn output_exclusions(config: &Config) -> Result<BTreeSet<PathBuf>, String> {
+fn output_exclusions(config: &Config<'_>) -> Result<BTreeSet<PathBuf>, String> {
     let mut result = BTreeSet::new();
-    if matches!(config.origin, ConfigOrigin::ProjectUnit(_)) {
-        result.insert(path_identity(
-            &config
-                .config_directory
-                .join(crate::project::ARTIFACT_DIRECTORY),
-        )?);
-    }
-    result.insert(path_identity(&lock_path_from_config(config))?);
-    for source in &config.sources {
+    result.insert(path_identity(
+        &config
+            .config_directory
+            .join(crate::project::ARTIFACT_DIRECTORY),
+    )?);
+    result.insert(path_identity(&config.unit.lock_path)?);
+    for source in &config.unit.sources {
         result.insert(path_identity(&resolve_artifact(config, &source.artifact)?)?);
     }
     Ok(result)
@@ -1838,7 +1696,7 @@ fn verify_roots(context: &Context<'_>) -> Result<(), String> {
 }
 
 fn discover_toolchain(
-    config: &Config,
+    config: &Config<'_>,
 ) -> Result<(ToolchainIdentity, BTreeMap<String, FileState>), String> {
     let driver_state = regular_file_state(&config.compiler)?;
     let driver_sha256 = driver_state.content_sha256.clone();
@@ -1921,12 +1779,12 @@ fn regular_file_state(path: &Path) -> Result<FileState, String> {
     file_state(path, &metadata)
 }
 
-fn query_compiler(config: &Config, arg: &str) -> Result<String, String> {
+fn query_compiler(config: &Config<'_>, arg: &str) -> Result<String, String> {
     let output = run_compiler(
         &config.compiler,
         &[arg.into()],
         Path::new(&config.working_directory),
-        &config.environment.allow,
+        &config.unit.environment,
         limits(),
     )?;
     if !output.stderr.is_empty() {
@@ -1938,11 +1796,11 @@ fn query_compiler(config: &Config, arg: &str) -> Result<String, String> {
     String::from_utf8(output.stdout)
         .map_err(|e| format!("compiler identity query was not UTF-8: {e}"))
 }
-fn abi_probe(config: &Config) -> Result<String, String> {
+fn abi_probe(config: &Config<'_>) -> Result<String, String> {
     let path = unique_temp_path("click-import-abi", ".c")?;
     let _cleanup = RemoveFile(path.clone());
     write_file_atomically(&path, b"int click_import_abi_probe;\n")?;
-    let mut args = fixed_args(config.c_target(), config.optimization);
+    let mut args = fixed_args(config.unit.target, config.unit.optimization);
     args.extend([
         "-dM".into(),
         "-E".into(),
@@ -1954,7 +1812,7 @@ fn abi_probe(config: &Config) -> Result<String, String> {
         &config.compiler,
         &args,
         Path::new(&config.working_directory),
-        &config.environment.allow,
+        &config.unit.environment,
         limits(),
     );
     let _ = fs::remove_file(&path);
@@ -1966,11 +1824,11 @@ fn abi_probe(config: &Config) -> Result<String, String> {
     let char_unsigned = macros
         .lines()
         .any(|line| line.trim() == "#define __CHAR_UNSIGNED__ 1");
-    if char_unsigned != (config.c_target().plain_char() == super::target::PlainChar::Unsigned) {
+    if char_unsigned != (config.unit.target.plain_char() == super::target::PlainChar::Unsigned) {
         return Err(format!(
             "compiler ABI probe found plain `char` {}, but target `{}` gives it {}",
             if char_unsigned { "unsigned" } else { "signed" },
-            config.c_target().name(),
+            config.unit.target.name(),
             if char_unsigned { "signed" } else { "unsigned" },
         ));
     }
@@ -1989,7 +1847,7 @@ fn abi_probe(config: &Config) -> Result<String, String> {
             return Err(format!("compiler ABI probe did not establish {expected}"));
         }
     }
-    if config.c_target() == CTarget::X86_64LinuxUserspace {
+    if config.unit.target == CTarget::X86_64LinuxUserspace {
         for expected in [
             "#define __STDC_VERSION__ 201112L",
             "#define __STRICT_ANSI__ 1",
@@ -2012,14 +1870,11 @@ fn abi_probe(config: &Config) -> Result<String, String> {
     Ok(hex_digest(macros.as_bytes()))
 }
 
-fn lock_path_from_config(config: &Config) -> PathBuf {
-    config.lock_path.clone()
-}
-fn resolve_source(config: &Config, path: &str) -> Result<PathBuf, String> {
+fn resolve_source(config: &Config<'_>, path: &str) -> Result<PathBuf, String> {
     absolute_path(Path::new(path), Path::new(&config.working_directory))
 }
-fn resolve_artifact(config: &Config, path: &str) -> Result<PathBuf, String> {
-    absolute_path(Path::new(path), &config.config_directory)
+fn resolve_artifact(config: &Config<'_>, path: &str) -> Result<PathBuf, String> {
+    absolute_path(Path::new(path), config.config_directory)
 }
 // Root aliases could change while their canonical target state stayed
 // fixed. This first profile rejects them, including symlinks before `..`.
@@ -2071,13 +1926,13 @@ fn limits() -> CompilerLimits {
         max_stderr_bytes: 2 << 20,
     }
 }
-fn invocation_digest(config: &Config, toolchain: &ToolchainIdentity) -> String {
+fn invocation_digest(config: &Config<'_>, toolchain: &ToolchainIdentity) -> String {
     invocation_digest_parts(
-        config.target,
-        config.optimization,
+        config.unit.target,
+        config.unit.optimization,
         &config.compiler.to_string_lossy(),
         &config.working_directory,
-        &config.environment.allow,
+        &config.unit.environment,
         toolchain,
     )
 }
@@ -2117,12 +1972,12 @@ fn unique_temp_path(prefix: &str, suffix: &str) -> Result<PathBuf, String> {
 }
 fn validate_lock_shape<'a>(
     lock: &'a Lock,
-    config: &Config,
+    config: &Config<'_>,
 ) -> Result<BTreeMap<&'a str, &'a LockedSource>, String> {
-    if lock.target != CTarget::TRIPLE || lock.mode != config.target.mode() {
+    if lock.target != CTarget::TRIPLE || lock.mode != config.unit.target.mode() {
         return Err(format!(
             "the import lock was not prepared for target {}; run `click capture` to prepare it again",
-            config.target.name()
+            config.unit.target.name()
         ));
     }
     if lock.schema != LOCK_SCHEMA || lock.click_header_catalog_sha256.is_none() {
@@ -2232,7 +2087,8 @@ pub fn external_unit_lock(
 ) -> serde_json::Value {
     let project_file = proofs.join(crate::project::FILE_NAME);
     let project = crate::project::Project::load(&project_file).unwrap();
-    let config = unit_config(&project.c_unit("up").unwrap(), ConfigUse::Load).unwrap();
+    let unit = project.c_unit("up").unwrap();
+    let config = unit_config(&unit, ConfigUse::Load).unwrap();
     let unit_directory = config
         .unit_directory
         .clone()
@@ -2249,11 +2105,11 @@ pub fn external_unit_lock(
     };
     let compiler_path = config.compiler.to_string_lossy().into_owned();
     let invocation_sha256 = invocation_digest_parts(
-        config.target,
-        config.optimization,
+        config.unit.target,
+        config.unit.optimization,
         &compiler_path,
         &config.working_directory,
-        &config.environment.allow,
+        &config.unit.environment,
         &toolchain,
     );
     let catalog = system_headers::catalog_digest(CTarget::X86_64LinuxKernel);
@@ -2262,9 +2118,9 @@ pub fn external_unit_lock(
         hex_digest(header),
     )]);
     let unit_dependencies = BTreeMap::from([("local.h".to_string(), hex_digest(header))]);
-    let source_config = &config.sources[0];
+    let source_config = &config.unit.sources[0];
     let locked = LockedSource {
-        logical_source: source_config.logical_source.clone(),
+        logical_source: source_config.path.clone(),
         path: source_config.path.clone(),
         args: source_config.args.clone(),
         functions: source_config.functions.clone(),
@@ -2279,9 +2135,9 @@ pub fn external_unit_lock(
     };
     let lock = Lock {
         schema: LOCK_SCHEMA,
-        config_sha256: config.config_bytes_sha256.clone(),
+        config_sha256: config.unit.unit_digest.clone(),
         target: CTarget::TRIPLE.to_string(),
-        mode: config.target.mode().to_string(),
+        mode: config.unit.target.mode().to_string(),
         compiler_path,
         working_directory: config.working_directory.clone(),
         config_directory: proofs.to_string_lossy().into_owned(),
