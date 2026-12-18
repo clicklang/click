@@ -451,17 +451,11 @@ impl PureTheoremContext {
 /// conclusion generalizes the value: the value's machine format, `Bool`,
 /// or its pointer type.
 fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, ClickError> {
-    if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-        Ok(crate::kernel::Sort::machine_integer(integer))
-    } else if ty == ProgramType::Bool {
-        Ok(crate::kernel::Sort::Condition)
-    } else if ty.is_pointer() || ty.is_slice_pointer() {
-        Ok(crate::kernel::Sort::ProgramPointer(ty))
-    } else {
-        Err(ClickError::new(format!(
+    crate::kernel::Sort::for_program_value(ty).ok_or_else(|| {
+        ClickError::new(format!(
             "contract `let {name}` has no type a proof can name its value at"
-        )))
-    }
+        ))
+    })
 }
 
 /// Whether `value` is an unsuffixed integer literal, possibly negated.

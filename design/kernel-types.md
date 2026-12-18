@@ -110,6 +110,26 @@ See [abstract types](abstract-types.md) and [tuples](tuples.md).
 - Keep logical functions in the declaration language and resources in
   their existing logic. Neither needs a program callback representation.
 
+### Binder inventory
+
+The binder determines the type of a use through `Sort::value_type`. For
+the reverse direction the caller must select the role.
+
+| Role | Binder | Expression result |
+| --- | --- | --- |
+| Condition or Boolean contract let | `Condition` | `Bool` |
+| Stored Boolean field in case analysis | unsigned 8-bit machine integer | `Program(UInt8)`, subject to Boolean normalization |
+| Mathematical variable | `Integer` | `Integer` |
+| Machine variable | signedness and width of the declaration | the same machine format |
+| Raw word | `Bitvector32` | no implicit numeric view |
+| Address or wide pointer | pointer type, plus original object class where required | declared pointer type, with evidence kept on the value |
+| Logical datatype or rigid variable | resolved algebraic type | same resolved type |
+
+Contract lets use `Sort::for_program_value`. Floating-point values, ordinary
+fixed arrays and void have no such binder. The legacy pointer-array case
+follows the pointer operations above. A proof's execution state and the
+element choice of a sequence stay in their respective proof argument types.
+
 ### Construction
 
 Surface resolves names, infers arguments and inserts conversions. The kernel

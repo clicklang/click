@@ -7,6 +7,7 @@ use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
+pub use super::types::{KernelType, Sort};
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -328,7 +329,7 @@ pub(crate) use kernel_term::PointerMetadataKey;
 pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
-    KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode, KernelType,
+    KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode,
     KernelWrittenMachine, Pointer, RetainedBool, RetainedFloat, SubobjectBounds,
 };
 #[allow(unused_imports)]
@@ -1010,67 +1011,6 @@ impl LazyReservedVariables {
             return false;
         }
         self.collected().contains(variable)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum Sort {
-    Condition,
-    Bitvector32,
-    Integer,
-    ProgramInt32,
-    ProgramInt64,
-    ProgramInteger(MachineIntegerType),
-    ProgramPointer(ProgramType),
-    ProgramObjectPointer(ProgramType, crate::kernel::effective_type::CAccessClass),
-    Algebraic(AlgebraicType),
-}
-
-impl Sort {
-    pub fn pointer_type(&self) -> Option<ProgramType> {
-        match self {
-            Self::ProgramPointer(ty) | Self::ProgramObjectPointer(ty, _) => Some(*ty),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn pointer_object_class(
-        &self,
-    ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        match self {
-            Self::ProgramObjectPointer(_, class) => Some(class.clone()),
-            _ => None,
-        }
-    }
-
-    pub fn symbolic_pointer_value(&self, variable: Variable) -> Option<ProgramValue> {
-        let ty = self.pointer_type()?;
-        // A slice sort's binder names a wide pointer, thin part and count
-        // (`design/rust-slice-values.md`, step 2b-iii-b-i).
-        if !ty.is_pointer() && !ty.is_slice_pointer() {
-            return None;
-        }
-        Some(
-            crate::kernel::symbolic_call_result(ty, variable)
-                .with_pointer_object_class(self.pointer_object_class()),
-        )
-    }
-
-    pub fn machine_integer(integer_type: MachineIntegerType) -> Self {
-        match integer_type {
-            MachineIntegerType::Int32 => Self::ProgramInt32,
-            MachineIntegerType::Int64 => Self::ProgramInt64,
-            other => Self::ProgramInteger(other),
-        }
-    }
-
-    pub fn machine_integer_type(&self) -> Option<MachineIntegerType> {
-        match self {
-            Self::ProgramInt32 => Some(MachineIntegerType::Int32),
-            Self::ProgramInt64 => Some(MachineIntegerType::Int64),
-            Self::ProgramInteger(integer_type) => Some(*integer_type),
-            _ => None,
-        }
     }
 }
 

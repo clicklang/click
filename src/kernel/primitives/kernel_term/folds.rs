@@ -13,8 +13,8 @@ pub enum KernelFoldIndex {
 impl KernelFoldIndex {
     pub fn ty(self) -> KernelType {
         match self {
-            Self::Int32 => KernelType::Program(MachineIntegerType::Int32.program_type()),
-            Self::UInt64 => KernelType::Program(MachineIntegerType::UInt64.program_type()),
+            Self::Int32 => KernelType::machine_integer(MachineIntegerType::Int32),
+            Self::UInt64 => KernelType::machine_integer(MachineIntegerType::UInt64),
             Self::Integer => KernelType::Integer,
         }
     }
