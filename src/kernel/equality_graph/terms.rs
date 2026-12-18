@@ -29,7 +29,9 @@ use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
 mod machine_relations;
+mod reads;
 mod shared_machine;
+use reads::ReadResult;
 
 mod unions;
 use unions::{MergeRule, PendingUnions};
@@ -162,7 +164,7 @@ pub(super) enum UInt64Binary {
     Xor,
 }
 
-/// The same registered four-byte read accepted by `enqueue_int32_load`.
+/// The same registered four-byte read accepted by `enqueue_scalar_read`.
 /// A scalar variable without this typed producer metadata stays opaque.
 pub(super) fn int32_read(
     term: crate::kernel::MachineOperandView<'_>,
@@ -226,10 +228,7 @@ enum Node {
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
-    AlgebraicMemoryRead(
-        crate::kernel::AlgebraicType,
-        crate::kernel::program_point::ReadKey,
-    ),
+    Read(ReadKey, ReadResult),
     ArgumentTag(congruence::ArgumentTag),
     // Keep the constructor, its two origin domains and ordinary arguments
     // disjoint even for a null address and an empty application name.
@@ -250,11 +249,9 @@ enum Node {
     UInt64(MachineAtom),
     UInt64Binary(UInt64Binary, u64, u64),
     UInt64Address(u64),
-    UInt64Read(ReadKey, u64),
     Address(u64, u64),
     AddressShift(u64, i64),
     AddressOffset(u64, u64),
-    PointerRead(ReadKey, u64, crate::kernel::LoadKind),
     Footprint(u64, u64),
     Int32(MachineAtom),
     Int32Add(u64, u64),
@@ -282,11 +279,9 @@ enum Application {
     Condition(congruence::ConditionKind, u64, u64),
     UInt64Binary(UInt64Binary, u64, u64),
     UInt64Address(u64),
-    UInt64Read(ReadKey, u64),
     Address(u64, u64),
     AddressShift(u64, i64),
     AddressOffset(u64, u64),
-    PointerRead(ReadKey, u64, crate::kernel::LoadKind),
     Footprint(u64, u64),
     Add(u64, u64),
     Int32Add(u64, u64),
@@ -294,13 +289,6 @@ enum Application {
     Int32Unary(Int32Unary, u64),
     Int32Scaled(u64, i64),
     Int64Scaled(u64, i64, bool),
-    // Defining state, exact storage block ID, offset node/class ID.
-    // Only registered four-byte loads in the int32 interpretation enter here.
-    Int32Load(ReadKey, u64),
-    // A registered 8- or 16-bit read: its defining state, its address
-    // class, and its kind. Two reads of one state and kind at equal
-    // addresses are one value.
-    NarrowLoad(ReadKey, u64, crate::kernel::LoadKind),
 }
 
 impl Application {
@@ -317,13 +305,9 @@ impl Application {
             Self::Int32Unary(_, value)
             | Self::Address(_, value)
             | Self::UInt64Address(value)
-            | Self::UInt64Read(_, value)
-            | Self::PointerRead(_, value, _)
             | Self::AddressShift(value, _)
             | Self::Int32Scaled(value, _)
-            | Self::Int64Scaled(value, _, _)
-            | Self::Int32Load(_, value)
-            | Self::NarrowLoad(_, value, _) => [Some(value), None],
+            | Self::Int64Scaled(value, _, _) => [Some(value), None],
         }
         .into_iter()
         .flatten()
@@ -349,16 +333,10 @@ impl Application {
                 Self::UInt64Binary(op, classes.root(left), classes.root(right))
             }
             Self::UInt64Address(address) => Self::UInt64Address(classes.root(address)),
-            Self::UInt64Read(retained_state, address) => {
-                Self::UInt64Read(retained_state, classes.root(address))
-            }
             Self::Address(block, offset) => Self::Address(block, classes.root(offset)),
             Self::AddressShift(address, bytes) => Self::AddressShift(classes.root(address), bytes),
             Self::AddressOffset(address, offset) => {
                 Self::AddressOffset(classes.root(address), classes.root(offset))
-            }
-            Self::PointerRead(retained_state, address, kind) => {
-                Self::PointerRead(retained_state, classes.root(address), kind)
             }
             Self::Footprint(start, end) => Self::Footprint(classes.root(start), classes.root(end)),
             Self::Add(left, right) => Self::Add(classes.root(left), classes.root(right)),
@@ -370,12 +348,6 @@ impl Application {
             Self::Int32Scaled(value, width) => Self::Int32Scaled(classes.root(value), width),
             Self::Int64Scaled(value, width, unsigned) => {
                 Self::Int64Scaled(classes.root(value), width, unsigned)
-            }
-            Self::Int32Load(retained_state, address) => {
-                Self::Int32Load(retained_state, classes.root(address))
-            }
-            Self::NarrowLoad(retained_state, address, kind) => {
-                Self::NarrowLoad(retained_state, classes.root(address), kind)
             }
         }
     }
@@ -605,11 +577,16 @@ pub(super) struct TermClasses {
     pointer_address_merges: imbl::Vector<(crate::kernel::Address, crate::kernel::Address)>,
     nodes: PersistentMap<Node, u64>,
     load_blocks: PersistentMap<AddressBase, u64>,
-    // The load nodes, four-byte and narrow, already queued for registration.
-    registered_int32_loads: PersistentSet<u64>,
+    // Typed scalar reads already queued for registration.
+    registered_scalar_reads: PersistentSet<u64>,
     // Registration dependencies are drained before any public answer. Keeping
     // this worklist iterative handles loads used as indices of further loads.
-    pending_loads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
+    pending_scalar_reads: Vec<(
+        u64,
+        ProgramPoint,
+        crate::kernel::Address,
+        crate::kernel::LoadKind,
+    )>,
     // Signed 8-, 16- and 128-bit reads still to be related to their cell's
     // unsigned read by the sign cast (R-mem), with the signed read's kind.
     pending_signed_reads: Vec<(
@@ -621,14 +598,6 @@ pub(super) struct TermClasses {
     // `uint32` reads still to be related to their cell's `int32` read by σ
     // (R-mem at 32 bits).
     pending_unsigned_word_reads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
-    // 8- and 16-bit reads whose load application is still to be registered
-    // (`enqueue_narrow_load`).
-    pending_narrow_loads: Vec<(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::LoadKind,
-    )>,
     // Scalar reads, by node, whose version is a call the caller kept the
     // cell across, to be united with the same read made before that call
     // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
@@ -640,8 +609,8 @@ pub(super) struct TermClasses {
         crate::kernel::LoadKind,
         u32,
     )>,
-    // The 64-bit read nodes already queued there; four-byte and narrow
-    // reads are queued once through `registered_int32_loads`.
+    // The 64-bit read nodes already queued there. Other scalar
+    // reads are queued once through `registered_scalar_reads`.
     registered_call_kept_reads: PersistentSet<u64>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
@@ -876,7 +845,7 @@ impl TermClasses {
         block: AddressBase,
     ) {
         let address = self.read_address(address);
-        let read = self.intern_node(Node::PointerRead(retained_state, address, kind));
+        let read = self.intern_read(retained_state, ReadResult::PointerAddress(kind), address);
         self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
     }
@@ -1616,8 +1585,7 @@ impl TermClasses {
 
     fn intern_node(&mut self, node: Node) -> u64 {
         if let Some(id) = self.nodes.get(&node).copied() {
-            self.enqueue_int32_load(id, &node);
-            self.enqueue_narrow_load(id, &node);
+            self.enqueue_scalar_read(id, &node);
             return id;
         }
         let id = self.nodes.len() as u64;
@@ -1646,9 +1614,6 @@ impl TermClasses {
                 Some(Application::UInt64Binary(*op, *left, *right))
             }
             Node::UInt64Address(address) => Some(Application::UInt64Address(*address)),
-            Node::UInt64Read(retained_state, address) => {
-                Some(Application::UInt64Read(*retained_state, *address))
-            }
             Node::Address(block, offset) => {
                 self.address_nodes = self.address_nodes.with_value(id);
                 self.offsets_by_address_block
@@ -1672,9 +1637,6 @@ impl TermClasses {
             Node::AddressOffset(address, offset) => {
                 self.address_nodes = self.address_nodes.with_value(id);
                 Some(Application::AddressOffset(*address, *offset))
-            }
-            Node::PointerRead(retained_state, address, kind) => {
-                Some(Application::PointerRead(*retained_state, *address, *kind))
             }
             Node::Footprint(start, end) => Some(Application::Footprint(*start, *end)),
             Node::Add(left, right) => Some(Application::Add(*left, *right)),
@@ -1736,9 +1698,7 @@ impl TermClasses {
             }
             _ => None,
         };
-        self.enqueue_int32_load(id, &node);
-        self.enqueue_narrow_load(id, &node);
-        self.enqueue_signed_read(id, &node);
+        self.enqueue_scalar_read(id, &node);
         self.retain_machine_head(id, &node);
         if let Node::IntegerOperation(IntegerOperation::Observe(ty)) = &node {
             self.integer_observe_heads.insert(id, *ty);
@@ -1751,32 +1711,6 @@ impl TermClasses {
             self.register_application(id, application);
         }
         id
-    }
-
-    fn enqueue_int32_load(&mut self, id: u64, node: &Node) {
-        let Node::Int32(atom) = node else { return };
-        if self.registered_int32_loads.contains(&id) {
-            return;
-        }
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        if read.bytes != 4 || !read.kind.is_word32() {
-            return;
-        }
-        self.registered_int32_loads = self.registered_int32_loads.with_value(id);
-        if read.kind == crate::kernel::LoadKind::UInt32 {
-            self.pending_unsigned_word_reads
-                .push((id, read.point, read.pointer));
-            return;
-        }
-        self.pending_loads.push((id, read.point, read.pointer));
-    }
-
-    fn uint64_read_node(&mut self, point: &ProgramPoint, pointer: &Address) -> Node {
-        let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-        let numeric = self.read_address(address);
-        Node::UInt64Read(point.congruence_read_key(), numeric)
     }
 
     /// Queues a 64-bit read for [`Self::register_pending_loads`]'s call-kept
@@ -1795,53 +1729,6 @@ impl TermClasses {
             .expect("a 64-bit word has a read kind");
         self.pending_call_kept_reads
             .push((id, point, pointer, kind, 8));
-    }
-
-    fn enqueue_narrow_load(&mut self, id: u64, node: &Node) {
-        let Node::MachineNarrow(atom) = node else {
-            return;
-        };
-        if self.registered_int32_loads.contains(&id) {
-            return;
-        }
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        let bytes = match read.kind {
-            crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8 => 1,
-            crate::kernel::LoadKind::Int16 | crate::kernel::LoadKind::UInt16 => 2,
-            _ => return,
-        };
-        // A wider recorded observation must not acquire a narrower read rule.
-        if read.bytes != bytes {
-            return;
-        }
-        self.registered_int32_loads = self.registered_int32_loads.with_value(id);
-        self.pending_narrow_loads
-            .push((id, read.point, read.pointer, read.kind));
-    }
-
-    /// Queues a signed 8-, 16- or 128-bit read for its sign relation: one
-    /// entry, keyed by the read's own observation, no scan.
-    fn enqueue_signed_read(&mut self, id: u64, node: &Node) {
-        let (Node::MachineNarrow(atom) | Node::Machine128(atom)) = node else {
-            return;
-        };
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        let bytes = match (node, read.kind) {
-            (Node::MachineNarrow(_), crate::kernel::LoadKind::Int8) => 1,
-            (Node::MachineNarrow(_), crate::kernel::LoadKind::Int16) => 2,
-            (Node::Machine128(_), crate::kernel::LoadKind::Int128) => 16,
-            _ => return,
-        };
-        // A wider recorded observation must not acquire a narrower relation.
-        if read.bytes != bytes {
-            return;
-        }
-        self.pending_signed_reads
-            .push((id, read.point, read.pointer, read.kind));
     }
 
     fn register_pending_loads(&mut self) {
@@ -1954,58 +1841,10 @@ impl TermClasses {
                 self.join(MergeRule::ReadTransport, (id, source));
                 continue;
             }
-            if let Some((id, point, pointer, kind)) = self.pending_narrow_loads.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                #[cfg(any(test, feature = "test-support"))]
-                crate::kernel::mixed_read_names::observe(&point, &pointer, kind);
-                let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-                let address = self.read_address(address);
-                self.register_application(
-                    id,
-                    Application::NarrowLoad(point.congruence_read_key(), address, kind),
-                );
-                let bytes = if matches!(
-                    kind,
-                    crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8
-                ) {
-                    1
-                } else {
-                    2
-                };
-                self.pending_call_kept_reads
-                    .push((id, point, pointer, kind, bytes));
-                // Value equalities come from explicit producer equations.
-                continue;
-            }
-            let Some((id, point, pointer)) = self.pending_loads.pop() else {
+            let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {
                 break;
             };
-            crate::instrumentation::record_deterministic_work(1);
-            // Integer reads use the same complete address application as
-            // pointer and uint64 reads. A checked equality between addresses
-            // must reindex this read even when no affine block relabel exists.
-            #[cfg(any(test, feature = "test-support"))]
-            crate::kernel::mixed_read_names::observe(
-                &point,
-                &pointer,
-                crate::kernel::LoadKind::Int32,
-            );
-            let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-            let address = self.read_address(address);
-            self.register_application(
-                id,
-                Application::Int32Load(point.congruence_read_key(), address),
-            );
-            self.pending_call_kept_reads.push((
-                id,
-                point,
-                pointer,
-                crate::kernel::LoadKind::Int32,
-                4,
-            ));
-            // The store's explicit equation supplies a word read's value.
-            // Registering a read only establishes its address/state application;
-            // it must not import additional equalities from cached memory.
+            self.register_scalar_read(id, point, pointer, kind);
         }
         self.registering_dependencies = false;
         self.fire_queued_constructor_matches();

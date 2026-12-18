@@ -173,8 +173,12 @@ impl TermClasses {
     }
 
     fn intern_uint64_read(&mut self, point: &ProgramPoint, address: &Address) -> u64 {
-        let node = self.uint64_read_node(point, address);
-        let id = self.intern_node(node);
+        let address_node = self.cell_address(address);
+        let id = self.intern_read(
+            point.congruence_read_key(),
+            ReadResult::Scalar(crate::kernel::LoadKind::Bits64),
+            address_node,
+        );
         self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
         id
     }
@@ -703,10 +707,7 @@ impl TermClasses {
                         && let Some((point, address)) =
                             uint64_read(crate::kernel::MachineOperandView::Shared(term))
                     {
-                        let node = self.uint64_read_node(&point, &address);
-                        let id = self.intern_node(node);
-                        self.enqueue_call_kept_uint64_read(id, point, address);
-                        id
+                        self.intern_uint64_read(&point, &address)
                     } else {
                         self.intern_opaque_shared_machine(&read, width)
                     }

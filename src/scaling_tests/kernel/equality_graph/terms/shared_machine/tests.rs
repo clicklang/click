@@ -255,3 +255,63 @@ fn shift_count_merge_fanout_and_warm_queries() {
         );
     }
 }
+
+#[test]
+fn selected_read_registration_and_query_ignore_history_and_unrelated_versions() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+    use crate::kernel::{
+        ExecutionState, LoadKind, SymbolicMemory, eval::select_exact_scalar_cell,
+        test_terms::int32_literal_value,
+    };
+    // Vary the depth of the path independently of the number of read
+    // applications already registered on that path.
+    for populate in [false, true] {
+        let samples = [16, 64, 256].map(|count| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut state = ExecutionState::new().with_memory(
+                SymbolicMemory::new()
+                    .with_block("local:written", 4)
+                    .with_block("local:observed", 16),
+            );
+            let written = SymbolicMemory::local_pointer("written");
+            let observed = SymbolicMemory::local_pointer("observed");
+            let mut graph = TermClasses::default();
+            let selected = |state: &ExecutionState| {
+                let point = state.program_point().for_exact_read();
+                let kind = LoadKind::UInt128;
+                select_exact_scalar_cell(&point, &observed, kind, 16).written_read(kind)
+            };
+            for i in 0..count {
+                if populate {
+                    graph.intern_selected_read(&selected(&state));
+                    graph.register_pending_loads();
+                }
+                let memory = state
+                    .memory()
+                    .clone()
+                    .store(written.clone(), int32_literal_value(i));
+                state = state.with_memory(memory);
+            }
+            let read = selected(&state);
+            let mut register = || {
+                let id = graph.intern_selected_read(&read);
+                graph.register_pending_loads();
+                graph.root(id)
+            };
+            let (class, cold) = measure(&mut register);
+            let (again, warm) = measure(register);
+            assert_eq!(class, again);
+            (cold, warm)
+        });
+        for (cold, warm) in samples {
+            assert!(
+                cold > 0 && cold <= samples[0].0 + 16,
+                "{populate} {samples:?}"
+            );
+            assert!(
+                warm > 0 && warm <= samples[0].1 + 16,
+                "{populate} {samples:?}"
+            );
+        }
+    }
+}

@@ -130,7 +130,7 @@ mod audit {
                             Sort(Float(*format), 0)
                         }
                         F::Binary(format, _) => Sort(Float(*format), 2),
-                        F::Negate(format) | F::Read(format, _) => Sort(Float(*format), 1),
+                        F::Negate(format) => Sort(Float(*format), 1),
                         F::Classify(_, _) => Sort(Bool, 1),
                         F::Convert(_, to) => Sort(
                             if let Some(format) =
@@ -188,18 +188,28 @@ mod audit {
                 | N::Int32Add(..)
                 | N::Int32Binary(..)
                 | N::Int32Unary(Int32Unary::Not, _) => Sort(Bits(W::Bits32), 0),
-                N::UInt64(_) | N::UInt64Binary(..) | N::UInt64Address(_) | N::UInt64Read(..) => {
+                N::UInt64(_) | N::UInt64Binary(..) | N::UInt64Address(_) => {
                     Sort(Bits(W::Bits64), 0)
                 }
                 N::AlgebraicVariable(ty, _) | N::AlgebraicAtom(ty, _) => {
                     Sort(Algebraic(ty.clone()), 0)
                 }
                 N::AlgebraicConstructor(ty, _, n) => Sort(Algebraic(ty.clone()), *n),
-                N::AlgebraicMemoryRead(ty, _) => Sort(Algebraic(ty.clone()), 1),
-                N::Address(..)
-                | N::AddressOffset(..)
-                | N::AddressShift(..)
-                | N::PointerRead(..) => Sort(Address, 0),
+                N::Read(_, result) => {
+                    use super::super::ReadResult as R;
+                    Sort(
+                        match result {
+                            R::Algebraic(ty) => Algebraic(ty.clone()),
+                            R::Float(format) => Float(*format),
+                            R::Scalar(kind) => Bits(W::of_load(*kind)),
+                            R::PointerAddress(_) => Address,
+                            R::Provenance => Provenance,
+                            R::Bounds => Bounds,
+                        },
+                        1,
+                    )
+                }
+                N::Address(..) | N::AddressOffset(..) | N::AddressShift(..) => Sort(Address, 0),
                 N::PointerFunctionIdentity(_) => Sort(PointerCall, 0),
                 N::PointerConstructor { wide } => Sort(Pointer(*wide), 3 + usize::from(*wide)),
                 N::BoundsOrigin(_) => Sort(Bounds, 0),
@@ -212,12 +222,8 @@ mod audit {
                 N::Footprint(..) => Sort(Footprint, 0),
                 N::OpaqueArgument(ty, _) => Sort(Program(*ty), 0),
                 N::ArgumentTag(tag) => match tag {
-                    ArgumentTag::ProvenanceRead(_) | ArgumentTag::PointerCallProvenance => {
-                        Sort(Provenance, 1)
-                    }
-                    ArgumentTag::PointerBoundsRead(_) | ArgumentTag::PointerCallBounds => {
-                        Sort(Bounds, 1)
-                    }
+                    ArgumentTag::PointerCallProvenance => Sort(Provenance, 1),
+                    ArgumentTag::PointerCallBounds => Sort(Bounds, 1),
                     ArgumentTag::PointerRootBounds => Sort(Bounds, 0),
                     ArgumentTag::PointerSubobjectBounds => Sort(Bounds, 2),
                     ArgumentTag::PointerCallCount => Sort(Bits(W::Bits64), 1),

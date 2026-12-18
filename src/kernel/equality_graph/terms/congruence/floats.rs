@@ -10,7 +10,6 @@ pub(in crate::kernel::equality_graph::terms) enum FloatHead {
     Bits(KernelFloatType, u64),
     Variable(KernelFloatType, Variable),
     Input(KernelFloatType, u64),
-    Read(KernelFloatType, ReadKey),
     Negate(KernelFloatType),
     Binary(KernelFloatType, FloatBinaryOperator),
     Convert(ProgramType, ProgramType),
@@ -90,12 +89,12 @@ impl TermClasses {
             )),
             K::FloatRead(read) => {
                 let (point, address) = read.parts();
-                let head = self.intern_node(Node::Float(FloatHead::Read(
-                    format,
-                    point.congruence_read_key(),
-                )));
                 let address = self.numeric_address(&address.export().expect("float read address"));
-                values.push(self.intern_node(Node::Apply(head, address)));
+                values.push(self.intern_read(
+                    point.congruence_read_key(),
+                    ReadResult::Float(format),
+                    address,
+                ));
             }
             _ => {
                 // Retain exact source identities for foreign scalar inputs.

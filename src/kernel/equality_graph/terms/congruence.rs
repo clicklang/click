@@ -136,8 +136,6 @@ pub(super) enum ArgumentTag {
     /// The array's read state, none for an array read at no state.
     Array(Option<crate::kernel::program_point::ReadKey>, ProgramType),
     Algebraic,
-    ProvenanceRead(ReadKey),
-    PointerBoundsRead(ReadKey),
     PointerRootBounds,
     PointerSubobjectBounds,
     PointerCallProvenance,
@@ -147,10 +145,6 @@ pub(super) enum ArgumentTag {
     /// of its identity as provenance and bounds are
     /// (`design/rust-slice-values.md`, step 2b-iii-b-ii).
     PointerCallCount,
-}
-
-fn pointer_domain_read_key(read: &crate::kernel::LoadedPointerView) -> ReadKey {
-    read.point.congruence_read_key()
 }
 
 /// The result seen by congruence. A pointer call can be read at its
@@ -1236,12 +1230,13 @@ impl TermClasses {
                             point: memory,
                             pointer,
                         } => {
-                            let head = self.intern_node(Node::AlgebraicMemoryRead(
-                                ty.clone(),
-                                memory.congruence_read_key(),
-                            ));
                             let address = self.numeric_address(pointer);
-                            Node::Apply(head, address)
+                            values.push(self.intern_read(
+                                memory.congruence_read_key(),
+                                ReadResult::Algebraic(ty),
+                                address,
+                            ));
+                            continue;
                         }
                         // Match binds payload variables. Do not equate bodies
                         // by a signature that would forget their binding scope.
@@ -1671,14 +1666,14 @@ impl TermClasses {
                             };
                             let ty = ty.clone();
                             let (point, address) = read.parts();
-                            let head = self.intern_node(Node::AlgebraicMemoryRead(
-                                ty,
-                                point.congruence_read_key(),
-                            ));
                             let address = self.numeric_address(
                                 &address.export().expect("algebraic read address"),
                             );
-                            let node = self.intern_node(Node::Apply(head, address));
+                            let node = self.intern_read(
+                                point.congruence_read_key(),
+                                ReadResult::Algebraic(ty),
+                                address,
+                            );
                             self.remember_algebraic_root(key, node);
                             values.push(node);
                         }
@@ -2125,15 +2120,7 @@ impl TermClasses {
             return *node;
         }
         if let Some(read) = origin.as_loaded_value() {
-            let key = pointer_domain_read_key(&read);
-            let cell = self
-                .address(
-                    read.defining_address.base.clone(),
-                    read.defining_address.offset.clone(),
-                )
-                .0;
-            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerBoundsRead(key)));
-            let node = self.intern_node(Node::Apply(head, cell));
+            let node = self.pointer_domain_read(&read, ReadResult::Bounds);
             self.bounds_origin_nodes.insert(origin, node);
             return node;
         }
@@ -2250,15 +2237,7 @@ impl TermClasses {
             return *node;
         }
         if let Some(read) = origin.as_loaded_value() {
-            let key = pointer_domain_read_key(&read);
-            let cell = self
-                .address(
-                    read.defining_address.base.clone(),
-                    read.defining_address.offset.clone(),
-                )
-                .0;
-            let head = self.intern_node(Node::ArgumentTag(ArgumentTag::ProvenanceRead(key)));
-            let node = self.intern_node(Node::Apply(head, cell));
+            let node = self.pointer_domain_read(&read, ReadResult::Provenance);
             self.read_provenance_nodes.insert(origin, node);
             return node;
         }
