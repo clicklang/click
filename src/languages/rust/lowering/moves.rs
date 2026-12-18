@@ -1282,25 +1282,7 @@ fn write_fields(
 }
 
 fn successors(t: &T, exit: usize) -> Vec<usize> {
-    match t {
-        T::Goto { target }
-        | T::Drop { target, .. }
-        | T::Call { target, .. }
-        | T::BoxFree { target, .. } => vec![*target],
-        T::If {
-            then_target,
-            else_target,
-            ..
-        } => vec![*then_target, *else_target],
-        T::Switch {
-            cases, otherwise, ..
-        } => cases
-            .iter()
-            .map(|case| case.target)
-            .chain(*otherwise)
-            .collect(),
-        _ => vec![exit],
-    }
+    t.successors(Some(exit))
 }
 // A reverse topological pass builds the postdominator tree. Binary lifting
 // keeps each merge logarithmic; no path enumeration or graph-wide set clones.

@@ -940,6 +940,34 @@ pub enum MirTerminator {
     },
 }
 
+impl MirTerminator {
+    /// Preserve edge order and multiplicity. Only terminal instructions
+    /// lead to the optional synthetic exit used by move analysis.
+    pub(super) fn successors(&self, exit: Option<usize>) -> Vec<usize> {
+        match self {
+            Self::Goto { target }
+            | Self::Drop { target, .. }
+            | Self::Call { target, .. }
+            | Self::BoxFree { target, .. } => vec![*target],
+            Self::If {
+                then_target,
+                else_target,
+                ..
+            } => vec![*then_target, *else_target],
+            Self::Switch {
+                cases, otherwise, ..
+            } => cases
+                .iter()
+                .map(|case| case.target)
+                .chain(*otherwise)
+                .collect(),
+            Self::Return | Self::ReturnValue { .. } | Self::Unreachable | Self::Panic { .. } => {
+                exit.into_iter().collect()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SwitchCase {
