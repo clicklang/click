@@ -765,16 +765,21 @@ impl<'a> Proof<'a> {
         let Some(partition) = partition else {
             return Ok(None);
         };
+        self.enter_return_partition(&partition, width).map(Some)
+    }
+
+    pub(in crate::surface::proof) fn enter_return_partition(
+        &self,
+        partition: &CheckedProofCasePartition,
+        width: usize,
+    ) -> Result<Vec<Self>, ClickError> {
         let enter = |index| {
             let facts = partition
                 .facts_for_case(index)
                 .ok_or_else(|| self.step_error("missing return case"))?;
             self.enter_return_case(self.state.locals().clone(), facts)
         };
-        (0..width)
-            .map(enter)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Some)
+        (0..width).map(enter).collect()
     }
 
     /// Reuse the checked constructor identities. Repartitioning here would

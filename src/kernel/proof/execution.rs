@@ -3767,6 +3767,13 @@ impl CheckedProofCasePartition {
         self.arm_contexts.get(index).cloned()
     }
 
+    /// Can a caller enter these cases directly, without importing facts
+    /// from a different proof prefix? Check persistent identity only.
+    pub fn is_rooted_at(&self, facts: &PureFactStore) -> bool {
+        self.root_facts.shares_premises_with(facts)
+            && self.root_facts.introduced_since_within(facts, 0).is_some()
+    }
+
     /// The facts this partition was issued against. An arm's premises are
     /// these plus that arm's case fact, so a caller entering an arm builds
     /// the arm's context from here rather than from its own branch: the

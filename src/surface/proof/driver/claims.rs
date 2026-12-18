@@ -607,10 +607,19 @@ pub(in crate::surface::proof) struct ReturnPrefix<'a> {
         crate::persistent::PersistentMap<usize, Arc<super::proof_object::ReturnStepEvidence>>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::surface::proof) static RETURN_PARTITIONS_REUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Checked evidence indexed by source occurrence within a single outcome.
+#[derive(Default)]
 pub(in crate::surface::proof) struct ReturnCoverage {
     pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
+    pub(in crate::surface::proof) partitions:
+        BTreeMap<usize, Arc<crate::kernel::proof::CheckedProofCasePartition>>,
     pub(in crate::surface::proof) matches: BTreeMap<usize, super::proof_object::OutcomeMatchCases>,
 }
 
@@ -863,9 +872,18 @@ fn interpret_return_split<'a>(
             } else {
                 root
             };
-            let arms = root
-                .return_split_arms(condition, *disjunction, width)?
-                .ok_or_else(|| root.step_error("missing outcome join partition"))?;
+            // A flattened disjunction spans several binary occurrences.
+            // Earlier proof steps can also have extended the outcome root.
+            let arms = match coverage.partitions.get(&step.source_index) {
+                Some(partition) if width == 2 && partition.is_rooted_at(root.facts()) => {
+                    #[cfg(test)]
+                    RETURN_PARTITIONS_REUSED.with(|n| n.set(n.get() + 1));
+                    root.enter_return_partition(partition, width)?
+                }
+                _ => root
+                    .return_split_arms(condition, *disjunction, width)?
+                    .ok_or_else(|| root.step_error("missing outcome join partition"))?,
+            };
 
             (
                 root,

@@ -464,6 +464,7 @@ fn returned_matches_run_the_shared_suffix_once() {
 /// bare and emit each successive split once on the returned outcome.
 #[test]
 fn bare_return_ifs_expand_and_replay_in_sequence() {
+    use crate::surface::proof::claim_proofs::RETURN_PARTITIONS_REUSED;
     use crate::surface::{
         ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
     };
@@ -487,10 +488,12 @@ fn bare_return_ifs_expand_and_replay_in_sequence() {
             expand_c_claim_source(&source, &sources, "f", ContractProofClaim::Grouped).unwrap();
         assert_eq!(expanded.matches("if x").count(), size, "{expanded}");
         assert!(!expanded.contains("ensuring"), "{expanded}");
+        RETURN_PARTITIONS_REUSED.set(0);
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         });
         checked.unwrap();
+        assert_eq!(RETURN_PARTITIONS_REUSED.get(), size);
         if let Some(before) = previous {
             assert!(work <= 3 * before, "size {size}: {before} -> {work}");
         }

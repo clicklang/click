@@ -261,8 +261,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }
                 let (end, delta) = advance_return_sequence(entry, &pending, &mut path_evidence)
                     .map_err(OutcomeSplitFailure::Obligation)?;
+                // A resumed sequence has a single checked continuation. Split
+                // that exact proof prefix, including facts from earlier joins.
+                authority = end.facts().clone();
                 for fact in delta {
-                    authority = authority.with_kernel_checked_fact(fact.clone());
                     query = query.with_kernel_checked_fact(fact.clone());
                     path_facts.push(fact);
                 }
@@ -353,8 +355,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 joining: false,
                 base: base_len,
                 leaves: Vec::new(),
-                nested: BTreeMap::new(),
-                coverage: BTreeMap::new(),
+                coverage: Default::default(),
                 lower: &|condition, facts, bindings| {
                     let mut scoped =
                         driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
@@ -400,7 +401,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         error
                     })
                 },
-                matches: BTreeMap::new(),
                 match_cases: &match_cases,
                 prove: &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
@@ -537,15 +537,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     OutcomeSplitFailure::Partition(error)
                 }
             })?;
-            let nested = partitioner.nested;
             let mut coverage = partitioner.coverage;
-            let matches = partitioner.matches;
             let split_path = paths.len() - first_output > 1;
             continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
-            if (split_path || !nested.is_empty())
+            if (split_path || !coverage.nested.is_empty())
                 && logical_split
                 && let Some((common, mut joined)) = original
             {
@@ -557,7 +555,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         let continues = survivors.next_if_eq(&i).is_some();
                         for (site, _) in ev.branch_decisions.return_sites.iter() {
                             if let Some(proved) = ev.case_obligations.get(site) {
-                                coverage.entry(*site).or_insert_with(|| proved.clone());
+                                coverage
+                                    .disjunctions
+                                    .entry(*site)
+                                    .or_insert_with(|| proved.clone());
                             }
                         }
                         (
@@ -595,11 +596,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
-                    &crate::surface::proof::claim_proofs::ReturnCoverage {
-                        disjunctions: coverage,
-                        nested,
-                        matches,
-                    },
+                    &coverage,
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;

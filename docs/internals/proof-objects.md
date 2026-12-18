@@ -468,6 +468,13 @@ steps and cannot resume the enclosing continuation. The outcome checker
 supplies the coverage proof for each fork, including any deferred facts
 needed in their original scopes. Trailing steps stay with the current goal.
 
+For each binary split the kernel partition already contains the facts
+for both arms. The outcome checker retains that partition by source
+occurrence. The return interpreter can enter its arms directly when the
+current proof shares the partition's fact root. A different proof prefix
+or a wider `cases` split requires a fresh partition. Path-specific query
+facts stay separate when their root differs.
+
 An ordinary post-return `if` goes directly to the outcome interpreter.
 The checker does not inspect the arms to choose a proposition proof.
 Expansion keeps a bare `if` bare, with no extra goal for each arm to close.
