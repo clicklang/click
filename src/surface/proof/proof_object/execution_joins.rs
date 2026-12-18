@@ -754,6 +754,25 @@ impl<'a> Proof<'a> {
                 self.step_error("decided execution branch root no longer points at a C `if`")
             );
         };
+        // A decided branch that rejoins the function must still enter its
+        // C region on replay. A logical split would leave its empty arm
+        // before the branch while the feasible arm reaches the continuation.
+        if parent_execution.core.frontier.region == ExecutionRegionKind::Function
+            && !arm.execution.core.frontier.is_at_function_exit()
+        {
+            let selected = arm.certificate.clone();
+            let empty = ProofCertificate::pruned_execution_arm();
+            let (then_proof, else_proof) = if take_then {
+                (selected, empty)
+            } else {
+                (empty, selected)
+            };
+            return Ok(ProofStep::Branch {
+                ensuring: None,
+                then_proof: Box::new(then_proof),
+                else_proof: Box::new(else_proof),
+            });
+        }
         let surface_condition = surface_at_program_point(
             &surface_program_condition(
                 &condition,

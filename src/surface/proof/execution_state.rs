@@ -1739,8 +1739,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             let suffixes = paths
                 .iter()
                 .map(|path| {
-                    let mut steps = vec![ProofStep::Finish];
-                    steps.extend_from_slice(path.steps());
+                    let steps = finishing_suffix(path.steps());
                     steps
                 })
                 .collect::<Vec<_>>();
@@ -2035,6 +2034,14 @@ fn synthesize_scoped_body(
     Ok((Box::new(body), continuations))
 }
 
+// A suffix routed through an enclosing return split may already start
+// with its switch to the private contract proof.
+fn finishing_suffix(steps: &[ProofStep]) -> Vec<ProofStep> {
+    let mut arm = vec![ProofStep::Finish];
+    arm.extend_from_slice(steps.strip_prefix(&[ProofStep::Finish]).unwrap_or(steps));
+    arm
+}
+
 /// Distinguish certificates checked at the same surface leaf by the
 /// literal Boolean result of each completed execution. Each result must
 /// determine one suffix on its own.
@@ -2054,8 +2061,7 @@ pub(super) fn boolean_return_split<'a>(
     };
     let admit = |steps: &[ProofStep]| {
         // These are complete outcome proofs, including the contract closers.
-        let mut arm = vec![ProofStep::Finish];
-        arm.extend_from_slice(steps);
+        let arm = finishing_suffix(steps);
         ProofCertificate::from_steps_checking_arithmetic_later(arm)
             .map(Box::new)
             .map_err(|error| error.raw_summary().to_string())
