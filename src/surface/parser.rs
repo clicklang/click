@@ -1,4 +1,6 @@
+use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
+use crate::languages::interface::array_shape_element_count;
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
@@ -15020,12 +15022,10 @@ impl Parser {
                     "embedded struct array field `{field_name}` has no shape metadata"
                 ))
             })?;
-            let element_count = shape.iter().try_fold(1u32, |count, length| {
-                count.checked_mul(*length).ok_or_else(|| {
-                    self.error(format!(
-                        "embedded struct array field `{field_name}` is too large"
-                    ))
-                })
+            let element_count = array_shape_element_count(shape).ok_or_else(|| {
+                self.error(format!(
+                    "embedded struct array field `{field_name}` is too large"
+                ))
             })?;
             let mut segments = Vec::new();
             for flat_index in 0..element_count {
@@ -15148,11 +15148,8 @@ impl Parser {
                 "aggregate field `{name_prefix}` has no shape metadata"
             ))
         })?;
-        let element_count = shape.iter().try_fold(1u32, |count, length| {
-            count
-                .checked_mul(*length)
-                .ok_or_else(|| self.error(format!("aggregate field `{name_prefix}` is too large")))
-        })?;
+        let element_count = array_shape_element_count(shape)
+            .ok_or_else(|| self.error(format!("aggregate field `{name_prefix}` is too large")))?;
         for flat_index in 0..element_count {
             let offset =
                 base_offset
@@ -15216,46 +15213,55 @@ impl Parser {
         field_name: &str,
         field: &ResolvedField,
     ) -> ContractSegment {
-        let array = match field.interface_type {
-            InterfaceType::Int32Array(length) => Some((length, 4, ProgramType::Int32)),
-            InterfaceType::Int64Array(_, length) => Some((length, 8, ProgramType::Int64)),
-            InterfaceType::Int128Array(length) => Some((length, 16, ProgramType::Int128)),
-            InterfaceType::UInt64Array(_, length) => Some((length, 8, ProgramType::UInt64)),
-            InterfaceType::UInt128Array(length) => Some((length, 16, ProgramType::UInt128)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, length)
-            | InterfaceType::UInt8Array(length) => Some((length, 1, ProgramType::UInt8)),
-            InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Signed, length)
-            | InterfaceType::Int8Array(length) => Some((length, 1, ProgramType::Int8)),
-            InterfaceType::Float32Array(length) => Some((length, 4, ProgramType::Float32)),
-            InterfaceType::Float64Array(length) => Some((length, 8, ProgramType::Float64)),
-            _ => None,
+        use crate::kernel::program_expression::{
+            int32_literal, pointer_offset_bytes, uint64_literal,
         };
-        if let Some((length, element_width, element_type)) = array {
-            let field_base =
-                crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
-            return ContractSegment {
+
+        let segment =
+            |base, start, end, element_type, element_width, value_bytes| ContractSegment {
                 element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
-                base: ProgramExpression::TypedLoad {
-                    pointer: Box::new(field_base),
-                    value_type: field.interface_type.to_kernel_type(),
-                    volatile: false,
-                    pointee_constant: field.pointee_constant,
-                    access_class: None,
-                    source: Default::default(),
-                },
-                start: crate::kernel::program_expression::int32_literal(0),
-                end: crate::kernel::program_expression::int32_literal(length),
+                base,
+                start,
+                end,
                 surface: ContractSegmentSurface::Field {
-                    value_bytes: None,
                     base: surface_base.map(Box::new),
                     name: field_name.to_string(),
                     element_width: Some(element_width),
                     element_type: Some(element_type),
+                    value_bytes,
                 },
             };
+
+        // Whole-field segments also support signed byte arrays.
+        let element = match field.interface_type {
+            InterfaceType::Int8Array(_) => Some(ProgramType::Int8),
+            ty => inline_array_element(ty),
+        };
+        if let Some(element_type) = element {
+            let length = field
+                .interface_type
+                .array_length()
+                .expect("inline array length");
+            let load = ProgramExpression::TypedLoad {
+                pointer: Box::new(pointer_offset_bytes(base, field.offset)),
+                value_type: field.interface_type.to_kernel_type(),
+                volatile: false,
+                pointee_constant: field.pointee_constant,
+                access_class: None,
+                source: Default::default(),
+            };
+            return segment(
+                load,
+                int32_literal(0),
+                int32_literal(length),
+                element_type,
+                element_type.byte_width(),
+                None,
+            );
         }
+        // Smaller integers use their natural units so a typed load is covered exactly.
         let element_width = match field.interface_type {
             InterfaceType::Char(_) => 1,
             InterfaceType::UInt8 => 1,
@@ -15266,72 +15272,38 @@ impl Parser {
             InterfaceType::Float64 => 8,
             _ => 4,
         };
-        let Some(offset_bytes) = field.offset_bytes() else {
-            // A symbolic layout's field, at its `offsetof`. A value of an
-            // abstract type is the bytes of its extent, as a dereference of
-            // a pointer to one reaches; any other field is its own width in
-            // the units a concrete layout's field has.
-            let field_pointer =
-                crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
+        let (base, start, end) = if let Some(offset) = field.offset_bytes() {
+            (
+                base,
+                offset / element_width,
+                field.slot_end_bytes / element_width,
+            )
+        } else {
+            // Symbolic offsets are part of the pointer. Abstract fields span
+            // their size in bytes, other fields span their own extent in slots.
+            let pointer = pointer_offset_bytes(base, field.offset);
             if let InterfaceType::Parameter(parameter) = field.interface_type
                 && parameter.has_abstract_size()
             {
-                let start = crate::kernel::program_expression::uint64_literal(0);
-                let end = parameter.size_expression();
-                return ContractSegment {
-                    element_type: None,
-                    uninitialized: false,
-                    state: ContractSegmentState::Current,
-                    base: field_pointer,
-                    start,
-                    end,
-                    surface: ContractSegmentSurface::Field {
-                        base: surface_base.map(Box::new),
-                        name: field_name.to_string(),
-                        element_width: Some(1),
-                        element_type: Some(ProgramType::UInt8),
-                        value_bytes: None,
-                    },
-                };
+                return segment(
+                    pointer,
+                    uint64_literal(0),
+                    parameter.size_expression(),
+                    ProgramType::UInt8,
+                    1,
+                    None,
+                );
             }
-            return ContractSegment {
-                element_type: None,
-                uninitialized: false,
-                state: ContractSegmentState::Current,
-                base: field_pointer,
-                start: crate::kernel::program_expression::int32_literal(0),
-                end: crate::kernel::program_expression::int32_literal(
-                    field.byte_width.div_ceil(element_width).max(1),
-                ),
-                surface: ContractSegmentSurface::Field {
-                    base: surface_base.map(Box::new),
-                    name: field_name.to_string(),
-                    element_width: Some(element_width),
-                    element_type: Some(field.interface_type.to_kernel_type()),
-                    value_bytes: Some(element_width),
-                },
-            };
+            (pointer, 0, field.byte_width.div_ceil(element_width).max(1))
         };
-        let start = offset_bytes / element_width;
-        let end = field.slot_end_bytes / element_width;
-        ContractSegment {
-            element_type: None,
-            uninitialized: false,
-            state: ContractSegmentState::Current,
+        segment(
             base,
-            start: crate::kernel::program_expression::int32_literal(start),
-            end: crate::kernel::program_expression::int32_literal(end),
-            surface: ContractSegmentSurface::Field {
-                base: surface_base.map(Box::new),
-                name: field_name.to_string(),
-                // Non-array fields use their ABI width as the resource slot
-                // width. Smaller integer fields retain their natural
-                // two-byte/one-byte units so a typed load is covered exactly.
-                element_width: Some(element_width),
-                element_type: Some(field.interface_type.to_kernel_type()),
-                value_bytes: Some(element_width),
-            },
-        }
+            int32_literal(start),
+            int32_literal(end),
+            field.interface_type.to_kernel_type(),
+            element_width,
+            Some(element_width),
+        )
     }
 
     fn resolve_field_load(
@@ -15385,7 +15357,7 @@ impl Parser {
         };
         if let Some(struct_name) = struct_name {
             let field = self.resolve_struct_field_metadata(struct_name, field_name)?;
-            let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let pointer = offset_c_field_pointer(base.clone(), field.offset.concrete());
             return Ok(Some(if let Some(union_name) = field.union_name {
                 CExpression::UnionAddress {
                     pointer: Box::new(pointer),
@@ -15424,7 +15396,7 @@ impl Parser {
         }
         if let CExpression::UnionAddress { union_name, .. } = &base {
             let field = self.resolve_union_field_metadata(union_name, field_name)?;
-            let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let pointer = offset_c_field_pointer(base.clone(), field.offset.concrete());
             let pointer = if field.is_flat_array() {
                 CExpression::Subobject {
                     pointer: Box::new(pointer),
@@ -16067,40 +16039,27 @@ impl Parser {
             }
             return Ok(());
         }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int16 | InterfaceType::UInt16
-        ) {
-            if !offset_bytes.is_multiple_of(2)
-                || field.byte_width != 2
-                || field.slot_end_bytes < offset_bytes
-                || !(field.slot_end_bytes - offset_bytes).is_multiple_of(2)
-            {
-                return Err(self.error("16-bit field places require two-byte alignment and width"));
+        let requirement = match field.interface_type {
+            InterfaceType::Int16 | InterfaceType::UInt16 => Some((
+                2,
+                "16-bit field places require two-byte alignment and width",
+            )),
+            InterfaceType::Int64(_) | InterfaceType::UInt64(_) => Some((
+                8,
+                "64-bit field places require eight-byte alignment and width",
+            )),
+            InterfaceType::Int8 | InterfaceType::Char(_) | InterfaceType::UInt8 => {
+                Some((1, "byte field places require one-byte width"))
             }
-            return Ok(());
-        }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int64(_) | InterfaceType::UInt64(_)
-        ) {
-            if !offset_bytes.is_multiple_of(8)
-                || field.byte_width != 8
+            _ => None,
+        };
+        if let Some((width, message)) = requirement {
+            if !offset_bytes.is_multiple_of(width)
+                || field.byte_width != width
                 || field.slot_end_bytes < offset_bytes
-                || !(field.slot_end_bytes - offset_bytes).is_multiple_of(8)
+                || !field.slot_end_bytes.is_multiple_of(width)
             {
-                return Err(
-                    self.error("64-bit field places require eight-byte alignment and width")
-                );
-            }
-            return Ok(());
-        }
-        if matches!(
-            field.interface_type,
-            InterfaceType::Int8 | InterfaceType::Char(_) | InterfaceType::UInt8
-        ) {
-            if field.byte_width != 1 || field.slot_end_bytes < offset_bytes {
-                return Err(self.error("byte field places require one-byte width"));
+                return Err(self.error(message));
             }
             return Ok(());
         }
@@ -16120,7 +16079,7 @@ impl Parser {
         base: ProgramExpression,
         field: &ResolvedField,
     ) -> ProgramExpression {
-        let pointer = self.offset_field_pointer(base, field.offset);
+        let pointer = crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
         if field.byte_width == 0 {
             return pointer;
         }
@@ -16138,26 +16097,7 @@ impl Parser {
         if field.is_flat_array() {
             self.member_field_pointer(base, field)
         } else {
-            self.offset_field_pointer(base, field.offset)
-        }
-    }
-
-    fn offset_field_pointer(
-        &self,
-        base: ProgramExpression,
-        offset: crate::kernel::LayoutOffset,
-    ) -> ProgramExpression {
-        crate::kernel::program_expression::pointer_offset_bytes(base, offset)
-    }
-
-    fn offset_c_field_pointer(&self, base: CExpression, offset_bytes: u32) -> CExpression {
-        if offset_bytes == 0 {
-            base
-        } else {
-            CExpression::PointerOffsetBytes {
-                pointer: Box::new(base),
-                bytes: offset_bytes,
-            }
+            crate::kernel::program_expression::pointer_offset_bytes(base, field.offset)
         }
     }
 

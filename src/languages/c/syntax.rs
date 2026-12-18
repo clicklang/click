@@ -4,8 +4,8 @@ use crate::kernel::{
     BindingDeclaration, BindingName, LocalBindingId, LocalFunctionId, StaticBindingId,
     StaticBindingMetadata, StaticBindingOwner,
 };
-use crate::languages::interface::pointer_array_element_type;
 use crate::languages::interface::record_value_type;
+use crate::languages::interface::{array_shape_element_count, integer_array_element};
 
 pub use crate::languages::interface::{
     CallbackInterface, CallbackParameter, ImportedFunction, ImportedParameter, InterfaceType,
@@ -2156,83 +2156,17 @@ impl CAbi {
     ) -> (u32, u32) {
         match (self, interface_type) {
             (_, InterfaceType::Parameter(_)) => unreachable!("an abstract type has no layout"),
-            (Self::Lp64, InterfaceType::ParameterPointer(_)) => (8, 8),
-            (Self::Lp64, InterfaceType::Int128 | InterfaceType::UInt128) => (16, 16),
-            (
-                Self::Lp64,
-                InterfaceType::Int128Array(length) | InterfaceType::UInt128Array(length),
-            ) => (length.saturating_mul(16), 16),
-
             (Self::Lp64, InterfaceType::Void) => (0, 1),
-            (Self::Lp64, InterfaceType::Bool) => (1, 1),
-            (
-                Self::Lp64,
-                InterfaceType::VoidPointer
-                | InterfaceType::VoidPointerPointer
-                | InterfaceType::Pointer,
-            ) => (8, 8),
-            (Self::Lp64, InterfaceType::Int8) => (1, 1),
-            (Self::Lp64, InterfaceType::Int16) => (2, 2),
-            (Self::Lp64, InterfaceType::Int32) => (4, 4),
-            (Self::Lp64, InterfaceType::Char(_) | InterfaceType::UInt8) => (1, 1),
-            (Self::Lp64, InterfaceType::UInt16) => (2, 2),
-            (Self::Lp64, InterfaceType::UInt32) => (4, 4),
-            (Self::Lp64, InterfaceType::Int64(_) | InterfaceType::UInt64(_)) => (8, 8),
-            (Self::Lp64, InterfaceType::Float32) => (4, 4),
-            (Self::Lp64, InterfaceType::Float64) => (8, 8),
-            (
-                Self::Lp64,
-                InterfaceType::Int32Pointer
-                | InterfaceType::Int8Pointer
-                | InterfaceType::Int16Pointer
-                | InterfaceType::UInt16Pointer
-                | InterfaceType::CharPointer(_)
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::UInt32Pointer
-                | InterfaceType::Int128Pointer
-                | InterfaceType::Int64Pointer(_)
-                | InterfaceType::UInt128Pointer
-                | InterfaceType::UInt64Pointer(_)
-                | InterfaceType::Float32Pointer
-                | InterfaceType::Float64Pointer
-                | InterfaceType::Int8PointerPointer
-                | InterfaceType::Int16PointerPointer
-                | InterfaceType::UInt16PointerPointer
-                | InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::UInt32PointerPointer
-                | InterfaceType::Int128PointerPointer
-                | InterfaceType::Int64PointerPointer(_)
-                | InterfaceType::UInt128PointerPointer
-                | InterfaceType::UInt64PointerPointer(_)
-                | InterfaceType::Float32PointerPointer
-                | InterfaceType::Float64PointerPointer,
-            ) => (8, 8),
-            (Self::Lp64, InterfaceType::FunctionPointer(_)) => (8, 8),
-            (Self::Lp64, InterfaceType::Int32Array(length)) => (length.saturating_mul(4), 4),
-            (
-                Self::Lp64,
-                InterfaceType::Int8Array(length)
-                | InterfaceType::CharArray(_, length)
-                | InterfaceType::UInt8Array(length),
-            ) => (length, 1),
-            (
-                Self::Lp64,
-                InterfaceType::Int16Array(length) | InterfaceType::UInt16Array(length),
-            ) => (length.saturating_mul(2), 2),
-            (Self::Lp64, InterfaceType::UInt32Array(length)) => (length.saturating_mul(4), 4),
-            (
-                Self::Lp64,
-                InterfaceType::Int64Array(_, length) | InterfaceType::UInt64Array(_, length),
-            ) => (length.saturating_mul(8), 8),
-            (Self::Lp64, InterfaceType::Float32Array(length)) => (length.saturating_mul(4), 4),
-            (Self::Lp64, InterfaceType::Float64Array(length)) => (length.saturating_mul(8), 8),
-            (Self::Lp64, InterfaceType::PointerArray(_, _, length)) => {
-                (length.saturating_mul(8), 8)
-            }
-            // A slice is a wide pointer: its data pointer and its length.
+            // A slice has two words but is aligned like one pointer.
             (Self::Lp64, InterfaceType::Slice(_)) => (16, 8),
+            (Self::Lp64, ty) => {
+                let ty = ty.to_kernel_type();
+                let width = ty.byte_width();
+                let alignment = ty
+                    .array_element_type()
+                    .map_or(width, |element| element.byte_width());
+                (width, alignment)
+            }
         }
     }
 }
@@ -6600,7 +6534,7 @@ fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     }
 }
 
-fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
+pub fn offset_field_pointer(base: CExpression, offset_bytes: u32) -> CExpression {
     if offset_bytes == 0 {
         return base;
     }
@@ -6767,6 +6701,24 @@ fn is_plain_struct_type(parsed_type: &ParsedType) -> bool {
     parsed_type.struct_name.is_some() && parsed_type.interface_type == InterfaceType::Int32
 }
 
+/// Scalar array fields supported by both aggregate copies and indexing.
+fn scalar_array_field(ty: &InterfaceType) -> Option<(InterfaceType, &u32)> {
+    let length = match ty {
+        InterfaceType::Int32Array(n)
+        | InterfaceType::Int128Array(n)
+        | InterfaceType::Int64Array(_, n)
+        | InterfaceType::UInt128Array(n)
+        | InterfaceType::UInt64Array(_, n)
+        | InterfaceType::CharArray(_, n)
+        | InterfaceType::UInt8Array(n)
+        | InterfaceType::Float32Array(n)
+        | InterfaceType::Float64Array(n)
+        | InterfaceType::PointerArray(_, _, n) => n,
+        _ => return None,
+    };
+    Some((ty.pointee_type()?, length))
+}
+
 fn zero_initializer_value(interface_type: InterfaceType) -> CExpression {
     match interface_type {
         InterfaceType::Float32 => CExpression::Float32Literal(0),
@@ -6878,9 +6830,7 @@ fn flatten_aggregate_layout(
             let nested_layout = structs
                 .get(nested_name)
                 .expect("embedded struct array field has a parsed layout");
-            let element_count = shape
-                .iter()
-                .try_fold(1u32, |count, length| count.checked_mul(*length))
+            let element_count = array_shape_element_count(shape)
                 .expect("validated embedded struct array field element count");
             for flat_index in 0..element_count {
                 let element_offset = field
@@ -7255,10 +7205,6 @@ enum GlobalArrayLength {
     Complete(Vec<u32>),
     /// The outer bound is omitted; the vector contains any known inner bounds.
     Incomplete(Vec<u32>),
-}
-
-fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
-    shape.iter().copied().try_fold(1u32, u32::checked_mul)
 }
 
 pub fn array_lengths_compatible(left: Option<u32>, right: Option<u32>) -> bool {
@@ -12654,20 +12600,7 @@ impl Parser {
 
             if parsed_type.is_volatile
                 && (array_shape.is_some()
-                    || matches!(
-                        interface_type,
-                        InterfaceType::Int8Array(_)
-                            | InterfaceType::Int16Array(_)
-                            | InterfaceType::CharArray(_, _)
-                            | InterfaceType::UInt8Array(_)
-                            | InterfaceType::UInt16Array(_)
-                            | InterfaceType::UInt32Array(_)
-                            | InterfaceType::Int128Array(_)
-                            | InterfaceType::Int64Array(_, _)
-                            | InterfaceType::UInt128Array(_)
-                            | InterfaceType::UInt64Array(_, _)
-                            | InterfaceType::Int32Array(_)
-                    ))
+                    || integer_array_element(interface_type.to_kernel_type()).is_some())
             {
                 return Err(
                     self.error_here("the small volatile model does not support volatile arrays")
@@ -13131,9 +13064,7 @@ impl Parser {
                     .expect("static scalar array suffix");
                 let (shape, initializer) = match dimensions {
                     GlobalArrayLength::Complete(shape) => {
-                        let length = shape
-                            .iter()
-                            .try_fold(1u32, |n, d| n.checked_mul(*d))
+                        let length = array_shape_element_count(&shape)
                             .ok_or_else(|| self.error_here("static array size overflows"))?;
                         let initializer = if self.peek() == Some(&Token::Equal) {
                             self.position += 1;
@@ -13182,9 +13113,7 @@ impl Parser {
                         }
                     }
                 };
-                let length = shape
-                    .iter()
-                    .try_fold(1u32, |n, d| n.checked_mul(*d))
+                let length = array_shape_element_count(&shape)
                     .ok_or_else(|| self.error_here("static array size overflows"))?;
                 self.variable_array_shapes
                     .insert(kernel_name.clone(), shape.clone());
@@ -13399,23 +13328,13 @@ impl Parser {
     ) -> Result<CStatement, CSyntaxError> {
         let mut stores = Vec::new();
         for field in layout.aggregate_fields() {
-            let (element_type, element_count) = match field.interface_type {
-                ty if ty.is_c_arithmetic() => (field.interface_type, 1),
-                InterfaceType::Int32Array(length) => (InterfaceType::Int32, length),
-                InterfaceType::Int64Array(rank, length) => (InterfaceType::Int64(rank), length),
-                InterfaceType::Int128Array(length) => (InterfaceType::Int128, length),
-                InterfaceType::UInt64Array(rank, length) => (InterfaceType::UInt64(rank), length),
-                InterfaceType::UInt128Array(length) => (InterfaceType::UInt128, length),
-                InterfaceType::CharArray(plain, length) => (InterfaceType::Char(plain), length),
-                InterfaceType::UInt8Array(length) => (InterfaceType::UInt8, length),
-                InterfaceType::Float32Array(length) => (InterfaceType::Float32, length),
-                InterfaceType::Float64Array(length) => (InterfaceType::Float64, length),
-                InterfaceType::PointerArray(element, rank, length) => {
-                    (pointer_array_element_type(element, rank), length)
-                }
-                // Callback fields also copy as one pointer, preserving the declared signature.
-                pointer if pointer.is_pointer() => (pointer, 1),
-                _ => unreachable!("validated struct value field shape"),
+            let ty = field.interface_type;
+            let (element_type, element_count) = if ty.is_c_arithmetic() || ty.is_pointer() {
+                (ty, 1)
+            } else {
+                let (element, length) =
+                    scalar_array_field(&ty).expect("validated struct value field shape");
+                (element, *length)
             };
             let element_signature = matches!(element_type, InterfaceType::FunctionPointer(_))
                 .then(|| {
@@ -18409,7 +18328,7 @@ impl Parser {
                         };
                         continue;
                     }
-                    if let Some(shape) = self.scalar_array_field_shape(&expression) {
+                    if let Some(shape) = Self::scalar_array_field_shape(&expression) {
                         let mut indexes = vec![first_index];
                         // A further subscript indexes the element, such as
                         // a string a pointer array holds.
@@ -18425,7 +18344,7 @@ impl Parser {
                                 indexes.len()
                             )));
                         }
-                        let offset = flatten_array_indices(indexes, &shape, false);
+                        let offset = flatten_array_indices(indexes, shape, false);
                         expression = self.index_expression(expression, offset);
                         continue;
                     }
@@ -18634,7 +18553,7 @@ impl Parser {
         ))
     }
 
-    fn scalar_array_field_shape(&self, expression: &CExpression) -> Option<Vec<u32>> {
+    fn scalar_array_field_shape(expression: &CExpression) -> Option<&[u32]> {
         let CExpression::Field {
             field_type,
             field_struct_name,
@@ -18644,25 +18563,17 @@ impl Parser {
         else {
             return None;
         };
-        let length = match field_type {
-            InterfaceType::Int32Array(length)
-            | InterfaceType::Int128Array(length)
-            | InterfaceType::Int64Array(_, length)
-            | InterfaceType::UInt128Array(length)
-            | InterfaceType::UInt64Array(_, length)
-            | InterfaceType::CharArray(_, length)
-            | InterfaceType::UInt8Array(length)
-            | InterfaceType::Float32Array(length)
-            | InterfaceType::Float64Array(length) => *length,
-            InterfaceType::PointerArray(_, _, length) => *length,
-            _ => return None,
-        };
+        let (_, length) = scalar_array_field(field_type)?;
         if field_struct_name.is_some()
             && !matches!(field_type, InterfaceType::PointerArray(_, _, _))
         {
             return None;
         }
-        Some(array_shape.clone().unwrap_or_else(|| vec![length]))
+        Some(
+            array_shape
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(length)),
+        )
     }
 
     fn expression_is_float(&self, expression: &CExpression) -> bool {

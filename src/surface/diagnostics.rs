@@ -6255,7 +6255,6 @@ fn diagnostic_c_type_byte_width(interface_type: InterfaceType, pointer_width: u3
         InterfaceType::Int16 | InterfaceType::UInt16 => 2,
         InterfaceType::Int32 | InterfaceType::UInt32 => 4,
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) => 8,
-        _ if interface_type.is_pointer() => i64::from(pointer_width),
         _ => i64::from(pointer_width),
     }
 }
@@ -6296,75 +6295,18 @@ pub(super) fn diagnostic_parameter_element_width(
         return width;
     }
     match parameter.interface_type() {
-        InterfaceType::Int128
-        | InterfaceType::UInt128
-        | InterfaceType::Int128Array(_)
-        | InterfaceType::UInt128Array(_) => 16,
-        InterfaceType::Parameter(_) => 0,
-        InterfaceType::Void => 0,
-        InterfaceType::Bool => 1,
-        InterfaceType::VoidPointer
-        | InterfaceType::VoidPointerPointer
-        | InterfaceType::Pointer
-        | InterfaceType::ParameterPointer(_) => 8,
-        InterfaceType::CharPointer(_)
-        | InterfaceType::CharArray(_, _)
-        | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => 1,
-        InterfaceType::Int8 | InterfaceType::Int8Array(_) => 1,
-        InterfaceType::Int16
-        | InterfaceType::UInt16
-        | InterfaceType::Int16Array(_)
-        | InterfaceType::UInt16Array(_) => 2,
-        InterfaceType::Int32
-        | InterfaceType::Char(_)
-        | InterfaceType::UInt8
-        | InterfaceType::UInt32
-        | InterfaceType::Int32Pointer
-        | InterfaceType::UInt32Pointer
-        | InterfaceType::Int32Array(_)
-        | InterfaceType::UInt32Array(_) => 4,
-        InterfaceType::Int64(_)
-        | InterfaceType::UInt64(_)
-        | InterfaceType::Int64Array(_, _)
-        | InterfaceType::UInt64Array(_, _) => 8,
-        InterfaceType::Float32 | InterfaceType::Float32Array(_) => 4,
-        InterfaceType::Float64 | InterfaceType::Float64Array(_) => 8,
-        InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => 8,
-        InterfaceType::Int16Pointer
-        | InterfaceType::UInt16Pointer
-        | InterfaceType::Int128Pointer
-        | InterfaceType::Int64Pointer(_)
-        | InterfaceType::UInt128Pointer
-        | InterfaceType::UInt64Pointer(_)
-        | InterfaceType::Int16PointerPointer
-        | InterfaceType::UInt16PointerPointer
-        | InterfaceType::Int32PointerPointer
-        | InterfaceType::CharPointerPointer(_)
-        | InterfaceType::UInt8PointerPointer
-        | InterfaceType::UInt32PointerPointer
-        | InterfaceType::Int128PointerPointer
-        | InterfaceType::Int64PointerPointer(_)
-        | InterfaceType::UInt128PointerPointer
-        | InterfaceType::UInt64PointerPointer(_)
-        | InterfaceType::Float32Pointer
-        | InterfaceType::Float64Pointer
-        | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer => 8,
-        InterfaceType::FunctionPointer(_) => 8,
-        InterfaceType::PointerArray(_, _, _) => 8,
-        // A slice is indexed by its element: `&bytes[k]`.
+        InterfaceType::Parameter(_)
+        | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)) => 0,
+        // Standalone byte values retain their promoted diagnostic width.
+        InterfaceType::Char(_) | InterfaceType::UInt8 => 4,
         InterfaceType::Slice(element) => {
-            use crate::kernel::SliceElement;
-            match element {
-                SliceElement::Int8 | SliceElement::UInt8 | SliceElement::Str => 1,
-                SliceElement::Int16 | SliceElement::UInt16 => 2,
-                SliceElement::Int32 | SliceElement::UInt32 | SliceElement::Float32 => 4,
-                SliceElement::Int64 | SliceElement::UInt64 | SliceElement::Float64 => 8,
-                SliceElement::Int128 | SliceElement::UInt128 => 16,
-                SliceElement::Parameter(_) => 0,
-            }
+            let ty = element
+                .thin_pointer_type()
+                .pointee_type()
+                .expect("slice element");
+            i64::from(ty.byte_width())
         }
+        ty => i64::from(ty.to_kernel_type().byte_width()),
     }
 }
 
@@ -8515,19 +8457,7 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
     }) {
         return None;
     }
-    let element_type = match value_type {
-        ProgramType::Int8Array(_) => ProgramType::Int8,
-        ProgramType::UInt8Array(_) => ProgramType::UInt8,
-        ProgramType::Int16Array(_) => ProgramType::Int16,
-        ProgramType::UInt16Array(_) => ProgramType::UInt16,
-        ProgramType::Int32Array(_) => ProgramType::Int32,
-        ProgramType::UInt32Array(_) => ProgramType::UInt32,
-        ProgramType::Int64Array(_) => ProgramType::Int64,
-        ProgramType::UInt64Array(_) => ProgramType::UInt64,
-        ProgramType::Int128Array(_) => ProgramType::Int128,
-        ProgramType::UInt128Array(_) => ProgramType::UInt128,
-        _ => return None,
-    };
+    let element_type = crate::languages::interface::integer_array_element(*value_type)?;
     let index = crate::surface::lowering::contract_expression_as_program_expression(index)?;
     let pointer = ProgramExpression::Add(
         Box::new(ProgramExpression::Cast {

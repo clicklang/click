@@ -2215,15 +2215,10 @@ impl ProgramType {
     /// The LP64 alignment of an object of this type: scalar and pointer
     /// widths, or the element width of an array.
     pub(crate) fn abi_alignment(self) -> u32 {
-        match self {
-            Self::Int32Array(_) | Self::UInt32Array(_) | Self::Float32Array(_) => 4,
-            Self::UInt8Array(_) => 1,
-            Self::Int8Array(_) => 1,
-            Self::Int16Array(_) | Self::UInt16Array(_) => 2,
-            Self::Int64Array(_) | Self::UInt64Array(_) | Self::Float64Array(_) => 8,
-            Self::PointerArray(_, _) => 8,
-            Self::Int128 | Self::UInt128 | Self::Int128Array(_) | Self::UInt128Array(_) => 16,
-            scalar => scalar.byte_width().min(C_POINTER_BYTE_WIDTH),
+        let element = self.array_element_type().unwrap_or(self);
+        match element {
+            Self::Int128 | Self::UInt128 => 16,
+            _ => element.byte_width().min(C_POINTER_BYTE_WIDTH),
         }
     }
 
@@ -2275,17 +2270,11 @@ impl ProgramType {
             Self::Float32PointerPointer => C_POINTER_BYTE_WIDTH,
             Self::Float64PointerPointer => C_POINTER_BYTE_WIDTH,
             Self::FunctionPointer(_) => C_POINTER_BYTE_WIDTH,
-            Self::Int32Array(length) => length.saturating_mul(4),
-            Self::UInt8Array(length) => length,
-            Self::Int8Array(length) => length,
-            Self::Int16Array(length) | Self::UInt16Array(length) => length.saturating_mul(2),
-            Self::UInt32Array(length) => length.saturating_mul(4),
-            Self::Int64Array(length) | Self::UInt64Array(length) => length.saturating_mul(8),
-            Self::Float32Array(length) => length.saturating_mul(4),
-            Self::Float64Array(length) => length.saturating_mul(8),
-            Self::Int128Array(length) | Self::UInt128Array(length) => length.saturating_mul(16),
-            Self::PointerArray(_, length) => length.saturating_mul(C_POINTER_BYTE_WIDTH),
             Self::SlicePointer(_) => WIDE_POINTER_BYTE_WIDTH,
+            array => {
+                let (element, length) = array.array_elements().expect("remaining type is an array");
+                length.saturating_mul(element.byte_width())
+            }
         }
     }
 
