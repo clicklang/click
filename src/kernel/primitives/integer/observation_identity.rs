@@ -277,7 +277,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             }
             let normalized = match term.node() {
                 KernelTermNode::Match(matched) => {
-                    let root = matched.observation_identity(&get).into_term();
+                    let root = matched.observation_identity(get).into_term();
                     if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) {
                         root.with_machine_observation_type(format)
                     } else { root }

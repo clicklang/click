@@ -2755,7 +2755,7 @@ pub(super) fn evaluate_program_enum_field_paths(
                 // contract's `t.0` is.
                 if known.is_none()
                     && !term.algebraic_type.is_rigid()
-                    && matches!(term.algebraic_type.variants().as_ref(), [only] if only.name == variant)
+                    && matches!(term.algebraic_type.variants(), [only] if only.name == variant)
                     && let Some(field) = crate::kernel::spec::one_variant_field_match(
                         state,
                         term,

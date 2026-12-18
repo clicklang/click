@@ -3887,7 +3887,7 @@ pub(in crate::kernel) fn one_variant_field_match(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<SpecValue>> {
-    let [variant] = term.algebraic_type.variants().as_ref() else {
+    let [variant] = term.algebraic_type.variants() else {
         return Ok(None);
     };
     if index >= variant.fields.len() {
