@@ -330,57 +330,52 @@ const LANGUAGE: &str = "c";
 
 /// The envelope entry recording `lock`. A source's inputs are its own digest,
 /// keyed by its path, and the digests of the headers the compiler opened.
-fn lock_entry(lock: &Lock) -> Entry {
-    let sources = lock
-        .sources
-        .iter()
-        .map(|locked| {
-            let mut inputs = locked.dependencies.clone();
-            inputs.insert(locked.path.clone(), locked.source_sha256.clone());
-            (
-                locked.logical_source.clone(),
-                SourceParts {
-                    inputs,
-                    artifact: envelope::Artifact {
-                        path: locked.artifact.clone(),
-                        sha256: locked.artifact_sha256.clone(),
-                        bytes: locked.artifact_bytes,
-                    },
+fn lock_entry(lock: Lock) -> Entry {
+    let mut sources = BTreeMap::new();
+    let mut section_sources = Vec::with_capacity(lock.sources.len());
+    for locked in lock.sources {
+        let mut inputs = locked.dependencies;
+        inputs.insert(locked.path.clone(), locked.source_sha256);
+        sources.insert(
+            locked.logical_source.clone(),
+            SourceParts {
+                inputs,
+                artifact: envelope::Artifact {
+                    path: locked.artifact,
+                    sha256: locked.artifact_sha256,
+                    bytes: locked.artifact_bytes,
                 },
-            )
-        })
-        .collect();
+            },
+        );
+        section_sources.push(SectionSource {
+            logical_source: locked.logical_source,
+            path: locked.path,
+            args: locked.args,
+            functions: locked.functions,
+            local_dependencies: locked.local_dependencies,
+            unit_dependencies: locked.unit_dependencies,
+            click_headers: locked.click_headers,
+        });
+    }
     let section = Section {
         schema: lock.schema,
-        target: lock.target.clone(),
-        mode: lock.mode.clone(),
-        compiler_path: lock.compiler_path.clone(),
-        working_directory: lock.working_directory.clone(),
-        config_directory: lock.config_directory.clone(),
-        option_profile: lock.option_profile.clone(),
-        click_header_catalog_sha256: lock.click_header_catalog_sha256.clone(),
-        unit_directory: lock.unit_directory.clone(),
-        toolchain: lock.toolchain.clone(),
-        sources: lock
-            .sources
-            .iter()
-            .map(|locked| SectionSource {
-                logical_source: locked.logical_source.clone(),
-                path: locked.path.clone(),
-                args: locked.args.clone(),
-                functions: locked.functions.clone(),
-                local_dependencies: locked.local_dependencies.clone(),
-                unit_dependencies: locked.unit_dependencies.clone(),
-                click_headers: locked.click_headers.clone(),
-            })
-            .collect(),
+        target: lock.target,
+        mode: lock.mode,
+        compiler_path: lock.compiler_path,
+        working_directory: lock.working_directory,
+        config_directory: lock.config_directory,
+        option_profile: lock.option_profile,
+        click_header_catalog_sha256: lock.click_header_catalog_sha256,
+        unit_directory: lock.unit_directory,
+        toolchain: lock.toolchain,
+        sources: section_sources,
     };
     Entry::new(
         LANGUAGE,
-        lock.config_sha256.clone(),
+        lock.config_sha256,
         envelope::Frontend {
             name: "gcc".into(),
-            identity: lock.invocation_sha256.clone(),
+            identity: lock.invocation_sha256,
         },
         sources,
         serde_json::to_value(section).expect("a C lock section serializes"),
@@ -537,7 +532,7 @@ pub(crate) fn prepare_unit(
     let (lock, artifacts) = build_lock(&config).map_err(bounded_error)?;
     let lock = portable_lock(&config, lock)?;
     let value =
-        serde_json::to_value(lock_entry(&lock)).map_err(|e| format!("encode import lock: {e}"))?;
+        serde_json::to_value(lock_entry(lock)).map_err(|e| format!("encode import lock: {e}"))?;
     Ok((value, artifacts))
 }
 
@@ -638,7 +633,7 @@ fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config, String> 
 }
 
 fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, String> {
-    validate_lock_shape(lock, config)?;
+    let locked_by_name = validate_lock_shape(lock, config)?;
     if lock.option_profile != config.option_profile {
         return Err("import lock option profile does not match the import config".into());
     }
@@ -673,18 +668,14 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
             config.target.name()
         ));
     }
-    let locked_by_name = lock
-        .sources
-        .iter()
-        .map(|source| (source.logical_source.as_str(), source))
-        .collect::<BTreeMap<_, _>>();
+    let mut header_digests = None;
     let mut prepared = Vec::with_capacity(config.sources.len());
     let mut artifact_bytes = 0usize;
     for source in &config.sources {
         let locked = locked_by_name
             .get(source.logical_source.as_str())
             .ok_or_else(|| format!("lock has no source `{}`", source.logical_source))?;
-        validate_locked_source(source, locked, config, lock)?;
+        validate_locked_source(source, locked, config, lock, &mut header_digests)?;
         let artifact_path = resolve_artifact(config, &source.artifact)?;
         let existing = read_stable(
             &artifact_path,
@@ -711,25 +702,20 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
             CSourceMap::decode(text)?
         };
         if source.projection.is_some() {
-            let projection = if native_roots {
-                super::projection::project_dependency_closure_with_options(
-                    &clean,
-                    &map,
-                    &source.functions,
-                    true,
-                    has_switch(&source.args, "-fvisibility=hidden"),
+            clean = super::projection::project_dependency_closure_with_options(
+                &clean,
+                &map,
+                &source.functions,
+                native_roots,
+                native_roots && has_switch(&source.args, "-fvisibility=hidden"),
+            )
+            .map_err(|reason| {
+                format!(
+                    "dependency-closure projection of `{}`: {reason}",
+                    source.logical_source
                 )
-            } else {
-                super::projection::project_dependency_closure(&clean, &map, &source.functions)
-            };
-            clean = projection
-                .map_err(|reason| {
-                    format!(
-                        "dependency-closure projection of `{}`: {reason}",
-                        source.logical_source
-                    )
-                })?
-                .text;
+            })?
+            .text;
         }
         prepared.push(PreparedCImport {
             inner: Arc::new(PreparedInner {
@@ -762,22 +748,26 @@ fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String
         results.push((source, result));
     }
     verify_roots(&context)?;
+    let config_directory = fs::canonicalize(&config.config_directory)
+        .map_err(|error| format!("resolve project root: {error}"))?;
     let mut locked = Vec::with_capacity(results.len());
-    for (source, result) in &results {
+    let mut artifacts = Vec::with_capacity(results.len());
+    for (source, result) in results {
         locked.push(LockedSource {
             logical_source: source.logical_source.clone(),
             path: source.path.clone(),
             args: source.args.clone(),
             functions: source.functions.clone(),
             artifact: source.artifact.clone(),
-            source_sha256: result.source_sha256.clone(),
+            source_sha256: result.source_sha256,
             artifact_sha256: hex_digest(&result.artifact),
             artifact_bytes: result.artifact.len(),
-            dependencies: result.dependencies.clone(),
-            local_dependencies: result.local_dependencies.clone(),
-            unit_dependencies: result.unit_dependencies.clone(),
-            click_headers: result.click_headers.clone(),
+            dependencies: result.dependencies,
+            local_dependencies: result.local_dependencies,
+            unit_dependencies: result.unit_dependencies,
+            click_headers: result.click_headers,
         });
+        artifacts.push((resolve_artifact(config, &source.artifact)?, result.artifact));
     }
     let lock = Lock {
         schema: LOCK_SCHEMA,
@@ -786,24 +776,17 @@ fn build_lock(config: &Config) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), String
         mode: config.target.mode().to_string(),
         compiler_path: config.compiler.to_string_lossy().into_owned(),
         working_directory: config.working_directory.clone(),
-        config_directory: fs::canonicalize(&config.config_directory)
-            .map_err(|error| format!("resolve project root: {error}"))?
-            .to_string_lossy()
-            .into_owned(),
-        invocation_sha256: context.invocation_sha256.clone(),
+        config_directory: config_directory.to_string_lossy().into_owned(),
+        invocation_sha256: context.invocation_sha256,
         option_profile: config.option_profile.clone(),
         click_header_catalog_sha256: Some(click_headers.catalog_sha256.clone()),
         unit_directory: config
             .unit_directory
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
-        toolchain: context.toolchain.clone(),
+        toolchain: context.toolchain,
         sources: locked,
     };
-    let mut artifacts = Vec::with_capacity(results.len());
-    for (source, result) in results {
-        artifacts.push((resolve_artifact(config, &source.artifact)?, result.artifact));
-    }
     Ok((lock, artifacts))
 }
 
@@ -945,43 +928,27 @@ fn preprocess(context: &Context<'_>, source: &SourceConfig) -> Result<Preprocess
     )?;
     let artifact = rewrite_click_header_markers(output.stdout, context.click_headers)?;
     let source_sha256 = file_digest(&source_path)?;
-    let local_dependencies = local_dependencies(context.config, &dependencies)?;
-    let unit_dependencies = unit_dependencies(context.config, &dependencies);
-    let result = Preprocessed {
+    let project_root = fs::canonicalize(&context.config.config_directory)
+        .map_err(|error| format!("resolve project root: {error}"))?;
+    Ok(Preprocessed {
+        local_dependencies: relative_dependencies(&dependencies, Some(&project_root)),
+        unit_dependencies: relative_dependencies(
+            &dependencies,
+            context.config.unit_directory.as_deref(),
+        ),
         artifact,
         dependencies,
-        local_dependencies,
-        unit_dependencies,
         click_headers,
         source_sha256,
-    };
-    Ok(result)
+    })
 }
 
-fn local_dependencies(
-    config: &Config,
+/// Project the recorded paths under a project or external unit root.
+fn relative_dependencies(
     dependencies: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, String> {
-    let root = fs::canonicalize(&config.config_directory)
-        .map_err(|error| format!("resolve project root: {error}"))?;
-    Ok(dependencies
-        .iter()
-        .filter_map(|(path, digest)| {
-            Path::new(path)
-                .strip_prefix(&root)
-                .ok()
-                .map(|relative| (relative.to_string_lossy().into_owned(), digest.clone()))
-        })
-        .collect())
-}
-
-/// The dependencies under a unit root outside the project directory,
-/// relative to that root.
-fn unit_dependencies(
-    config: &Config,
-    dependencies: &BTreeMap<String, String>,
+    root: Option<&Path>,
 ) -> BTreeMap<String, String> {
-    let Some(root) = &config.unit_directory else {
+    let Some(root) = root else {
         return BTreeMap::new();
     };
     dependencies
@@ -1000,8 +967,8 @@ fn validate_locked_source(
     locked: &LockedSource,
     config: &Config,
     lock: &Lock,
+    header_digests: &mut Option<BTreeMap<&'static str, String>>,
 ) -> Result<(), String> {
-    let preparation_root = lock.config_directory.as_str();
     if locked.logical_source != source.logical_source
         || locked.path != source.path
         || locked.args != source.args
@@ -1020,32 +987,17 @@ fn validate_locked_source(
             source_path.display()
         ));
     }
-    let projected = locked
-        .dependencies
-        .iter()
-        .filter_map(|(path, digest)| {
-            Path::new(path)
-                .strip_prefix(preparation_root)
-                .ok()
-                .map(|relative| (relative.to_string_lossy().into_owned(), digest.clone()))
-        })
-        .collect::<BTreeMap<_, _>>();
+    let projected = relative_dependencies(
+        &locked.dependencies,
+        Some(Path::new(&lock.config_directory)),
+    );
     if projected != locked.local_dependencies {
         return Err("local dependency inventory differs from the import lock".into());
     }
-    let unit_projected = match &lock.unit_directory {
-        Some(root) => locked
-            .dependencies
-            .iter()
-            .filter_map(|(path, digest)| {
-                Path::new(path)
-                    .strip_prefix(root)
-                    .ok()
-                    .map(|relative| (relative.to_string_lossy().into_owned(), digest.clone()))
-            })
-            .collect::<BTreeMap<_, _>>(),
-        None => BTreeMap::new(),
-    };
+    let unit_projected = relative_dependencies(
+        &locked.dependencies,
+        lock.unit_directory.as_deref().map(Path::new),
+    );
     if unit_projected != locked.unit_dependencies {
         return Err("unit dependency inventory differs from the import lock".into());
     }
@@ -1079,11 +1031,8 @@ fn validate_locked_source(
         }
     }
     if !locked.click_headers.is_empty() {
-        let current = system_headers::compiler_import_headers(config.c_target())
-            .into_iter()
-            .filter(|header| header.kind == HeaderKind::Modeled)
-            .map(|header| (header.name, system_headers::text_digest(&header.text)))
-            .collect::<BTreeMap<_, _>>();
+        let current = header_digests
+            .get_or_insert_with(|| system_headers::modeled_header_digests(config.c_target()));
         for (name, digest) in &locked.click_headers {
             if current.get(name.as_str()) != Some(digest) {
                 return Err(format!(
@@ -2166,7 +2115,10 @@ fn unique_temp_path(prefix: &str, suffix: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("reserve temporary compiler input: {e}"))?;
     Ok(path)
 }
-fn validate_lock_shape(lock: &Lock, config: &Config) -> Result<(), String> {
+fn validate_lock_shape<'a>(
+    lock: &'a Lock,
+    config: &Config,
+) -> Result<BTreeMap<&'a str, &'a LockedSource>, String> {
     if lock.target != CTarget::TRIPLE || lock.mode != config.target.mode() {
         return Err(format!(
             "the import lock was not prepared for target {}; run `click capture` to prepare it again",
@@ -2176,13 +2128,16 @@ fn validate_lock_shape(lock: &Lock, config: &Config) -> Result<(), String> {
     if lock.schema != LOCK_SCHEMA || lock.click_header_catalog_sha256.is_none() {
         return Err("import lock schema or target does not match config".into());
     }
-    let mut names = HashSet::new();
+    let mut by_name = BTreeMap::new();
     for source in &lock.sources {
-        if !names.insert(&source.logical_source) {
+        if by_name
+            .insert(source.logical_source.as_str(), source)
+            .is_some()
+        {
             return Err(format!("duplicate lock source {}", source.logical_source));
         }
     }
-    Ok(())
+    Ok(by_name)
 }
 fn file_digest(path: &Path) -> Result<String, String> {
     let mut file = open_regular(path, "input", Leaf::Follow)?;
@@ -2337,16 +2292,17 @@ pub fn external_unit_lock(
         toolchain,
         sources: vec![locked],
     };
+    let metadata = serde_json::to_value(&lock).unwrap();
     fs::write(
         proofs.join(crate::project::LOCK_NAME),
         serde_json::to_vec(&serde_json::json!({
             "schema": 1,
-            "units": {"up": {"language": "c", "lock": lock_entry(&lock)}}
+            "units": {"up": {"language": "c", "lock": lock_entry(lock)}}
         }))
         .unwrap(),
     )
     .unwrap();
-    serde_json::to_value(&lock).unwrap()
+    metadata
 }
 
 /// Check the private lock metadata before testing the relocated program.
