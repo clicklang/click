@@ -247,12 +247,6 @@ struct SourceAnalysis {
     header_guard_define_line: Option<usize>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum SignificantLine {
-    Code,
-    Directive(SourceDirective),
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ConditionalTruth {
     True,
@@ -264,7 +258,6 @@ enum ConditionalTruth {
 struct ConditionalFrame {
     parent_active: ConditionalTruth,
     branch_taken: ConditionalTruth,
-    else_seen: bool,
 }
 
 /// Returns the normalized project-local headers directly included by a source.
@@ -522,68 +515,18 @@ fn expand_source<'a>(
             continue;
         };
         match directive {
-            SourceDirective::ConditionalStart(condition) => {
-                if active != ConditionalTruth::False
-                    && let Conditional::Unsupported(expression) = condition
-                {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                }
-                let condition_active = if active == ConditionalTruth::False {
-                    ConditionalTruth::False
-                } else {
-                    evaluate_condition(condition, "if", macros, defined_macros)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?
-                };
-                conditional_stack.push(ConditionalFrame {
-                    parent_active: active,
-                    branch_taken: condition_active,
-                    else_seen: false,
-                });
-                active = and_truth(active, condition_active);
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::ConditionalElif(condition) => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                let previous_branch_taken = frame.branch_taken;
-                let condition_active = if frame.parent_active == ConditionalTruth::False
-                    || previous_branch_taken == ConditionalTruth::True
-                {
-                    ConditionalTruth::False
-                } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                } else {
-                    evaluate_condition(condition, "elif", macros, defined_macros)
-                        .map_err(|message| CSourceError::new(source_path, line_number, message))?
-                };
-                let branch_active =
-                    and_truth(negate_truth(previous_branch_taken), condition_active);
-                frame.branch_taken = or_truth(previous_branch_taken, condition_active);
-                active = and_truth(frame.parent_active, branch_active);
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::ConditionalElse => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                frame.else_seen = true;
-                active = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
-                push_blank_line(expanded, line_map);
-            }
-            SourceDirective::ConditionalEnd => {
-                let Some(frame) = conditional_stack.pop() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                active = frame.parent_active;
+            SourceDirective::ConditionalStart(_)
+            | SourceDirective::ConditionalElif(_)
+            | SourceDirective::ConditionalElse
+            | SourceDirective::ConditionalEnd => {
+                active = advance_conditional(
+                    directive,
+                    &mut conditional_stack,
+                    active,
+                    source_path,
+                    line_number,
+                    |condition, name| evaluate_condition(condition, name, macros, defined_macros),
+                )?;
                 push_blank_line(expanded, line_map);
             }
             SourceDirective::Include(include) if active != ConditionalTruth::False => {
@@ -748,73 +691,25 @@ fn collect_local_include_paths(
     let mut may_have_external_macros = false;
     for (&line_number, directive) in &analysis.directives {
         match directive {
-            SourceDirective::ConditionalStart(condition) => {
-                if active != ConditionalTruth::False
-                    && let Conditional::Unsupported(expression) = condition
-                {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                }
-                let condition_active = if active == ConditionalTruth::False {
-                    ConditionalTruth::False
-                } else {
-                    evaluate_condition_for_discovery(
-                        condition,
-                        &macros,
-                        &defined_macros,
-                        may_have_external_macros,
-                    )
-                };
-                conditional_stack.push(ConditionalFrame {
-                    parent_active: active,
-                    branch_taken: condition_active,
-                    else_seen: false,
-                });
-                active = and_truth(active, condition_active);
-            }
-            SourceDirective::ConditionalElif(condition) => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                let previous_branch_taken = frame.branch_taken;
-                let condition_active = if frame.parent_active == ConditionalTruth::False
-                    || previous_branch_taken == ConditionalTruth::True
-                {
-                    ConditionalTruth::False
-                } else if let Conditional::Unsupported(expression) = condition {
-                    return Err(CSourceError::unsupported(
-                        source_path,
-                        line_number,
-                        unsupported_condition_message(expression),
-                    ));
-                } else {
-                    evaluate_condition_for_discovery(
-                        condition,
-                        &macros,
-                        &defined_macros,
-                        may_have_external_macros,
-                    )
-                };
-                let branch_active =
-                    and_truth(negate_truth(previous_branch_taken), condition_active);
-                frame.branch_taken = or_truth(previous_branch_taken, condition_active);
-                active = and_truth(frame.parent_active, branch_active);
-            }
-            SourceDirective::ConditionalElse => {
-                let Some(frame) = conditional_stack.last_mut() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                frame.else_seen = true;
-                active = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
-            }
-            SourceDirective::ConditionalEnd => {
-                let Some(frame) = conditional_stack.pop() else {
-                    unreachable!("analyze_source validates conditional structure")
-                };
-                active = frame.parent_active;
+            SourceDirective::ConditionalStart(_)
+            | SourceDirective::ConditionalElif(_)
+            | SourceDirective::ConditionalElse
+            | SourceDirective::ConditionalEnd => {
+                active = advance_conditional(
+                    directive,
+                    &mut conditional_stack,
+                    active,
+                    source_path,
+                    line_number,
+                    |condition, _| {
+                        Ok(evaluate_condition_for_discovery(
+                            condition,
+                            &macros,
+                            &defined_macros,
+                            may_have_external_macros,
+                        ))
+                    },
+                )?;
             }
             SourceDirective::Include(include) if active != ConditionalTruth::False => {
                 if active == ConditionalTruth::True {
@@ -933,6 +828,68 @@ fn collect_local_include_paths(
     Ok(includes)
 }
 
+// Structure is validated before either pass. Only evaluate reachable branches,
+// including branches whose activity is still unknown during include discovery.
+fn advance_conditional(
+    directive: &SourceDirective,
+    stack: &mut Vec<ConditionalFrame>,
+    active: ConditionalTruth,
+    path: &str,
+    line: usize,
+    evaluate: impl FnOnce(&Conditional, &str) -> Result<ConditionalTruth, String>,
+) -> Result<ConditionalTruth, CSourceError> {
+    let test = |condition: &Conditional, name: &str| {
+        if let Conditional::Unsupported(expression) = condition {
+            return Err(CSourceError::unsupported(
+                path,
+                line,
+                unsupported_condition_message(expression),
+            ));
+        }
+        evaluate(condition, name).map_err(|message| CSourceError::new(path, line, message))
+    };
+    Ok(match directive {
+        SourceDirective::ConditionalStart(condition) => {
+            let taken = if active == ConditionalTruth::False {
+                ConditionalTruth::False
+            } else {
+                test(condition, "if")?
+            };
+            stack.push(ConditionalFrame {
+                parent_active: active,
+                branch_taken: taken,
+            });
+            and_truth(active, taken)
+        }
+        SourceDirective::ConditionalElif(condition) => {
+            let frame = stack.last_mut().expect("validated #elif");
+            let available = and_truth(frame.parent_active, negate_truth(frame.branch_taken));
+            if available == ConditionalTruth::False {
+                return Ok(ConditionalTruth::False);
+            }
+            let taken = test(condition, "elif")?;
+            frame.branch_taken = or_truth(frame.branch_taken, taken);
+            and_truth(available, taken)
+        }
+        SourceDirective::ConditionalElse => {
+            let frame = stack.last().expect("validated #else");
+            and_truth(frame.parent_active, negate_truth(frame.branch_taken))
+        }
+        SourceDirective::ConditionalEnd => stack.pop().expect("validated #endif").parent_active,
+        _ => unreachable!("expected a conditional directive"),
+    })
+}
+
+fn defined_truth(defined: bool, may_have_external_macros: bool) -> ConditionalTruth {
+    if defined {
+        ConditionalTruth::True
+    } else if may_have_external_macros {
+        ConditionalTruth::Unknown
+    } else {
+        ConditionalTruth::False
+    }
+}
+
 fn evaluate_condition(
     condition: &Conditional,
     directive_name: &str,
@@ -963,21 +920,13 @@ fn evaluate_condition(
                 )
             })
         }
-        Conditional::Ifdef(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::True
-        } else {
-            ConditionalTruth::False
-        }),
-        Conditional::Ifndef(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::False
-        } else {
-            ConditionalTruth::True
-        }),
-        Conditional::Defined(name) => Ok(if defined_macros.contains(name) {
-            ConditionalTruth::True
-        } else {
-            ConditionalTruth::False
-        }),
+        Conditional::Ifdef(name) | Conditional::Defined(name) => {
+            Ok(defined_truth(defined_macros.contains(name), false))
+        }
+        Conditional::Ifndef(name) => Ok(negate_truth(defined_truth(
+            defined_macros.contains(name),
+            false,
+        ))),
         Conditional::Not(condition) => {
             evaluate_condition(condition, directive_name, macros, defined_macros).map(negate_truth)
         }
@@ -1024,6 +973,14 @@ fn evaluate_condition_for_discovery(
     defined_macros: &BTreeSet<String>,
     may_have_external_macros: bool,
 ) -> ConditionalTruth {
+    let eval = |term: &Conditional| {
+        evaluate_condition_for_discovery(term, macros, defined_macros, may_have_external_macros)
+    };
+    let operand = |term: &Conditional| {
+        comparison_operand_for_discovery(term, macros, defined_macros, may_have_external_macros)
+    };
+    let defined =
+        |name: &str| defined_truth(defined_macros.contains(name), may_have_external_macros);
     match condition {
         Conditional::Literal(value) => {
             if *value {
@@ -1044,100 +1001,24 @@ fn evaluate_condition_for_discovery(
                     .unwrap_or(ConditionalTruth::Unknown)
             }
         }
-        Conditional::Ifdef(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::True
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::False
-            }
-        }
-        Conditional::Ifndef(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::False
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::True
-            }
-        }
-        Conditional::Defined(name) => {
-            if defined_macros.contains(name) {
-                ConditionalTruth::True
-            } else if may_have_external_macros {
-                ConditionalTruth::Unknown
-            } else {
-                ConditionalTruth::False
-            }
-        }
-        Conditional::Not(condition) => negate_truth(evaluate_condition_for_discovery(
-            condition,
-            macros,
-            defined_macros,
-            may_have_external_macros,
-        )),
-        Conditional::And(left, right) => {
-            let left = evaluate_condition_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            );
-            if left == ConditionalTruth::False {
-                ConditionalTruth::False
-            } else {
-                let right = evaluate_condition_for_discovery(
-                    right,
-                    macros,
-                    defined_macros,
-                    may_have_external_macros,
-                );
-                and_truth(left, right)
-            }
-        }
-        Conditional::Or(left, right) => {
-            let left = evaluate_condition_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            );
-            if left == ConditionalTruth::True {
-                ConditionalTruth::True
-            } else {
-                let right = evaluate_condition_for_discovery(
-                    right,
-                    macros,
-                    defined_macros,
-                    may_have_external_macros,
-                );
-                or_truth(left, right)
-            }
-        }
+        Conditional::Ifdef(name) | Conditional::Defined(name) => defined(name),
+        Conditional::Ifndef(name) => negate_truth(defined(name)),
+        Conditional::Not(condition) => negate_truth(eval(condition)),
+        Conditional::And(left, right) => match eval(left) {
+            ConditionalTruth::False => ConditionalTruth::False,
+            left => and_truth(left, eval(right)),
+        },
+        Conditional::Or(left, right) => match eval(left) {
+            ConditionalTruth::True => ConditionalTruth::True,
+            left => or_truth(left, eval(right)),
+        },
         Conditional::Comparison {
             left,
             operator,
             right,
-        } => {
-            let Some(left) = comparison_operand_for_discovery(
-                left,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            ) else {
-                return ConditionalTruth::Unknown;
-            };
-            let Some(right) = comparison_operand_for_discovery(
-                right,
-                macros,
-                defined_macros,
-                may_have_external_macros,
-            ) else {
-                return ConditionalTruth::Unknown;
-            };
-            compare_values(left, *operator, right)
-        }
+        } => operand(left)
+            .and_then(|left| operand(right).map(|right| compare_values(left, *operator, right)))
+            .unwrap_or(ConditionalTruth::Unknown),
         Conditional::Unsupported(_) => ConditionalTruth::Unknown,
     }
 }
@@ -1197,12 +1078,10 @@ fn comparison_operand_for_discovery(
             }
         }
         Conditional::Defined(name) => {
-            if defined_macros.contains(name) {
-                Some(1)
-            } else if may_have_external_macros {
-                None
-            } else {
-                Some(0)
+            match defined_truth(defined_macros.contains(name), may_have_external_macros) {
+                ConditionalTruth::True => Some(1),
+                ConditionalTruth::False => Some(0),
+                ConditionalTruth::Unknown => None,
             }
         }
         _ => None,
@@ -1253,33 +1132,40 @@ fn negate_truth(value: ConditionalTruth) -> ConditionalTruth {
 
 fn analyze_source(source_path: &str, source: &str) -> Result<SourceAnalysis, CSourceError> {
     let mut directives = BTreeMap::new();
-    let mut significant = Vec::new();
-    let mut directive_comments = false;
-    let mut content_comments = false;
-
+    // Only the first two and final significant lines determine the guard.
+    let (mut first, mut second, mut last) = (None, None, None);
+    let mut in_comment = false;
     for (index, line) in source.lines().enumerate() {
-        let line_number = index + 1;
-        let has_code = line_has_non_comment_content(line, &mut content_comments);
-        let directive = parse_directive(source_path, line_number, line, &mut directive_comments)?;
-        if let Some(directive) = directive {
-            significant.push(SignificantLine::Directive(directive.clone()));
-            directives.insert(line_number, directive);
-        } else if has_code {
-            significant.push(SignificantLine::Code);
+        let Some(content) = leading_content(line, &mut in_comment) else {
+            continue;
+        };
+        let number = index + 1;
+        if let Some(text) = content.strip_prefix('#') {
+            let directive = parse_directive(source_path, number, text.trim_start())?;
+            let pragma = matches!(directive, SourceDirective::PragmaOnce);
+            directives.insert(number, directive);
+            if pragma {
+                continue;
+            }
+        }
+        if first.is_none() {
+            first = Some(number);
+        } else if second.is_none() {
+            second = Some(number);
+        } else {
+            last = Some(number);
         }
     }
     validate_conditional_structure(source_path, &directives)?;
-
-    let framing: Vec<&SignificantLine> = significant
-        .iter()
-        .filter(|line| {
-            !matches!(
-                line,
-                SignificantLine::Directive(SourceDirective::PragmaOnce)
-            )
-        })
-        .collect();
-    let header_guard_define_line = header_guard_shape(&framing, &directives);
+    let at = |line: Option<usize>| line.and_then(|n| directives.get(&n));
+    let header_guard_define_line = match (at(first), at(second), at(last)) {
+        (
+            Some(SourceDirective::ConditionalStart(Conditional::Ifndef(start))),
+            Some(SourceDirective::HeaderGuardDefine(define)),
+            Some(SourceDirective::ConditionalEnd),
+        ) if start == define => second,
+        _ => None,
+    };
 
     Ok(SourceAnalysis {
         directives,
@@ -1348,57 +1234,19 @@ fn validate_conditional_structure(
     Ok(())
 }
 
-fn header_guard_shape(
-    framing: &[&SignificantLine],
-    directives: &BTreeMap<usize, SourceDirective>,
-) -> Option<usize> {
-    let valid = framing.len() >= 3
-        && matches!(
-            framing[0],
-            SignificantLine::Directive(SourceDirective::ConditionalStart(Conditional::Ifndef(_)))
-        )
-        && matches!(
-            framing[1],
-            SignificantLine::Directive(SourceDirective::HeaderGuardDefine(_))
-        )
-        && matches!(
-            framing.last(),
-            Some(SignificantLine::Directive(SourceDirective::ConditionalEnd))
-        )
-        && match (framing[0], framing[1]) {
-            (
-                SignificantLine::Directive(SourceDirective::ConditionalStart(Conditional::Ifndef(
-                    start,
-                ))),
-                SignificantLine::Directive(SourceDirective::HeaderGuardDefine(define)),
-            ) => start == define,
-            _ => false,
-        };
-    if !valid {
-        return None;
-    }
-
-    directives.iter().find_map(|(line, directive)| {
-        matches!(directive, SourceDirective::HeaderGuardDefine(_)).then_some(*line)
-    })
-}
-
 fn parse_directive(
     source_path: &str,
     line_number: usize,
-    line: &str,
-    in_block_comment: &mut bool,
-) -> Result<Option<SourceDirective>, CSourceError> {
-    let Some(directive) = directive_text(line, in_block_comment) else {
-        return Ok(None);
+    directive: &str,
+) -> Result<SourceDirective, CSourceError> {
+    let keyword = |word: &str| {
+        directive.strip_prefix(word).filter(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|ch| !is_identifier_continue(ch))
+        })
     };
-    let directive = directive.trim_start();
-    if let Some(rest) = directive.strip_prefix("include")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("include") {
         let rest = rest.trim_start();
         let Some(rest) = rest.strip_prefix('"') else {
             if rest.starts_with('<') {
@@ -1419,7 +1267,7 @@ fn parse_directive(
                 }
                 // Whether the target models the header is decided where the
                 // include is expanded, so the refusal can name the target.
-                return Ok(Some(SourceDirective::SystemInclude(header.to_string())));
+                return Ok(SourceDirective::SystemInclude(header.to_string()));
             }
             return Err(CSourceError::new(
                 source_path,
@@ -1442,19 +1290,12 @@ fn parse_directive(
                 "malformed include; expected only a quoted header path",
             ));
         }
-        return Ok(Some(SourceDirective::Include(include.to_string())));
+        return Ok(SourceDirective::Include(include.to_string()));
     }
-    if let Some(rest) = directive.strip_prefix("ifndef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("ifndef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::ConditionalStart(
-                Conditional::Ifndef(name),
-            )));
+            return Ok(SourceDirective::ConditionalStart(Conditional::Ifndef(name)));
         }
         return Err(CSourceError::new(
             source_path,
@@ -1462,17 +1303,10 @@ fn parse_directive(
             "malformed header guard; expected `#ifndef NAME`",
         ));
     }
-    if let Some(rest) = directive.strip_prefix("ifdef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("ifdef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::ConditionalStart(Conditional::Ifdef(
-                name,
-            ))));
+            return Ok(SourceDirective::ConditionalStart(Conditional::Ifdef(name)));
         }
         return Err(CSourceError::new(
             source_path,
@@ -1480,84 +1314,63 @@ fn parse_directive(
             "malformed conditional; expected `#ifdef NAME`",
         ));
     }
-    if let Some(rest) = directive.strip_prefix("if")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
-        return Ok(Some(SourceDirective::ConditionalStart(parse_condition(
+    if let Some(rest) = keyword("if") {
+        return Ok(SourceDirective::ConditionalStart(parse_condition(
             "if", rest,
-        ))));
+        )));
     }
-    if let Some(rest) = directive.strip_prefix("elif")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
-        return Ok(Some(SourceDirective::ConditionalElif(parse_condition(
+    if let Some(rest) = keyword("elif") {
+        return Ok(SourceDirective::ConditionalElif(parse_condition(
             "elif", rest,
-        ))));
+        )));
     }
-    if let Some(rest) = directive.strip_prefix("define")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("define") {
         let (name, trailing) = split_identifier(rest.trim_start());
         let Some(name) = name else {
-            return Ok(Some(SourceDirective::Unsupported(
+            return Ok(SourceDirective::Unsupported(
                 "malformed macro definition; expected `#define NAME VALUE`".to_string(),
-            )));
+            ));
         };
         if trailing.starts_with('(') {
-            return Ok(Some(match parse_function_macro_definition(trailing) {
+            return Ok(match parse_function_macro_definition(trailing) {
                 Ok(definition) => SourceDirective::MacroDefinition {
                     name: name.clone(),
                     definition: definition.with_kernel_primitive(&name),
                 },
                 Err(message) => SourceDirective::Unsupported(message.to_string()),
-            }));
+            });
         }
         if trailing_comments_only(trailing) {
-            return Ok(Some(SourceDirective::HeaderGuardDefine(name)));
+            return Ok(SourceDirective::HeaderGuardDefine(name));
         }
-        return Ok(Some(match parse_macro_replacement(trailing.trim_start()) {
+        return Ok(match parse_macro_replacement(trailing.trim_start()) {
             Ok(value) => SourceDirective::MacroDefinition {
                 name,
                 definition: MacroDefinition::ObjectLike(value),
             },
             Err(message) => SourceDirective::Unsupported(message.to_string()),
-        }));
+        });
     }
-    if let Some(rest) = directive.strip_prefix("undef")
-        && rest
-            .chars()
-            .next()
-            .is_none_or(|ch| !is_identifier_continue(ch))
-    {
+    if let Some(rest) = keyword("undef") {
         let (name, trailing) = split_identifier(rest.trim_start());
         if let Some(name) = name.filter(|_| trailing_comments_only(trailing)) {
-            return Ok(Some(SourceDirective::MacroUndefine(name)));
+            return Ok(SourceDirective::MacroUndefine(name));
         }
-        return Ok(Some(SourceDirective::Unsupported(
+        return Ok(SourceDirective::Unsupported(
             "malformed macro undefinition; expected `#undef NAME`".to_string(),
-        )));
+        ));
     }
     if directive
         .strip_prefix("else")
         .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::ConditionalElse));
+        return Ok(SourceDirective::ConditionalElse);
     }
-    if directive == "endif"
-        || directive
-            .strip_prefix("endif")
-            .is_some_and(trailing_comments_only)
+    if directive
+        .strip_prefix("endif")
+        .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::ConditionalEnd));
+        return Ok(SourceDirective::ConditionalEnd);
     }
     if let Some(rest) = directive.strip_prefix("pragma")
         && rest.chars().next().is_some_and(char::is_whitespace)
@@ -1566,11 +1379,11 @@ fn parse_directive(
             .strip_prefix("once")
             .is_some_and(trailing_comments_only)
     {
-        return Ok(Some(SourceDirective::PragmaOnce));
+        return Ok(SourceDirective::PragmaOnce);
     }
-    Ok(Some(SourceDirective::Unsupported(format!(
+    Ok(SourceDirective::Unsupported(format!(
         "unsupported preprocessor directive `#{directive}`"
-    ))))
+    )))
 }
 
 fn parse_condition(directive_name: &str, input: &str) -> Conditional {
@@ -2190,14 +2003,11 @@ fn expand_macro_text(
         }
         if *in_block_comment {
             let start = index;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 == chars.len() {
+            let Some(end) = block_comment_end(&chars, index) else {
                 expanded.extend(chars[start..].iter().copied());
                 return Ok(expanded);
-            }
-            index += 2;
+            };
+            index = end;
             expanded.extend(chars[start..index].iter().copied());
             *in_block_comment = false;
             continue;
@@ -2381,20 +2191,21 @@ fn enter_macro(name: &str, state: &mut MacroExpansionState) -> Result<(), String
     Ok(())
 }
 
+/// Scan from just after the opener, or the start of a continuation line.
+fn block_comment_end(chars: &[char], start: usize) -> Option<usize> {
+    chars[start..]
+        .windows(2)
+        .position(|pair| pair == ['*', '/'])
+        .map(|offset| start + offset + 2)
+}
+
 fn macro_invocation_open(chars: &[char], mut index: usize) -> Option<usize> {
     loop {
         while chars.get(index).is_some_and(char::is_ascii_whitespace) {
             index += 1;
         }
         if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'*') {
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 >= chars.len() {
-                return None;
-            }
-            index += 2;
+            index = block_comment_end(chars, index + 2)?;
             continue;
         }
         return (chars.get(index) == Some(&'(')).then_some(index);
@@ -2421,16 +2232,13 @@ fn parse_macro_arguments(
             ));
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
+            // A bare opener at end of line leaves the invocation unterminated.
+            if index + 2 == chars.len() {
+                break;
             }
-            if index + 1 == chars.len() {
-                return Err(format!(
-                    "unterminated comment in invocation of function-like macro `{name}`"
-                ));
-            }
-            index += 2;
+            index = block_comment_end(chars, index + 2).ok_or_else(|| {
+                format!("unterminated comment in invocation of function-like macro `{name}`")
+            })?;
             continue;
         }
         match chars[index] {
@@ -2468,15 +2276,7 @@ fn substitute_macro_parameters(
         }
         if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
             let start = index;
-            index += 2;
-            while index + 1 < chars.len() && !(chars[index] == '*' && chars[index + 1] == '/') {
-                index += 1;
-            }
-            if index + 1 < chars.len() {
-                index += 2;
-            } else {
-                index = chars.len();
-            }
+            index = block_comment_end(&chars, index + 2).unwrap_or(chars.len());
             expanded.extend(chars[start..index].iter().copied());
             continue;
         }
@@ -2601,53 +2401,20 @@ fn trailing_comments_only(mut input: &str) -> bool {
     }
 }
 
-fn line_has_non_comment_content(line: &str, in_block_comment: &mut bool) -> bool {
-    let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if *in_block_comment {
-            if let Some(end) = line[index..].find("*/") {
-                index += end + 2;
-                *in_block_comment = false;
-            } else {
-                return false;
-            }
-        } else if line[index..].starts_with("//") {
-            return false;
-        } else if line[index..].starts_with("/*") {
-            *in_block_comment = true;
-            index += 2;
-        } else if bytes[index].is_ascii_whitespace() {
-            index += 1;
-        } else {
-            return true;
-        }
-    }
-    false
-}
-
-fn directive_text<'a>(line: &'a str, in_block_comment: &mut bool) -> Option<&'a str> {
-    let bytes = line.as_bytes();
-    let mut index = 0;
+fn leading_content<'a>(mut line: &'a str, in_block_comment: &mut bool) -> Option<&'a str> {
     loop {
-        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-            index += 1;
-        }
         if *in_block_comment {
-            let closing = line[index..].find("*/")?;
-            index += closing + 2;
+            let (_, rest) = line.split_once("*/")?;
             *in_block_comment = false;
-            continue;
+            line = rest;
         }
-        if line[index..].starts_with("//") {
-            return None;
-        }
-        if line[index..].starts_with("/*") {
+        line = line.trim_start_matches(|ch: char| ch.is_ascii_whitespace());
+        if let Some(rest) = line.strip_prefix("/*") {
             *in_block_comment = true;
-            index += 2;
+            line = rest;
             continue;
         }
-        return line[index..].strip_prefix('#').map(str::trim_start);
+        return (!line.is_empty() && !line.starts_with("//")).then_some(line);
     }
 }
 
