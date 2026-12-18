@@ -192,6 +192,11 @@ change the meaning of an earlier declaration.
   C object class carries that requirement explicitly. A cast cannot supply
   the evidence. Keep provenance, ownership, bounds and borrow permissions
   on values, resources and proofs.
+- A constructor observation maps its fields to equality keys in declaration
+  order. Two pointer fields can share a storage key while their producers
+  carry different access evidence. The key preserves the field type. Only
+  the written producer supplies evidence when replacing a field or opening
+  the constructor.
 - Keep the callee's declared result, the written producer and the current
   observation distinct. Observing a signed 32-bit call at unsigned 32 bits
   preserves the call's declaration. A numeric conversion can change the

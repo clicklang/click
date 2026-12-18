@@ -611,11 +611,35 @@ impl KernelConstructor {
                 }
             }
         }
-        Some(Self(ConstructorParts {
+        Some(self.rebuild(fields))
+    }
+
+    /// Map the fields to equality keys, preserving each slot's type.
+    /// Pointer observations compare by storage. The first live producer of
+    /// the same key can carry different access evidence, so its payload
+    /// cannot authorize a substitution. The written fields stay on `self`.
+    pub(in crate::kernel::primitives) fn observation_identity(
+        &self,
+        observe: impl Fn(&KernelTerm) -> KernelTerm,
+    ) -> KernelTerm {
+        let fields = self
+            .fields
+            .iter()
+            .map(|field| {
+                let key = observe(field);
+                assert_eq!(key.ty(), field.ty(), "type-preserving field observation");
+                key
+            })
+            .collect();
+        self.rebuild(fields).into_term()
+    }
+
+    fn rebuild(&self, fields: Vec<KernelTerm>) -> Self {
+        Self(ConstructorParts {
             algebraic_type: self.algebraic_type.clone(),
             variant: self.variant.clone(),
             fields,
-        }))
+        })
     }
 
     /// Select a written field without materializing its siblings or prefix.
@@ -757,7 +781,19 @@ mod tests {
             })
             .unwrap();
         let checked = builder.finish().unwrap();
-        assert_eq!(checked.fields, vec![typed.clone()]);
+        // Observe an unqualified producer of the same address first. The
+        // process-wide key can be live in another verifier session.
+        let key = KernelTerm::observe_pointer_argument(&plain);
+        assert_eq!(KernelTerm::observe_pointer_argument(&typed), key);
+        let retained = checked.clone().into_term();
+        let observed =
+            crate::kernel::primitives::integer::observation_identity::normalize(&retained);
+        let KernelTermNode::Constructor(identity) = observed.node() else {
+            panic!("constructor observation");
+        };
+        assert_eq!(identity.fields, [key]);
+        assert_eq!(observed.ty(), retained.ty());
+        assert_eq!(checked.fields.as_slice(), std::slice::from_ref(&typed));
         assert!(checked.with_fields(vec![plain]).is_none());
         assert!(checked.with_fields(vec![typed]).is_some());
     }
