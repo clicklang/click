@@ -10233,6 +10233,18 @@ pub(super) fn synthesize_surface_resource_subject(
                         )?
                     }
                 }
+                // Keep a reference's own pointer type so a one-cell
+                // range prints as the referenced place.
+                Some(_)
+                    if matches!(&surface_base,
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
+                            if name.reference_referent().is_some()
+                    ) && spelled_declared_type(&surface_base, parameter_binding, state)
+                        .and_then(ProgramType::pointee_type)
+                        .is_some_and(|ty| ty.byte_width() == range.element_width()) =>
+                {
+                    surface_base
+                }
                 Some(element_pointer) => cast(surface_base, element_pointer)?,
             }
         };
@@ -10284,6 +10296,20 @@ pub(super) fn synthesize_surface_resource_subject(
             end: Some(surface_end),
         });
     };
+    // An aggregate local already names its storage in a range base.
+    // Preserve the address in the semantic base for checking.
+    let mut surface_base = surface_base;
+    if let SyntaxTerm::CUnary {
+        op: CUnaryOp::Cast(_),
+        operand,
+    } = &mut surface_base
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object)) =
+            operand.as_ref()
+        && let ProgramExpression::Variable(name) = object.as_ref()
+        && state.locals().aggregate_layout(name).is_some()
+    {
+        **operand = program_operand((**object).clone());
+    }
     let width = range.element_width();
     // A record range with no scalar of its stride needs the layout that
     // parsing its written range would retain.

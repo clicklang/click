@@ -13475,7 +13475,10 @@ fn deduce_retains_one_plus_operand_specific_certificates() {
                     }
                 }
             "#,
-            Some("apply(click::integer::int32_add_one_defined_of_lt_max("),
+            // The increment theorem concludes defined(value + 1).
+            // For 1 + value the certificate derives its upper bound
+            // and rearranges it back into the written operand order.
+            Some("apply(click::integer::add_one_le_of_lt("),
         ),
         (
             r#"
@@ -13498,6 +13501,10 @@ fn deduce_retains_one_plus_operand_specific_certificates() {
             .expect("one-plus solve should expand");
         if let Some(application) = application {
             assert!(expanded.contains(application), "{expanded}");
+            assert!(
+                expanded.contains("(to_integer(1) + to_integer(value)) <= 2147483647"),
+                "{expanded}"
+            );
         }
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(expanded.contains("2147483647 > value;"), "{expanded}");

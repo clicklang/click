@@ -27,7 +27,11 @@ int run(char buf[]) {
     have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) implies stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k] != 0u8 } by {
         intro() { intro() { have false by { deduce(k < stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0), stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) == 0u64); } close(); } }
     }
-    have stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by { close(); }
+    have stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by {
+        rewrite(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0), 0u64);
+        rewrite(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0), tmp as (const uint8 *));
+        close();
+    }
     have defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[0u64]) by { close(); }
     have forall (k: uint64) { 0u64 <= k and k < 1u64 implies defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k]) } by { enumerate(); }
     have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) + 1u64) implies defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k]) } by {

@@ -26,12 +26,14 @@ int32 next_index(int32 i, int32 n) {
     have 0 <= to_integer(i + 1) by {
         deduce(0 <= i, i < n, n <= 1073741824);
     }
+    // Expose the tight operand bound separately so the failing deduction
+    // checks the one-sided premise against that bound directly.
+    have i <= 1073741823 by deduce(i < n, n <= 1073741824);
     have ((i + 1) as uint32) <= 1073741823u32 by {
         deduce(
             0 <= to_integer(i + 1),
             0 <= i,
-            i < n,
-            n <= 1073741824
+            i <= 1073741823
         );
     }
 }
