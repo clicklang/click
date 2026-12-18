@@ -174,6 +174,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
     have aligned(p, 4) by { deduce(aligned(p, 8)); }
     step_until(function.exit);
     if color == 0 {
+        finish();
         have rb->__rb_parent_color == address(p) by {
             rewrite(rb->__rb_parent_color, (address(p) + (color as uint64)) as uint64);
             rewrite(color, 0);
@@ -193,6 +194,7 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
         have ((rb->__rb_parent_color & ~3) as (struct rb_node *)) == p by close();
         close();
     } else {
+        finish();
         have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
         have rb->__rb_parent_color == ((address(p) + 1u64) as uint64) by {
             rewrite(rb->__rb_parent_color, (address(p) + (color as uint64)) as uint64);

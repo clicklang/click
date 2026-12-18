@@ -460,6 +460,16 @@ impl<'a> Proof<'a> {
                 });
             }
             members.extend(ranking_descent_surface(bundle));
+            // A step at the body entry can advance its recorded state.
+            // The head still names the pre-iteration measure. Each spelling
+            // must lower to the actual descent obligation before use.
+            members.extend(ranking_descent_at(
+                bundle,
+                &ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(bundle.loop_index),
+                    kind: ProgramPointKind::Head,
+                }),
+            ));
         }
         Some(members)
     }
@@ -2674,7 +2684,13 @@ struct FrontierCall {
 /// reads them through `old`, so it is spelled the way its author would write
 /// it, not reconstructed from the lowered goal.
 fn ranking_descent_surface(bundle: &InvariantBodyContext) -> Option<SyntaxProposition> {
-    let selector = bundle.iteration_entry_selector.as_ref()?;
+    ranking_descent_at(bundle, bundle.iteration_entry_selector.as_ref()?)
+}
+
+fn ranking_descent_at(
+    bundle: &InvariantBodyContext,
+    selector: &ProgramPointSelector,
+) -> Option<SyntaxProposition> {
     let components = &bundle.ranking_surfaces;
     if components.is_empty() || components.len() != bundle.ranking_measures.len() {
         return None;

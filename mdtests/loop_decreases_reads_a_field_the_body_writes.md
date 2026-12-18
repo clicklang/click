@@ -33,6 +33,7 @@ int32 drain(struct box* box) {
         initialize by close();
         maintain by {
             have 0 <= to_integer(box->len - 1);
+            have to_integer(box->len - 1) < to_integer(box->len) by close();
             step();
         }
     }
