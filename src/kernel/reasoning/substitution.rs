@@ -6072,6 +6072,7 @@ mod spec_carrier_substitution_binder_tests {
         let proposition = SpecProposition::ForAllInt32 {
             name: "i".into(),
             variable: binder,
+            written_range: false,
             body: Box::new(SpecProposition::Comparison {
                 left: int32_value(source),
                 operator: ComparisonOperator::Equal,
@@ -6106,6 +6107,7 @@ mod spec_carrier_substitution_binder_tests {
         let proposition = SpecProposition::ForAllInt32 {
             name: "i".into(),
             variable: source,
+            written_range: false,
             body: Box::new(SpecProposition::Comparison {
                 left: int32_value(source),
                 operator: ComparisonOperator::Equal,
@@ -8620,20 +8622,24 @@ fn substitute_pointer_variable_in_spec_proposition(
             name,
             variable,
             integer_type,
+            written_range,
             body,
         } => SpecProposition::ForAllMachineInteger {
             name: name.clone(),
             variable: *variable,
             integer_type: *integer_type,
+            written_range: *written_range,
             body: boxed_proposition(body),
         },
         SpecProposition::ForAllInt32 {
             name,
             variable,
+            written_range,
             body,
         } => SpecProposition::ForAllInt32 {
             name: name.clone(),
             variable: *variable,
+            written_range: *written_range,
             body: boxed_proposition(body),
         },
         SpecProposition::ForAllPointer {

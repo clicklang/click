@@ -4,9 +4,11 @@
 //! Surface form that lowers back to it: expansion writes the proof out as
 //! steps a person could have written, so whatever those steps cite or prove
 //! must be writable (`docs/internals/raise-lower-principle.md`). Under
-//! [`capture`], each checked step records one line per fact it adds, and per
-//! goal it leaves focused, saying whether premise raising (the route `close()`
-//! takes, `ProofSearch::resolve_solve_premises`) spells it. Tests assert on
+//! [`capture`], each checked step records one line per fact it adds, saying
+//! whether premise raising (the route `close()` takes,
+//! `ProofSearch::resolve_solve_premises`) spells it, and one line for the goal
+//! it leaves focused. A goal with an on-demand spelling
+//! (`Proof::goal_spelling`) also records it, in a `spelling` line. Tests assert on
 //! those lines. Over the corpus, `click audit raise-lower` measures the
 //! canonical raiser instead.
 //!

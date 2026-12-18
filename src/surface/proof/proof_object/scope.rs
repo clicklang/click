@@ -309,6 +309,7 @@ impl<'a> ProofScope<'a> {
                     name,
                     pointer,
                     integer,
+                    range,
                     ..
                 } => {
                     let Proposition::ForAll {
@@ -347,6 +348,7 @@ impl<'a> ProofScope<'a> {
                         variable: **variable,
                         pointer,
                         integer,
+                        range,
                     })
                 }
             })
@@ -1391,13 +1393,18 @@ impl<'a> ProofScope<'a> {
 }
 
 impl<'a> Proof<'a> {
-    /// The membership implication must be the next head after opening a
-    /// written range binder. Leave any intervening lowering guard explicit.
+    /// Whether `intro` on this goal opens a range quantifier, which its
+    /// lowering recorded was written `(lo..hi).all(|k| ...)`: the scope then
+    /// also opens the membership guard. The membership implication must be
+    /// the next head after the binder; leave any intervening lowering guard
+    /// explicit.
     pub(in crate::surface::proof) fn opens_scoped_range(&self, introduced: &Self) -> bool {
-        matches!(
-            self.surface_goal(),
-            Some(SyntaxProposition::RangeAll { .. })
-        ) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
+        self.proposition_obligation().is_some_and(|goal| {
+            matches!(
+                goal.introductions.head(),
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range: true, .. })
+            )
+        }) && matches!(self.goal(), Some(Proposition::ForAll { .. }))
             && introduced.proposition_obligation().is_some_and(|goal| {
                 matches!(goal.proposition(), Proposition::Implies(_, _))
                     && matches!(

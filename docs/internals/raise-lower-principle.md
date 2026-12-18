@@ -1054,8 +1054,13 @@ it raises on demand (`Proof::goal_spelling`) or from one raised operand
 (`Proof::machine_operand_spelling`). The driver matches a goal to a written
 proof arm or loop-invariant member by lowering the written form and comparing
 kernel goals, and recognizes a search target as the goal by its raised
-spelling. The remaining `surface_goal()` readers are goal-refining steps,
-written range binders, frame-rule field selection and diagnostic text. A
+spelling. A range quantifier, `(lo..hi).all(|k| ...)`, lowers to the same
+kernel universal and membership guard as a written `forall ... implies`; its
+lowering records that it was written as a range
+(`LoweringIntroduction::WrittenUniversal { range: true, .. }`), and both
+`intro`'s scope and the goal's raised spelling read that record. The
+remaining `surface_goal()` readers are goal-refining steps, the `intro`
+binder name, frame-rule field selection and diagnostic text. A
 diagnostic names a goal as its author wrote it when there is written text,
 and by its raised form otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has

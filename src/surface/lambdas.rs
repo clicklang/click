@@ -509,7 +509,7 @@ mod tests {
             (
                 "function every(p: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop { (lo..hi).all(p) }",
                 "every(|i: int32| -> Prop { i < hi }, lo, hi)",
-                "by { intro() { intro() { close(); } } }",
+                "by { intro() { close(); } }",
             ),
             (
                 "function some(p: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop { (lo..hi).any(p) }",

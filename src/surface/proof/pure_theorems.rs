@@ -3804,6 +3804,54 @@ mod tests {
         );
     }
 
+    /// A range quantifier lowers to the same kernel universal and membership
+    /// guard as a written `forall ... implies`. Its lowering records the range,
+    /// so its goal raises as written, and `intro` opens the guard with the
+    /// binder; the written universal keeps its own form and its explicit guard.
+    #[test]
+    fn a_written_range_goal_raises_and_opens_as_a_range() {
+        let range = "function same(x: int32) -> int32 { x } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures (lo..hi).all(|i| { i < hi }) by { reveal(same(lo)); intro() { close(); } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(range, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("(lo..hi).all(|i|")),
+            "{census:#?}"
+        );
+        let unsigned = "function same(x: uint64) -> uint64 { x } theorem check(n: uint64) { ensures (0u64..n).all(|k| { k < n }) by { reveal(same(n)); intro() { close(); } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(unsigned, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("(0u64..n).all(|k|")),
+            "{census:#?}"
+        );
+        let universal = "function same(x: int32) -> int32 { x } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures forall (i: int32) { lo <= i and i < hi implies i < hi } by { reveal(same(lo)); intro() { intro() { close(); } } } }";
+        let census = crate::surface::proof::raise_lower_census::capture(|| {
+            crate::surface::verify_c_sources(universal, &[])
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+        });
+        assert!(
+            census
+                .iter()
+                .any(|line| line.starts_with("raised\tspelling\t")
+                    && line.contains("forall (i: int32)")),
+            "{census:#?}"
+        );
+        assert!(
+            census.iter().all(|line| !line.contains(".all(")),
+            "{census:#?}"
+        );
+    }
+
     #[test]
     fn ordinary_pure_structural_induction_retains_arm_evidence() {
         let source = r#"

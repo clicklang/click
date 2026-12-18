@@ -52,6 +52,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             name,
             variable,
             body,
+            ..
         }
         | ExistsInt32 {
             name,
@@ -69,6 +70,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             variable,
             integer_type,
             body,
+            ..
         }
         | ExistsMachineInteger {
             name,
@@ -110,6 +112,16 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
                 variable,
                 pointer: matches!(&sort, Sort::ProgramPointer(_)),
                 integer: matches!(&sort, Sort::Integer),
+                range: matches!(
+                    proposition,
+                    ForAllInt32 {
+                        written_range: true,
+                        ..
+                    } | ForAllMachineInteger {
+                        written_range: true,
+                        ..
+                    }
+                ),
                 sort,
             },
         },

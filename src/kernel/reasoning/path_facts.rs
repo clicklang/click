@@ -124,12 +124,16 @@ pub enum LoweringIntroduction {
     ComparisonNegation,
     /// A `ForAll` written as a spec, and therefore Surface, universal.
     /// `name` is the written binder spelling and `variable` is the exact
-    /// kernel variable the lowering bound it to.
+    /// kernel variable the lowering bound it to. `range` records that the
+    /// source wrote it as a range quantifier, `(lo..hi).all(|k| ...)`: the
+    /// next head is then the range's membership guard, not a written
+    /// implication.
     WrittenUniversal {
         name: BindingName,
         variable: Variable,
         pointer: bool,
         integer: bool,
+        range: bool,
     },
 }
 

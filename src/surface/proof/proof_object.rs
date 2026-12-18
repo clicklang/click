@@ -3650,7 +3650,8 @@ impl<'a> Proof<'a> {
         let goal = self.goal()?;
         let spelling = self
             .spelled_goal(goal)
-            .or_else(|| self.structural_goal_spelling(goal));
+            .or_else(|| self.structural_goal_spelling(goal))
+            .map(|spelling| self.as_written_range(goal, spelling));
         GOAL_SPELLING.with(|memo| {
             *memo.borrow_mut() = Some((
                 self.state.state_reference(),
@@ -3879,8 +3880,54 @@ impl<'a> Proof<'a> {
         goal: &Proposition,
     ) -> Option<SyntaxProposition> {
         let candidate = self.structural_proposition_candidate(goal)?;
+        self.checked_goal_spelling(goal, candidate)
+    }
+
+    fn checked_goal_spelling(
+        &self,
+        goal: &Proposition,
+        candidate: SyntaxProposition,
+    ) -> Option<SyntaxProposition> {
         let lowered = self.lower_proposition_spelling(&candidate).ok()?;
         crate::kernel::fact_stability::same_up_to_binders(&lowered, goal).then_some(candidate)
+    }
+
+    /// The focused goal's spelling as the range its lowering recorded it was
+    /// written as, `(lo..hi).all(|k| ...)`, rather than the universal and
+    /// membership guard both forms lower to. Any other goal keeps `spelling`.
+    fn as_written_range(
+        &self,
+        goal: &Proposition,
+        spelling: SyntaxProposition,
+    ) -> SyntaxProposition {
+        let written_range = self.proposition_obligation().is_some_and(|obligation| {
+            matches!(
+                obligation.introductions.head(),
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal { range: true, .. })
+            )
+        });
+        if !written_range {
+            return spelling;
+        }
+        // A wide range's `0u64 <= k` guard lowers to `true`: its start is
+        // the only unsigned bound that guard can have been.
+        let unsigned_start = match goal {
+            Proposition::ForAll { sort, .. }
+                if sort.machine_integer_type()
+                    == Some(crate::kernel::MachineIntegerType::UInt64) =>
+            {
+                Some(SyntaxTerm::ProgramExpression(
+                    crate::kernel::program_expression::uint64_literal(0),
+                ))
+            }
+            _ => None,
+        };
+        match written_range_spelling(&spelling, unsigned_start) {
+            // The range lowers to the kernel form its universal spelling
+            // did; the check keeps that spelling if it does not.
+            Some(range) => self.checked_goal_spelling(goal, range).unwrap_or(spelling),
+            None => spelling,
+        }
     }
 
     pub(in crate::surface::proof) fn conjunct_goal_spelling(
@@ -4736,6 +4783,70 @@ mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;
 pub(in crate::surface::proof) use lineage::ProofStepSite;
+/// The range quantifier `(start..end).all(|k| body)` spelled by a raised
+/// universal whose body is its membership guard `start <= k and k < end`
+/// implying `body`: the kernel form a written range lowers to. A guard whose
+/// lower bound lowered to `true` starts at `unsigned_start`, when given. Any other
+/// shape is returned unchanged.
+fn written_range_spelling(
+    candidate: &SyntaxProposition,
+    unsigned_start: Option<SyntaxTerm>,
+) -> Option<SyntaxProposition> {
+    let SyntaxProposition::ForAll {
+        click_type,
+        name,
+        body,
+        ..
+    } = candidate
+    else {
+        return None;
+    };
+    let SyntaxProposition::Implies(guard, inner) = body.as_ref() else {
+        return None;
+    };
+    let SyntaxProposition::And(lower, upper) = guard.as_ref() else {
+        return None;
+    };
+    // A C-typed binder is referenced as a program variable.
+    let item = match (click_type, name.written()) {
+        (ClickType::Program(_), Some(written)) => {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(written.into()))
+        }
+        _ => name.reference(),
+    };
+    let SyntaxProposition::Comparison {
+        left: upper_item,
+        operator: ComparisonOperator::LessThan,
+        right: end,
+    } = upper.as_ref()
+    else {
+        return None;
+    };
+    let start = match lower.as_ref() {
+        SyntaxProposition::Comparison {
+            left: start,
+            operator: ComparisonOperator::LessEqual,
+            right: lower_item,
+        } if *lower_item == item => start.clone(),
+        SyntaxProposition::Value(value)
+            if crate::surface::bool_literal_value(value) == Some(true) =>
+        {
+            unsigned_start?
+        }
+        _ => return None,
+    };
+    if *upper_item != item {
+        return None;
+    }
+    Some(SyntaxProposition::RangeAll {
+        start,
+        end: end.clone(),
+        item: name.clone(),
+        written_item: None,
+        body: inner.clone(),
+    })
+}
+
 use lineage::{ProofNode, ProofStepBlock, ProofStepOrigin};
 mod local_predicate_unfold;
 mod resource_steps;

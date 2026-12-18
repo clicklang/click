@@ -157,11 +157,41 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     is_conjunct_label: bool,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
+    lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+        proposition,
+        assumptions,
+        parameter_binding,
+        fixed_state,
+        algebraic_values,
+        integer_values,
+        local_values,
+        spec_definitions,
+        is_conjunct_label,
+        elaborated,
+    )
+    .map(|(proposition, _)| proposition)
+}
+
+/// [`lower_fixed_state_proposition_with_proof_locals`], also returning the
+/// head chain the kernel recorded for the lowered proposition.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+    proposition: &SyntaxProposition,
+    assumptions: &PureFactContext,
+    parameter_binding: ParameterBinding<'_>,
+    fixed_state: FixedStateFrame<'_>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
+    spec_definitions: SpecDefinitions<'_>,
+    is_conjunct_label: bool,
+    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
+) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let names = proposition_referenced_names(proposition);
     let (values, array_refs) =
         contract_environment_for_names(parameter_binding, &names, fixed_state.state)
             .map_err(|error| error.message)?;
-    lower_fixed_state_proposition_through_kernel_with(
+    lower_fixed_state_proposition_through_kernel_with_introductions(
         proposition,
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),

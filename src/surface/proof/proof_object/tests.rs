@@ -2087,6 +2087,7 @@ fn have_scope_accepts_matching_reported_goal_and_records_introductions() {
         variable: Variable(7_654_321),
         pointer: false,
         integer: false,
+        range: false,
     }];
     let adapted = scope
         .with_reported_goal_introductions(&reported, Some(introductions))
@@ -2107,6 +2108,7 @@ fn have_scope_accepts_matching_reported_goal_and_records_introductions() {
             variable,
             pointer: false,
             integer: false,
+            range: false,
         }) if name.is_named("written") && *variable == *actual_variable
     ));
     assert!(adapted.body().certificate().steps().is_empty());
@@ -2192,6 +2194,7 @@ fn have_scope_does_not_expose_the_binder_of_a_negated_universal() {
                         variable: Variable(1),
                         pointer: false,
                         integer: false,
+                        range: false,
                     },
                 ])
             )
@@ -2257,6 +2260,7 @@ fn have_scope_rejects_inconsistent_universal_binder_flags() {
             variable: Variable(9_876_543),
             pointer: true,
             integer: false,
+            range: false,
         }]),
     ) {
         Ok(_) => panic!("a pointer binder flag must not apply to an int32 goal"),
@@ -2338,6 +2342,7 @@ fn have_scope_rejects_unreachable_universal_introduction() {
             variable: Variable(9_876_543),
             pointer: false,
             integer: false,
+            range: false,
         }]),
     ) {
         Ok(_) => panic!("an unreachable branch binder must not be selected"),
