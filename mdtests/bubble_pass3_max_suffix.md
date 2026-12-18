@@ -171,6 +171,20 @@ int32 bubble_pass3(int32 p[3]) {
                     reveal(all_le_range(p, 0, j, p[j + 1]));
                 }
             }
+            have forall (m: int32) { 0 <= m and 0 <= m and m < j + 1 implies p[m] <= p[j + 1] } by {
+                intro() {
+                    intro() {
+                        if m == j {
+                            rewrite(m, j);
+                            close();
+                        } else {
+                            have m < j by close();
+                            instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] }, m);
+                            close();
+                        }
+                    }
+                }
+            }
             step();
             close();
         }

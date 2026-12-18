@@ -4211,6 +4211,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
             zero.clone(),
         )),
     );
+    let zero = SyntaxTerm::IntegerLiteral("0".into());
     let rewritten_surface = SyntaxProposition::And(
         Box::new(comparison(
             variable("y"),

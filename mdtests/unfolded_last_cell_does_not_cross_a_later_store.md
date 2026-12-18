@@ -29,6 +29,9 @@ void mark_twice(int32 a[], int32 n, int32 i) {
         deduce(i < n, n <= 1073741823);
     }
     have icount(a, 0, i + 1) == icount(a, 0, i) + 1 by {
+        reveal(icount(a, 0, i + 1));
+        reveal(icount(a, 0, i));
+        apply(click::fold::int32_append(0, i, 0, |acc: Integer, k: int32| -> Integer { acc + to_integer(a[k]) }));
         close();
     }
     step();

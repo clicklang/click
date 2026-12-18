@@ -76,7 +76,7 @@ fn check_shift_parity(rust: bool) {
     for a in FORMATS {
         for b in FORMATS {
             let mut counts = vec![
-                roots::int32_var(Variable(995471)),
+                roots::machine_variable(b, Variable(995471)),
                 opaque(b, "shift_count", Variable(995472)),
             ];
             for n in [-1i64, 0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 1 << 32] {
@@ -86,7 +86,7 @@ fn check_shift_parity(rust: bool) {
             }
             let (low, high) = a.format().bounds();
             let mut operands = vec![
-                roots::int32_var(Variable(995473)),
+                roots::machine_variable(a, Variable(995473)),
                 opaque(a, "shift_value", Variable(995474)),
             ];
             for n in [low, high, 0.into(), 1.into()] {
@@ -207,7 +207,10 @@ fn program_shift_evaluator_retains_wide_count_refusals() {
 fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     for format in FORMATS {
         for op in OPS {
-            let leaf = SpecExpression::value(value_of(format, roots::int32_var(Variable(995490))));
+            let leaf = SpecExpression::value(value_of(
+                format,
+                roots::machine_variable(format, Variable(995490)),
+            ));
             let count = || {
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::literal(1),
@@ -236,7 +239,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             assert!(matches!(paths[0].value, SpecValue::Shared(_)));
             assert_eq!(paths[0].value.program_type(), format.program_type());
             assert_eq!(native_results(paths), evaluate(&expression, true));
-            let value = value_of(format, roots::int32_var(Variable(995491))).into();
+            let value = value_of(format, roots::machine_variable(format, Variable(995491))).into();
             let count = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(u64::from(
                 format.format().bits(),
             )))
@@ -272,8 +275,16 @@ fn a_narrow_rust_left_shift_is_the_native_shift_the_frontend_builds() {
         MachineIntegerType::Int16,
     ] {
         for count_format in [MachineIntegerType::UInt32, MachineIntegerType::Int32] {
-            let value = input(format, &roots::int32_var(Variable(995495)), true);
-            let count = input(count_format, &roots::int32_var(Variable(995496)), true);
+            let value = input(
+                format,
+                &roots::machine_variable(format, Variable(995495)),
+                true,
+            );
+            let count = input(
+                count_format,
+                &roots::machine_variable(count_format, Variable(995496)),
+                true,
+            );
             let surface = shifts::rust(MachineBinaryOp::ShiftLeft, &value, &count).unwrap();
             let program =
                 narrow::execution_shift_left(format, &value, &count).expect("native narrow shift");

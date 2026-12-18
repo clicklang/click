@@ -5329,12 +5329,27 @@ theorem fold_case(lo: Integer, hi: Integer) {
         let selected_claim = crate::surface::claim_labels::claim(source, &[], "ensures tally(");
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .expect("ordinary fold should expand");
-        assert!(
-            expanded.contains("reveal(tally(")
-                && expanded.contains("apply(click::fold::")
-                && !expanded.contains("apply(integer_range_fold_"),
-            "{expanded}"
-        );
+        let check_law = |proof: &str| {
+            // The higher-order application elaborates to the raw Integer
+            // fold. Its append law takes that fold as its sole argument.
+            if source.contains("function tally(step:") {
+                assert_eq!(
+                    proof
+                        .matches("apply(integer_range_fold_append((lo..hi).fold(")
+                        .count(),
+                    1,
+                    "{proof}"
+                );
+            } else {
+                assert!(
+                    proof.contains("reveal(tally(")
+                        && proof.contains("apply(click::fold::")
+                        && !proof.contains("apply(integer_range_fold_"),
+                    "{proof}"
+                );
+            }
+        };
+        check_law(&expanded);
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("the expanded fold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
@@ -5349,12 +5364,9 @@ theorem fold_case(lo: Integer, hi: Integer) {
             ),
         )
         .expect("ordinary expansion should remain expandable");
-        assert!(
-            repeated.contains("reveal(tally(")
-                && repeated.contains("apply(click::fold::")
-                && !repeated.contains("apply(integer_range_fold_"),
-            "{repeated}"
-        );
+        check_law(&repeated);
+        crate::surface::proof::without_implicit_solve(|| verify_c_sources(&repeated, &[]))
+            .expect("the repeated expansion must replay without search");
     }
 }
 

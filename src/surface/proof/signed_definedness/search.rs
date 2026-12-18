@@ -73,8 +73,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             proof = next;
         }
-        let closed = proof.driver().apply_step(ProofStep::CloseByFact)?;
-        Ok(closed.focused_discharged().then_some(closed))
+        // The operation can be one conjunct of a larger claim. Its
+        // bounds alone need not discharge the other conjuncts.
+        Ok(
+            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
+                .filter(|closed| closed.focused_discharged()),
+        )
     }
 
     /// `close()` on an `int32` or `int64` definedness goal: cite the constant

@@ -142,7 +142,8 @@ fn loop_ranking_surfaces(
         .structural_clauses()
         .for_loop(loop_index)
         .into_iter()
-        .filter_map(|clause| clause.resolved().ok())
+        // Keep the written proof-local names when emitting back-edge
+        // proofs. Lowering resolves them in the loop's lexical scope.
         .find_map(|clause| {
             clause
                 .decreases()
