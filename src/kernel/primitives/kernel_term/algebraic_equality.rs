@@ -340,7 +340,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = KernelMatch::test_scrutinee(vec![]);
         let mut other = variable.clone();
-        other.algebraic_type.schemas = Arc::new(AlgebraicSchemas::new(Default::default()));
+        other.algebraic_type.schemas = AlgebraicSchemas::new(Default::default());
         assert_eq!(variable, other);
         let call = AlgebraicTerm {
             algebraic_type: variable.algebraic_type.clone(),

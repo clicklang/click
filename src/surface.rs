@@ -71,6 +71,7 @@ pub(crate) mod claim_labels;
 pub use claim_labels::{ClaimId, strip_printed_owner};
 #[cfg(test)]
 pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
+mod datatype_declarations;
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -10344,6 +10345,7 @@ impl PredicateEnvironment {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
+    datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
     definitions: std::sync::Arc<BTreeMap<String, ClickFunctionDefinition>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
     /// Functions whose value provably cannot depend on C memory contents.
@@ -10356,6 +10358,10 @@ struct ClickFunctionEnvironment {
 }
 
 impl ClickFunctionEnvironment {
+    fn datatypes(&self) -> Result<&crate::kernel::DatatypeDeclarations, String> {
+        self.datatypes.as_ref().as_ref().map_err(Clone::clone)
+    }
+
     fn new(definitions: &[ClickFunctionDefinition]) -> Self {
         Self::with_algebraic_types(definitions, &[])
     }
@@ -10372,6 +10378,9 @@ impl ClickFunctionEnvironment {
                 .map(|definition| (definition.name().to_string(), definition.clone()))
                 .collect::<BTreeMap<_, _>>()
                 .into(),
+            datatypes: std::sync::Arc::new(datatype_declarations::compile(
+                algebraic_type_definitions,
+            )),
             algebraic_type_definitions: algebraic_type_definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))

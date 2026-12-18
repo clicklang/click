@@ -3,7 +3,9 @@
 mod application;
 mod callback;
 mod datatype;
+mod declaration;
 mod domains;
+mod ground;
 mod intern;
 mod machine;
 mod names;
@@ -14,6 +16,7 @@ pub use callback::{CallbackParts, CallbackSignature};
 pub use datatype::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
 };
+pub use declaration::{DatatypeDeclaration, DatatypeDeclarations, DatatypeField, FieldForm};
 pub use domains::{KernelType, Sort};
 pub use machine::{MachineIntegerType, MachineIntegerWidth};
 pub use names::TypeParameterName;

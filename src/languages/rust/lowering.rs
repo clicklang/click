@@ -97,7 +97,7 @@ impl EnumTypes {
             // A library enum instance's payload of a crate enum is that enum
             // itself, `Result<u32, ParseError>`'s error a `ParseError`, whose
             // variants the instance's schemas carry.
-            let mut nested = BTreeMap::new();
+            let mut nested = Vec::new();
             let mut payload_type = |t: &Type| -> Result<Option<AlgebraicValueType>, String> {
                 let Type::Enum { name } = t else {
                     return Ok(None);
@@ -107,7 +107,7 @@ impl EnumTypes {
                 }
                 let enum_type = EnumTypes::get(name)?.algebraic_type();
                 let value_type = enum_type.value_type();
-                nested.insert(value_type.clone(), enum_type.shared_variants());
+                nested.push(enum_type);
                 Ok(Some(value_type))
             };
             let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
@@ -171,11 +171,8 @@ impl EnumTypes {
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let nominal = AlgebraicValueType::application(spec_name.clone(), arguments);
-            nested.insert(nominal.clone(), variants);
-            let algebraic_type = std::sync::Arc::new(AlgebraicSchemas::new(nested))
-                .resolve(&nominal)
-                .ok_or_else(|| format!("ungrounded Rust enum `{spec_name}`"))?;
+            let algebraic_type =
+                AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
             let duplicate = ENUM_TYPES.with(|known| {
                 known
                     .borrow_mut()

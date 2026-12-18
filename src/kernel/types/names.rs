@@ -1,6 +1,7 @@
 //! Named program carriers must stay Copy, including the parameter of a slice.
 //! The four-byte slot is a process-local locator. No slot number participates
 //! in ordering, diagnostics, layout spellings or content fingerprints.
+use super::AlgebraicSchemas;
 use crate::kernel::{AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -12,15 +13,22 @@ use std::sync::{LazyLock, Mutex};
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct TypeParameterName(u32);
 
-#[derive(Eq, PartialEq, Ord, PartialOrd, Hash)]
 struct Carrier {
     ty: AlgebraicType,
     layout_name: Option<String>,
 }
 
+impl Carrier {
+    // The same logical type can introduce fields with different declared
+    // object classes. Program carriers must reproduce the declaration.
+    fn key(&self) -> (&AlgebraicType, &AlgebraicSchemas, &Option<String>) {
+        (&self.ty, &self.ty.schemas, &self.layout_name)
+    }
+}
+
 impl Hash for TypeParameterName {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.carrier().hash(state);
+        self.carrier().key().hash(state);
     }
 }
 
@@ -29,7 +37,7 @@ impl Ord for TypeParameterName {
         if self == other {
             Ordering::Equal
         } else {
-            self.carrier().cmp(other.carrier())
+            self.carrier().key().cmp(&other.carrier().key())
         }
     }
 }
@@ -55,7 +63,7 @@ struct Names {
     library_instances: BTreeSet<String>,
     // Index by the interned root's cached hash. No key operation under
     // this lock may resolve a nested program name through the registry.
-    structural: HashMap<AlgebraicType, TypeParameterName>,
+    structural: HashMap<(AlgebraicType, AlgebraicSchemas), TypeParameterName>,
     keyed: BTreeMap<String, TypeParameterName>,
 }
 
@@ -72,7 +80,9 @@ impl Names {
         if ty.is_rigid() {
             self.rigid.get(ty.name()).copied()
         } else {
-            self.structural.get(ty).copied()
+            self.structural
+                .get(&(ty.clone(), ty.schemas.clone()))
+                .copied()
         }
     }
 }
@@ -122,7 +132,9 @@ impl TypeParameterName {
         if ty.is_rigid() {
             names.rigid.insert(ty.name().to_owned(), id);
         } else {
-            names.structural.insert(ty.clone(), id);
+            names
+                .structural
+                .insert((ty.clone(), ty.schemas.clone()), id);
         }
         id
     }

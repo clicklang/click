@@ -9,9 +9,10 @@ use super::reasoning::{
 };
 pub use super::types::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, ArrayCell,
-    CallbackParts, CallbackSignature, KernelFloatType, KernelType, MachineIntegerType,
-    MachineIntegerWidth, NumericType, Pointee, PointerArrayElement, ProgramType, ScalarPointee,
-    SliceElement, Sort, TypeApplication, TypeParameterName,
+    CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
+    FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
+    Pointee, PointerArrayElement, ProgramType, ScalarPointee, SliceElement, Sort, TypeApplication,
+    TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -4940,9 +4941,7 @@ impl AlgebraicValue {
             Self::Integer(_) => true,
             Self::Algebraic(value) => {
                 (matches!(expected, AlgebraicValueType::Parameter(_))
-                    || schemas.get(expected).is_some_and(|variants| {
-                        variants.as_ref() == value.algebraic_type.variants()
-                    }))
+                    || schemas.selects(expected, &value.algebraic_type))
                     && value.is_well_formed()
             }
         }

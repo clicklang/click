@@ -26,7 +26,7 @@ pub mod tuples {
     pub fn program_kernel_type(
         components: &[crate::kernel::ProgramType],
     ) -> crate::kernel::AlgebraicType {
-        use crate::kernel::{AlgebraicSchemas, AlgebraicValueType, AlgebraicVariantType};
+        use crate::kernel::{AlgebraicValueType, AlgebraicVariantType};
         let name = type_name(components.len());
         let arguments = components
             .iter()
@@ -37,13 +37,8 @@ pub mod tuples {
             fields: arguments.clone(),
         }]
         .into();
-        let nominal = AlgebraicValueType::application(name, arguments);
-        std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            nominal.clone(),
-            variants,
-        )])))
-        .resolve(&nominal)
-        .expect("a tuple has one constructor with program fields")
+        crate::kernel::AlgebraicType::single(name, arguments, variants)
+            .expect("a tuple has one constructor with program fields")
     }
 }
 

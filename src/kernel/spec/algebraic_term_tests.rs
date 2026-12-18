@@ -523,7 +523,7 @@ fn envelope_type(maybe_type: &AlgebraicType) -> AlgebraicType {
         "Envelope".to_string(),
         vec![AlgebraicValueType::Program(ProgramType::Int32)],
         variants,
-        std::sync::Arc::new(AlgebraicSchemas::new(schemas)),
+        AlgebraicSchemas::new(schemas),
     )
 }
 

@@ -79,7 +79,7 @@ fn parameter_comparisons_preserve_each_operands_constructor_schema() {
     let _session = VerificationSession::enter();
     let defined = KernelMatch::test_scrutinee(vec![]);
     let mut missing = defined.clone();
-    missing.algebraic_type.schemas = std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::new()));
+    missing.algebraic_type.schemas = AlgebraicSchemas::new(BTreeMap::new());
     assert_eq!(defined, missing);
     let compare = |left: &AlgebraicTerm, right: &AlgebraicTerm, operator| {
         let proposition = program_value_comparison_proposition(

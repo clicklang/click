@@ -163,9 +163,10 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
         ]
         .into();
         native.algebraic_type = native.algebraic_type.with_test_variants(variants.clone());
-        native.algebraic_type.schemas = std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from(
-            [(native.algebraic_type.value_type(), variants)],
-        )));
+        native.algebraic_type.schemas = AlgebraicSchemas::new(BTreeMap::from([(
+            native.algebraic_type.value_type(),
+            variants,
+        )]));
         let ty = KernelType::Algebraic(native.algebraic_type.clone());
         let leaf = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(native));
         let mut root = leaf.clone();
@@ -366,8 +367,8 @@ fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
         outer.algebraic_type.value_type(),
         outer.algebraic_type.shared_variants(),
     );
-    let schemas = std::sync::Arc::new(AlgebraicSchemas::new(schemas));
-    outer.algebraic_type.schemas = schemas.clone();
+    let schemas = AlgebraicSchemas::new(schemas);
+    outer.algebraic_type = schemas.resolve(&outer.algebraic_type.value_type()).unwrap();
     let chain = AlgebraicType::fixture("Chain".into(), vec![], chain_variants, schemas);
     let constructor = |variant: &str, fields: Vec<AlgebraicTerm>| AlgebraicTerm {
         algebraic_type: chain.clone(),

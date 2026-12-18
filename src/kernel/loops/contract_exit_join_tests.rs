@@ -12,7 +12,7 @@ fn exit_disjunct_restates_model_getters_without_replacing_history() {
             fields: vec![],
         }]
         .into(),
-        Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::new())),
+        crate::kernel::AlgebraicSchemas::new(BTreeMap::new()),
     );
     let model = |id| crate::kernel::AlgebraicTerm {
         algebraic_type: ty.clone(),

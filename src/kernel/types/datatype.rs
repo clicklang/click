@@ -11,13 +11,23 @@ use std::sync::{Arc, LazyLock, Mutex};
 #[derive(Clone)]
 pub struct AlgebraicType {
     definition: Interned<Definition>,
-    pub(in crate::kernel) schemas: Arc<AlgebraicSchemas>,
+    pub(in crate::kernel) schemas: AlgebraicSchemas,
 }
 
-#[derive(Debug, Eq, PartialEq, Hash)]
+#[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
 struct Definition {
     root: AlgebraicValueType,
     variants: Arc<[AlgebraicVariantType]>,
+    component: Option<Interned<Component>>,
+}
+
+impl std::fmt::Debug for Definition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Definition")
+            .field("root", &self.root)
+            .field("variants", &self.variants)
+            .finish()
+    }
 }
 
 impl Key for Definition {
@@ -29,12 +39,24 @@ impl Key for Definition {
 
 impl Definition {
     fn intern(root: AlgebraicValueType, variants: Arc<[AlgebraicVariantType]>) -> Interned<Self> {
+        Self::in_component(root, variants, None)
+    }
+
+    fn in_component(
+        root: AlgebraicValueType,
+        variants: Arc<[AlgebraicVariantType]>,
+        component: Option<Interned<Component>>,
+    ) -> Interned<Self> {
         for variant in variants.iter() {
             crate::instrumentation::record_deterministic_work(
                 1 + variant.name.len() + variant.fields.len(),
             );
         }
-        Interned::new(Self { root, variants })
+        Interned::new(Self {
+            root,
+            variants,
+            component,
+        })
     }
 }
 
@@ -76,33 +98,96 @@ impl Ord for AlgebraicType {
             return std::cmp::Ordering::Equal;
         }
         // Keep the established structural order, independent of the pool.
-        (self.is_rigid(), &self.definition.root, self.variants()).cmp(&(
-            other.is_rigid(),
-            &other.definition.root,
-            other.variants(),
-        ))
+        (self.is_rigid(), &self.definition).cmp(&(other.is_rigid(), &other.definition))
     }
 }
 
 impl AlgebraicType {
-    /// One declaration with no external dependencies, e.g. a tuple of
-    /// program values. Recursive references select the same application.
+    /// A monomorphic declaration from a program frontend. The only
+    /// recursive reference it can introduce is to itself. An external
+    /// application is selected through a supplied, already resolved type.
+    pub fn with_imports(
+        name: String,
+        arguments: Vec<AlgebraicValueType>,
+        variants: Arc<[AlgebraicVariantType]>,
+        imports: impl IntoIterator<Item = Self>,
+    ) -> Result<Self, String> {
+        let mut available = BTreeMap::new();
+        for import in imports {
+            crate::instrumentation::record_deterministic_work(1);
+            if import.is_rigid() {
+                return Err(format!(
+                    "cannot import a rigid type as a datatype in `{name}`"
+                ));
+            }
+            if let Some(other) = available.insert(import.value_type(), import.schemas.clone())
+                && other != import.schemas
+            {
+                return Err(format!(
+                    "conflicting definitions of `{}` in `{name}`",
+                    import.name()
+                ));
+            }
+        }
+        let root = AlgebraicValueType::application(name.clone(), arguments);
+        if available.contains_key(&root) {
+            return Err(format!(
+                "the definition of `{name}` shadows an imported type"
+            ));
+        }
+        let mut imports = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        let mut grounded = false;
+        for variant in variants.iter() {
+            if !names.insert(variant.name.as_str()) {
+                return Err(format!(
+                    "algebraic datatype `{name}` repeats variant `{}`",
+                    variant.name
+                ));
+            }
+            let mut recursive = false;
+            for field in &variant.fields {
+                crate::instrumentation::record_deterministic_work(1);
+                match field {
+                    AlgebraicValueType::Application(_) if field == &root => recursive = true,
+                    AlgebraicValueType::Application(app) => {
+                        let schema = available.get(field).ok_or_else(|| {
+                            format!("missing declaration of `{}` in `{name}`", app.name())
+                        })?;
+                        imports.insert(field.clone(), schema.clone());
+                    }
+                    AlgebraicValueType::ObjectPointer(ty, _) if !ty.is_object_pointer() => {
+                        return Err(format!("invalid pointer field in `{name}`"));
+                    }
+                    _ => {}
+                }
+            }
+            grounded |= !recursive;
+        }
+        if !grounded {
+            return Err(format!(
+                "recursive algebraic datatype `{name}` has no finite constructor value"
+            ));
+        }
+        let schema =
+            AlgebraicSchemas::group(vec![(root.clone(), variants)], imports, BTreeMap::new());
+        Ok(Self {
+            definition: schema.0.definitions[&root].clone(),
+            schemas: schema,
+        })
+    }
+
+    /// A self-contained declaration, such as a tuple of program values.
     pub fn single(
         name: String,
         arguments: Vec<AlgebraicValueType>,
         variants: Arc<[AlgebraicVariantType]>,
     ) -> Option<Self> {
-        let root = AlgebraicValueType::application(name, arguments);
-        Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            root.clone(),
-            variants,
-        )])))
-        .resolve(&root)
+        Self::with_imports(name, arguments, variants, []).ok()
     }
 
     pub fn parameter(name: String) -> Self {
-        static EMPTY: LazyLock<Arc<AlgebraicSchemas>> =
-            LazyLock::new(|| Arc::new(AlgebraicSchemas::new(BTreeMap::new())));
+        static EMPTY: LazyLock<AlgebraicSchemas> = LazyLock::new(AlgebraicSchemas::empty);
         Self {
             definition: Definition::intern(AlgebraicValueType::Parameter(name), Arc::from([])),
             schemas: EMPTY.clone(),
@@ -155,8 +240,7 @@ impl AlgebraicType {
             return true;
         }
         let root = &self.definition.root;
-        self.schemas.definitions.get(root) == Some(&self.definition)
-            && self.schemas.grounded.contains(root)
+        self.schemas.selects(root, self)
     }
 
     /// A one-declaration fixture. A test may deliberately construct an
@@ -167,14 +251,11 @@ impl AlgebraicType {
         variants: Arc<[AlgebraicVariantType]>,
     ) -> Self {
         assert!(matches!(root, AlgebraicValueType::Application(_)));
-        let schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            root.clone(),
-            variants,
-        )])));
-        Self {
-            definition: schemas.definitions[&root].clone(),
+        let schemas = AlgebraicSchemas::new(BTreeMap::from([(root.clone(), variants.clone())]));
+        schemas.resolve(&root).unwrap_or_else(|| Self {
+            definition: Definition::intern(root, variants),
             schemas,
-        }
+        })
     }
 
     /// Exercise intentionally inconsistent declarations.
@@ -183,13 +264,16 @@ impl AlgebraicType {
         name: String,
         arguments: Vec<AlgebraicValueType>,
         variants: Arc<[AlgebraicVariantType]>,
-        schemas: Arc<AlgebraicSchemas>,
+        schemas: AlgebraicSchemas,
     ) -> Self {
+        let root = AlgebraicValueType::application(name, arguments);
+        if let Some(resolved) = schemas.resolve(&root)
+            && resolved.variants() == variants.as_ref()
+        {
+            return resolved;
+        }
         Self {
-            definition: Definition::intern(
-                AlgebraicValueType::application(name, arguments),
-                variants,
-            ),
+            definition: Definition::intern(root, variants),
             schemas,
         }
     }
@@ -213,10 +297,11 @@ impl AlgebraicType {
         variant: &str,
         index: usize,
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        if self.is_rigid() || self.schemas.object_classes.is_empty() {
+        if self.is_rigid() || self.schemas.0.object_classes.is_empty() {
             return None;
         }
         self.schemas
+            .0
             .object_classes
             .get(&self.definition.root)?
             .get(variant)?
@@ -252,100 +337,371 @@ pub struct AlgebraicVariantType {
     pub fields: Vec<AlgebraicValueType>,
 }
 
-/// The finite nominal schema graph shared by every term of one resolved
-/// algebraic type family. Groundedness is computed once when the graph is
-/// formed so checking each constructor or variable does not rescan schemas
-/// unrelated to that term.
-///
-/// The schemas also record, beside the field types, the object class a
-/// pointer field's declaration gives the object it designates
-/// (`design/effective-types.md`). A field's kernel type spells every struct
-/// pointer as an `int32` pointer, so this is where a symbolic value of the
-/// field gets the class a parameter of the declared type would have. Like a
-/// pointer value's class it is not part of the type's identity: two types
-/// that differ only in it are equal, and only fresh symbolic field values
-/// read it.
-#[derive(Debug, Eq, PartialEq)]
-pub struct AlgebraicSchemas {
+/// All constructor evidence reachable during elimination. Interning this
+/// separate key lets two terms share storage only when they retain the
+/// same declarations and field classes. A read never walks the graph.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct AlgebraicSchemas(Interned<SchemaGraph>);
+
+#[derive(Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct SchemaGraph {
     definitions: BTreeMap<AlgebraicValueType, Interned<Definition>>,
-    grounded: BTreeSet<AlgebraicValueType>,
+    imports: BTreeMap<AlgebraicValueType, AlgebraicSchemas>,
     object_classes: BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
 }
 
+impl Key for SchemaGraph {
+    fn pool() -> &'static Mutex<Pool<Self>> {
+        static POOL: LazyLock<Mutex<Pool<SchemaGraph>>> = LazyLock::new(Mutex::default);
+        &POOL
+    }
+}
+
+/// A mutually recursive group has one finite key. References within it
+/// are nominal. References leaving it select already interned declarations
+/// in nominal order. This distinguishes two Wrapper(Child) declarations when
+/// Child differs, without tying a child to whichever parent reached it.
+#[derive(Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct Component {
+    members: Vec<(AlgebraicValueType, Arc<[AlgebraicVariantType]>)>,
+    children: Vec<Interned<Definition>>,
+}
+
+impl Key for Component {
+    fn pool() -> &'static Mutex<Pool<Self>> {
+        static POOL: LazyLock<Mutex<Pool<Component>>> = LazyLock::new(Mutex::default);
+        &POOL
+    }
+}
+
 /// The declared object class of each field of each constructor of one
-/// algebraic type, by constructor name; a field without one is `None`.
+/// algebraic type, by constructor name. A field without one is `None`.
 pub type AlgebraicFieldObjectClasses =
     BTreeMap<String, Arc<[Option<crate::kernel::effective_type::CAccessClass>]>>;
 
 impl AlgebraicSchemas {
-    pub fn new(variants: BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>>) -> Self {
-        let mut grounded = BTreeSet::new();
-        loop {
-            let before = grounded.len();
-            for (value_type, constructors) in &variants {
-                if constructors.iter().any(|constructor| {
-                    constructor.fields.iter().all(|field| match field {
-                        AlgebraicValueType::Program(_)
-                        | AlgebraicValueType::ObjectPointer(_, _)
-                        | AlgebraicValueType::Integer
-                        | AlgebraicValueType::Parameter(_) => true,
-                        AlgebraicValueType::Application(_) => grounded.contains(field),
-                    })
-                }) {
-                    grounded.insert(value_type.clone());
-                }
-            }
-            if grounded.len() == before {
-                break;
-            }
-        }
-        let definitions = variants
-            .into_iter()
-            .map(|(root, variants)| {
-                let definition = Definition::intern(root.clone(), variants);
-                (root, definition)
-            })
-            .collect();
-        Self {
-            definitions,
-            grounded,
-            object_classes: BTreeMap::new(),
-        }
+    fn empty() -> Self {
+        Self::group(vec![], BTreeMap::new(), BTreeMap::new())
     }
 
-    /// These schemas with the declared object classes of pointer fields.
-    /// Entries for types or constructors without a classed field may be
-    /// omitted.
-    pub fn with_object_classes(
-        mut self,
+    /// Only the definitions of one recursive component live here.
+    /// Imported fields point to their own scopes. No unrelated sibling
+    /// or enclosing declaration can affect a field's identity or evidence.
+    fn group(
+        members: Vec<(AlgebraicValueType, Arc<[AlgebraicVariantType]>)>,
+        imports: BTreeMap<AlgebraicValueType, Self>,
         object_classes: BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
     ) -> Self {
-        self.object_classes = object_classes;
-        self
+        let component = (members.len() > 1 || !imports.is_empty()).then(|| {
+            let children = imports
+                .iter()
+                .map(|(root, scope)| scope.0.definitions[root].clone())
+                .collect();
+            Interned::new(Component {
+                members: members.clone(),
+                children,
+            })
+        });
+        let definitions = members
+            .into_iter()
+            .map(|(root, variants)| {
+                let d = Definition::in_component(root.clone(), variants, component.clone());
+                (root, d)
+            })
+            .collect();
+        Self(Interned::new(SchemaGraph {
+            definitions,
+            imports,
+            object_classes,
+        }))
     }
 
-    pub fn get(&self, value_type: &AlgebraicValueType) -> Option<&Arc<[AlgebraicVariantType]>> {
-        self.definitions.get(value_type).map(|d| &d.variants)
-    }
-
-    /// Select exactly the declaration of this application. Recursive fields
-    /// refer back through the same graph without constructing a recursive type.
-    pub fn resolve(self: &Arc<Self>, root: &AlgebraicValueType) -> Option<AlgebraicType> {
-        crate::instrumentation::record_deterministic_work(1);
-        if !matches!(root, AlgebraicValueType::Application(_)) || !self.grounded.contains(root) {
-            return None;
+    /// Compile the concrete reference graph. Substitution can expose a
+    /// new cycle: A = Box<A>, Box<T> = T has no finite value, even though
+    /// each declaration alone has an apparently grounded constructor.
+    pub(super) fn instantiate(
+        variants: BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>>,
+        mut object_classes: BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
+    ) -> BTreeMap<AlgebraicValueType, Self> {
+        // Map order supplies stable local positions. No index escapes into
+        // type identity. A missing definition makes the component unusable.
+        let rows: Vec<_> = variants.into_iter().collect();
+        let index: std::collections::HashMap<_, _> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| (name, i))
+            .collect();
+        let mut edges = vec![vec![]; rows.len()];
+        let mut finite = super::ground::FiniteConstructors::new(rows.len());
+        let mut complete = vec![true; rows.len()];
+        for (i, (_, variants)) in rows.iter().enumerate() {
+            for variant in variants.iter() {
+                let start = edges[i].len();
+                for field in &variant.fields {
+                    if let AlgebraicValueType::Application(_) = field {
+                        match index.get(field) {
+                            Some(&j) => edges[i].push(j),
+                            None => complete[i] = false,
+                        }
+                    }
+                }
+                finite.constructor(i, edges[i][start..].iter().copied());
+            }
         }
+        let grounded = finite.finish();
+        let mut groups =
+            crate::kernel::owned_footprint_reach::strongly_connected_components(&edges);
+        let mut group_of = vec![0; rows.len()];
+        for (id, group) in groups.iter_mut().enumerate() {
+            group.sort_unstable();
+            for &i in group.iter() {
+                group_of[i] = id;
+            }
+        }
+        let mut resolved: Vec<Option<Self>> = vec![None; rows.len()];
+        // Kosaraju emits source components first. Build the leaves first.
+        'groups: for (id, group) in groups.into_iter().enumerate().rev() {
+            let mut imports = BTreeMap::new();
+            let mut classes = BTreeMap::new();
+            for &i in &group {
+                if !complete[i] || !grounded[i] {
+                    continue 'groups;
+                }
+                for &j in &edges[i] {
+                    if group_of[j] != id {
+                        let Some(child) = &resolved[j] else {
+                            continue 'groups;
+                        };
+                        imports.insert(rows[j].0.clone(), child.clone());
+                    }
+                }
+                let (name, _) = &rows[i];
+                if let Some(fields) = object_classes.remove(name) {
+                    classes.insert(name.clone(), fields);
+                }
+            }
+            let members = group.iter().map(|&i| rows[i].clone()).collect();
+            let scope = Self::group(members, imports, classes);
+            for i in group {
+                resolved[i] = Some(scope.clone());
+            }
+        }
+        rows.into_iter()
+            .zip(resolved)
+            .filter_map(|((root, _), scope)| Some((root, scope?)))
+            .collect()
+    }
+
+    /// Fixtures can request several roots, including invalid declarations.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(variants: BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>>) -> Self {
+        let mut scopes = Self::instantiate(variants, BTreeMap::new());
+        if scopes.len() == 1 {
+            return scopes.pop_first().unwrap().1;
+        }
+        Self(Interned::new(SchemaGraph {
+            definitions: BTreeMap::new(),
+            imports: scopes,
+            object_classes: BTreeMap::new(),
+        }))
+    }
+
+    pub(in crate::kernel) fn selects(
+        &self,
+        value_type: &AlgebraicValueType,
+        ty: &AlgebraicType,
+    ) -> bool {
+        let scope = self.0.imports.get(value_type).unwrap_or(self);
+        scope.0.definitions.get(value_type) == Some(&ty.definition)
+    }
+
+    pub fn resolve(&self, root: &AlgebraicValueType) -> Option<AlgebraicType> {
+        crate::instrumentation::record_deterministic_work(1);
+        let scope = self.0.imports.get(root).unwrap_or(self);
         Some(AlgebraicType {
-            definition: self.definitions.get(root)?.clone(),
-            schemas: self.clone(),
+            definition: scope.0.definitions.get(root)?.clone(),
+            schemas: scope.clone(),
         })
     }
 
     #[cfg(test)]
     pub(crate) fn definitions(&self) -> BTreeMap<AlgebraicValueType, Arc<[AlgebraicVariantType]>> {
-        self.definitions
+        self.0
+            .definitions
             .iter()
             .map(|(key, d)| (key.clone(), d.variants.clone()))
             .collect()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::TypeParameterName;
+    use AlgebraicValueType as Field;
+
+    fn nominal(name: &str) -> Field {
+        Field::application(name.into(), vec![])
+    }
+
+    fn variant(name: &str, fields: Vec<Field>) -> AlgebraicVariantType {
+        AlgebraicVariantType {
+            name: name.into(),
+            fields,
+        }
+    }
+
+    #[test]
+    fn nested_definitions_follow_only_reachable_declarations() {
+        let graph = |leaf, extra| {
+            let mut entries = BTreeMap::from([
+                (
+                    nominal("Wrapper"),
+                    Arc::from([variant("C", vec![nominal("Left")])]),
+                ),
+                (
+                    nominal("Left"),
+                    Arc::from([variant("L", vec![nominal("Right")])]),
+                ),
+                (
+                    nominal("Right"),
+                    Arc::from([
+                        variant("R", vec![nominal("Left")]),
+                        variant("Leaf", vec![Field::Program(leaf)]),
+                    ]),
+                ),
+            ]);
+            if extra {
+                entries.insert(nominal("Unrelated"), Arc::from([variant("D", vec![])]));
+            }
+            AlgebraicSchemas::new(entries)
+        };
+        let first = graph(ProgramType::Int32, false);
+        let same = graph(ProgramType::Int32, true);
+        let changed = graph(ProgramType::UInt32, false);
+        assert_ne!(first, same);
+        for root in ["Wrapper", "Left", "Right"] {
+            let name = nominal(root);
+            let a = first.resolve(&name).unwrap();
+            let b = same.resolve(&name).unwrap();
+            let c = changed.resolve(&name).unwrap();
+            assert_eq!(a, b);
+            assert_ne!(a, c);
+            assert_ne!(a.cmp(&c), std::cmp::Ordering::Equal);
+            assert!(!first.selects(&name, &c));
+            assert_eq!(TypeParameterName::of(&a), TypeParameterName::of(&b));
+            assert_ne!(TypeParameterName::of(&a), TypeParameterName::of(&c));
+        }
+    }
+
+    #[test]
+    fn program_imports_retain_their_selected_nested_scope() {
+        let leaf = |ty| {
+            AlgebraicType::single(
+                "Leaf".into(),
+                vec![],
+                Arc::from([variant("One", vec![Field::Program(ty)])]),
+            )
+            .unwrap()
+        };
+        let wrap = |name: &str, inner: &AlgebraicType| {
+            AlgebraicType::with_imports(
+                name.into(),
+                vec![],
+                Arc::from([variant("Only", vec![inner.value_type()])]),
+                [inner.clone()],
+            )
+            .unwrap()
+        };
+        let a = leaf(ProgramType::UInt8);
+        let b = leaf(ProgramType::Int32);
+        let wrapper = wrap("Wrapper", &a);
+        let outer = wrap("Outer", &wrapper);
+        let inner = outer.resolve_nested_type(&wrapper.value_type()).unwrap();
+        assert_eq!(inner.resolve_nested_type(&a.value_type()).unwrap(), a);
+        assert!(
+            AlgebraicType::with_imports(
+                "Conflict".into(),
+                vec![],
+                Arc::from([variant("Wrap", vec![a.value_type()])]),
+                [a, b],
+            )
+            .unwrap_err()
+            .contains("conflicting definitions")
+        );
+    }
+
+    #[test]
+    fn a_program_carrier_retains_the_selected_field_evidence() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        let new = |class| {
+            let name = nominal("Evidence");
+            let variants = Arc::from([variant(
+                "Wrap",
+                vec![Field::Program(ProgramType::Int64Pointer)],
+            )]);
+            let fields = BTreeMap::from([(
+                "Wrap".to_string(),
+                Arc::from([Some(CAccessClass::Scalar(class))]),
+            )]);
+            let graph = AlgebraicSchemas::instantiate(
+                BTreeMap::from([(name.clone(), variants)]),
+                BTreeMap::from([(name.clone(), fields)]),
+            );
+            graph[&name].resolve(&name).unwrap()
+        };
+        let a = new(CScalarClass::Long);
+        let b = new(CScalarClass::LongLong);
+        assert_eq!(a, b);
+        let left = TypeParameterName::of(&a);
+        let right = TypeParameterName::of(&b);
+        assert_ne!(left, right);
+        assert_ne!(left.cmp(&right), std::cmp::Ordering::Equal);
+        assert_eq!(
+            left.algebraic_type().field_object_class("Wrap", 0),
+            Some(CAccessClass::Scalar(CScalarClass::Long))
+        );
+        assert_eq!(
+            right.algebraic_type().field_object_class("Wrap", 0),
+            Some(CAccessClass::Scalar(CScalarClass::LongLong))
+        );
+    }
+
+    #[test]
+    fn unusable_fields_cannot_hide_behind_a_finite_alternative() {
+        let invalid = [
+            variant("Repeat", vec![]),
+            variant("Missing", vec![nominal("Undefined")]),
+            variant(
+                "WrongClass",
+                vec![Field::ObjectPointer(
+                    ProgramType::Int32,
+                    crate::kernel::effective_type::CAccessClass::VOID_POINTER,
+                )],
+            ),
+        ];
+        for other in invalid {
+            assert!(
+                AlgebraicType::single(
+                    "A".into(),
+                    vec![],
+                    Arc::from([variant("Repeat", vec![]), other])
+                )
+                .is_none()
+            );
+        }
+        let ungrounded = AlgebraicSchemas::new(BTreeMap::from([
+            (nominal("A"), Arc::from([variant("A", vec![nominal("B")])])),
+            (nominal("B"), Arc::from([variant("B", vec![nominal("A")])])),
+            (nominal("OK"), Arc::from([variant("Value", vec![])])),
+        ]));
+        assert!(ungrounded.resolve(&nominal("A")).is_none());
+        assert!(ungrounded.resolve(&nominal("B")).is_none());
+        assert!(ungrounded.resolve(&nominal("OK")).is_some());
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/types/datatype.rs");
 }
