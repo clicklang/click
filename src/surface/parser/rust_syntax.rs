@@ -1394,7 +1394,7 @@ impl Parser {
     fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         if let Some(struct_name) = self.contract_expression_struct_name(term)
             && self.struct_layouts.contains_key(&struct_name)
-            && !self.contract_expression_designates_struct_pointer_slot(term)
+            && self.struct_pointer_slot(term).is_none()
         {
             return self.struct_value_expression(term.clone(), &struct_name);
         }

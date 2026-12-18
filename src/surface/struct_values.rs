@@ -18,13 +18,20 @@ use std::sync::Arc;
 /// structs: two programs may declare different structs of one name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct StructValue {
-    fields: Vec<String>,
+    fields: Arc<[String]>,
     rust: bool,
 }
 
 impl StructValue {
     pub(in crate::surface) fn new(fields: Vec<String>, rust: bool) -> Self {
-        Self { fields, rust }
+        Self {
+            fields: fields.into(),
+            rust,
+        }
+    }
+
+    pub(in crate::surface) fn fields(&self) -> &[String] {
+        &self.fields
     }
 }
 
@@ -86,68 +93,60 @@ pub(in crate::surface) fn spell(name: &str, spelled_fields: &[String]) -> Option
     }
     let display = crate::languages::rust::names::display_rust_names(name);
     let display = display.strip_prefix("struct ").unwrap_or(&display);
-    Some(if rust {
-        format!(
-            "{display} {{ {} }}",
-            fields
-                .iter()
-                .zip(spelled_fields)
-                .map(|(field, value)| format!("{field}: {value}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+    use std::fmt::Write;
+    let mut literal = if rust {
+        format!("{display} {{ ")
     } else {
-        format!(
-            "(struct {display}){{ {} }}",
-            fields
-                .iter()
-                .zip(spelled_fields)
-                .map(|(field, value)| format!(".{field} = {value}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    })
+        format!("(struct {display}){{ ")
+    };
+    for (index, (field, value)) in fields.iter().zip(spelled_fields).enumerate() {
+        if index != 0 {
+            literal.push_str(", ");
+        }
+        if rust {
+            write!(literal, "{field}: {value}").unwrap();
+        } else {
+            write!(literal, ".{field} = {value}").unwrap();
+        }
+    }
+    literal.push_str(" }");
+    Some(literal)
 }
 
 /// `*p` (inside one shared `old(...)`, `exact(...)` or `at(point, ...)`)
 /// when each spelled field is `p->field` or `p.field` in order.
 fn common_place(fields: &[String], spelled_fields: &[String]) -> Option<String> {
-    let wrapper = |spelled: &str| -> (String, String) {
-        for prefix in ["old(", "exact("] {
-            if let Some(inner) = spelled.strip_prefix(prefix)
-                && let Some(inner) = inner.strip_suffix(')')
+    fn split_wrapper(spelled: &str) -> (&str, &str) {
+        if let Some(body) = spelled.strip_suffix(')') {
+            for prefix in ["old(", "exact("] {
+                if let Some(inner) = body.strip_prefix(prefix) {
+                    return (prefix, inner);
+                }
+            }
+            if let Some((_, inner)) = body
+                .strip_prefix("at(")
+                .and_then(|rest| rest.split_once(", "))
             {
-                return (prefix.to_string(), inner.to_string());
+                return (&body[..body.len() - inner.len()], inner);
             }
         }
-        if let Some(rest) = spelled.strip_prefix("at(")
-            && let Some(rest) = rest.strip_suffix(')')
-            && let Some((point, inner)) = rest.split_once(", ")
-        {
-            return (format!("at({point}, "), inner.to_string());
-        }
-        (String::new(), spelled.to_string())
-    };
-    let mut common: Option<(String, String)> = None;
+        ("", spelled)
+    }
+    let mut common = None;
     for (field, spelled) in fields.iter().zip(spelled_fields) {
-        let (wrap, inner) = wrapper(spelled);
+        let (wrap, inner) = split_wrapper(spelled);
         // An embedded struct's value is itself `*p->inner`.
-        let inner = inner.strip_prefix('*').unwrap_or(&inner).to_string();
+        let inner = inner.strip_prefix('*').unwrap_or(inner);
         let base = inner
             .strip_suffix(field.as_str())
-            .and_then(|base| base.strip_suffix("->").or_else(|| base.strip_suffix('.')))?
-            .to_string();
-        if base.is_empty() {
+            .and_then(|base| base.strip_suffix("->").or_else(|| base.strip_suffix('.')))?;
+        if base.is_empty() || common.is_some_and(|known| known != (wrap, base)) {
             return None;
         }
-        match &common {
-            None => common = Some((wrap, base)),
-            Some(known) if *known == (wrap.clone(), base.clone()) => {}
-            Some(_) => return None,
-        }
+        common = Some((wrap, base));
     }
     let (wrap, base) = common?;
-    let place = format!("*{}", parenthesized(&base));
+    let place = format!("*{}", parenthesized(base));
     Some(if wrap.is_empty() {
         place
     } else {

@@ -1921,6 +1921,19 @@ impl RecordLayout {
         self.alignment_bytes
     }
 
+    pub(super) fn declared_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
+        self.class
+            .clone()
+            .map(crate::kernel::effective_type::CAccessClass::Struct)
+    }
+
+    pub(super) fn to_kernel_result_layout(&self) -> crate::kernel::AggregateResultLayout {
+        crate::kernel::AggregateResultLayout {
+            layout: self.to_kernel_aggregate_layout(),
+            declared_class: self.declared_class(),
+        }
+    }
+
     pub fn to_kernel_aggregate_layout(&self) -> crate::kernel::AggregateLayout {
         crate::kernel::AggregateLayout::with_unions(
             self.size,
