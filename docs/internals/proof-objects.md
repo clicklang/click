@@ -460,11 +460,14 @@ whole arm before it can retire that goal.
 
 The sequence stack owns each post-return arm, both when the outcome
 selects one arm and when several paths share a continuation.
-Partitioning walks the deferred steps in source order. At a subsequent
-split in the same block it records the preceding split's arm routes and
-continues once with the survivors. A deferred fact proof needed for a split
-runs in the scope where it was written. Trailing steps remain with the
-checker for the current goal.
+During partitioning the shared sequence interpreter retains departures
+across splits. It rejoins the preceding split's survivors only when it
+reaches another fork. The final split supplies its leaves directly to the
+enclosing arm. A fork inside a finishing arm takes the remaining private
+steps and cannot resume the enclosing continuation. The outcome checker
+supplies the coverage proof for each fork, including any deferred facts
+needed in their original scopes. Trailing steps stay with the current goal.
+
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
 continues with the contract goal. Later resource operations cannot change
