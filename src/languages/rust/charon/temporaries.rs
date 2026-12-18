@@ -2023,6 +2023,14 @@ pub(super) fn remove_unused(
     temporaries: &BTreeSet<MirLocalId>,
 ) {
     let mut used = BTreeSet::new();
+    let mut destinations = BTreeSet::new();
+    // A unit destination is removable unless another statement writes it
+    // or the body uses it. A pure write alone is still removable.
+    let mut unwritten_units: BTreeSet<_> = locals
+        .iter()
+        .filter(|local| local.value_type == Type::Unit)
+        .map(|local| &local.name)
+        .collect();
     for block in blocks.iter() {
         for statement in &block.statements {
             match statement {
@@ -2030,9 +2038,10 @@ pub(super) fn remove_unused(
                 // Writing a pure value to a local no one reads uses only
                 // what the value reads.
                 S::Assign {
-                    target: E::Local { .. },
+                    target: E::Local { name },
                     value,
                 } if pure(value) => {
+                    unwritten_units.remove(name);
                     let mut reads = BTreeMap::new();
                     let mut named = BTreeSet::new();
                     expression_uses(value, &mut reads, &mut named);
@@ -2052,39 +2061,18 @@ pub(super) fn remove_unused(
             ..
         } = &block.terminator
         {
-            used.insert(destination.clone());
+            destinations.insert(destination);
         }
     }
-    // A `()` call result holds nothing, so being a destination is no use.
-    let unit: BTreeSet<&MirLocalId> = locals
+    let unused = locals
         .iter()
-        .filter(|local| local.value_type == super::super::schema::Type::Unit)
-        .map(|local| &local.name)
-        .collect();
-    let unused: BTreeSet<MirLocalId> = locals
-        .iter()
-        .map(|local| &local.name)
-        .filter(|name| temporaries.contains(*name))
-        .filter(|name| {
-            !used.contains(*name) || (unit.contains(name) && only_destination(blocks, name))
+        .filter(|local| temporaries.contains(&local.name) && !used.contains(&local.name))
+        .filter(|local| {
+            !destinations.contains(&local.name) || unwritten_units.contains(&local.name)
         })
-        .cloned()
+        .map(|local| local.name.clone())
         .collect();
     remove_folded_locals(locals, blocks, &unused);
-}
-
-/// Whether `name` is named only as a call's destination.
-fn only_destination(blocks: &[MirBlock], name: &MirLocalId) -> bool {
-    blocks.iter().all(|block| {
-        let statements = block.statements.iter().all(|statement| {
-            matches!(statement, S::BeginStorage { .. } | S::EndStorage { .. })
-                || !mentioned_locals(statement).contains(name)
-        });
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        statements && !reads.contains_key(name) && !named.contains(name)
-    })
 }
 
 /// A length-only read of a shared slice can use its original value. Keep the
@@ -2165,17 +2153,7 @@ pub(super) fn fold_returned_slice_lengths(
     if folds.is_empty() {
         return;
     }
-    let mut mentions = BTreeMap::<MirLocalId, usize>::new();
-    for block in blocks.iter() {
-        for statement in &block.statements {
-            for name in mentioned_locals(statement) {
-                *mentions.entry(name).or_default() += 1;
-            }
-        }
-        for name in mentioned_terminator_locals(&block.terminator) {
-            *mentions.entry(name).or_default() += 1;
-        }
-    }
+    let mentions = mention_counts(blocks);
     let mut removed = BTreeSet::new();
     for (continuation, name, value) in folds {
         if mentions.get(&name) == Some(&2)
@@ -2793,20 +2771,7 @@ pub(super) fn bind_range_payloads(
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
 ) {
-    let mut mentions = BTreeMap::<MirLocalId, usize>::new();
-    for block in blocks.iter() {
-        for statement in &block.statements {
-            if matches!(statement, S::BeginStorage { .. } | S::EndStorage { .. }) {
-                continue;
-            }
-            for name in mentioned_locals(statement) {
-                *mentions.entry(name).or_default() += 1;
-            }
-        }
-        for name in mentioned_terminator_locals(&block.terminator) {
-            *mentions.entry(name).or_default() += 1;
-        }
-    }
+    let mentions = mention_counts(blocks);
     let mut removed = BTreeSet::new();
     for index in 0..blocks.len() {
         let (option, target) = match (blocks[index].statements.last(), &blocks[index].terminator) {
@@ -3042,18 +3007,9 @@ pub(in crate::languages::rust) fn moved_drop_operands(mir: &MirBody) -> BTreeMap
     if candidates.is_empty() {
         return BTreeMap::new();
     }
-    for block in &mir.blocks {
-        for statement in &block.statements {
-            for name in mentioned_locals(statement) {
-                if let Some((_, mentions)) = candidates.get_mut(&name) {
-                    *mentions += 1;
-                }
-            }
-        }
-        for name in mentioned_terminator_locals(&block.terminator) {
-            if let Some((_, mentions)) = candidates.get_mut(&name) {
-                *mentions += 1;
-            }
+    for name in mentions_in(&mir.blocks) {
+        if let Some((_, count)) = candidates.get_mut(&name) {
+            *count += 1;
         }
     }
     candidates
@@ -3149,18 +3105,9 @@ pub(super) fn bind_owned_call_arguments(
         .iter()
         .map(|(_, _, target, _, _)| (target.clone(), 0))
         .collect();
-    for block in blocks.iter() {
-        for statement in &block.statements {
-            for key in mentioned_locals(statement) {
-                if let Some(count) = mentions.get_mut(&key) {
-                    *count += 1;
-                }
-            }
-        }
-        for key in mentioned_terminator_locals(&block.terminator) {
-            if let Some(count) = mentions.get_mut(&key) {
-                *count += 1;
-            }
+    for name in mentions_in(blocks) {
+        if let Some(count) = mentions.get_mut(&name) {
+            *count += 1;
         }
     }
 
@@ -3721,19 +3668,8 @@ pub(super) fn fold_try_result_aliases(
     {
         return;
     }
-    let mut mentions = BTreeMap::<MirLocalId, usize>::new();
-    let mut predecessors = vec![0usize; blocks.len()];
-    for block in blocks.iter() {
-        for statement in block.statements.iter().filter(|s| !is_storage_or_site(s)) {
-            for name in mentioned_locals(statement) {
-                *mentions.entry(name).or_default() += 1;
-            }
-        }
-        for name in mentioned_terminator_locals(&block.terminator) {
-            *mentions.entry(name).or_default() += 1;
-        }
-        count_incoming_edges(&block.terminator, &mut predecessors);
-    }
+    let mentions = mention_counts(blocks);
+    let predecessors = predecessor_counts(blocks);
     let mut removed = BTreeSet::new();
     for index in 0..blocks.len() {
         let block = &blocks[index];
@@ -4543,6 +4479,26 @@ fn mentioned_locals(statement: &S) -> BTreeSet<MirLocalId> {
         named.insert(root.clone());
     }
     named
+}
+
+/// One mention per statement or terminator, including call destinations.
+fn mentions_in(blocks: &[MirBlock]) -> impl Iterator<Item = MirLocalId> {
+    blocks.iter().flat_map(|block| {
+        block
+            .statements
+            .iter()
+            .filter(|s| !is_storage_or_site(s))
+            .flat_map(mentioned_locals)
+            .chain(mentioned_terminator_locals(&block.terminator))
+    })
+}
+
+fn mention_counts(blocks: &[MirBlock]) -> BTreeMap<MirLocalId, usize> {
+    let mut counts = BTreeMap::new();
+    for name in mentions_in(blocks) {
+        *counts.entry(name).or_default() += 1;
+    }
+    counts
 }
 
 /// Count each local once, including a call's destination.

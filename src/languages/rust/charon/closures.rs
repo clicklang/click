@@ -613,15 +613,14 @@ impl Adapter<'_> {
     /// its own bounds.
     pub(super) fn callee_signature_types(&self, callee: &a::FunDecl) -> Result<Vec<Type>, String> {
         let callable = self.callable_type_parameters(&callee.generics)?;
-        let current = std::mem::replace(&mut *self.callable_parameters.borrow_mut(), callable);
-        let types = callee
-            .signature
-            .inputs
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>();
-        *self.callable_parameters.borrow_mut() = current;
-        types
+        self.with_callable_parameters(callable, || {
+            callee
+                .signature
+                .inputs
+                .iter()
+                .map(|ty| self.ty(ty))
+                .collect()
+        })
     }
 
     /// A crate function item's type as a callable value.
