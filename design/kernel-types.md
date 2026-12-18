@@ -234,15 +234,25 @@ its declaration. Loop exits model a stored Boolean as a fresh byte and a
 word identity nor an integer variable authorizes pointer access.
 
 `ProgramType::is_model_value` is the program subset shared by sequences,
-datatype fields, type arguments and resource models. It excludes callbacks,
-void and ordinary array objects. A pointer array still supplies its address.
+logical datatype fields, model type arguments and resource models. It
+excludes callbacks, void and ordinary array objects. A pointer array still
+supplies its address.
 Surface uses the same rule when accepting a written field. In the kernel,
-a monomorphic program declaration checks each field as it selects its
+a monomorphic algebraic declaration checks each field as it selects its
 imports. A generic declaration checks fixed fields once, then checks
 incoming arguments, including nested applications, before substitution.
 A nominal key can still describe storage. For example, two opaque buffer
 instances can carry arrays of different lengths in their keys. Neither
 key admits an array as a stored model field.
+
+A program struct has a different role. Surface projects its field list
+with `DatatypeDeclaration::record`, selected by the program's struct
+metadata. The kernel gives it one constructor in field order. A record
+can hold another record, a callback slot or a fixed inline array. Its
+fields cannot be void or mathematical integers. The slot preserves the
+callback signature and the array preserves its cell type and length.
+Describing those fields grants no access to their storage. A written
+model declaration cannot opt into the record rules by its name.
 
 A [resource schema](../src/kernel/types/fields.rs) accepts mathematical
 integers, resolved algebraic types and model program values. The role

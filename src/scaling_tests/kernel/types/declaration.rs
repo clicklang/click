@@ -14,23 +14,15 @@ fn substitution_is_per_operation_and_environment() {
         let names: Vec<_> = (0..size).map(|i| format!("Extra{i:03}")).collect();
         let inners = [Field::Name("T")];
         let mut inputs = vec![
-            DatatypeDeclaration {
-                name: "Outer",
-                parameters: &parameters,
-                variants: Some(vec![("Wide", &fields)]),
-            },
-            DatatypeDeclaration {
-                name: "Inner",
-                parameters: &parameters,
-                variants: Some(vec![("Item", &inners)]),
-            },
+            DatatypeDeclaration::model("Outer", &parameters, vec![("Wide", &fields)]),
+            DatatypeDeclaration::model("Inner", &parameters, vec![("Item", &inners)]),
         ];
         for name in &names {
-            inputs.push(DatatypeDeclaration {
+            inputs.push(DatatypeDeclaration::model(
                 name,
-                parameters: &parameters,
-                variants: Some(vec![("Other", &inners)]),
-            });
+                &parameters,
+                vec![("Other", &inners)],
+            ));
         }
         let (environment, compiled) =
             measure_deterministic_work(|| DatatypeDeclarations::new(inputs).unwrap());
