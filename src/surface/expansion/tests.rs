@@ -5334,7 +5334,9 @@ theorem fold_case(lo: Integer, hi: Integer) {
             // fold. Its append law takes that fold as its sole argument.
             if source.contains("function tally(step:") {
                 assert_eq!(
-                    proof.matches("apply(integer_range_fold_append((lo..hi).fold(").count(),
+                    proof
+                        .matches("apply(integer_range_fold_append((lo..hi).fold(")
+                        .count(),
                     1,
                     "{proof}"
                 );

@@ -1267,8 +1267,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // Raising can already have expanded this local. Only
                 // retain a rewrite if its left side still occurs.
                 let Some(rewritten) = attempt::candidate_outcome(
-                    scope.driver().apply_step(ProofStep::Rewrite(premise.spelling.clone())),
-                )? else {
+                    scope
+                        .driver()
+                        .apply_step(ProofStep::Rewrite(premise.spelling.clone())),
+                )?
+                else {
                     continue;
                 };
                 scope = rewritten;
