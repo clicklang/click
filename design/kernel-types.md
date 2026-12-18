@@ -1,0 +1,182 @@
+# A canonical type language for Kernel Click
+
+Status — accepted direction. Stage 1 has started with the program types in
+[`src/kernel/types.rs`](../src/kernel/types.rs). The syntax below describes
+the target. Existing type identities and admission rules still apply.
+
+## Design check
+
+- **Part** — Frontends, Symbolic execution and Proof construction (fast).
+- **Why here** — forming a term requires its immediate operands' types.
+  No proof search can choose the type of a written operand.
+- **Fast** — stage 1 matches one fixed-size `ProgramType` by discriminant.
+  It copies immediate payloads, with no index, allocation, schema lookup or
+  traversal. Array length is data, never a loop bound. The existing
+  `intrinsic_format_queries_retain_growing_shared_prefixes` measures work
+  at 16, 64 and 256 operations. Before introducing indexed storage, measure
+  the growth cases in stage 2.
+- **Slow** — no search, budget or expansion changes.
+- **Fact-stable** — formation reads no path facts. Neither proving an
+  equality nor learning a layout changes an existing term's type.
+- **Failure** — existing partial queries still return `None` for unsupported
+  forms. Future constructors report the offending operand and expected
+  domain at formation. Surface supplies the source location.
+
+## One type, several uses
+
+Give each expression a canonical type. Establish it while constructing the
+expression, using its operator, immediate children and any selected declaration.
+Keep the type available in constant time. A caller that needs a more specific
+domain obtains a checked view of the same type.
+
+For example, consider a table of seven pointers to signed 32-bit integers.
+
+```text
+Array(Ptr(I32), 7)   →   Ptr(I32)   →   I32
+                   element        pointee
+```
+
+The array's length belongs to its type. A slice's runtime count belongs to
+its value. A reference to array contents in a specification carries a
+pointer and a selected program point. A mathematical sequence has neither
+storage nor an address. All four can share an element type without sharing
+an identity or a set of operations.
+
+## Vocabulary and formation
+
+Use a first-order language with the following constructors. A well-formed
+type can still be outside the supported domain of a particular operation.
+
+| Form | Formation and meaning |
+| --- | --- |
+| `Bool`, `Integer` | Logical Boolean and mathematical integer. Propositions remain a separate syntax. |
+| `Machine(format)`, `Float(format)` | Current signed and unsigned 8, 16, 32, 64 and 128-bit integer formats, or IEEE binary32 and binary64 respectively. |
+| `Void` | C void and the existing no-result marker. Its presence grants no storage or binder operations. |
+| `Ptr(T)`, `OpaquePtr` | Thin pointer with a declared target, or Click's untyped address. C `void *` is `Ptr(Void)` and retains C conversion rules. |
+| `Array(T, n)` | Fixed storage with a supported cell type and the existing unsigned 32-bit length. Check layout limits at the current boundary. |
+| `SlicePtr(T)`, `StrPtr` | Wide pointers to permitted elements. A string retains its UTF-8 invariant even when the data pointer is a byte pointer. |
+| `FnPtr(signature)` | Exact callback identity, including applicable pointee qualifiers and exceptional outcome. Keep the existing unspecified case and refusal rules. |
+| `Seq(T)`, `ArrayRef(T)` | Mathematical sequence and specification array argument, each over its permitted elements. Preserve the current empty sequence with no selected element type until context supplies one. |
+| `Param(binder)` | Rigid type introduced by a declaration. Scope determines identity. |
+| `App(decl, args)` | Application of a checked datatype declaration at its declared arity, with admissible arguments. Tuples use the existing tuple declarations. |
+
+The proposed `Bool` is a target for logical expressions. Preserve the current
+distinction between `KernelType::Bool` and `Program(Bool)` until each use
+has an explicit conversion or a demonstrated identical meaning. Retain
+the normalization of C Boolean values and their one-byte storage.
+Likewise keep the raw `Bitvector32` binder distinct from signed arithmetic.
+
+### Identity and declarations
+
+Type equality compares constructors, exact parameters and child identities.
+It never unfolds a recursive declaration, evaluates a value expression or asks
+the prover. Compatibility, conversion and equality have separate APIs.
+In particular, compatibility with a void pointer cannot equate two distinct
+pointee types.
+
+Keep declarations in a checked environment. For `List(T)`, the declaration
+provides `Nil` and `Cons(T, List(T))`. Instantiating `List(I32)` substitutes
+`I32` for the bound parameter in the selected constructor fields. The tail
+refers back to the same application. Do not expand the tail. Retain the
+current checks for grounded recursive types, constructor schemas, object
+classes and exhaustive matches. A caller cannot choose a schema by spelling
+a name. An imported identity must resolve to the same checked definition,
+including its scope and schema, or be rejected.
+
+Current `TypeParameterName` handles can denote a rigid parameter, keyed
+symbolic layout, opaque library instance or complete datatype. Preserve this
+distinction when resolving a handle. Abstract size does not follow from
+having a name. Keep `sizeof(T)` and `alignof(T)` as value expressions.
+See [abstract types](abstract-types.md) and [tuples](tuples.md).
+
+### Roles and evidence
+
+- Keep source names, ranks, qualifiers and record declarations in the
+  frontend where possible. Retain anything needed to raise a fact back to
+  the same Surface term. Preserve callback qualifiers in signature identity.
+- A program type, binder domain and resource field each admit a subset of
+  types. Use private checked constructors. A domain requiring an original
+  C object class carries that requirement explicitly. A cast cannot supply
+  the evidence. Keep provenance, ownership, bounds and borrow permissions
+  on values, resources and proofs.
+- Keep the callee's declared result, the written producer and the current
+  observation distinct. Observing a signed 32-bit call at unsigned 32 bits
+  preserves the call's declaration. A numeric conversion can change the
+  value. Neither is type equality. See [machine integers](machine-integers.md).
+- Keep load decoding separate. For example, reading a slice count returns a
+  64-bit value but selects metadata from the whole wide cell. An ordinary
+  integer load has a different identity. Proof arguments such as execution
+  states, offsets and recorded read points retain their own syntax.
+- Keep logical functions in the declaration language and resources in
+  their existing logic. Neither needs a program callback representation.
+
+### Construction
+
+Surface resolves names, infers arguments and inserts conversions. The kernel
+forms the expression from those inputs. For a conditional, require a Boolean
+guard and two arms of the same result type after explicit conversions.
+Derive the result from the arms before simplifying a decided guard. For a
+call, obtain parameter and result types from the selected declaration.
+Keep synthetic keys distinct from declared calls. A fold already shows this
+pattern in [KernelFold::new](../src/kernel/primitives/kernel_term/folds.rs).
+
+A rewrite preserving type should carry that invariant in its construction
+API. Restrict raw rebuilders to the implementations that own it. Never
+re-walk a finished term to rediscover its typing derivation. Formation
+does not discharge definedness, arithmetic overflow or access obligations.
+
+## Incremental migration
+
+Each stage can land in independently tested changes. Migrate one producer
+and its consumers together. Use differential comparisons in tests only.
+Keep the previous representation authoritative until its replacement preserves
+identity, accepted operations, refusals and diagnostics.
+
+1. **Vocabulary and formation.** Start with the private, exhaustive
+   `ProgramShape` projection. Numeric formats, array decomposition, pointer
+   formation and pointee access share one outer constructor. Children stay
+   as compact program types. Next specify views for expression results and
+   binder domains and inventory their conversions before changing equality.
+   Protect these compatibility cases in tests.
+   - `Ptr(Void)` has no accessible pointee. The existing `pointer_to` operation
+     on `Void` refuses even though declarations can contain `void *`.
+   - A pointer array has array shape. Existing `pointee_type` also selects
+     its pointer cell. Preserve that behavior until its callers migrate.
+   - Plain C `char *` cells and signed or unsigned byte pointer cells can
+     have the same shape. Keep the original spelling in the existing identity.
+     Never use shape equality as proof of type equality.
+2. **Compact identity.** Prototype immutable handles with a specified lifetime
+   and scope. Intern by constructor, exact payload and immediate child handles.
+   Resolve hash collisions by exact comparison. Keep allocation order out of
+   stable fingerprints, diagnostics and ordering. Compare against current
+   equality and round trips, including separate sessions and same-name
+   declarations. Keep the 16-byte program-type size bound. Measure deterministic
+   work at 16, 64 and 256 unrelated declarations and at those depths of
+   shared related types. Fixed queries must stay independent of both sizes.
+   Building a chain should cost linear work up to indexing factors.
+3. **Machine types and binders.** Route binder creation through a single
+   format mapping. Compare both existing encodings of signed 32 and 64-bit
+   binders in substitution, alpha equivalence and fact keys before removing
+   redundant variants. Preserve classed pointer domains and raw bitvectors.
+4. **Compound program types.** Migrate pointers, arrays, slices and callback
+   signatures. Round-trip every supported encoding with its declaration
+   metadata. Check unsupported depths, signatures, casts, exact cell widths,
+   null array references and string invariants. Keep existing profile limits.
+5. **Declarations and substitution.** Migrate rigid parameters and datatype
+   applications. Test shadowing, generic tuples, mutually recursive schemas,
+   forged fields and abstract layouts. Substitute once per distinct visited
+   node and substitution environment, sharing unchanged children.
+6. **Typed expression constructors.** Migrate conditionals and calls first,
+   then matches, folds and rewrites. Exercise wrong arity, wrong arm types,
+   decided guards, declared versus observed results and exact raise/lower
+   round trips. Keep typed reconstruction local to the operation.
+7. **Retirement.** Remove parallel tables and adapters once callers use the
+   canonical operations. Keep distinct source and memory semantics. Review
+   any externally visible identity change for certificate versioning before
+   landing it.
+
+Run the relevant kernel and scaling tests for each increment. For changes
+to storage or the proof boundary, also compare the full development gate on
+8 GB with swap disabled, including test coverage, peak memory and cold build
+time. Expanding the supported language or admitting arbitrary term expressions
+into type equality would require separate design decisions.
