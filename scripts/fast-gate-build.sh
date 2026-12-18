@@ -35,6 +35,11 @@ fi
 kernel_profile=(--config profile.test.package.click-kernel.opt-level=1)
 export CARGO_PROFILE_TEST_LTO=off
 
+# Use the same wrapper in both stages and in CI. Cargo includes the workspace
+# wrapper in artifact hashes, keeping these builds separate from cargo test.
+export CLICK_PREVIOUS_WORKSPACE_WRAPPER="${RUSTC_WORKSPACE_WRAPPER:-}"
+export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/fast-gate-rustc.sh"
+
 if [[ "${CLICK_LOW_MEMORY:-}" == 1 ]] || small_machine; then
     export CARGO_INCREMENTAL=0
     export CARGO_PROFILE_TEST_OPT_LEVEL=0
