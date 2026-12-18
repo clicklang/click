@@ -124,7 +124,13 @@ also allocates the sibling identities and records their split topology around
 the two checked frontier results.
 Structural C branches may publish only their feasible checked arms; the kernel
 reserves the full split identity range and focuses the first feasible sibling.
-Post-execution outcome partitions use the corresponding two-arm operation.
+After return, a sequence of logical splits on one outcome retains the
+kernel evidence for each split. A nested join records coverage of its
+alternatives separately from the assumptions on the continuing trace.
+Each intermediate split supplies exactly one continuation, either a single
+trace or the result of an explicit join. Private exits retain their own
+traces in arm order. The kernel checks the whole sequence before publishing
+the traces or updating the corresponding loop returns.
 At an execution or outcome join, the checked driver supplies the merged
 frontier while the kernel validates the child/parent lineage and restores the
 retired parent identity.
@@ -454,6 +460,14 @@ whole arm before it can retire that goal.
 
 The sequence stack owns each post-return arm, both when the outcome
 selects one arm and when several paths share a continuation.
+During partitioning the shared sequence interpreter retains departures
+across splits. It rejoins the preceding split's survivors only when it
+reaches another fork. The final split supplies its leaves directly to the
+enclosing arm. A fork inside a finishing arm takes the remaining private
+steps and cannot resume the enclosing continuation. The outcome checker
+supplies the coverage proof for each fork, including any deferred facts
+needed in their original scopes. Trailing steps stay with the current goal.
+
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
 continues with the contract goal. Later resource operations cannot change
@@ -462,6 +476,12 @@ before its continuation runs. A resource operation returns control to
 the outcome checker at its own source position. The next goal-directed
 step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
+
+A split checked locally inside a returned `with` block uses the same arm
+interpreter. Its operations contribute one inline certificate, including
+any proof of an `ensuring` fact before or after a resource operation.
+Only continuing arms check resource restoration and contribute facts to
+the join. The enclosing scope still checks its own restoration on exit.
 
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,

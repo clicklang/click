@@ -3586,6 +3586,9 @@ pub struct CheckedProofCasePartition {
 /// split it into one trace per live case of a checked partition, each of
 /// which may split again.
 pub enum OutcomeEvidenceFork {
+    /// Each nonfinal entry produces a single trace or explicitly rejoins.
+    /// Private exits stay in order. Only the continuation enters the next entry.
+    Sequence(Vec<Self>),
     /// Keep the private leaves in order and check the shared continuation
     /// once under the original outcome. Indices are local to this fork.
     Rejoin {
@@ -3631,19 +3634,6 @@ impl OutcomeEvidenceFork {
                     then: second,
                 },
             ],
-        }
-    }
-}
-
-/// How many traces one entry of an outcome evidence fork plan produces.
-fn outcome_fork_count(fork: &OutcomeEvidenceFork) -> usize {
-    match fork {
-        OutcomeEvidenceFork::Rejoin { fork, continuing } => {
-            outcome_fork_count(fork) - continuing.len() + 1
-        }
-        OutcomeEvidenceFork::Keep => 1,
-        OutcomeEvidenceFork::Split { arms, .. } => {
-            arms.iter().map(|arm| outcome_fork_count(&arm.then)).sum()
         }
     }
 }
@@ -10089,15 +10079,26 @@ impl ExecutionProofCore {
             trace: &ExecutionEvidence,
             fork: &OutcomeEvidenceFork,
             traces: &mut Vec<ExecutionEvidence>,
-            root: bool,
         ) -> Result<(), &'static str> {
             match fork {
-                OutcomeEvidenceFork::Rejoin { fork, continuing } => {
-                    if !root {
-                        return Err("only a complete outcome fork can rejoin");
+                OutcomeEvidenceFork::Sequence(entries) => {
+                    let (last, joins) = entries.split_last().ok_or("empty outcome sequence")?;
+                    let mut current = trace.clone();
+                    for join in joins {
+                        let start = traces.len();
+                        append(&current, join, traces)?;
+                        if traces.len() != start + 1
+                            && !matches!(join, OutcomeEvidenceFork::Rejoin { .. })
+                        {
+                            return Err("only a rejoined outcome can enter a shared continuation");
+                        }
+                        current = traces.pop().expect("a checked join emits a continuation");
                     }
+                    append(&current, last, traces)?;
+                }
+                OutcomeEvidenceFork::Rejoin { fork, continuing } => {
                     let mut children = Vec::new();
-                    append(trace, fork, &mut children, false)?;
+                    append(trace, fork, &mut children)?;
                     if children.len() < 2
                         || continuing.is_empty()
                         || continuing.windows(2).any(|w| w[0] >= w[1])
@@ -10126,6 +10127,16 @@ impl ExecutionProofCore {
                         if continuing.len() == 1 {
                             joined = child;
                         } else {
+                            // Inner joins retain coverage outside the active
+                            // trace. Preserve their additions without importing
+                            // their private assumptions into the continuation.
+                            for nested in child
+                                .joined_outcome_cases
+                                .suffix_since(&trace.joined_outcome_cases)
+                                .ok_or("outcome join lost its nested coverage")?
+                            {
+                                joined.joined_outcome_cases.push(nested);
+                            }
                             joined.joined_outcome_cases.push(cases.into());
                         }
                     }
@@ -10154,14 +10165,17 @@ impl ExecutionProofCore {
                         }
                         let mut forked = trace.clone();
                         forked.push(CheckedExecutionEvent::ProofCase(Box::new(arm)));
-                        append(&forked, &fork_arm.then, traces, false)?;
+                        append(&forked, &fork_arm.then, traces)?;
                     }
                 }
             }
             Ok(())
         }
+        let mut counts = Vec::with_capacity(plan.len());
         for (trace, fork) in self.execution_evidence.iter().zip(plan) {
-            append(trace, fork, &mut traces, true)?;
+            let start = traces.len();
+            append(trace, fork, &mut traces)?;
+            counts.push(traces.len() - start);
         }
         if let (Some(start), Some(completed)) = (
             self.pending_loop_return_start,
@@ -10170,13 +10184,13 @@ impl ExecutionProofCore {
             // The retained returned paths stay zipped with their traces: the
             // block now starts after every trace the plan produces for the
             // paths before it, and a split path repeats its entry per arm.
-            let new_start: usize = plan[..start].iter().map(outcome_fork_count).sum();
+            let new_start: usize = counts[..start].iter().sum();
             let mut remapped = Vec::with_capacity(completed.len());
-            for (offset, fork) in plan[start..].iter().enumerate() {
+            for (offset, count) in counts[start..].iter().enumerate() {
                 let Some(path) = completed.get(offset) else {
                     break;
                 };
-                for _ in 0..outcome_fork_count(fork) {
+                for _ in 0..*count {
                     remapped.push(path.clone());
                 }
             }

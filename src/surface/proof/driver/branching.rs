@@ -244,11 +244,13 @@ pub(in crate::surface::proof) fn interpret_script<T, E>(
 /// separate checker. The current arm owns its private suffix. On departure
 /// each enclosing sequence drops its remaining operations and runs just
 /// the restorations registered on entry.
+#[derive(Clone)]
 pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B> {
     frames: Vec<SequenceFrame<'a, T, C, B>>,
     arm: Option<usize>,
 }
 
+#[derive(Clone)]
 struct SequenceFrame<'a, T, C, B> {
     steps: SequenceSteps<'a, T>,
     context: C,
@@ -261,6 +263,7 @@ struct SequenceFrame<'a, T, C, B> {
     flow: Flow,
 }
 
+#[derive(Clone)]
 enum SequenceSteps<'a, T> {
     Root(std::vec::IntoIter<&'a T>),
     Block(&'a [T]),
@@ -672,6 +675,85 @@ pub(in crate::surface::proof) fn try_interpret_sequence<S, T, E, X>(
     })
 }
 
+/// A partition visits the same lexical sequence as the operation checker.
+/// Defer premises until a fork needs them. The checker owns trailing steps.
+pub(in crate::surface::proof) enum PartitionStep {
+    Skip,
+    Defer,
+    Finish,
+    Fork { shared: bool, needs_prefix: bool },
+}
+
+/// Only an intervening fork needs the preceding fork's survivors joined
+/// here. The final fork supplies its leaves directly to its enclosing arm.
+/// A routed fork takes the cursor, including the rest of a finishing arm.
+pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D, E>(
+    cursor: SequenceStack<'a, T, C, ()>,
+    domain: &mut D,
+    classify: impl Fn(&D, &'a T) -> Result<PartitionStep, ClickError>,
+    mut join: impl FnMut(&mut D, E) -> Result<(), ClickError>,
+    mut fork: impl FnMut(
+        &mut D,
+        &'a T,
+        C,
+        std::vec::Drain<'_, (C, &'a T)>,
+        Option<SequenceStack<'a, T, C, ()>>,
+    ) -> Result<ArmResult<(), E>, ClickError>,
+) -> Result<ArmResult<(), Option<E>>, ClickError> {
+    let mut prefix = Vec::new();
+    try_interpret_sequence(
+        Some(cursor),
+        None,
+        |cursor| cursor.as_mut()?.next(),
+        |cursor, last, event| {
+            let mut cursor = cursor.expect("event from an active cursor");
+            let (step, scope) = match event {
+                SequenceEvent::Step(step, scope, _) => (step, scope),
+                SequenceEvent::End((), true) => {
+                    return Ok(ArmResult::continuing(Some(cursor), last).finish());
+                }
+                SequenceEvent::End((), false) => {
+                    return Ok(ArmResult::continuing(Some(cursor), last));
+                }
+                _ => unreachable!("partitions have no interface or restoration steps"),
+            };
+            match classify(domain, step)? {
+                PartitionStep::Skip => {}
+                PartitionStep::Defer => prefix.push((scope, step)),
+                PartitionStep::Finish => {
+                    cursor.finish();
+                }
+                PartitionStep::Fork {
+                    shared,
+                    needs_prefix,
+                } => {
+                    if let Some(previous) = last {
+                        join(domain, previous)?;
+                    }
+                    let private = cursor
+                        .arm
+                        .is_some_and(|i| cursor.frames[i].flow == Flow::Finishing);
+                    let count = if needs_prefix || private {
+                        prefix.len()
+                    } else {
+                        0
+                    };
+                    let (resume, transfer) = if shared && !private {
+                        (Some(cursor), None)
+                    } else {
+                        (None, Some(cursor))
+                    };
+                    let checked = fork(domain, step, scope, prefix.drain(..count), transfer)?;
+                    let checked = if private { checked.finish() } else { checked };
+                    return checked.map(Some).try_map_state(|()| Ok(resume));
+                }
+            }
+            Ok(ArmResult::continuing(Some(cursor), last))
+        },
+    )?
+    .try_map_state(|_| Ok(()))
+}
+
 /// Drive a single arm with the same interface dispatch as a suspended
 /// sequence. Hand the checked goal back at the next outcome operation or
 /// at the join. A terminal child prevents even opening the next goal.
@@ -1055,6 +1137,79 @@ mod tests {
         };
         assert_eq!(live, [2, 4, 0]);
         assert_eq!(finished, [5, 1]);
+    }
+
+    #[test]
+    fn partitions_join_once_and_keep_earlier_departures() {
+        let mut stack = SequenceStack::new(std::iter::empty(), (), |_| false, None);
+        stack.enter(&[0, 1, 2, 3, 4], (), Some(()), None);
+        let mut joins = Vec::new();
+        let result = interpret_partition_sequence(
+            stack,
+            &mut joins,
+            |_, &step| {
+                Ok(match step {
+                    0 => PartitionStep::Defer,
+                    1..=3 => PartitionStep::Fork {
+                        shared: true,
+                        needs_prefix: step == 2,
+                    },
+                    _ => panic!("read after the last path left"),
+                })
+            },
+            |joins, fork| {
+                joins.push(fork);
+                Ok(())
+            },
+            |_, &step, (), prefix, parent| {
+                assert!(parent.is_none());
+                assert_eq!(prefix.len(), usize::from(step == 2));
+                let mut checked = ArmResult::continuing((), step);
+                checked.departures.finished = step == 1;
+                Ok(if step == 3 { checked.refute() } else { checked })
+            },
+        )
+        .unwrap();
+        assert_eq!(joins, [1, 2]);
+        assert_eq!(result.evidence, Some(3));
+        assert!(result.continuation.is_none());
+        assert!(result.departures.finished && result.departures.refuted);
+    }
+
+    #[test]
+    fn partition_finish_transfers_only_the_private_suffix() {
+        let mut stack = SequenceStack::new([4].iter(), (), |_| false, None);
+        stack.enter(&[0, 1, 2, 3], (), Some(()), None);
+        let result = interpret_partition_sequence(
+            stack,
+            &mut (),
+            |_, &step| {
+                Ok(match step {
+                    0 => PartitionStep::Finish,
+                    1 => PartitionStep::Defer,
+                    2 => PartitionStep::Fork {
+                        shared: true,
+                        needs_prefix: false,
+                    },
+                    _ => panic!("suffix visited twice"),
+                })
+            },
+            |_, _| panic!("unexpected join"),
+            |_, &step, (), prefix, parent| {
+                assert_eq!(prefix.collect::<Vec<_>>(), [((), &1)]);
+                let mut private = parent.unwrap();
+                assert!(matches!(
+                    private.next(),
+                    Some(SequenceEvent::Step(3, (), _))
+                ));
+                assert!(matches!(private.next(), Some(SequenceEvent::End((), true))));
+                assert!(private.next().is_none());
+                Ok(ArmResult::continuing((), step))
+            },
+        )
+        .unwrap();
+        assert_eq!(result.evidence, Some(2));
+        assert!(result.continuation.is_none() && result.departures.finished);
     }
 
     #[test]

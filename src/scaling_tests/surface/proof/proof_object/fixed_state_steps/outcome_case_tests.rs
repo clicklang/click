@@ -13,22 +13,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
                 arguments: Vec::new(),
             })
             .collect::<Vec<_>>();
-        let nodes = conditions
-            .iter()
-            .enumerate()
-            .map(|(index, condition)| {
-                OutcomeNode::Case(OutcomeCase {
-                    scope: None,
-                    lexical_bindings: None,
-                    occurrence: index,
-                    fingerprint: ExecutionBranchDecisions::key(condition),
-                    condition,
-                    disjunction: false,
-                    execution_route: None,
-                    arms: [None, (index + 1 < size).then_some(index + 1)],
-                })
-            })
-            .collect::<Vec<_>>();
+        let steps = nested_splits(&conditions, false);
         let mut decisions = ExecutionBranchDecisions::default();
         // Execution can record inner C decisions before an enclosing
         // proof case is joined. Lookup must not depend on history order.
@@ -61,7 +46,11 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
                 &mut OutcomePartitioner {
                     matches: Default::default(),
                     join_root: None,
-                    nodes: &nodes,
+                    joining: false,
+                    base: 0,
+                    leaves: vec![],
+                    nested: BTreeMap::new(),
+                    coverage: BTreeMap::new(),
                     lower: &|_, _, _| panic!("a recorded case must not be lowered again"),
                     match_cases: &|_, _, _, _| unreachable!("the partition has no `match`"),
                     prove: &|_, _, _, _, _| unreachable!("recorded decisions need no proof"),
@@ -71,7 +60,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
                         leaves += 1;
                     },
                 },
-                Some(0),
+                outcome_cursor(&steps, None),
                 &root,
                 &root,
                 &mut Vec::new(),
@@ -153,21 +142,35 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
             source_index: 0,
             tactic: PostExecutionTactic::Have(have),
         };
-        let nodes = (0..size)
-            .map(|index| OutcomeNode::Have {
-                scope: None,
-                occurrence: index,
-                source: &source,
-                next: (index + 1 < size).then_some(index + 1),
+        let mut steps = (0..size)
+            .map(|source_index| DeferredPostExecutionTactic {
+                source_index,
+                ..source.clone()
             })
             .collect::<Vec<_>>();
+        let condition = SyntaxProposition::PredicateCall {
+            name: "selected".into(),
+            arguments: vec![],
+        };
+        let mut split = nested_splits(std::slice::from_ref(&condition), true)
+            .pop()
+            .unwrap();
+        split.source_index = size;
+        steps.push(split);
+        let mut decisions = ExecutionBranchDecisions::default();
+        decisions.push(ExecutionBranchDecision {
+            disjunction_arm: None,
+            fingerprint: std::sync::OnceLock::new(),
+            condition,
+            value: true,
+        });
         let outcome_evidence = OutcomeEvidence {
             departure_tactics: None,
             terminal_statement_case: None,
             checked_leaf_facts: None,
             loop_return: None,
             call_routes: vec![],
-            branch_decisions: ExecutionBranchDecisions::default(),
+            branch_decisions: decisions,
             match_arms: PersistentMap::default(),
             case_obligations: PersistentMap::default(),
             checked_haves: PersistentMap::default(),
@@ -183,7 +186,11 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
                 &mut OutcomePartitioner {
                     matches: Default::default(),
                     join_root: None,
-                    nodes: &nodes,
+                    joining: false,
+                    base: 0,
+                    leaves: vec![],
+                    nested: BTreeMap::new(),
+                    coverage: BTreeMap::new(),
                     lower: &|_, _, _| unreachable!(),
                     match_cases: &|_, _, _, _| unreachable!(),
                     prove: &|_, written, _, _, _| {
@@ -204,7 +211,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
                         leaves += 1;
                     },
                 },
-                Some(0),
+                outcome_cursor(&steps, None),
                 &root,
                 &root,
                 &mut vec![],

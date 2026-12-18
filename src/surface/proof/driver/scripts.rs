@@ -132,7 +132,7 @@ impl ReturnJoinFacts {
         if end.facts().holds_false() {
             return Ok(());
         }
-        let delta = end
+        let mut delta = end
             .facts()
             .introduced_since(entry.facts())
             .ok_or_else(|| entry.step_error("return join arm has a different fact lineage"))?;
@@ -142,6 +142,19 @@ impl ReturnJoinFacts {
                 .ok()
                 .map(|fact| (surface, fact))
         });
+        // The kernel may retain Not(P) while lowering the source
+        // negation produces a complemented comparison. Export that
+        // spelling only if the arm independently establishes it.
+        if let Some((SyntaxProposition::Not(_), lowered)) = &case
+            && !entry.facts().contains_top_level(lowered)
+            && !delta.contains(lowered)
+            && crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
+                end.facts().assumptions(),
+                lowered,
+            )
+        {
+            delta.push(lowered.clone());
+        }
         let spelling = |fact: &Proposition| {
             end.context_surface_propositions()
                 .and_then(|sources| sources.recorded_surface(fact))
