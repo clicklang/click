@@ -21,17 +21,13 @@ fn operand(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> Spec
     }
 }
 
-// Materialize only in the oracle: shared observations deliberately keep an
-// opaque operand behind a retained cast rather than a boxed native tree.
+// Rebuild the oracle's integer observations from their typed operands.
+// A promoted operand can be observed in a wider domain without itself
+// being a program result of that width.
 pub(super) fn native_integer(value: &SharedIntegerTerm) -> IntegerTerm {
     match value.as_ref() {
         IntegerTerm::Machine(m) => {
-            let value = native(m.ty(), m.written_producer().clone());
-            let (format, word) = value
-                .written_integer_operand()
-                .expect("native integer operand");
-            assert_eq!(format, m.ty());
-            IntegerTerm::from_machine(format, word).expect("integer conversion")
+            IntegerTerm::from_machine(m.ty(), m.evidence_operand()).expect("integer conversion")
         }
         IntegerTerm::Add(a, b) => IntegerTerm::add(native_integer(a), native_integer(b)),
         IntegerTerm::Subtract(a, b) => IntegerTerm::subtract(native_integer(a), native_integer(b)),
@@ -77,7 +73,7 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..4 {
                         let term = |format: MachineIntegerType, id| match case {
-                            0 => roots::int32_var(Variable(id)),
+                            0 => roots::machine_variable(format, Variable(id)),
                             1 => opaque(format, "mixed_operand", Variable(id)),
                             2 => constant_word(format, &0.into()).unwrap(),
                             _ => {
@@ -157,7 +153,7 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         let leaf = |format, id| {
             Box::new(SpecExpression::value(native(
                 format,
-                roots::int32_var(Variable(id)),
+                roots::machine_variable(format, Variable(id)),
             )))
         };
         let expression = SpecExpression::Add(
