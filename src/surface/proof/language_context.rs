@@ -155,6 +155,7 @@ pub(in crate::surface::proof) fn written_invariant_binder_names(
                 name,
                 variable,
                 body,
+                ..
             }
             | SpecProposition::ExistsInt32 {
                 name,

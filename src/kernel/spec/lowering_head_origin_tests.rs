@@ -24,6 +24,7 @@ fn universal(body: SpecProposition) -> SpecProposition {
     SpecProposition::ForAllInt32 {
         name: "k".to_string().into(),
         variable: Variable(41),
+        written_range: false,
         body: Box::new(body),
     }
 }
@@ -98,6 +99,7 @@ fn a_written_universal_over_a_written_implication_records_both() {
                 variable: Variable(41),
                 pointer: false,
                 integer: false,
+                range: false,
             },
             LoweringIntroduction::WrittenImplication,
         ]
@@ -126,6 +128,7 @@ fn arithmetic_debts_do_not_insert_an_introduction_before_the_written_implication
                 variable: Variable(41),
                 pointer: false,
                 integer: false,
+                range: false,
             },
             LoweringIntroduction::WrittenImplication,
         ]
@@ -200,6 +203,7 @@ fn an_integer_existential_does_not_expose_nested_introductions_at_its_head() {
     let body = SpecProposition::ForAllInt32 {
         name: "k".to_string().into(),
         variable: Variable(42),
+        written_range: false,
         body: Box::new(positive(bound(Variable(42)))),
     };
     let proposition = SpecProposition::ExistsInteger {

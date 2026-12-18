@@ -870,6 +870,7 @@ impl<'a> TermRewrite<'a> {
                 name,
                 variable,
                 integer_type,
+                written_range,
                 body,
             } => {
                 let (variable, body) =
@@ -880,12 +881,14 @@ impl<'a> TermRewrite<'a> {
                     name: name.clone(),
                     variable,
                     integer_type: *integer_type,
+                    written_range: *written_range,
                     body: Box::new(body),
                 }
             }
             SpecProposition::ForAllInt32 {
                 name,
                 variable,
+                written_range,
                 body,
             } => {
                 let (variable, body) =
@@ -895,6 +898,7 @@ impl<'a> TermRewrite<'a> {
                 SpecProposition::ForAllInt32 {
                     name: name.clone(),
                     variable,
+                    written_range: *written_range,
                     body: Box::new(body),
                 }
             }
@@ -2197,6 +2201,7 @@ mod tests {
         let proposition = SpecProposition::ForAllInt32 {
             name: "q".into(),
             variable: binder,
+            written_range: false,
             body: Box::new(SpecProposition::Comparison {
                 left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,
@@ -2260,6 +2265,7 @@ mod tests {
         let proposition = SpecProposition::ForAllInt32 {
             name: "q".into(),
             variable: binder,
+            written_range: false,
             body: Box::new(SpecProposition::Comparison {
                 left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,

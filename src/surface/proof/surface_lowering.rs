@@ -1,6 +1,9 @@
 //! Contextual Surface Click lowering for checked proof operations.
 
-use super::fixed_state_proofs::lower_fixed_state_proposition_with_proof_locals;
+use super::fixed_state_proofs::{
+    lower_fixed_state_proposition_with_proof_locals,
+    lower_fixed_state_proposition_with_proof_locals_recording_introductions,
+};
 use super::pure_theorems::{
     lower_pure_theorem_proposition_for_proof,
     lower_pure_theorem_proposition_recording_introductions,
@@ -677,77 +680,86 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            ProofContext::Execution(context) => {
-                let execution = self.execution().ok_or_else(|| {
-                    self.step_error("execution proposition proof lost its semantic frontier")
-                })?;
-                let (surface, local_values) =
-                    self.bind_fixed_state_locals_in_proposition(surface)?;
-                let algebraic_values = algebraic_values_for_surface_proposition(
-                    &surface,
-                    &Default::default(),
-                    self.local_algebraic_values(),
-                );
-                let pre_state =
-                    context.old_reference_state(&execution.core.frontier, &execution.core.state);
-                let returned =
-                    super::proof_object::frontier_returned_value(&execution.core.frontier);
-                let elaborated = self.elaborate_clause_at_frontier(
-                    context,
-                    execution.core.frontier.next_statement_index,
-                    &surface,
-                    &algebraic_values,
-                    &local_values,
-                    returned.is_some(),
-                    &execution.presentation.recorded_states,
-                    &execution.core.state,
-                    context.spec_definitions,
-                );
-                lower_fixed_state_proposition_with_proof_locals(
-                    &surface,
-                    self.facts().assumptions(),
-                    context.parameter_binding(),
-                    {
-                        let frame = FixedStateFrame::new(
-                            pre_state,
-                            &execution.core.state,
-                            None,
-                            &execution.presentation.recorded_states,
-                        );
-                        match returned {
-                            Some(value) => frame.with_retained_result(value),
-                            None => frame,
-                        }
-                    },
-                    &algebraic_values,
-                    &self.local_integer_values(),
-                    &local_values,
-                    context.spec_definitions,
-                    is_conjunct_label,
-                    Some(&elaborated),
-                )
-                .map_err(|message| {
-                    if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
-                        return self.step_error(format!(
-                            "could not lower {description}: local `{local}` has no value at this \
-                             frontier; the execution has not run its assignment yet"
-                        ));
-                    }
-                    if let Some(refusal) =
-                        crate::surface::diagnostics::describe_consumed_instance_field_read(
-                            &surface,
-                            &execution.core.state,
-                            false,
-                            execution.presentation.recorded_states.scope_names(),
-                        )
-                    {
-                        return self
-                            .step_error(format!("could not lower {description}: {refusal}"));
-                    }
-                    self.step_error(format!("could not lower {description}: {message}"))
-                })
-            }
+            ProofContext::Execution(context) => self
+                .lower_at_execution_frontier(context, surface, description, is_conjunct_label)
+                .map(|(proposition, _)| proposition),
         }
+    }
+
+    /// Lowers a proposition at this execution proof's frontier, also
+    /// returning the head chain the kernel recorded for it.
+    fn lower_at_execution_frontier(
+        &self,
+        context: &ExecutionProofContext<'a>,
+        surface: &SyntaxProposition,
+        description: &str,
+        is_conjunct_label: bool,
+    ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), ClickError> {
+        let execution = self.execution().ok_or_else(|| {
+            self.step_error("execution proposition proof lost its semantic frontier")
+        })?;
+        let (surface, local_values) = self.bind_fixed_state_locals_in_proposition(surface)?;
+        let algebraic_values = algebraic_values_for_surface_proposition(
+            &surface,
+            &Default::default(),
+            self.local_algebraic_values(),
+        );
+        let pre_state =
+            context.old_reference_state(&execution.core.frontier, &execution.core.state);
+        let returned = super::proof_object::frontier_returned_value(&execution.core.frontier);
+        let elaborated = self.elaborate_clause_at_frontier(
+            context,
+            execution.core.frontier.next_statement_index,
+            &surface,
+            &algebraic_values,
+            &local_values,
+            returned.is_some(),
+            &execution.presentation.recorded_states,
+            &execution.core.state,
+            context.spec_definitions,
+        );
+        lower_fixed_state_proposition_with_proof_locals_recording_introductions(
+            &surface,
+            self.facts().assumptions(),
+            context.parameter_binding(),
+            {
+                let frame = FixedStateFrame::new(
+                    pre_state,
+                    &execution.core.state,
+                    None,
+                    &execution.presentation.recorded_states,
+                );
+                match returned {
+                    Some(value) => frame.with_retained_result(value),
+                    None => frame,
+                }
+            },
+            &algebraic_values,
+            &self.local_integer_values(),
+            &local_values,
+            context.spec_definitions,
+            is_conjunct_label,
+            Some(&elaborated),
+        )
+        .map_err(|message| {
+            if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
+                return self.step_error(format!(
+                    "could not lower {description}: local `{local}` has no value at this \
+                     frontier; the execution has not run its assignment yet"
+                ));
+            }
+            if let Some(refusal) =
+                crate::surface::diagnostics::describe_consumed_instance_field_read(
+                    &surface,
+                    &execution.core.state,
+                    false,
+                    execution.presentation.recorded_states.scope_names(),
+                )
+            {
+                return self.step_error(format!("could not lower {description}: {refusal}"));
+            }
+            self.step_error(format!("could not lower {description}: {message}"))
+        })
     }
 
     /// Lowers a newly stated proof goal against the current symbolic state.
@@ -911,12 +923,9 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("could not lower {description}: {message}"))
                 })
             }
-            // A goal stated at an execution frontier resolves through the
-            // shared proposition lowering, which may answer from a recorded
-            // correspondence; that route records no head chain of its own.
-            ProofContext::Execution(_) => self
-                .lower_surface_proposition(surface, description)
-                .map(|proposition| (proposition, None)),
+            ProofContext::Execution(context) => self
+                .lower_at_execution_frontier(context, surface, description, false)
+                .map(|(proposition, introductions)| (proposition, Some(introductions))),
         }
     }
 

@@ -455,6 +455,7 @@ impl Gen {
                 SpecProposition::ForAllInt32 {
                     name: "k".into(),
                     variable,
+                    written_range: false,
                     body,
                 }
             }

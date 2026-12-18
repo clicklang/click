@@ -347,6 +347,21 @@ impl<'a> Proof<'a> {
                 written,
                 &next.render_kernel_proposition(goal),
             );
+            // The goal's on-demand spelling, as expansion would write it.
+            let scope = crate::surface::proof::attempt::search_scope("raise-lower census");
+            let spelling = crate::instrumentation::without_charging(|| next.goal_spelling());
+            drop(scope.finish());
+            if let Some(spelling) = spelling {
+                census::record(
+                    true,
+                    "spelling",
+                    &census::kind(goal),
+                    self.claim_label().as_str(),
+                    tactic,
+                    written,
+                    &crate::surface::printing::source_click_proposition(&spelling),
+                );
+            }
         }
     }
 
@@ -1279,6 +1294,7 @@ impl<'a> Proof<'a> {
                             variable,
                             pointer,
                             integer,
+                            range,
                             ..
                         }),
                     ) => Some(LoweringIntroduction::WrittenUniversal {
@@ -1286,6 +1302,7 @@ impl<'a> Proof<'a> {
                         variable: *variable,
                         pointer: *pointer,
                         integer: *integer,
+                        range: *range,
                     }),
                     _ => None,
                 };

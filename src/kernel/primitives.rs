@@ -5795,15 +5795,21 @@ pub enum SpecProposition {
     Or(Box<SpecProposition>, Box<SpecProposition>),
     Not(Box<SpecProposition>),
     Implies(Box<SpecProposition>, Box<SpecProposition>),
+    /// `written_range` records that the source wrote this binder as a range
+    /// quantifier, `(lo..hi).all(|k| ...)`, whose body is its membership
+    /// guard implying the written body. It is lowering provenance only:
+    /// the kernel term is the same as a written `forall ... implies`.
     ForAllInt32 {
         name: BindingName,
         variable: Variable,
+        written_range: bool,
         body: Box<SpecProposition>,
     },
     ForAllMachineInteger {
         name: BindingName,
         variable: Variable,
         integer_type: MachineIntegerType,
+        written_range: bool,
         body: Box<SpecProposition>,
     },
     ForAllInteger {

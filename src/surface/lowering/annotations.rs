@@ -6041,6 +6041,7 @@ impl AnnotationLowerer<'_> {
                 (true, true, _) => SpecProposition::ForAllInt32 {
                     name: name_,
                     variable,
+                    written_range: false,
                     body,
                 },
                 (false, true, _) => SpecProposition::ExistsInt32 {
@@ -6052,6 +6053,7 @@ impl AnnotationLowerer<'_> {
                     name: name_,
                     variable,
                     integer_type,
+                    written_range: false,
                     body,
                 },
                 (false, false, Some(integer_type)) => SpecProposition::ExistsMachineInteger {
@@ -6142,12 +6144,14 @@ impl AnnotationLowerer<'_> {
                     name: display_item.clone(),
                     variable,
                     integer_type: crate::kernel::MachineIntegerType::UInt64,
+                    written_range: true,
                     body,
                 }
             } else {
                 SpecProposition::ForAllInt32 {
                     name: display_item.clone(),
                     variable,
+                    written_range: true,
                     body,
                 }
             }

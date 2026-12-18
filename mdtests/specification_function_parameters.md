@@ -58,9 +58,7 @@ theorem imported_callbacks(lo: int32, hi: int32) {
     }
     ensures imported_every(|i: int32| -> Prop { i < hi }, lo, hi) by {
         intro() {
-            intro() {
-                close();
-            }
+            close();
         }
     }
 }
@@ -80,7 +78,7 @@ theorem range_callbacks(lo: int32, hi: int32, offset: Integer) {
     ensures reduce(step, lo, hi, 0) == (lo..hi).fold(0, step) by {
         reveal(reduce(step, lo, hi, 0)); close();
     }
-    ensures every(predicate, lo, hi) by { intro() { intro() { close(); } } }
+    ensures every(predicate, lo, hi) by { intro() { close(); } }
 }
 
 theorem callback_fold_append(lo: int32, hi: int32) {

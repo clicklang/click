@@ -1322,6 +1322,7 @@ struct SpecUniversalBinder {
     sort: Sort,
     pointer: bool,
     integer: bool,
+    range: bool,
 }
 
 fn wrap_spec_universal_path(
@@ -1335,6 +1336,7 @@ fn wrap_spec_universal_path(
         variable: binder.variable,
         pointer: binder.pointer,
         integer: binder.integer,
+        range: binder.range,
     }];
     introductions.extend(guards);
     introductions.extend(path.introductions);
