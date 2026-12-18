@@ -44,13 +44,11 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
         let (fork, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
                 &mut OutcomePartitioner {
-                    matches: Default::default(),
                     join_root: None,
                     joining: false,
                     base: 0,
                     leaves: vec![],
-                    nested: BTreeMap::new(),
-                    coverage: BTreeMap::new(),
+                    coverage: Default::default(),
                     lower: &|_, _, _| panic!("a recorded case must not be lowered again"),
                     match_cases: &|_, _, _, _| unreachable!("the partition has no `match`"),
                     prove: &|_, _, _, _, _| unreachable!("recorded decisions need no proof"),
@@ -184,13 +182,11 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             partition_outcome_cases(
                 &mut OutcomePartitioner {
-                    matches: Default::default(),
                     join_root: None,
                     joining: false,
                     base: 0,
                     leaves: vec![],
-                    nested: BTreeMap::new(),
-                    coverage: BTreeMap::new(),
+                    coverage: Default::default(),
                     lower: &|_, _, _| unreachable!(),
                     match_cases: &|_, _, _, _| unreachable!(),
                     prove: &|_, written, _, _, _| {

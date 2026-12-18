@@ -116,14 +116,12 @@ struct OutcomePartitioner<'a> {
     joining: bool,
     base: usize,
     leaves: Vec<OutcomeLeaf>,
-    nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
-    coverage: BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
+    coverage: crate::surface::proof::claim_proofs::ReturnCoverage,
     lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
         OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
-    matches: BTreeMap<usize, OutcomeMatchCases>,
     match_cases: &'a OutcomeMatchPartition<'a>,
     prove: &'a dyn Fn(
         &SyntaxProposition,
@@ -175,7 +173,7 @@ impl OutcomePartitioner<'_> {
             leaf.evidence.branch_decisions.return_sites =
                 parent.branch_decisions.return_sites.clone();
         }
-        self.nested.insert(site, routes);
+        self.coverage.nested.insert(site, routes);
         Ok((
             survivor,
             OutcomeEvidenceFork::Rejoin {
@@ -248,7 +246,7 @@ fn partition_outcome_match(
         |(), ()| Ok(()),
     )?;
     let partition = cases.partition.clone();
-    partitioner.matches.insert(node.occurrence, cases);
+    partitioner.coverage.matches.insert(node.occurrence, cases);
     Ok(checked.map(|arms| OutcomeEvidenceFork::Split { partition, arms }))
 }
 
@@ -722,17 +720,27 @@ fn partition_outcome_if(
         &cases,
     )?;
     let query = coverage.proved_query.as_ref().unwrap_or(query);
+    // A path can carry additional query facts unavailable to the kernel
+    // partition. Preserve them when the two roots differ.
+    let shared = coverage.partition.is_rooted_at(query);
     let checked = interpret_arms(
         [0, 1],
         |index| {
             let fact = cases[index].clone();
+            let extended;
+            let arm_query = if shared {
+                &coverage.arm_facts[index]
+            } else {
+                extended = query.with_kernel_checked_fact(fact.clone());
+                &extended
+            };
             descend_outcome_case(
                 partitioner,
                 node,
                 arm_case(index),
                 index == 0,
                 &coverage.arm_facts[index],
-                &query.with_kernel_checked_fact(fact.clone()),
+                arm_query,
                 facts,
                 outcome_evidence.clone(),
                 Some(fact),
@@ -784,7 +792,10 @@ fn prepare_outcome_coverage(
         outcome_evidence.case_obligations = outcome_evidence
             .case_obligations
             .with_inserted(node.occurrence, receipt.clone());
-        partitioner.coverage.insert(node.occurrence, receipt);
+        partitioner
+            .coverage
+            .disjunctions
+            .insert(node.occurrence, receipt);
         facts.push(kernel.clone());
         proved_authority = authority.with_kernel_checked_fact(kernel.clone());
         proved_query = Some(query.with_kernel_checked_fact(kernel));
@@ -794,7 +805,7 @@ fn prepare_outcome_coverage(
     };
     let [positive, negative] = cases.clone();
     let partition = existing_partition
-        .or_else(|| CheckedProofCasePartition::check(authority, positive.clone(), negative.clone()))
+        .or_else(|| CheckedProofCasePartition::check(authority, positive, negative))
         .ok_or_else(|| {
             if node.disjunction {
                 ClickError::new(format!(
@@ -805,10 +816,17 @@ fn prepare_outcome_coverage(
                 ClickError::new("post-execution case split did not produce complementary case facts")
             }
         })?;
-    let arm_facts = [
-        authority.with_kernel_checked_fact(positive.clone()),
-        authority.with_kernel_checked_fact(negative.clone()),
-    ];
+    let arm_facts = [0, 1].map(|index| {
+        partition
+            .facts_for_case(index)
+            .expect("checked binary partition")
+    });
+    if partitioner.joining {
+        partitioner
+            .coverage
+            .partitions
+            .insert(node.occurrence, Arc::clone(&partition));
+    }
     Ok(Box::new(BinaryCoverage {
         partition,
         arm_facts,
@@ -3333,8 +3351,7 @@ mod outcome_case_tests {
                     joining: false,
                     base: 0,
                     leaves: vec![],
-                    nested: BTreeMap::new(),
-                    coverage: BTreeMap::new(),
+                    coverage: Default::default(),
                     lower: &|condition, _, _| {
                         visits.set(visits.get() + 1);
                         let SyntaxProposition::PredicateCall { name, .. } = condition else {
@@ -3345,7 +3362,6 @@ mod outcome_case_tests {
                             arguments: Vec::new(),
                         })
                     },
-                    matches: BTreeMap::new(),
                     match_cases: &|_, _, _, _| unreachable!("the block has no match"),
                     prove: &|_, _, _, _, _| {
                         unreachable!("the block has no proposition obligations")
