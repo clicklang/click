@@ -1,9 +1,9 @@
 # A canonical type language for Kernel Click
 
-Status — stages 1–6 implemented. The [kernel types module](../src/kernel/types.rs)
-owns type identity and formation. [Term constructors](../src/kernel/primitives/kernel_term.rs)
-select the result from the declaration and the immediate operands.
-The remaining stage retires redundant representations.
+Status — all seven stages implemented. The [type module](../src/kernel/types.rs)
+owns type identity and formation. The [term module](../src/kernel/primitives/kernel_term.rs)
+owns expression construction. The [migration record](#migration-record)
+lists the representations retired and the compatibility boundaries retained.
 
 ## Design check
 
@@ -216,8 +216,21 @@ the reverse direction the caller must select the role.
 | Logical datatype or rigid variable | resolved algebraic type | same resolved type |
 
 Contract lets use `Sort::for_program_value`. Floating-point values, ordinary
-fixed arrays and void have no such binder. A pointer array can bind an
-address. Execution states keep their own proof syntax.
+fixed arrays and void have no such binder. A checked
+[PointerDomain](../src/kernel/types/domains.rs) admits a thin pointer or a
+slice. Only object pointers admit a required C object class. Creating a
+symbolic value, substituting a witness and choosing the address space for
+alpha renaming all consult that domain. A pointer array can bind an address.
+A C function cannot return an array by value.
+
+A [resource schema](../src/kernel/types/fields.rs) accepts mathematical
+integers, resolved algebraic types and model program values. The role
+excludes logical conditions, array references and sequences. The field
+projects to its expression type through `ResourceFieldType::value_type`.
+Its symbolic value comes from the checked schema. The caller supplies
+fresh identities in declaration order and records their scope and origin.
+Admission still validates an external algebraic value against its full
+schema. A retained root can supply its type without a native export.
 
 ### Construction
 
@@ -227,6 +240,8 @@ that matter when adding a producer or a rewrite.
 
 | Operation | Formation | Reconstruction |
 | --- | --- | --- |
+| [Variable](../src/kernel/primitives/kernel_term.rs) | Admit an expression result. Refuse a storage-only type or a call argument such as an array reference. | Preserve the type when renaming the variable. |
+| [Array reference](../src/kernel/primitives/kernel_term/pointers.rs) | Select a supported cell type and an object pointer. A non-null address must have a compatible target. | Read the element from `KernelType::ArrayRef`. Preserve the chosen point for a non-null reference and omit it for null. |
 | [Conditional](../src/kernel/primitives/kernel_term/conditional.rs) | Check the logical guard and both arm types before selecting either arm. | `written_conditional` preserves both written operands. The reducing constructor can select an arm or simplify equal arms. |
 | Logical equality | A Boolean equation requires two logical conditions even when the operands are identical. An algebraic equation requires one resolved datatype. | The written operation keeps both sides. The Boolean constructor can reduce a reflexive equation to true. |
 | [Pure application](../src/kernel/types/function.rs) | Select the monomorphized signature. Check arity before lowering operands. Check explicit argument types at binding and scoped values at evaluation. | [Call rewrites](../src/kernel/primitives/kernel_term/call.rs) preserve slot types, the declared result and the current observation. A synthetic arithmetic key never acquires a declaration. |
@@ -249,57 +264,59 @@ after checking the arguments. A signature alone cannot establish a memory
 fact. Likewise, constructing a typed arithmetic expression never discharges
 overflow, definedness or ownership obligations.
 
-## Incremental migration
+### Compatibility and proof artifacts
 
-Each stage can land in independently tested changes. Migrate one producer
-and its consumers together. Use differential comparisons in tests only.
-Keep the previous representation authoritative until its replacement preserves
-identity, accepted operations, refusals and diagnostics.
+Native inputs still carry their written representation at the import
+boundary. An exact import can preserve syntax that a reducing constructor
+would simplify. For example, a proof may need the original match in order
+to record a rewrite. Tests also construct malformed inputs to check refusal.
+The raw representation of a native input confers no proof authority.
 
-1. **Vocabulary and formation.** Start with the private, exhaustive
-   `ProgramShape` projection. Numeric formats, array decomposition, pointer
-   formation and pointee access share one outer constructor. Children stay
-   as compact program types. Next specify views for expression results and
-   binder domains and inventory their conversions before changing equality.
-   Protect these compatibility cases in tests.
-   - `Ptr(Void)` has no accessible pointee. The existing `pointer_to` operation
-     on `Void` refuses even though declarations can contain `void *`.
-   - A pointer array has array shape. Existing `pointee_type` also selects
-     its pointer cell. Preserve that behavior until its callers migrate.
-   - Plain C `char *` cells and signed or unsigned byte pointer cells can
-     have the same shape. Keep the original spelling in the existing identity.
-     Never use shape equality as proof of type equality.
-2. **Compact identity.** Prototype immutable handles with a specified lifetime
-   and scope. Intern by constructor, exact payload and immediate child handles.
-   Resolve hash collisions by exact comparison. Keep allocation order out of
-   stable fingerprints, diagnostics and ordering. Compare against current
-   equality and round trips, including separate sessions and same-name
-   declarations. Keep the 16-byte program-type size bound. Measure deterministic
-   work at 16, 64 and 256 unrelated declarations and at those depths of
-   shared related types. Fixed queries must stay independent of both sizes.
-   Building a chain should cost linear work up to indexing factors.
-3. **Machine types and binders.** Route binder creation through a single
-   format mapping. Compare both existing encodings of signed 32 and 64-bit
-   binders in substitution, alpha equivalence and fact keys before removing
-   redundant variants. Preserve classed pointer domains and raw bitvectors.
-4. **Compound program types.** Migrate pointers, arrays, slices and callback
-   signatures. Round-trip every supported encoding with its declaration
-   metadata. Check unsupported depths, signatures, casts, exact cell widths,
-   null array references and string invariants. Keep existing profile limits.
-5. **Declarations and substitution.** Migrate rigid parameters and datatype
-   applications. Test shadowing, generic tuples, mutually recursive schemas,
-   forged fields and abstract layouts. Substitute once per distinct visited
-   node and substitution environment, sharing unchanged children.
+The [C proof artifact identity](../src/surface/verification.rs) covers the
+immutable input bundle, canonical Click source, target and
+[resource semantics version](../src/kernel/mod.rs). Internal discriminants,
+intern slots, pool addresses and fact-tree shape never enter that digest.
+This migration changes internal keys and can change parenthesization in
+a printed diagnostic. It preserves the resource and stable-view rules,
+including the original-class requirement on pointer fields. Version 75
+therefore remains valid. A change in what a certificate authorizes would
+require a new version.
+
+## Migration record
+
+The stages below also give a checklist for extending the language. Migrate
+a producer and its consumers together. Keep an old form only at a boundary
+that still has a distinct meaning.
+
+1. **Vocabulary and formation.** The initial `ProgramShape` projection
+   inventoried the supported forms. Its cases now live directly on
+   `ProgramType`. Tests preserve void pointer refusals, pointer array
+   access and the separate plain `char` spellings.
+2. **Compact identities.** Inline closed types and intern variable-sized
+   keys by exact contents. [Identity tests](../src/kernel/types/intern.rs)
+   exercise collisions and reclamation. [Scaling tests](../src/scaling_tests/kernel/types/application.rs)
+   vary the depth of a shared type and the number of unrelated live types.
+3. **Machine types and binders.** One machine format supplies the range,
+   byte width, program type and binder. The two signed index spellings
+   now identify the same sort, including in substitution and fact keys.
+4. **Compound program types.** Pointer, array, slice and callback payloads
+   replaced enumerations of whole types. [Round trips](../src/kernel/types.rs)
+   and the callback tests cover both directions and refusal limits.
+5. **Declarations and substitution.** Lexical parameter slots and checked
+   application keys replaced textual substitution and registration by
+   printed name. Test recursive groups, shadowing, tuple arguments,
+   opaque applications, unrelated declarations and forged nested schemas.
 6. **Typed expressions.** Constructors and rewrites use the formation rules
    above. [Call scaling](../src/scaling_tests/kernel/types/function.rs)
    distinguishes a wide argument list from deep shared operands.
-7. **Retirement.** Remove parallel tables and adapters once callers use the
-   canonical operations. Keep distinct source and memory semantics. Review
-   any externally visible identity change for certificate versioning before
-   landing it.
+7. **Retirement.** Removed the temporary shape projection, duplicate signed
+   sorts, parallel pointer sorts, independent argument type switch, repeated
+   array element descriptor and duplicate symbolic model-field construction. The remaining role-specific
+   projections describe source spelling, storage, binder evidence, logical
+   values or proof syntax.
 
-Run the relevant kernel and scaling tests for each increment. For changes
-to storage or the proof boundary, also compare the full development gate on
-8 GB with swap disabled, including test coverage, peak memory and cold build
-time. Expanding the supported language or admitting arbitrary term expressions
-into type equality would require separate design decisions.
+For changes to storage or the proof boundary, run the focused formation
+and scaling tests, the lowering stability audit and the full development
+gate on 8 GB with swap disabled. Record test selection, peak memory and
+cold build time. Expanding the supported language or admitting arbitrary
+value expressions into type equality requires a separate design decision.

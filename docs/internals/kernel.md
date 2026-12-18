@@ -12,6 +12,23 @@ Surface/kernel names identify representation layers; program/spec names
 identify roles within those layers. C-specific source syntax and effective-type
 compatibility retain their C names.
 
+## Type formation
+
+Start with [the canonical type language](../../design/kernel-types.md).
+`src/kernel/types.rs` exports the closed program types, machine formats,
+resolved datatypes, signatures and binder domains. `KernelTerm::ty` reads
+the type established by the producer. `Sort::value_type` and
+`ResourceFieldType::value_type` project role-specific declarations into
+that language. Keep original object evidence on a classed pointer when
+introducing or substituting a witness.
+
+For expressions, use the checked constructors in
+`src/kernel/primitives/kernel_term/`. For example, `KernelTerm::conditional`
+derives its result from the arms and checks both before reduction.
+`PureFunctionSignature::bind_arguments` checks arity before lowering
+operands. The evaluator checks the type of a scoped local when it selects
+its producer. A synthetic arithmetic key carries no declared result.
+
 ## Core files
 
 - `src/kernel/`: proof terms, shared program semantics, assumptions, symbolic execution,
@@ -1421,9 +1438,9 @@ or produced variable, orders after every variable that is not a count, and
 hashes as `v` plus one word. It raises as `s.len()` of the value that
 names `v` (`surface_synthesis/slices.rs`).
 
-A binder of slice sort (`Sort::ProgramPointer(SlicePointer(_))`: a
-quantifier's, a choice witness's, a `match` payload's) is such a variable, and
-every pass over it carries the count with it (step 2b-iii-b-i).
+A quantified variable, choice witness or `match` payload bound at
+`Sort::Pointer(domain)` with `domain.program_type() == ProgramType::SlicePointer(element)`
+carries the count with it through every pass (step 2b-iii-b-i).
 `quantifiers::rename_slice_count` renames `v.element_count()` beside each
 rename of `v` (`rename_quantified_variable`, so closing, opening and
 canonical heights; choice opening; alpha comparison and capture-free
