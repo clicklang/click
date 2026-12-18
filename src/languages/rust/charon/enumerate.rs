@@ -145,21 +145,7 @@ impl BodyAdapter<'_, '_> {
             } => {
                 let tr = &self.adapter.krate.trait_decls[trait_ref.id];
                 let imp = &self.adapter.krate.trait_impls[impl_ref.id];
-                if tr.item_meta.is_local
-                    || imp.item_meta.is_local
-                    || imp.is_unsafe
-                    || imp.is_negative
-                    || !matches!(imp.src, a::TraitImplSource::Normal)
-                    || imp.impl_trait.id != trait_ref.id
-                    || tr
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|m| m.skip_binder.name.0 != method)
-                    || imp
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|m| m.skip_binder.id != callee.def_id)
-                {
+                if !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee) {
                     return Err(unsupported("enumerate trait/implementation identity"));
                 }
                 let receiver = imp

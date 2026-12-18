@@ -7,7 +7,6 @@
 //! `Break(None)`, and `from_residual(None)` as `None`, the only value of
 //! `Option<!>`. So the `ControlFlow` local is the option itself, its
 //! `Continue` field is `Some`'s, and the call on the `Break` edge is `None`.
-use super::protocol::path;
 use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
 
@@ -29,22 +28,8 @@ impl Adapter<'_> {
     }
     /// The `C` of a `core::ops::ControlFlow<Option<!>, C>`.
     fn option_control_flow<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [residual, output] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        (r.builtin.is_none()
-            && !decl.item_meta.is_local
-            && path(
-                &decl.item_meta.name,
-                &["core", "ops", "control_flow", "ControlFlow"],
-            )
-            && decl.item_meta.diagnostic_item.as_deref() == Some("ControlFlow")
-            && self.option_residual(residual))
-        .then_some(output)
+        let (residual, output) = self.control_flow_arguments(ty)?;
+        self.option_residual(residual).then_some(output)
     }
     /// Which of `branch` and `from_residual` on `Option` a call calls, if
     /// either: the library's own `impl Try for Option<T>` or `impl
@@ -178,19 +163,7 @@ impl Adapter<'_> {
             let mut unchecked = false;
             match &mut block.terminator.kind {
                 u::TerminatorKind::Call { call, target, .. } => match self.try_call(call)? {
-                    // `flow = branch(o)` is `flow = o`.
-                    Some(TryCall::Branch) => {
-                        let mut destination = call.dest.clone();
-                        destination.ty = flows[&destination.as_local().unwrap()].clone();
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                destination,
-                                a::Rvalue::Use(call.args[0].clone(), a::WithRetag::No),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
-                    }
+                    Some(TryCall::Branch) => try_flow::rewrite_branch(block, &flows),
                     // `x = from_residual(residual)` is `x = None`.
                     Some(TryCall::FromResidual) => {
                         let [a::Operand::Move(source) | a::Operand::Copy(source)] =

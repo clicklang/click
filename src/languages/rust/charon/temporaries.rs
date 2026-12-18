@@ -787,9 +787,7 @@ fn may_change(statement: &S, root: &MirLocalId) -> bool {
             {
                 true
             }
-            expression => children(expression)
-                .into_iter()
-                .any(|child| borrows(child, root)),
+            expression => children(expression).any(|child| borrows(child, root)),
         }
     }
     match statement {
@@ -821,28 +819,11 @@ fn held_locals<'a>(expression: &'a E, out: &mut BTreeSet<&'a MirLocalId>) {
 /// evaluates, or a field naming a local. Storage markers name none.
 fn statement_held_locals(statement: &S) -> BTreeSet<&MirLocalId> {
     let mut out = BTreeSet::new();
-    match statement {
-        S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. } => {}
-        S::Assert { condition, .. } => held_locals(condition, &mut out),
-        S::SharedArrayInitialize { source, .. } => held_locals(source, &mut out),
-        S::RangeInitialize { start, end, .. } => {
-            held_locals(start, &mut out);
-            held_locals(end, &mut out);
-        }
-        S::ChunkInitialize { slice, size, .. } => {
-            held_locals(slice, &mut out);
-            held_locals(size, &mut out);
-        }
-        S::Assign { target, value } => {
-            held_locals(target, &mut out);
-            held_locals(value, &mut out);
-        }
-        S::Initialize { fields, .. } => {
-            for field in fields {
-                held_locals(field, &mut out);
-            }
-        }
-        _ => {}
+    if let S::Assign { target, .. } = statement {
+        held_locals(target, &mut out);
+    }
+    for expression in statement_expressions(statement) {
+        held_locals(expression, &mut out);
     }
     out.extend(statement_named_locals(statement));
     out
@@ -851,16 +832,8 @@ fn statement_held_locals(statement: &S) -> BTreeSet<&MirLocalId> {
 /// Every local `terminator` names anywhere.
 fn terminator_held_locals(terminator: &T) -> BTreeSet<&MirLocalId> {
     let mut out = BTreeSet::new();
-    match terminator {
-        T::If { condition, .. } => held_locals(condition, &mut out),
-        T::Call { arguments, .. } => {
-            for argument in arguments {
-                held_locals(argument, &mut out);
-            }
-        }
-        T::Switch { scrutinee, .. } => held_locals(scrutinee, &mut out),
-        T::ReturnValue { value } => held_locals(value, &mut out),
-        _ => {}
+    for expression in terminator_expressions(terminator) {
+        held_locals(expression, &mut out);
     }
     out.extend(terminator_named_locals(terminator));
     out.extend(call_destination(terminator));
@@ -1855,18 +1828,10 @@ fn resolve(
         return None;
     }
     // Every local the value reads, including a slice a length takes apart.
-    fn locals_in(expression: &E, out: &mut BTreeSet<MirLocalId>) {
-        if let E::Local { name } = expression {
-            out.insert(name.clone());
-        }
-        for child in children(expression) {
-            locals_in(child, out);
-        }
-    }
     let mut reads = BTreeSet::new();
-    locals_in(value, &mut reads);
+    held_locals(value, &mut reads);
     let mut inner = BTreeMap::new();
-    for read in &reads {
+    for read in reads {
         if let Some(read_value) = resolve(read, candidates, unchanged, types, resolved, visiting) {
             inner.insert(read.clone(), read_value);
         }
@@ -2020,8 +1985,7 @@ fn unchanged_parameters(
                 changed.insert(root.clone());
             }
             changed.extend(statement_named_locals(statement).into_iter().cloned());
-            let mut statement = statement.clone();
-            for expression in statement_expressions_mut(&mut statement) {
+            for expression in statement_expressions(statement) {
                 borrowed(expression, &mut changed, &pointer_like);
             }
         }
@@ -2030,8 +1994,7 @@ fn unchanged_parameters(
                 .into_iter()
                 .cloned(),
         );
-        let mut terminator = block.terminator.clone();
-        for expression in terminator_expressions_mut(&mut terminator) {
+        for expression in terminator_expressions(&block.terminator) {
             borrowed(expression, &mut changed, &pointer_like);
         }
         if let T::Call {
@@ -3231,7 +3194,7 @@ pub(super) fn bind_owned_call_arguments(
 
 fn contains_call(expression: &E) -> bool {
     matches!(expression, E::Call { .. } | E::ClosureInstance { .. })
-        || children(expression).into_iter().any(contains_call)
+        || children(expression).any(contains_call)
 }
 
 fn mentioned_in_expression(expression: &E, local: &MirLocalId) -> bool {
@@ -4227,31 +4190,122 @@ fn pure(value: &E) -> bool {
     }
 }
 
-/// Each expression a statement evaluates, mutably.
-fn statement_expressions_mut(statement: &mut S) -> Vec<&mut E> {
-    match statement {
-        S::Assert { condition, .. } => vec![condition],
-        S::SharedArrayInitialize { source, .. } => vec![source],
-        S::RangeInitialize { start, end, .. } => vec![start, end],
-        S::ChunkInitialize { slice, size, .. } => vec![slice, size],
-        S::Assign { value, .. } => vec![value],
-        S::Initialize { fields, .. } => fields.iter_mut().collect(),
-        S::SharedArrayMove { .. }
-        | S::SharedArrayNext { .. }
-        | S::EnumerateInitialize { .. }
-        | S::EnumerateMove { .. }
-        | S::EnumerateNext { .. }
-        | S::RangeMove { .. }
-        | S::RangeNext { .. }
-        | S::ChunkMove { .. }
-        | S::ChunkNext { .. }
-        | S::Move { .. }
-        | S::Copy { .. }
-        | S::BeginStorage { .. }
-        | S::EndStorage { .. }
-        | S::Site { .. } => Vec::new(),
-    }
+// Shared and mutable walks visit the same operands in evaluation order.
+// Borrow contiguous operands directly. Only pairs need a separate second operand.
+macro_rules! expression_walks {
+    ($statement:ident, $terminator:ident, $children:ident, $one:ident $(, $m:tt)?) => {
+        fn $statement(statement: &$($m)? S) -> impl Iterator<Item = &$($m)? E> {
+            let mut second: Option<&$($m)? E> = None;
+            let values: &$($m)? [E] = match statement {
+                S::Assert { condition, .. } => std::slice::$one(condition),
+                S::SharedArrayInitialize { source, .. } => std::slice::$one(source),
+                S::RangeInitialize { start, end, .. } => {
+                    second = Some(end);
+                    std::slice::$one(start)
+                }
+                S::ChunkInitialize { slice, size, .. } => {
+                    second = Some(size);
+                    std::slice::$one(slice)
+                }
+                S::Assign { value, .. } => std::slice::$one(value),
+                S::Initialize { fields, .. } => fields,
+                S::SharedArrayMove { .. }
+                | S::SharedArrayNext { .. }
+                | S::EnumerateInitialize { .. }
+                | S::EnumerateMove { .. }
+                | S::EnumerateNext { .. }
+                | S::RangeMove { .. }
+                | S::RangeNext { .. }
+                | S::ChunkMove { .. }
+                | S::ChunkNext { .. }
+                | S::Move { .. }
+                | S::Copy { .. }
+                | S::BeginStorage { .. }
+                | S::EndStorage { .. }
+                | S::Site { .. } => &$($m)? [],
+            };
+            values.into_iter().chain(second)
+        }
+        fn $terminator(terminator: &$($m)? T) -> impl Iterator<Item = &$($m)? E> {
+            let values: &$($m)? [E] = match terminator {
+                T::If { condition, .. } => std::slice::$one(condition),
+                T::Call { arguments, .. } => arguments,
+                T::Switch { scrutinee, .. } => std::slice::$one(scrutinee),
+                T::ReturnValue { value } => std::slice::$one(value),
+                T::Goto { .. }
+                | T::Drop { .. }
+                | T::Return
+                | T::Unreachable
+                | T::Panic { .. }
+                | T::BoxFree { .. } => &$($m)? [],
+            };
+            values.into_iter()
+        }
+        fn $children(expression: &$($m)? E) -> impl Iterator<Item = &$($m)? E> {
+            let mut second: Option<&$($m)? E> = None;
+            let values: &$($m)? [E] = match expression {
+                E::IntegerFrom { value, .. }
+                | E::Not { value }
+                | E::BitwiseNot { value, .. }
+                | E::Cast { value, .. }
+                | E::Repeat { value, .. } => std::slice::$one(value),
+                E::ArrayToSlice { array, .. } => std::slice::$one(array),
+                E::Array { elements } => elements,
+                E::SliceLength { slice } => std::slice::$one(slice),
+                E::Index { slice, index } => {
+                    second = Some(index);
+                    std::slice::$one(slice)
+                }
+                E::Binary { left, right, .. } => {
+                    second = Some(right);
+                    std::slice::$one(left)
+                }
+                E::Borrow { place, .. } => std::slice::$one(place),
+                E::Deref { reference, .. } => std::slice::$one(reference),
+                E::Field { base, .. }
+                | E::EnumField { base, .. }
+                | E::TupleField { base, .. } => std::slice::$one(base),
+                E::VariantIs { value, .. } => std::slice::$one(value),
+                E::Call { arguments, .. } => arguments,
+                E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => fields,
+                E::ClosureInstance { captures, .. } => captures,
+                E::Integer { .. }
+                | E::UnsignedInteger { .. }
+                | E::SignedInteger { .. }
+                | E::UsizeInteger { .. }
+                | E::Boolean { .. }
+                | E::StringLiteral { .. }
+                | E::NoneBox
+                | E::Local { .. }
+                | E::FunctionAddress { .. }
+                | E::SharedArrayHasNext { .. }
+                | E::RangeBound { .. }
+                | E::RangeHasNext { .. }
+                | E::SharedArrayOptionElement { .. }
+                | E::SharedArrayOptionTag { .. }
+                | E::ChunkHasNext { .. }
+                | E::ChunkOptionSlice { .. }
+                | E::ChunkOptionTag { .. }
+                | E::ChunkRemainder { .. }
+                | E::CallResult { .. } => &$($m)? [],
+            };
+            values.into_iter().chain(second)
+        }
+    };
 }
+expression_walks!(
+    statement_expressions,
+    terminator_expressions,
+    children,
+    from_ref
+);
+expression_walks!(
+    statement_expressions_mut,
+    terminator_expressions_mut,
+    children_mut,
+    from_mut,
+    mut
+);
 
 /// The locals a statement names by a field rather than reads by an
 /// expression.
@@ -4314,21 +4368,6 @@ fn statement_named_locals(statement: &S) -> Vec<&MirLocalId> {
     }
 }
 
-fn terminator_expressions_mut(terminator: &mut T) -> Vec<&mut E> {
-    match terminator {
-        T::If { condition, .. } => vec![condition],
-        T::Call { arguments, .. } => arguments.iter_mut().collect(),
-        T::Switch { scrutinee, .. } => vec![scrutinee],
-        T::ReturnValue { value } => vec![value],
-        T::Goto { .. }
-        | T::Drop { .. }
-        | T::Return
-        | T::Unreachable
-        | T::Panic { .. }
-        | T::BoxFree { .. } => Vec::new(),
-    }
-}
-
 fn terminator_named_locals(terminator: &T) -> Vec<&MirLocalId> {
     match terminator {
         T::Drop { local, .. } | T::BoxFree { local, .. } => vec![local],
@@ -4364,14 +4403,13 @@ fn statement_uses(
     reads: &mut BTreeMap<MirLocalId, usize>,
     named: &mut BTreeSet<MirLocalId>,
 ) {
-    let mut statement = statement.clone();
-    if let S::Assign { target, .. } = &statement {
+    if let S::Assign { target, .. } = statement {
         target_uses(target, reads, named);
     }
-    for expression in statement_expressions_mut(&mut statement) {
+    for expression in statement_expressions(statement) {
         expression_uses(expression, reads, named);
     }
-    named.extend(statement_named_locals(&statement).into_iter().cloned());
+    named.extend(statement_named_locals(statement).into_iter().cloned());
 }
 
 /// The locals an assignment's target place reads: the reference a `*r`
@@ -4447,11 +4485,10 @@ fn terminator_uses(
     if let Some(name) = enum_switch_local(terminator) {
         named.insert(name.clone());
     }
-    let mut terminator = terminator.clone();
-    for expression in terminator_expressions_mut(&mut terminator) {
+    for expression in terminator_expressions(terminator) {
         expression_uses(expression, reads, named);
     }
-    named.extend(terminator_named_locals(&terminator).into_iter().cloned());
+    named.extend(terminator_named_locals(terminator).into_iter().cloned());
 }
 
 /// The locals `expression` reads, and those it names by a field.
@@ -4477,18 +4514,8 @@ fn expression_uses(
         | E::ChunkOptionTag { option } => {
             named.insert(option.clone());
         }
-        E::Call { arguments, .. } => {
-            for argument in arguments {
-                expression_uses(argument, reads, named);
-            }
-        }
         E::Borrow { place, .. } => place_uses(place, reads, named),
         E::Field { base, .. } => place_uses(base, reads, named),
-        // An enum payload or a tuple component projected from a value
-        // reads the enum's or the tuple's value.
-        E::EnumField { base, .. } | E::TupleField { base, .. } => {
-            expression_uses(base, reads, named)
-        }
         E::Index { slice, index } => {
             place_uses(slice, reads, named);
             expression_uses(index, reads, named);
@@ -4561,79 +4588,6 @@ fn place_uses(
     }
 }
 
-/// The sub-expressions `expression` evaluates.
-fn children(expression: &E) -> Vec<&E> {
-    match expression {
-        E::IntegerFrom { value, .. }
-        | E::Not { value }
-        | E::BitwiseNot { value, .. }
-        | E::Cast { value, .. }
-        | E::Repeat { value, .. } => vec![value],
-        E::ArrayToSlice { array, .. } => vec![array],
-        E::Array { elements } => elements.iter().collect(),
-        E::SliceLength { slice } => vec![slice],
-        E::Index { slice, index } => vec![slice, index],
-        E::Binary { left, right, .. } => vec![left, right],
-        E::Borrow { place, .. } => vec![place],
-        E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
-            vec![base]
-        }
-        E::VariantIs { value, .. } => vec![value],
-        E::Call { arguments, .. } => arguments.iter().collect(),
-        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => {
-            fields.iter().collect()
-        }
-        E::ClosureInstance { captures, .. } => captures.iter().collect(),
-        E::Integer { .. }
-        | E::UnsignedInteger { .. }
-        | E::SignedInteger { .. }
-        | E::UsizeInteger { .. }
-        | E::Boolean { .. }
-        | E::StringLiteral { .. }
-        | E::NoneBox
-        | E::Local { .. }
-        | E::FunctionAddress { .. }
-        | E::SharedArrayHasNext { .. }
-        | E::RangeBound { .. }
-        | E::RangeHasNext { .. }
-        | E::SharedArrayOptionElement { .. }
-        | E::SharedArrayOptionTag { .. }
-        | E::ChunkHasNext { .. }
-        | E::ChunkOptionSlice { .. }
-        | E::ChunkOptionTag { .. }
-        | E::ChunkRemainder { .. }
-        | E::CallResult { .. } => Vec::new(),
-    }
-}
-
-fn children_mut(expression: &mut E) -> Vec<&mut E> {
-    match expression {
-        E::IntegerFrom { value, .. }
-        | E::Not { value }
-        | E::BitwiseNot { value, .. }
-        | E::Cast { value, .. }
-        | E::Repeat { value, .. } => vec![value],
-        E::ArrayToSlice { array, .. } => vec![array],
-        E::Array { elements } => elements.iter_mut().collect(),
-        E::SliceLength { slice } => vec![slice],
-        E::Index { slice, index } => vec![slice, index],
-        E::Binary { left, right, .. } => vec![left, right],
-        E::Borrow { place, .. } => vec![place],
-        E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
-            vec![base]
-        }
-        E::VariantIs { value, .. } => vec![value],
-        E::Call { arguments, .. } => arguments.iter_mut().collect(),
-        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => {
-            fields.iter_mut().collect()
-        }
-        E::ClosureInstance { captures, .. } => captures.iter_mut().collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// The pending values of a block, and those a read refused, whose
 /// definitions go back just before the statement that reads them.
 struct Pending<'a> {
@@ -4655,7 +4609,7 @@ fn checked(value: &E) -> bool {
             true
         }
         E::Index { .. } => true,
-        value => children(value).into_iter().any(checked),
+        value => children(value).any(checked),
     }
 }
 

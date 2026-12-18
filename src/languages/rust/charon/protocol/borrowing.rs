@@ -73,10 +73,9 @@ impl Adapter<'_> {
         } else {
             &["core", "iter", "traits", "iterator"]
         };
-        if callee.item_meta.is_local || tr.item_meta.is_local || imp.item_meta.is_local
+        if callee.item_meta.is_local || !protocol::iterator_method(tr, tr.def_id, imp, *item_id, method, callee)
             || callee.signature.is_unsafe || callee.signature.is_variadic || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe || imp.is_unsafe || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
+            || call.safety == a::CallSafety::Unsafe
             || callee.generics.types.len() != 1 || imp.generics.types.len() != 1
             || ptr.generics.types.len() != 1 || !ptr.generics.const_generics.is_empty()
             || !callee.generics.const_generics.is_empty() || !imp.generics.const_generics.is_empty()
@@ -85,10 +84,8 @@ impl Adapter<'_> {
             || callee.item_meta.name.name.len() != namespace.len() + 2
             || !callee.item_meta.name.name[..namespace.len()].iter().zip(namespace).all(|(p, expected)| matches!(p, a::PathElem::Ident(name, d) if name == expected && *d == a::Disambiguator::ZERO))
             || callee.item_meta.name.name[..callee.item_meta.name.name.len()-1] != imp.item_meta.name.name
-            || imp.impl_trait.id != tr.def_id || imp.impl_trait.generics.types.len() != 1
+            || imp.impl_trait.generics.types.len() != 1
             || !imp.impl_trait.generics.const_generics.is_empty() || item_id.index() != 0
-            || tr.methods.get(*item_id).is_none_or(|m| m.skip_binder.name.0 != method)
-            || imp.methods.get(*item_id).is_none_or(|m| m.skip_binder.id != callee.def_id)
         { return Err(unsupported("iterator forwarding declaration/identity")) }
         let [argument] = call.args.as_slice() else {
             return Err(unsupported("iterator forwarding arity"));

@@ -126,24 +126,11 @@ impl BodyAdapter<'_, '_> {
         };
         let tr = &self.adapter.krate.trait_decls[trait_ref.id];
         let imp = &self.adapter.krate.trait_impls[impl_ref.id];
-        if tr.item_meta.is_local
-            || imp.item_meta.is_local
-            || imp.is_unsafe
-            || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
-            || imp.impl_trait.id != trait_ref.id
+        if !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee)
             || name[..name.len() - 1] != imp.item_meta.name.name
             || imp.impl_trait.generics.types.len() != 1
             || !imp.impl_trait.generics.const_generics.is_empty()
             || item_id.index() != 0
-            || tr
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.name.0 != *method)
-            || imp
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.id != callee.def_id)
         {
             return Err(unsupported("shared iterator trait/implementation identity"));
         }

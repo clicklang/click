@@ -6,6 +6,31 @@ pub(super) fn path(name: &a::Name, expected: &[&str]) -> bool {
     name.name.len() == expected.len()
         && name.name.iter().zip(expected).all(|(part, expected)| matches!(part, a::PathElem::Ident(actual, d) if actual == expected && *d == a::Disambiguator::ZERO))
 }
+
+pub(super) fn iterator_method(
+    tr: &a::TraitDecl,
+    trait_id: a::TraitDeclId,
+    imp: &a::TraitImpl,
+    item: a::TraitMethodId,
+    method: &str,
+    callee: &a::FunDecl,
+) -> bool {
+    !tr.item_meta.is_local
+        && !imp.item_meta.is_local
+        && !imp.is_unsafe
+        && !imp.is_negative
+        && matches!(imp.src, a::TraitImplSource::Normal)
+        && imp.impl_trait.id == trait_id
+        && tr
+            .methods
+            .get(item)
+            .is_some_and(|m| m.skip_binder.name.0 == method)
+        && imp
+            .methods
+            .get(item)
+            .is_some_and(|m| m.skip_binder.id == callee.def_id)
+}
+
 pub(super) fn variable(ty: &a::Ty) -> bool {
     bound_type(ty, 0, 0)
 }

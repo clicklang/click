@@ -51,22 +51,9 @@ impl Adapter<'_> {
     }
     /// The residual and output of a `ControlFlow<Result<Infallible, E>, C>`.
     fn result_control_flow<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [residual, output] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        (r.builtin.is_none()
-            && !decl.item_meta.is_local
-            && path(
-                &decl.item_meta.name,
-                &["core", "ops", "control_flow", "ControlFlow"],
-            )
-            && decl.item_meta.diagnostic_item.as_deref() == Some("ControlFlow")
-            && self.result_residual_error(residual).is_some())
-        .then_some((residual, output))
+        let (residual, output) = self.control_flow_arguments(ty)?;
+        self.result_residual_error(residual)?;
+        Some((residual, output))
     }
     /// Which of `branch` and `from_residual` on `Result` a call calls, if
     /// either: the library's own `impl Try for Result<T, E>` or `impl
@@ -258,19 +245,7 @@ impl Adapter<'_> {
             let mut unchecked = false;
             match &mut block.terminator.kind {
                 u::TerminatorKind::Call { call, target, .. } => match self.result_try_call(call)? {
-                    // `flow = branch(r)` is `flow = r`.
-                    Some(TryCall::Branch) => {
-                        let mut destination = call.dest.clone();
-                        retyped(&mut destination);
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                destination,
-                                a::Rvalue::Use(call.args[0].clone(), a::WithRetag::No),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
-                    }
+                    Some(TryCall::Branch) => try_flow::rewrite_branch(block, &flows),
                     // `x = from_residual(residual)` is `x = Err((residual as
                     // Err).0)` when `x`'s error type is the residual's.
                     Some(TryCall::FromResidual) => {
