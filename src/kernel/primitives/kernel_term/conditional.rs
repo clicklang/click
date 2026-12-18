@@ -20,7 +20,25 @@ impl KernelTerm {
     /// Preserve the exact three operands during import or an exact rewrite.
     pub fn written_conditional(arguments: [Self; 3]) -> Result<Self, &'static str> {
         let ty = Self::conditional_type(&arguments)?;
-        Ok(Self::intern(ty, KernelTermNode::If { arguments }))
+        Ok(Self::typed_choice(ty, arguments))
+    }
+
+    fn typed_choice(ty: KernelType, arguments: [Self; 3]) -> Self {
+        // A program parameter is a typed slot for a logical value. Move
+        // the slot outside the choice so consumers can use the underlying
+        // algebraic conditional without exporting or choosing an arm.
+        let [guard, yes, no] = &arguments;
+        if let KernelTermNode::ProgramParameter { operand: a } = yes.node()
+            && let KernelTermNode::ProgramParameter { operand: b } = no.node()
+        {
+            return Self::program_parameter(Self::intern(
+                a.ty().clone(),
+                KernelTermNode::If {
+                    arguments: [guard.clone(), a.clone(), b.clone()],
+                },
+            ));
+        }
+        Self::intern(ty, KernelTermNode::If { arguments })
     }
 
     /// Apply the result domain's reductions after forming the choice.
@@ -60,12 +78,7 @@ impl KernelTerm {
         if ty == KernelType::Bool {
             return Ok(Self::boolean_choice([guard, yes, no]));
         }
-        Ok(Self::intern(
-            ty,
-            KernelTermNode::If {
-                arguments: [guard, yes, no],
-            },
-        ))
+        Ok(Self::typed_choice(ty, [guard, yes, no]))
     }
 
     pub(crate) fn integer_if_raw(arguments: [Self; 3]) -> Self {

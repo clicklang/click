@@ -2827,11 +2827,34 @@ pass
 
     #[test]
     fn a_rewritten_zero_index_keeps_the_parameter_address() {
+        // Congruence can now close the original fixture directly. Request
+        // the rewrite explicitly so the resulting address is still audited.
         let records = round_trip_records(
-            "unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md",
-            include_str!(
-                "../../../mdtests/unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md"
-            ),
+            "rewritten_zero_index.md",
+            r#"
+```c filename=formation.c
+int32* unsigned_zero(int32* p, uint64 n) { return p - n; }
+```
+
+```click
+verifying "formation.c";
+int32* unsigned_zero(int32* p, uint64 n) {
+    requires n == 0u64;
+    ensures result == p by {
+        step();
+        have result == p by {
+            rewrite(n, 0u64);
+            close();
+        }
+        close();
+    }
+}
+```
+
+```expect
+pass
+```
+"#,
         );
         assert!(
             records

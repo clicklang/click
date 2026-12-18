@@ -1,15 +1,19 @@
 # Equality closure design
 
-This is the design record for the kernel's equality closure: the persistent
-graph of pointer, offset, and integer equalities that memory and resource
-reasoning query.
+The kernel has one substitutive equality at each type. Its persistent graph
+maintains congruence of registered expressions, including machine words,
+mathematical integers, Booleans, floating-point values, datatypes, pointers
+and versioned reads. Congruence of a pure application needs equality of
+its inputs. It gives no converse. A weaker agreement, such as equality of
+numerical addresses, joins the corresponding observations.
 
-The trusted persistent graph maintains affine pointer classes, offset and
-int32 congruence, and registered same-state pointer, four-byte scalar, and
-complete eight-byte scalar loads. Normalization, transport, memory,
-resource-value, range, and resource-lookup consumers query it. Ordinary C
-pointer loads keep a storage-relative representation. Wider theories mentioned
-here are not implemented and have no current acceptance criteria.
+Keep three identities separate. A retained producer gives the original
+spelling for replay. A typed term key gives exact constructed identity.
+A class root gives equality in the current proof context. The
+[kernel term design](https://github.com/clicklang/click/blob/master/design/kernel-terms.md)
+lists the permitted merges, remaining producer boundaries and scaling tests.
+`MergeRule` identifies each consequence on the union worklist. Tests track
+the sort and remaining arity of each node and check both endpoints of a merge.
 
 Fact contexts only grow and fork: a branch retains its parent context and
 extends a persistent clone, and nothing withdraws a fact. Negative controls
@@ -157,9 +161,8 @@ Variables retain their resolved datatype. Constructor signatures retain that
 type, the constructor name, arity, and ordered payload classes. Pure calls
 retain their function identity, result type, and ordered typed arguments.
 A late model or scalar merge propagates through the existing parent-use index,
-including machine-valued pure calls with model arguments. Binder-bearing match
-expressions remain opaque. This supplies congruence, not unfolding, arithmetic
-solving, function injectivity, or new read permission.
+including machine-valued pure calls with model arguments. An equation between
+calls supplies no evidence of equal arguments or permission to read memory.
 
 Constructors are injective and pairwise distinct, and the closure applies both
 rules to classes rather than to stated equalities. Each class retains one
@@ -188,11 +191,34 @@ condition graph before filing selected proposition edges; it never rebuilds
 inherited scalar edges only to discard them. Clearing a model-free proposition
 fragment retains its existing scalar graph.
 
+## Substitution under folds and matches
+
+`terms/congruence/scopes.rs` registers endpoints and seeds, or a scrutinee,
+outside the binder. Each body has a template over typed lexical positions
+and captures of maximal free subexpressions. A template lives in a separate
+sort. Free variables use ordinary classes, so even equality of a whole free
+expression can propagate into a body. The same equation cannot reach a
+shadowed occurrence. The traversal memoizes by term and lexical scope.
+A native descriptor with no typed view of a local name keeps the exact
+environment. This can miss an alpha-renaming.
+
+A match on an unknown scrutinee can therefore be congruent to another
+match. Selecting a particular arm additionally needs a constructor witness.
+`terms/constructor_matches.rs` indexes waiting matches by scrutinee class.
+A constructor visible at registration or acquired by an equality supplies
+the fields for simultaneous capture-avoiding substitution into that arm.
+No witness is needed in
+[the checked-only regression](https://github.com/clicklang/click/blob/master/mdtests/closed_equalities_under_binders.md).
+The proposition rewriter handles quantifier scopes separately.
+
 ## Pointer-valued pure-call congruence
 
 Pointer-returning pure calls use the same curried typed application nodes as
-other pure calls, with a distinct pointer-result head. Registering a call's
-block connects the application to its zero-offset address. Existing pointer
+other pure calls. A deferred identity supplies separate projections for
+the zero-offset address, provenance, bounds and optional element count.
+These components determine the complete pointer. Equality of complete
+values reaches the components through constructor injectivity, including
+when the pointers occur inside a datatype. Existing pointer
 value witnesses carry newly equal results into the affine pointer classes,
 just as they do for pointer reads. Displaced addresses and read applications
 therefore consume the same result equality.
@@ -217,18 +243,19 @@ fields register those same terms. Thus model equality reaches a C-valued getter,
 its `to_integer` observation, an enclosing count expression, and an admitted
 Integer comparison without an explicit rewrite.
 
-Machine expressions reuse the common unary/binary operator decomposition.
-Integer arithmetic, bitwise operations, shifts, integral conversions, and
-`IntegerToMachine` applications retain their operator and carrier width;
-conversions also retain source/destination types. Existing specialized addition,
-read, and unsigned 64-bit application nodes remain in use. Pure-call arguments
-cover `_Bool` and every supported signed/unsigned integer type, including 128-bit
-values, with distinct C type tags. Floating-point expressions remain opaque.
+Machine applications preserve operation and carrier width. A bitwise
+operation or modular sum can share a head across signednesses. Division,
+remainder, right shift, order and overflow keep their interpretations.
+A shift takes its count at the count's own promoted format. Both operands
+participate in congruence. The execution rule still checks validity of the
+count. Explicit conversions retain their source and destination formats.
+Seeing the same low bits never identifies the original wider values.
 
-A wide shift's independently promoted count has no source-type tag in the term
-representation. Its complete count expression remains opaque rather than guessing
-a width. Congruence still propagates equalities of the shifted value. Binder-bearing
-matches/folds and legacy untyped pure applications also remain opaque.
+Floating-point identity is equality of representations. It substitutes
+through calls, arithmetic, comparisons and classification. IEEE comparison
+is a separate predicate. Opposite signed zeros can compare equal and a NaN
+can fail comparison with itself. A successful IEEE comparison supplies no
+representation equality.
 
 Integer constructors fold machine literal observations. Registration therefore
 connects each selected Integer literal to its representable typed machine
@@ -351,13 +378,11 @@ path; this admission is not universal read adoption.
 
 ## Shared 64-bit expression congruence
 
-`add_uint64_equality` admits checked 64-bit equalities into the same persistent
-term classes; `are_uint64_equal` queries their closure. UInt64 addition,
-subtraction, multiplication, division, remainder, and bitwise AND/OR/XOR are
-congruence applications, with distinct operator tags. Pointer-to-word address
-expressions use the complete pointer address class. No cancellation,
-injectivity, arithmetic definedness, or memory access permission follows.
-Unsupported constructors remain opaque.
+`add_uint64_equality` admits checked 64-bit equalities into the shared
+term classes. `are_uint64_equal` queries their closure. Arithmetic, shifts
+and bitwise operations have distinct operator tags. Pointer-to-word
+expressions use the numerical address projection. An equation of the
+projected words gives no evidence of provenance, bounds or permission.
 
 Pointer-to-word casts also retain the source pointer's checked object class
 when one is known. The annotation is a field of the stored address term, so
@@ -372,7 +397,7 @@ class, never the destination type's class. A bare address remains unclassified,
 and unavailable origin evidence cannot supply a class. Loop
 object-class joins and incompatible-access checks remain in force.
 
-A `Bits64` read uses its registered defining state and complete address,
+A `Bits64` read uses its selected version and numeric cell address,
 with an eight-byte producer-width check for named scalar reads. It is a
 separate application sort from pointer reads and int32 values. Equal addresses
 at that state therefore produce equal words, and the ordinary parent-use
@@ -399,15 +424,13 @@ facts (including false conditions) have typed application signatures annotated w
 their admitted truth value. A late operand equality updates those signatures
 through the existing parent-use index; queries never scan ambient facts.
 
-Machine-valued Click function applications also have congruence signatures.
-Their argument list uses shallow binary application nodes, preserving function
-identity, result width, argument order, C types, and array-reference state
-identity. Int32, UInt32, UInt64 and pointer arguments use the existing scalar
-and complete-address classes. Other arguments, including binder-bearing
-algebraic and mathematical Integer expressions, currently retain exact opaque
-identity. Legacy applications without argument sorts also remain opaque. This
-does not introduce injectivity, arithmetic solving, memory permissions, or
-implicit equality between different states.
+Pure Click calls share curried applications keyed by resolved name,
+result sort and arity. Argument tags preserve each position's domain,
+including typed machine values, complete pointers and array references
+with their version points. The declared result of a machine call survives
+a change of observation. Conditional applications include the guard and
+both alternatives. The truth of a comparison of unresolved pointer choices
+can propagate without selecting an alternative or merging the pointers.
 
 Condition truth follows scoped persistent graph forks. Its exact support is
 retained for rebuilding after replacement or context restriction;
@@ -423,26 +446,25 @@ current proof context; `are_equal(left, right)` queries the maintained closure.
 A negative query means unknown, not disequal. Insertion's return value reports
 whether a class merge occurred, not validation of the supplied premise.
 
-Pointer operations keep pointer-typed operands; `add_offset_equality` and
-`are_offsets_equal` accept whole address offsets. Supported pointer-load
-applications and offset terms register on demand during insertion and queries.
-`add_int32_equality` and `are_int32_equal` admit and query explicit int32
-equalities, addition congruence, and registered same-state int32 load congruence. The uint64 interface above extends the same closure to wide reads and selected
-wide expressions. Further sorts and consumers remain separate work. `pointer_is_classed` and `pointer_spellings` are explicitly
-pointer-specific compatibility helpers for legacy consumers.
+Use `add_pointer_equality` for complete pointer values and `add_equality`
+for structured addresses. `add_offset_equality` and `are_offsets_equal`
+accept exact offsets. `add_int32_equality` and `are_int32_equal` work on
+32-bit terms, including arithmetic and registered reads. The uint64
+interface above uses the same closure. `pointer_is_classed` and
+`pointer_spellings` serve pointer-specific consumers.
 
-Every read application (pointer, int32 and uint64) takes the read's
-*numeric* address, `UInt64Address(address class)`, as its operand, not the
-pointer's address class. Memory is addressed, so two reads of one state at
-equal addresses read the same bytes. A C pointer comparison states only a
-integer address equality (`program_pointer_comparison_condition`), which merges the
-two numeric addresses and so the reads, but never the address classes that
-pointer equality and read authority use. Equal pointers still have equal
-numeric addresses by congruence. The first read at a displaced address
-`AddressShift(base, k)` also defines its numeric address as
-`UInt64Address(base) + k`, so integer address equalities of two bases relate reads of
-one field of each; an address that is never read, such as a resource's, adds
-no numeric nodes. Regressions:
+`terms/reads.rs` identifies an observation by its version point, decoding
+and cell. Scalar, floating-point and algebraic reads and the address of a
+loaded pointer use the numeric cell address, `UInt64Address(address class)`.
+Provenance and bounds use the structured source cell. A slice count
+observes the entire sixteen-byte record. A descriptor that can also name
+a pointer-sized access needs width evidence to enter the four-byte scalar
+index. A numerical comparison of C pointers can therefore identify reads
+of the same kind at the same version. It supplies neither provenance nor
+access rights. Equal pointers have equal numeric addresses by congruence.
+For a displaced address `AddressShift(base, k)`, its numeric observation
+has the equation `UInt64Address(base) + k`. Equal numerical bases therefore
+relate reads of the same field. Regressions include
 `reads_at_equal_addresses_are_equal_without_equal_pointers`,
 `mdtests/pointer_loads_equal_after_late_address_equality.md` and
 `mdtests/pointer_field_loads_equal_after_late_address_equality.md`.
@@ -539,26 +561,20 @@ do not repeat base registration or closure. This supplies integer address equali
 width. Regressions cover multiple owned fields, late cursor aliases, different
 offsets, missing ownership, and constant query work as unrelated fields grow.
 
-Explicit int32 equalities use typed nodes in the same term-class engine
-as offsets. Int32 addition, unsigned division/remainder and bitwise XOR have
-operation-tagged application signatures and shallow child IDs; other scalar
-operations remain opaque. Equal operands give equal results, including late
-equalities and nested applications. Signed division/remainder stay distinct;
-unsigned congruence does not establish a nonzero divisor or any other arithmetic
-definedness obligation. Registration canonicalizes each
-input once before walking its supported constructors. Literal sums use the
-kernel bitvector wrapping semantics; equality does not prove C signed
-definedness. No commutativity, cancellation, or arithmetic solver is added. The graph preserves canonical machine-term identity, including
-memory states. Int32 scaling is a congruent application: equal indices
-with the same byte width give equal offsets, and existing offset addition
-applications propagate that equality. Parent-use indexes handle late scalar
-merges in the same worklist. Literal indices join their folded byte constants
-when multiplication fits i64. This does not infer congruence for unsupported scalar operations,
-64-bit or mathematical-integer equality, or general injectivity of offset constructors. Exact scalar premises are filed under shallow canonical edge keys. `MemoryLoad`
-expressions are not separately interned for support tracking: that would allow
-cross-arena state comparisons to traverse unrelated memory.
+Explicit int32 equalities use the same term-class engine as offsets.
+Operator tags and shallow child identities allow nested applications to
+follow late equalities. Literal sums use wrapping bitvector semantics.
+Signed definedness and a nonzero divisor each need separate evidence.
 
-Checked signed int32 addition-overflow facts use the same predicate classes.
+A scaled offset retains its scale and interpretation. Equal indices at
+the same scale and interpretation give equal offsets. Literal indices
+join their folded byte constants when multiplication fits i64. Offset
+addition propagates equations without a general cancellation rule.
+Exact scalar premises use shallow keys so support tracking never needs
+a structural comparison of unrelated memory states.
+
+Overflow predicates are indexed by format and operation. For example,
+checked signed int32 addition-overflow facts use these predicate classes.
 Overflow checking consults this retained truth before reconstructing operand
 intervals, including the reversed operand order of this symmetric predicate.
 Thus an established `defined(x + z)` follows checked aliases of `x` and `z`;
@@ -1081,6 +1097,13 @@ needs a semantic ordering and evidence valid in the current path; state IDs
 or unrelated branch timestamps do not provide that ordering.
 
 ## Incremental closure and indexing
+
+In `TermClasses`, `Application::inputs` supplies both the operand list used
+at registration and the class roots used for a signature lookup. Only
+the lookup key canonicalizes symmetric equalities. The exact record
+keeps the operand order for replay. The affine index tracks dependencies
+from registered addresses, so merging unrelated scrutinees does no
+affine work for matches that never contribute to an address.
 
 Maintain an application-signature table and parent-use lists alongside the
 persistent equivalence relation. When child classes merge, reconsider affected

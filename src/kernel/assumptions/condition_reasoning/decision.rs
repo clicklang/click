@@ -331,6 +331,12 @@ impl PureFactContext {
                 if arguments[0].condition_storage_key() == arguments[1].condition_storage_key() {
                     return Some(true);
                 }
+                if let Some(value) = [true, false].into_iter().find(|&value| {
+                    self.equality_graph
+                        .knows_bool_value(field.operand_view(), value)
+                }) {
+                    return Some(value);
+                }
                 let [guard, yes, no] = field.pointer_cases()?;
                 field = if self.decide(&guard)? { yes } else { no };
             }
@@ -558,13 +564,21 @@ impl PureFactContext {
             return self.decide_algebraic_equality(a, b);
         }
         let predicate = view.float_predicate()?;
+        let known = || {
+            [true, false]
+                .into_iter()
+                .find(|value| self.equality_graph.knows_bool_value(view, *value))
+        };
         if let FloatCondition::Identity { .. } = predicate {
             return view.closed_float_predicate_value().or_else(|| {
-                self.exact_stored_condition_value(field).or_else(|| {
-                    let mirror =
-                        StoredConditionTerm::from_root(field.root()?.mirrored_float_identity()?)?;
-                    self.exact_stored_condition_value(&mirror)
-                })
+                self.exact_stored_condition_value(field)
+                    .or_else(|| {
+                        let mirror = StoredConditionTerm::from_root(
+                            field.root()?.mirrored_float_identity()?,
+                        )?;
+                        self.exact_stored_condition_value(&mirror)
+                    })
+                    .or_else(known)
             });
         }
         if let FloatCondition::Comparison {
@@ -578,6 +592,7 @@ impl PureFactContext {
         }
         if let Some(value) = self
             .exact_stored_condition_value(field)
+            .or_else(known)
             .or_else(|| self.decide_reflexive_float_comparison(view))
         {
             return Some(value);

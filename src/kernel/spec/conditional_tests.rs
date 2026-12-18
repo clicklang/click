@@ -439,6 +439,48 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
 }
 
 #[test]
+fn undecided_pointer_cases_substitute_full_values_but_never_grant_them() {
+    let _session = VerificationSession::enter();
+    let ty = ProgramType::Int32Pointer;
+    let pointer = |id| Pointer::new(Address::symbolic(Variable(id)), ty);
+    let (p, q, r) = (pointer(998140), pointer(998141), pointer(998142));
+    let null = Pointer::new(Address::null(), ty);
+    let guard = StoredConditionTerm::variable(Variable(998143));
+    let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.clone().into_shared());
+    let choice = |p: &Pointer| {
+        KernelTerm::conditional([guard.kernel_operand(), root(p), root(&null)]).unwrap()
+    };
+    let comparison =
+        |p: &Pointer| StoredConditionTerm::pointer_terms([choice(p), root(&r)]).unwrap();
+    let equal = StoredConditionTerm::pointer_equal(&p, &q);
+    let alias = StoredConditionTerm::address_equal(p.address(), q.address());
+    for value in [false, true] {
+        let base = PureFactContext::new().assume_condition_field(comparison(&p), value);
+        assert_eq!(base.decide(&guard), None);
+        assert_eq!(base.decide(&comparison(&q)), None);
+        assert_eq!(
+            base.decide(&StoredConditionTerm::pointer_equal(&p, &r)),
+            None
+        );
+        let numeric = base.clone().assume_condition_field(alias.clone(), true);
+        assert_eq!(numeric.decide(&comparison(&q)), None);
+        for facts in [
+            base.clone().assume_condition_field(equal.clone(), true),
+            PureFactContext::new()
+                .assume_condition_field(equal.clone(), true)
+                .assume_condition_field(comparison(&p), value),
+        ] {
+            assert_eq!(facts.decide(&comparison(&q)), Some(value));
+            assert_eq!(
+                facts.decide(&StoredConditionTerm::pointer_terms([root(&r), choice(&q)]).unwrap()),
+                Some(value)
+            );
+        }
+        assert_eq!(base.decide(&comparison(&q)), None);
+    }
+}
+
+#[test]
 fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(

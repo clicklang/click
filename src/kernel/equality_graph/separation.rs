@@ -55,7 +55,7 @@ impl EqualityGraph {
                 condition
                     .producer_view()
                     .comparison()
-                    .and_then(|(format, relation, operands)| {
+                    .map(|(format, relation, operands)| {
                         state
                             .terms
                             .machine_comparison_node(format, relation, operands)
@@ -108,7 +108,7 @@ impl EqualityGraph {
         }
         let node = state
             .terms
-            .machine_comparison_node(format, relation, operands)?;
+            .machine_comparison_node(format, relation, operands);
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)

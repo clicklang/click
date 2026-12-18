@@ -11,7 +11,7 @@ impl MemoryLoadCollector<'_> {
     ) -> Result<(), String> {
         let mut pending = Vec::new();
         pending.push((&matched.arguments[0], None));
-        for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+        for (arm, body) in matched.scoped_arms() {
             for binding in &arm.bindings {
                 let width = match binding.ty() {
                     KernelType::Program(ty) => Some(ty.byte_width()),

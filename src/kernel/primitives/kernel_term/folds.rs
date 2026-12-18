@@ -3,7 +3,7 @@
 //! their scope. Construction reads no facts and performs no fold reduction.
 use super::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum KernelFoldIndex {
     Int32,
     UInt64,
@@ -53,6 +53,15 @@ enum Int32FoldBody {
 }
 
 impl KernelFold {
+    /// Typed declarations introduced after the endpoints and initial value.
+    /// Equal variable numbers in different domains are different binders.
+    pub(in crate::kernel) fn body_binders(&self) -> [(Variable, KernelType); 2] {
+        [
+            (self.accumulator, self.result_type().clone()),
+            (self.item, self.index.ty()),
+        ]
+    }
+
     pub fn new(
         index: KernelFoldIndex,
         accumulator: Variable,

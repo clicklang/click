@@ -33,6 +33,63 @@ fn graph_producer(term: &KernelTerm) -> Option<&KernelTerm> {
 }
 
 impl TermClasses {
+    /// The direct registrar and the consequences of conversion laws use
+    /// the same operation. Signedness affects division, remainder and right
+    /// shift. The other operations read only bits. Their separate source
+    /// obligations are checked before registration.
+    pub(super) fn intern_binary_operation(
+        &mut self,
+        format: MachineIntegerType,
+        operator: MachineBinaryOp,
+        width: W,
+        a: u64,
+        b: u64,
+    ) -> u64 {
+        use MachineBinaryOp::*;
+        let format = match operator {
+            Divide | Remainder | ShiftRight => format,
+            Add | Subtract | Multiply | ShiftLeft | BitwiseAnd | BitwiseOr | BitwiseXor => {
+                graph_format(width)
+            }
+        };
+        let node = if width == W::Bits32 {
+            match (format, operator) {
+                (_, MachineBinaryOp::Add) => Node::App(Application::Int32Add(a, b)),
+                (_, MachineBinaryOp::BitwiseXor) => {
+                    Node::App(Application::Int32Binary(Int32Binary::BitwiseXor, a, b))
+                }
+                (MachineIntegerType::UInt32, MachineBinaryOp::Divide) => {
+                    Node::App(Application::Int32Binary(Int32Binary::UnsignedDivide, a, b))
+                }
+                (MachineIntegerType::UInt32, MachineBinaryOp::Remainder) => Node::App(
+                    Application::Int32Binary(Int32Binary::UnsignedRemainder, a, b),
+                ),
+                _ => Node::App(Application::Int32Binary(
+                    Int32Binary::other(format, operator),
+                    a,
+                    b,
+                )),
+            }
+        } else if format == MachineIntegerType::UInt64 && !operator.is_shift() {
+            let op = match operator {
+                MachineBinaryOp::Add => UInt64Binary::Add,
+                MachineBinaryOp::Subtract => UInt64Binary::Subtract,
+                MachineBinaryOp::Multiply => UInt64Binary::Multiply,
+                MachineBinaryOp::Divide => UInt64Binary::Divide,
+                MachineBinaryOp::Remainder => UInt64Binary::Remainder,
+                MachineBinaryOp::BitwiseAnd => UInt64Binary::And,
+                MachineBinaryOp::BitwiseOr => UInt64Binary::Or,
+                MachineBinaryOp::BitwiseXor => UInt64Binary::Xor,
+                _ => unreachable!("non-shift operator"),
+            };
+            Node::App(Application::UInt64Binary(op, a, b))
+        } else {
+            let head = self.intern_node(Node::MachineBinary(B::Machine(format, operator), width));
+            let partial = self.apply(head, a);
+            Node::App(Application::Apply(partial, b))
+        };
+        self.intern_node(node)
+    }
     pub(super) fn intern_machine_operand(
         &mut self,
         operand: crate::kernel::MachineOperandView<'_>,
@@ -92,22 +149,14 @@ impl TermClasses {
     }
 
     fn intern_machine_atom(&mut self, width: W, atom: MachineAtom) -> u64 {
-        self.intern_node(match width {
-            W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
-            W::Bits32 => Node::Int32(atom),
-            W::Bits64 => Node::UInt64(atom),
-            W::Bits128 => Node::Machine128(atom),
-        })
+        self.intern_node(Node::Bits(width, atom))
     }
 
     // Exact-cell selection already chose and recorded the version. Reopening the
     // read as a general expression would run comparison-point selection again.
     pub(super) fn intern_selected_read(&mut self, read: &crate::kernel::WrittenMachineRead) -> u64 {
         let width = W::of_load(read.kind());
-        if width == W::Bits64
-            && Some(read.kind())
-                == crate::kernel::LoadKind::of_type(crate::kernel::ProgramType::UInt64)
-        {
+        if read.kind() == super::reads::word64_kind() {
             return self.intern_uint64_read(read.point(), read.address());
         }
         let atom = MachineAtom(
@@ -117,13 +166,6 @@ impl TermClasses {
             ),
         );
         self.intern_machine_atom(width, atom)
-    }
-
-    fn intern_uint64_read(&mut self, point: &ProgramPoint, address: &Address) -> u64 {
-        let node = self.uint64_read_node(point, address);
-        let id = self.intern_node(node);
-        self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
-        id
     }
 
     fn intern_shared_read(&mut self, term: &KernelTerm, width: W) -> u64 {
@@ -148,6 +190,28 @@ impl TermClasses {
         }
     }
 
+    pub(super) fn remember_shared_machine(&mut self, root: &KernelTerm, width: W, class: u64) {
+        if width == W::Bits32
+            && let Some((_, slots)) = root.node().written_word_slots()
+            && slots
+                .iter()
+                .any(|slot| matches!(slot, crate::kernel::WrittenWordSlot::Call(_)))
+            && let Some(call) = crate::kernel::SharedMachineIntegerTerm::from_selected_word_call(
+                MachineIntegerType::Int32,
+                root,
+            )
+        {
+            let key = MachineAtom(call);
+            if let Some(previous) = self.nested_word_classes.get(&key).copied() {
+                self.join(MergeRule::WordIdentity, (class, previous));
+            } else {
+                self.nested_word_classes.insert(key, class);
+            }
+        }
+        self.shared_machine_classes
+            .insert((root.id(), width), (root.clone(), class));
+    }
+
     pub(super) fn intern_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
         // Each child carries the width at which its parent reads it. A
         // chain of casts or narrow shifts stays on this worklist even when
@@ -168,11 +232,7 @@ impl TermClasses {
                 _ => None,
             };
             if operator_format.is_some_and(|format| {
-                let native = if format.bits() == 128 {
-                    W::Bits64
-                } else {
-                    W::of_machine_type(format)
-                };
+                let native = W::native(format);
                 native != width
                     && !matches!(
                         (term.node(), width),
@@ -233,41 +293,48 @@ impl TermClasses {
                 continue;
             }
             let class = match term.node() {
-                N::Match(_) => {
-                    let node = self.intern_opaque_shared_machine(term, width);
-                    self.queue_constructor_match(
-                        node,
-                        term.clone(),
-                        super::MatchCarrier::Machine(width),
-                    );
-                    node
+                N::Fold(_) | N::Match(_)
+                    if matches!(term.ty(), crate::kernel::KernelType::Program(ty)
+                        if super::congruence::scopes::scalar_width(*ty) == Some(width)) =>
+                {
+                    self.intern_binder(term)
                 }
-                N::ThreadHandle(_)
-                | N::Fold(_)
-                | N::FloatConvert { .. }
-                | N::MachineWordCall { .. } => self.intern_opaque_shared_machine(term, width),
+                N::FloatConvert {
+                    source,
+                    destination,
+                    operand,
+                } if let Some(format) = MachineIntegerType::from_program_type(*destination)
+                    && W::native(format) == width =>
+                {
+                    let head = self.intern_node(Node::Float(
+                        super::congruence::FloatHead::Convert(*source, *destination),
+                    ));
+                    let input = self.intern_float(operand);
+                    self.apply(head, input)
+                }
+                N::ThreadHandle(_) | N::Fold(_) | N::Match(_) | N::FloatConvert { .. } => {
+                    self.intern_opaque_shared_machine(term, width)
+                }
+                N::MachineWordCall { .. } | N::Call { .. } => self.intern_machine_call(term, width),
                 N::MachineBinary {
                     format,
                     operator,
                     arguments: [left, right],
                 } => {
-                    // A native narrow left shift's count is a 32-bit word,
-                    // as the legacy registration interns it (rule N).
-                    let word_count = matches!(width, W::Bits8 | W::Bits16)
-                        && *operator == MachineBinaryOp::ShiftLeft;
-                    let right_width = if word_count { W::Bits32 } else { width };
-                    let opaque_count = width != W::Bits32
-                        && format.bits() != 128
-                        && !word_count
-                        && matches!(
-                            operator,
-                            MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                        );
+                    // Shift counts are independently promoted. Keep the count's
+                    // own carrier so aliases propagate without equating a word
+                    // with its truncation or synthesizing a cast.
+                    let right_width = if operator.is_shift() {
+                        W::of_machine_type(
+                            crate::kernel::MachineOperandView::Shared(right)
+                                .binary_right_format(*operator, *format),
+                        )
+                    } else {
+                        width
+                    };
                     if !finish {
                         pending.push((term, width, true));
-                        if !opaque_count {
-                            pending.push((right, right_width, false));
-                        }
+                        pending.push((right, right_width, false));
                         pending.push((left, width, false));
                         continue;
                     }
@@ -276,19 +343,11 @@ impl TermClasses {
                         .get(&(left.id(), width))
                         .unwrap()
                         .1;
-                    let b = if opaque_count {
-                        let operand = crate::kernel::SharedMachineIntegerTerm::from_shared(
-                            MachineIntegerType::UInt64,
-                            right.with_machine_observation_type(MachineIntegerType::UInt64),
-                        )
-                        .expect("shared count");
-                        self.intern_node(Node::OpaqueMachineCount(MachineAtom(operand)))
-                    } else {
-                        self.shared_machine_classes
-                            .get(&(right.id(), right_width))
-                            .unwrap()
-                            .1
-                    };
+                    let b = self
+                        .shared_machine_classes
+                        .get(&(right.id(), right_width))
+                        .unwrap()
+                        .1;
                     // Reuse the selected operands' current classes. Keeping
                     // old alias IDs here would create a fresh congruent node
                     // for every `(x + 0) + 0` prefix and repeatedly merge the
@@ -298,42 +357,7 @@ impl TermClasses {
                     } else {
                         (a, b)
                     };
-                    let node = if width == W::Bits32 {
-                        match (*format, *operator) {
-                            (_, MachineBinaryOp::Add) => Node::Int32Add(a, b),
-                            (_, MachineBinaryOp::BitwiseXor) => {
-                                Node::Int32Binary(Int32Binary::BitwiseXor, a, b)
-                            }
-                            (MachineIntegerType::UInt32, MachineBinaryOp::Divide) => {
-                                Node::Int32Binary(Int32Binary::UnsignedDivide, a, b)
-                            }
-                            (MachineIntegerType::UInt32, MachineBinaryOp::Remainder) => {
-                                Node::Int32Binary(Int32Binary::UnsignedRemainder, a, b)
-                            }
-                            _ => Node::Int32Binary(Int32Binary::other(*format, *operator), a, b),
-                        }
-                    } else if *format == MachineIntegerType::UInt64 && !opaque_count {
-                        let op = match operator {
-                            MachineBinaryOp::Add => UInt64Binary::Add,
-                            MachineBinaryOp::Subtract => UInt64Binary::Subtract,
-                            MachineBinaryOp::Multiply => UInt64Binary::Multiply,
-                            MachineBinaryOp::Divide => UInt64Binary::Divide,
-                            MachineBinaryOp::Remainder => UInt64Binary::Remainder,
-                            MachineBinaryOp::BitwiseAnd => UInt64Binary::And,
-                            MachineBinaryOp::BitwiseOr => UInt64Binary::Or,
-                            MachineBinaryOp::BitwiseXor => UInt64Binary::Xor,
-                            _ => unreachable!("non-shift operator"),
-                        };
-                        Node::UInt64Binary(op, a, b)
-                    } else {
-                        let head = self.intern_node(Node::MachineBinary(
-                            B::Machine(*format, *operator),
-                            width,
-                        ));
-                        let partial = self.intern_node(Node::Apply(head, a));
-                        Node::Apply(partial, b)
-                    };
-                    let class = self.intern_node(node);
+                    let class = self.intern_binary_operation(*format, *operator, width, a, b);
                     // Preserve the literal word identities of the legacy
                     // registration path, solely as graph equalities.
                     let number = |t: &KernelTerm, n| {
@@ -369,7 +393,7 @@ impl TermClasses {
                         None
                     };
                     if let Some(other) = equivalent {
-                        self.close(vec![(class, other)]);
+                        self.join(MergeRule::WordIdentity, (class, other));
                     }
                     if let N::MachineBinary {
                         format: inner_format,
@@ -396,7 +420,7 @@ impl TermClasses {
                             .get(&(base.id(), width))
                             .unwrap()
                             .1;
-                        self.close(vec![(class, other)]);
+                        self.join(MergeRule::WordIdentity, (class, other));
                     }
                     class
                 }
@@ -417,13 +441,13 @@ impl TermClasses {
                         .expect("registered operand")
                         .1;
                     if width == W::Bits32 {
-                        self.intern_node(Node::Int32Unary(Int32Unary::Not, value))
+                        self.intern_application(Application::Int32Unary(Int32Unary::Not, value))
                     } else {
                         let head = self.intern_node(Node::MachineUnary(
                             crate::kernel::BitvectorUnaryOp::Machine(*format, *operator),
                             width,
                         ));
-                        self.intern_node(Node::Apply(head, value))
+                        self.apply(head, value)
                     }
                 }
                 N::MachineCast {
@@ -465,7 +489,7 @@ impl TermClasses {
                             self.narrow_cast_node(*source, *destination, value, inverse)
                         } else if word {
                             let op = Int32Unary::Cast(*source, *destination);
-                            let node = self.intern_node(Node::Int32Unary(op, value));
+                            let node = self.intern_application(Application::Int32Unary(op, value));
                             if inverse {
                                 self.register_byte_inverse(node, value);
                             }
@@ -475,13 +499,36 @@ impl TermClasses {
                                 encoding.unary(*source, *destination),
                                 width,
                             ));
-                            self.intern_node(Node::Apply(head, value))
+                            self.apply(head, value)
                         }
                     } else {
                         self.intern_opaque_shared_machine(term, width)
                     }
                 }
-                N::If { .. } => self.intern_opaque_shared_machine(term, width),
+                N::If {
+                    arguments: [guard, yes, no],
+                } => {
+                    if !finish {
+                        pending.push((term, width, true));
+                        pending.push((no, width, false));
+                        pending.push((yes, width, false));
+                        continue;
+                    }
+                    let a = self
+                        .shared_machine_classes
+                        .get(&(yes.id(), width))
+                        .unwrap()
+                        .1;
+                    let b = self
+                        .shared_machine_classes
+                        .get(&(no.id(), width))
+                        .unwrap()
+                        .1;
+                    let head =
+                        self.choice_head(super::congruence::ResultSort::Machine(width), guard);
+                    let yes = self.apply(head, a);
+                    self.apply(yes, b)
+                }
                 // Leaves retain load-name registration and literal normalization.
                 N::MemoryLoad { .. } => self.intern_shared_read(term, width),
                 N::IntegerToMachine {
@@ -523,7 +570,7 @@ impl TermClasses {
                     } else {
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
                         let integer = self.intern_integer(&value);
-                        self.intern_node(Node::Apply(head, integer))
+                        self.apply(head, integer)
                     }
                 }
                 N::BoolCast { .. } => {
@@ -537,20 +584,8 @@ impl TermClasses {
                 N::ApplicationCount(count) if width == W::Bits64 => {
                     self.pure_application_count(&count.application)
                 }
-                N::Call { .. } if let Some(application) = term.captured_machine_application() => {
-                    self.intern_captured_machine_call(application, width)
-                }
-                N::Call { name, arguments } => {
-                    self.intern_retained_machine_call(name, arguments, width)
-                }
-                node if node.written_word_slots().is_some()
-                    && let Some(call) =
-                        crate::kernel::SharedMachineIntegerTerm::from_selected_word_call(
-                            graph_format(width),
-                            term,
-                        ) =>
-                {
-                    self.intern_machine_atom(width, MachineAtom(call))
+                node if node.written_word_slots().is_some() => {
+                    self.intern_machine_call(term, width)
                 }
                 node if let Some(slot) = node.written_word_slot()
                     && slot.is_float_expression() =>
@@ -581,7 +616,7 @@ impl TermClasses {
                     } else {
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
                         let integer = self.intern_shared_integer(value);
-                        self.intern_node(Node::Apply(head, integer))
+                        self.apply(head, integer)
                     }
                 }
                 N::MachineObservationInput { .. } | N::WrittenMachine(_)
@@ -605,10 +640,7 @@ impl TermClasses {
                 N::WrittenMachine(_) => {
                     use crate::kernel::primitives::WrittenWordSlot as Slot;
                     match term.node().written_word_slot() {
-                        Some(Slot::MixedCall(call)) => {
-                            let (name, slots) = call.parts();
-                            self.intern_written_machine_call(name, slots, width)
-                        }
+                        Some(Slot::MixedCall(_)) => self.intern_machine_call(term, width),
                         Some(Slot::Read(read, _))
                             if width == W::Bits64
                                 && Some(read.kind())
@@ -646,10 +678,7 @@ impl TermClasses {
                         && let Some((point, address)) =
                             uint64_read(crate::kernel::MachineOperandView::Shared(term))
                     {
-                        let node = self.uint64_read_node(&point, &address);
-                        let id = self.intern_node(node);
-                        self.enqueue_call_kept_uint64_read(id, point, address);
-                        id
+                        self.intern_uint64_read(&point, &address)
                     } else {
                         self.intern_opaque_shared_machine(&read, width)
                     }
@@ -666,8 +695,7 @@ impl TermClasses {
                     class,
                 );
             }
-            self.shared_machine_classes
-                .insert(key, (term.clone(), class));
+            self.remember_shared_machine(term, width, class);
         }
         self.shared_machine_classes
             .get(&(term.id(), width))
@@ -778,7 +806,7 @@ mod tests {
                     assert_eq!(classes.root(retained), classes.root(actual));
                     let head = classes.intern_node(Node::IntegerToMachine(destination));
                     let operand = classes.intern_integer(&IntegerTerm::var(variable));
-                    classes.intern_node(Node::Apply(head, operand))
+                    classes.apply(head, operand)
                 } else {
                     opaque_class(&mut classes, &root, width)
                 };
@@ -796,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn float_conversions_keep_their_opaque_class_without_export() {
+    fn float_conversions_are_typed_applications_only_at_the_declared_width() {
         use crate::kernel::{KernelTermExport, KernelType, ProgramType};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [
@@ -816,8 +844,8 @@ mod tests {
                 let actual = classes.intern_shared_machine(&root, width);
                 let expected = opaque_class(&mut classes, &root, width);
                 assert_eq!(
-                    classes.root(actual),
-                    classes.root(expected),
+                    classes.root(actual) == classes.root(expected),
+                    width != W::native(format),
                     "{format:?} {width:?}"
                 );
                 assert!(!root.has_cached_machine_leaf());
@@ -852,7 +880,7 @@ mod tests {
                 let expected = if width == W::of_machine_type(format) {
                     let head = classes.intern_node(Node::BoolCast(format));
                     let operand = classes.intern_node(Node::BoolVariable(variable));
-                    classes.intern_node(Node::Apply(head, operand))
+                    classes.apply(head, operand)
                 } else {
                     opaque_class(&mut classes, &root, width)
                 };
@@ -1053,7 +1081,7 @@ mod tests {
     }
 
     #[test]
-    fn comparison_nodes_preserve_supported_relations_truth_and_late_merges() {
+    fn every_comparison_preserves_truth_and_late_merges() {
         use crate::kernel::{
             CompareRelation as R, MachineOperandView as V, test_terms::machine_variable,
         };
@@ -1074,36 +1102,18 @@ mod tests {
                     [x.clone(), y.clone()],
                 );
                 let operands = [&sum, &y].map(V::Shared);
-                let supported = match format.bits() {
-                    8 | 16 => relation == R::Equal,
-                    32 => true,
-                    64 => format == MachineIntegerType::Int64 || relation != R::Equal,
-                    128 => false,
-                    _ => unreachable!(),
-                };
-
                 let mut classes = TermClasses::default();
                 let before = classes.machine_comparison_node(format, relation, operands);
-                assert_eq!(before.is_some(), supported, "{format:?} {relation:?}");
                 for truth in [false, true] {
                     let mut admitted = TermClasses::default();
-                    assert_eq!(
-                        admitted.admit_machine_comparison(format, relation, operands, truth,),
-                        supported
-                    );
-                    assert_eq!(
-                        admitted.knows_machine_comparison(format, relation, operands, truth,),
-                        supported
-                    );
+                    assert!(admitted.admit_machine_comparison(format, relation, operands, truth));
+                    assert!(admitted.knows_machine_comparison(format, relation, operands, truth));
                     assert!(!admitted.knows_machine_comparison(format, relation, operands, !truth));
                 }
 
                 classes.add_machine_equality(W::of_machine_type(format), [&x, &y].map(V::Shared));
                 let again = classes.machine_comparison_node(format, relation, operands);
-                assert_eq!(
-                    before.map(|n| classes.root(n)),
-                    again.map(|n| classes.root(n))
-                );
+                assert_eq!(classes.root(before), classes.root(again));
                 let doubled = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Add,
@@ -1115,8 +1125,8 @@ mod tests {
                     [&doubled, &x].map(V::Shared),
                 );
                 assert_eq!(
-                    before.map(|n| classes.root(n)),
-                    replaced.map(|n| classes.root(n)),
+                    classes.root(before),
+                    classes.root(replaced),
                     "{format:?} {relation:?}"
                 );
                 assert!(

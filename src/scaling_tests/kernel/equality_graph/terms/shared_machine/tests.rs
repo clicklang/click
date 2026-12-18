@@ -64,12 +64,10 @@ fn comparison_nodes_reuse_shared_prefixes() {
                     observation.operand_view(),
                     MachineOperandView::Shared(&right),
                 ];
-                let first = classes
-                    .machine_comparison_node(format, CompareRelation::LessEqual, operands)
-                    .unwrap();
-                let second = classes
-                    .machine_comparison_node(format, CompareRelation::LessEqual, operands)
-                    .unwrap();
+                let first =
+                    classes.machine_comparison_node(format, CompareRelation::LessEqual, operands);
+                let second =
+                    classes.machine_comparison_node(format, CompareRelation::LessEqual, operands);
                 assert_eq!(classes.root(first), classes.root(second));
                 assert!(!classes.knows_machine_comparison(
                     format,
@@ -202,6 +200,116 @@ fn shared_read_registration_visits_each_distinct_prefix_once() {
         for [(small, warm), (large, repeated)] in samples.array_windows() {
             assert!(*small > 0 && *large <= *small * 5, "{format:?} {samples:?}");
             assert_eq!(warm, repeated, "{format:?} {samples:?}");
+        }
+    }
+}
+
+#[test]
+fn shift_count_merge_fanout_and_warm_queries() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+    use crate::kernel::{
+        MachineOperandView as V,
+        test_terms::{binary, machine_variable},
+    };
+    use MachineIntegerType::{UInt32, UInt64};
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let counts = [1, 2].map(|id| machine_variable(UInt32, Variable(id)));
+        let mut graph = TermClasses::default();
+        let pairs: Vec<_> = (0..size)
+            .map(|i| {
+                let value = machine_variable(UInt64, Variable(100 + i));
+                counts
+                    .each_ref()
+                    .map(|n| binary(UInt64, MachineBinaryOp::ShiftLeft, value.clone(), n.clone()))
+            })
+            .collect();
+        let register = |g: &mut TermClasses, pair: &[KernelTerm; 2]| {
+            g.machine_classes(W::Bits64, pair.each_ref().map(V::Shared))
+        };
+        for pair in &pairs {
+            let [a, b] = register(&mut graph, pair);
+            assert_ne!(graph.root(a), graph.root(b));
+        }
+        let mut isolated = graph.clone();
+        let (_, merge) =
+            measure(|| isolated.add_machine_equality(W::Bits32, counts.each_ref().map(V::Shared)));
+        assert!(merge < 96 * size as usize, "{size} uses cost {merge}");
+        for pair in &pairs {
+            let [a, b] = register(&mut isolated, pair);
+            assert_eq!(isolated.root(a), isolated.root(b));
+        }
+        let (_, query) = measure(|| register(&mut isolated, &pairs[0]));
+        assert!(
+            query < 32,
+            "one repeated query among {size} uses cost {query}"
+        );
+        let other = [3, 4].map(|id| machine_variable(UInt32, Variable(id)));
+        let (_, unrelated) =
+            measure(|| graph.add_machine_equality(W::Bits32, other.each_ref().map(V::Shared)));
+        assert!(
+            unrelated < 64,
+            "unrelated merge among {size} uses cost {unrelated}"
+        );
+    }
+}
+
+#[test]
+fn selected_read_registration_and_query_ignore_history_and_unrelated_versions() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+    use crate::kernel::{
+        ExecutionState, LoadKind, SymbolicMemory, eval::select_exact_scalar_cell,
+        test_terms::int32_literal_value,
+    };
+    // Vary the depth of the path independently of the number of read
+    // applications already registered on that path.
+    for populate in [false, true] {
+        let samples = [16, 64, 256].map(|count| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut state = ExecutionState::new().with_memory(
+                SymbolicMemory::new()
+                    .with_block("local:written", 4)
+                    .with_block("local:observed", 16),
+            );
+            let written = SymbolicMemory::local_pointer("written");
+            let observed = SymbolicMemory::local_pointer("observed");
+            let mut graph = TermClasses::default();
+            let selected = |state: &ExecutionState| {
+                let point = state.program_point().for_exact_read();
+                let kind = LoadKind::UInt128;
+                select_exact_scalar_cell(&point, &observed, kind, 16).written_read(kind)
+            };
+            for i in 0..count {
+                if populate {
+                    graph.intern_selected_read(&selected(&state));
+                    graph.register_pending_loads();
+                }
+                let memory = state
+                    .memory()
+                    .clone()
+                    .store(written.clone(), int32_literal_value(i));
+                state = state.with_memory(memory);
+            }
+            let read = selected(&state);
+            let mut register = || {
+                let id = graph.intern_selected_read(&read);
+                graph.register_pending_loads();
+                graph.root(id)
+            };
+            let (class, cold) = measure(&mut register);
+            let (again, warm) = measure(register);
+            assert_eq!(class, again);
+            (cold, warm)
+        });
+        for (cold, warm) in samples {
+            assert!(
+                cold > 0 && cold <= samples[0].0 + 16,
+                "{populate} {samples:?}"
+            );
+            assert!(
+                warm > 0 && warm <= samples[0].1 + 16,
+                "{populate} {samples:?}"
+            );
         }
     }
 }

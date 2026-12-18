@@ -132,12 +132,11 @@ impl CastSource {
     /// Whether an operator of `format` computes the bits this conversion
     /// reads.
     fn reads_operator(self, format: OperatorFormat) -> bool {
-        match (self, format) {
-            (Self::Format(source), OperatorFormat::Word32) => source.bits() == 32,
-            (Self::Format(source), OperatorFormat::Format(format)) => source == format,
-            (Self::Word64, OperatorFormat::Format(format)) => format.bits() == 64,
-            (Self::Word64, OperatorFormat::Word32) => false,
-        }
+        self.bits()
+            == match format {
+                OperatorFormat::Word32 => 32,
+                OperatorFormat::Format(format) => format.bits(),
+            }
     }
 
     /// Whether this conversion reads a value of `format` as that value,
@@ -352,7 +351,7 @@ impl TermClasses {
                 else {
                     return None;
                 };
-                // A 64-bit shift's count is an opaque argument, not a word.
+                // Distribution currently requires a promoted 32-bit count.
                 let op = SignFree::of(op)
                     .filter(|op| *op != SignFree::ShiftLeft || format.bits() <= 32)?;
                 operator(OperatorFormat::of(format), op, left, Some(argument))
@@ -601,7 +600,7 @@ impl TermClasses {
             // its operands, before R-comp merges them, without end.
             self.fired_machine_relations =
                 self.fired_machine_relations.with_value((result, result));
-            pending.push((cast, result));
+            pending.push(MergeRule::Distribution, (cast, result));
         }
     }
 
@@ -632,7 +631,7 @@ impl TermClasses {
                 self.fired_machine_relations =
                     self.fired_machine_relations.with_value((outer, inner));
                 crate::instrumentation::record_deterministic_work(1);
-                pending.push((outer, inner));
+                pending.push(MergeRule::Composition, (outer, inner));
             }
             return;
         };
@@ -657,11 +656,11 @@ impl TermClasses {
         // word of no signedness: the low word of a 32-bit value's extension
         // is that value's word, whichever signedness reads it.
         if outer_key.source == CastSource::Word64 && source.bits() == 32 {
-            pending.push((outer, operand));
+            pending.push(MergeRule::Composition, (outer, operand));
             return;
         }
         if let Some(result) = self.intern_conversion(source, destination, operand, pending) {
-            pending.push((outer, result));
+            pending.push(MergeRule::Composition, (outer, result));
         }
     }
 
@@ -688,7 +687,7 @@ impl TermClasses {
         if let Some(back) = self.intern_conversion(key.destination, source, class, pending)
             && back != class
         {
-            pending.push((back, operand));
+            pending.push(MergeRule::Reinterpretation, (back, operand));
         }
     }
 
@@ -711,11 +710,11 @@ impl TermClasses {
         };
         self.fired_machine_relations = self.fired_machine_relations.with_value((widening, sibling));
         crate::instrumentation::record_deterministic_work(1);
-        let sigma = self.intern_node(Node::Int32Unary(
+        let sigma = self.intern_application(Application::Int32Unary(
             Int32Unary::Cast(other.destination, key.destination),
             self.root(sibling),
         ));
-        pending.push((sigma, widening));
+        pending.push(MergeRule::Reinterpretation, (sigma, widening));
     }
 
     /// Rule N for the native 8- or 16-bit operator `operator`: it is the
@@ -746,10 +745,28 @@ impl TermClasses {
         self.fired_machine_relations = self
             .fired_machine_relations
             .with_value((operator, operator));
+        self.promote_at(operator, format, op, left, right, pending);
+        // Both signed and unsigned narrow left shifts compute the same
+        // bits, but their promoted operands use different extensions. A
+        // symbolic count cannot use R-dist to recover the second spelling.
+        if op == SignFree::ShiftLeft && !format.is_signed() {
+            self.promote_at(operator, format.signed_of_width(), op, left, right, pending);
+        }
+    }
+
+    fn promote_at(
+        &mut self,
+        operator: u64,
+        format: MachineIntegerType,
+        op: SignFree,
+        left: u64,
+        right: Option<u64>,
+        pending: &mut PendingUnions,
+    ) {
         crate::instrumentation::record_deterministic_work(1);
         let widen = |classes: &mut Self, value: u64| {
             let value = classes.root(value);
-            classes.intern_node(Node::Int32Unary(
+            classes.intern_application(Application::Int32Unary(
                 Int32Unary::Cast(format, MachineIntegerType::Int32),
                 value,
             ))
@@ -773,7 +790,7 @@ impl TermClasses {
                 self.intern_machine_operator(OperatorFormat::Word32, op, right, Some(left))
             && self.root(other) != self.root(word)
         {
-            pending.push((word, other));
+            pending.push(MergeRule::Promotion, (word, other));
             swapped = Some(other);
         }
         let narrowed =
@@ -787,7 +804,7 @@ impl TermClasses {
             self.fired_machine_relations =
                 self.fired_machine_relations.with_value((narrowed, word));
         }
-        pending.push((operator, narrowed));
+        pending.push(MergeRule::Promotion, (operator, narrowed));
     }
 
     /// The conversion `cast` applies, applied to the class `value`.
@@ -800,7 +817,7 @@ impl TermClasses {
             }
             // σ, a node of its own.
             Application::Int32Unary(Int32Unary::Cast(source, destination), _) => {
-                Some(self.intern_node(Node::Int32Unary(
+                Some(self.intern_application(Application::Int32Unary(
                     Int32Unary::Cast(source, destination),
                     value,
                 )))
@@ -813,7 +830,7 @@ impl TermClasses {
                 }) if representation::narrow_carrier_mask(destination).is_some() => {
                     Some(self.narrow_cast_parts(source, destination, value, pending))
                 }
-                MachineHead::Unary(_) => Some(self.intern_node(Node::Apply(function, value))),
+                MachineHead::Unary(_) => Some(self.apply(function, value)),
                 MachineHead::Binary(_) => None,
             },
             _ => None,
@@ -833,7 +850,7 @@ impl TermClasses {
         use crate::kernel::machine_integer::conversion::{self, ConversionLowering as L};
         let unary = |classes: &mut Self, op: U, width: crate::kernel::CarrierWidth| {
             let head = classes.intern_node(Node::MachineUnary(op, width));
-            classes.intern_node(Node::Apply(head, value))
+            classes.apply(head, value)
         };
         Some(
             match conversion::lower(source, destination, conversion::ConversionPolicy::Modular)
@@ -841,7 +858,7 @@ impl TermClasses {
             {
                 L::Identity => value,
                 // σ is a node of its own, as the term arena interns it.
-                L::SignCast => self.intern_node(Node::Int32Unary(
+                L::SignCast => self.intern_application(Application::Int32Unary(
                     Int32Unary::Cast(source, destination),
                     value,
                 )),
@@ -850,9 +867,12 @@ impl TermClasses {
                 }
                 // A 32-bit widening of a narrow value: a node of its own,
                 // over an operand of the narrow width.
-                L::Cast if source.bits() < 32 && destination.bits() == 32 => self.intern_node(
-                    Node::Int32Unary(Int32Unary::Cast(source, destination), value),
-                ),
+                L::Cast if source.bits() < 32 && destination.bits() == 32 => {
+                    self.intern_node(Node::App(Application::Int32Unary(
+                        Int32Unary::Cast(source, destination),
+                        value,
+                    )))
+                }
                 L::Cast => unary(
                     self,
                     U::Cast {
@@ -898,54 +918,29 @@ impl TermClasses {
         right: Option<u64>,
     ) -> Option<u64> {
         use crate::kernel::CarrierWidth as W;
-        let node = match (format, op, right) {
-            (OperatorFormat::Word32, SignFree::Not, None) => {
-                Node::Int32Unary(Int32Unary::Not, left)
+        let format = match format {
+            OperatorFormat::Word32 => MachineIntegerType::Int32,
+            OperatorFormat::Format(format) => format,
+        };
+        let width = W::native(format);
+        if let Some(right) = right {
+            if op == SignFree::ShiftLeft && format.bits() > 32 {
+                // A promoted 32-bit count cannot be silently widened.
+                return None;
             }
-            (OperatorFormat::Word32, SignFree::Add, Some(right)) => Node::Int32Add(left, right),
-            (OperatorFormat::Word32, SignFree::Xor, Some(right)) => {
-                Node::Int32Binary(Int32Binary::BitwiseXor, left, right)
-            }
-            (OperatorFormat::Word32, op, Some(right)) => Node::Int32Binary(
-                Int32Binary::Other(MachineIntegerType::Int32, op.binary()?),
-                left,
-                right,
-            ),
-            (OperatorFormat::Format(format), SignFree::Not, None) => {
-                let width = W::of_machine_type(format);
-                let head = self.intern_node(Node::MachineUnary(
-                    U::Machine(format, MachineUnaryOp::BitwiseNot),
-                    width,
-                ));
-                Node::Apply(head, left)
-            }
-            (OperatorFormat::Format(MachineIntegerType::UInt64), op, Some(right))
-                if op != SignFree::ShiftLeft =>
-            {
-                let op = match op {
-                    SignFree::Add => UInt64Binary::Add,
-                    SignFree::Subtract => UInt64Binary::Subtract,
-                    SignFree::Multiply => UInt64Binary::Multiply,
-                    SignFree::And => UInt64Binary::And,
-                    SignFree::Or => UInt64Binary::Or,
-                    SignFree::Xor => UInt64Binary::Xor,
-                    SignFree::ShiftLeft | SignFree::Not => return None,
-                };
-                Node::UInt64Binary(op, left, right)
-            }
-            (OperatorFormat::Format(format), op, Some(right)) => {
-                // A 64-bit shift's count is an opaque argument.
-                if op == SignFree::ShiftLeft && format.bits() > 32 {
-                    return None;
-                }
-                let head = self.intern_node(Node::MachineBinary(
-                    B::Machine(format, op.binary()?),
-                    W::of_machine_type(format),
-                ));
-                let partial = self.intern_node(Node::Apply(head, left));
-                Node::Apply(partial, right)
-            }
-            _ => return None,
+            return Some(self.intern_binary_operation(format, op.binary()?, width, left, right));
+        }
+        if op != SignFree::Not {
+            return None;
+        }
+        let node = if width == W::Bits32 {
+            Node::App(Application::Int32Unary(Int32Unary::Not, left))
+        } else {
+            let head = self.intern_node(Node::MachineUnary(
+                U::Machine(format, MachineUnaryOp::BitwiseNot),
+                width,
+            ));
+            Node::App(Application::Apply(head, left))
         };
         Some(self.intern_node(node))
     }

@@ -117,7 +117,7 @@ pub type SharedIntegerApplication = SharedPureApplication;
 #[derive(Debug)]
 pub(crate) struct PureApplicationIdentity {
     pub(super) id: u64,
-    fingerprint: u64,
+    pub(super) fingerprint: u64,
     /// Whether an argument names a quantifier, match, fold or algebraic
     /// pattern binder, from each argument key's own construction-time flag.
     mentions_binder: bool,
@@ -413,6 +413,7 @@ impl PureApplicationArgumentKey {
             argument.ty(),
             KernelType::Bool | KernelType::Program(ProgramType::Bool)
         ) || argument.pointer_payload().is_some()
+            || argument.pointer_choice_type().is_some()
             || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
         {
             return Some(Self::Descriptor(ArgumentKey::shared(argument)));
@@ -555,9 +556,11 @@ impl PureApplicationInterner {
                 bucket
                     .iter()
                     .find_map(|(old_name, old_arguments, identity)| {
-                        (old_name == name && old_arguments == &argument_keys)
-                            .then(|| identity.upgrade())
-                            .flatten()
+                        // A dead identity cannot be reused. In particular, do
+                        // not walk an old session's argument tree just because
+                        // bounded cleanup has not reached this bucket yet.
+                        let live = identity.upgrade()?;
+                        (old_name == name && old_arguments == &argument_keys).then_some(live)
                     })
             })
             .unwrap_or_else(|| {
@@ -886,10 +889,11 @@ impl SharedPureApplication {
                 if let Some(identity) = nested_call(arg) {
                     return PureApplicationArgumentKey::BooleanCall(identity);
                 }
-                let descriptor = arg
-                    .boolean_call_argument_descriptor()
-                    .expect("Boolean call argument");
-                PureApplicationArgumentKey::from_descriptor(&descriptor)
+                if let Ok(descriptor) = arg.boolean_call_argument_descriptor() {
+                    PureApplicationArgumentKey::from_descriptor(&descriptor)
+                } else {
+                    PureApplicationArgumentKey::from_root(arg).expect("typed Boolean call argument")
+                }
             })
             .collect();
         Self::intern_identity(name, keys)

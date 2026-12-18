@@ -68,7 +68,7 @@ pub use pointers::{Pointer, SubobjectBounds};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, Weak};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum KernelIntegerOperator {
     Negate,
     Add,
@@ -678,6 +678,7 @@ struct NodeKeyData {
     machine_reads: bool,
     conditional_machine_rewrites: bool,
     machine_conditionals: bool,
+    contains_bool_cast: bool,
     machine_folds: bool,
     machine_matches: bool,
     plain_machine_without_binders: bool,
@@ -1236,9 +1237,11 @@ impl NodeKey {
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
             _ => OnceLock::from(machine::constant_reading(&node)),
         };
+        let contains_bool_cast = matches!(&node, KernelTermNode::BoolCast { .. })
+            || node.operands().iter().any(KernelTerm::contains_bool_cast);
         let mentions_binder = matches!(&node, KernelTermNode::Variable(variable) if variable.is_binder())
             || payload_mentions_binder(&node)
-            || node_children(&node).iter().any(KernelTerm::mentions_binder);
+            || node.operands().iter().any(KernelTerm::mentions_binder);
         Self(Arc::new(NodeKeyData {
             mentions_binder,
             machine_constant,
@@ -1281,6 +1284,7 @@ impl NodeKey {
             machine_reads,
             conditional_machine_rewrites,
             machine_conditionals,
+            contains_bool_cast,
             machine_folds,
             machine_matches,
             plain_machine_without_binders,
@@ -1321,38 +1325,69 @@ fn payload_mentions_binder(node: &KernelTermNode) -> bool {
     }
 }
 
-fn node_children(node: &KernelTermNode) -> &[KernelTerm] {
-    match node {
-        KernelTermNode::ObservedPointer(value) => std::slice::from_ref(value.source()),
-        KernelTermNode::Fold(fold) => &fold.arguments,
-        KernelTermNode::Match(matched) => &matched.arguments,
-        KernelTermNode::Constructor(constructor) => &constructor.fields,
-        KernelTermNode::AlgebraicCall(call) => &call.arguments,
-        KernelTermNode::FloatCall(call) => &call.arguments,
-        KernelTermNode::IntegerOperation { arguments, .. }
-        | KernelTermNode::MachineWordCall { arguments, .. }
-        | KernelTermNode::Call { arguments, .. } => arguments,
-        KernelTermNode::MachineBinary { arguments, .. }
-        | KernelTermNode::FloatBinary { arguments, .. }
-        | KernelTermNode::FloatIdentity { arguments, .. }
-        | KernelTermNode::FloatCompare { arguments, .. }
-        | KernelTermNode::BoolOverflow { arguments, .. }
-        | KernelTermNode::BoolCompare { arguments, .. }
-        | KernelTermNode::IntegerCompare { arguments, .. }
-        | KernelTermNode::PointerTermEqual { arguments }
-        | KernelTermNode::AlgebraicEqual { arguments }
-        | KernelTermNode::BoolEqual { arguments } => arguments,
-        KernelTermNode::If { arguments } => arguments,
-        KernelTermNode::BoolCast { operand, .. }
-        | KernelTermNode::ProgramParameter { operand }
-        | KernelTermNode::FloatConvert { operand, .. }
-        | KernelTermNode::FloatNegate { operand }
-        | KernelTermNode::FloatClassify { operand, .. }
-        | KernelTermNode::IntegerToMachine { operand, .. }
-        | KernelTermNode::MachineObservation { operand, .. }
-        | KernelTermNode::MachineUnary { operand, .. }
-        | KernelTermNode::MachineCast { operand, .. } => std::slice::from_ref(operand),
-        _ => &[],
+impl KernelTermNode {
+    /// Immediate expression inputs in evaluation order. Native payloads
+    /// such as a typed address have their own domain and remain available
+    /// through the node. Adding a variant requires choosing its inputs.
+    fn operands(&self) -> &[KernelTerm] {
+        match self {
+            Self::ObservedPointer(value) => std::slice::from_ref(value.source()),
+            Self::Fold(fold) => &fold.arguments,
+            Self::Match(matched) => &matched.arguments,
+            Self::Constructor(constructor) => &constructor.fields,
+            Self::AlgebraicCall(call) => &call.arguments,
+            Self::FloatCall(call) => &call.arguments,
+            Self::IntegerOperation { arguments, .. }
+            | Self::MachineWordCall { arguments, .. }
+            | Self::Call { arguments, .. } => arguments,
+            Self::MachineBinary { arguments, .. }
+            | Self::FloatBinary { arguments, .. }
+            | Self::FloatIdentity { arguments, .. }
+            | Self::FloatCompare { arguments, .. }
+            | Self::BoolOverflow { arguments, .. }
+            | Self::BoolCompare { arguments, .. }
+            | Self::IntegerCompare { arguments, .. }
+            | Self::PointerTermEqual { arguments }
+            | Self::AlgebraicEqual { arguments }
+            | Self::BoolEqual { arguments } => arguments,
+            Self::If { arguments } => arguments,
+            Self::BoolCast { operand, .. }
+            | Self::ProgramParameter { operand }
+            | Self::FloatConvert { operand, .. }
+            | Self::FloatNegate { operand }
+            | Self::FloatClassify { operand, .. }
+            | Self::IntegerToMachine { operand, .. }
+            | Self::MachineObservation { operand, .. }
+            | Self::MachineUnary { operand, .. }
+            | Self::MachineCast { operand, .. } => std::slice::from_ref(operand),
+            Self::PointerArithmetic { operands, .. } => operands,
+            Self::PointerCall { call, .. } => std::slice::from_ref(call),
+            Self::ArrayReference { pointer, .. } => std::slice::from_ref(pointer),
+            Self::Variable(_)
+            | Self::ThreadHandle(_)
+            | Self::BoolLiteral(_)
+            | Self::IntegerLiteral(_)
+            | Self::MachineLiteral(_)
+            | Self::FloatLiteral { .. }
+            // Inputs represented by checked payloads instead of expression roots.
+            | Self::ApplicationCount(_)
+            | Self::AlgebraicRead(_)
+            | Self::FloatRead(_)
+            | Self::MemoryLoad { .. }
+            | Self::PointerRead { .. }
+            | Self::Pointer(_)
+            | Self::PointerEqual(_)
+            | Self::AddressEqual { .. }
+            | Self::AddressOffsetEqual { .. }
+            | Self::IntegerAddress { .. }
+            // Exact producer boundaries.
+            | Self::WrittenMachine(_)
+            | Self::ImportedScalar(_)
+            | Self::MachineObservationInput { .. }
+            | Self::CallArgument(_)
+            | Self::NativeDescriptor(_)
+            | Self::ObservedArgument(_) => &[],
+        }
     }
 }
 
@@ -1845,6 +1880,12 @@ impl KernelTerm {
         self.0.key.0.conditional_machine_rewrites
     }
 
+    /// A Boolean-to-word conversion can import predicate truth into a
+    /// scalar equation. Cited rewriting must select its evidence accordingly.
+    pub(in crate::kernel) fn contains_bool_cast(&self) -> bool {
+        self.0.key.0.contains_bool_cast
+    }
+
     pub(crate) fn has_machine_conditionals(&self) -> bool {
         self.0.key.0.machine_conditionals
     }
@@ -2010,6 +2051,17 @@ impl KernelTerm {
                             .into_iter()
                             .map(child_fingerprint)
                             .collect(),
+                        None,
+                    )
+                }
+                // Read a typed application in place. A conditional pointer
+                // slot has no selected value to put in an IntegerTerm.
+                KernelTermNode::Call { .. }
+                    if let Some(call) = root.call_application_identity() =>
+                {
+                    (
+                        IntegerShallowKey::PureFunctionApplication(call.id),
+                        vec![call.fingerprint],
                         None,
                     )
                 }
@@ -2228,9 +2280,11 @@ impl KernelTerm {
     pub fn node(&self) -> &KernelTermNode {
         &self.0.key.0.node
     }
-    /// Immediate expression operands; unmigrated leaves remain opaque.
+    /// Immediate expression operands. For a fold only the last child is
+    /// under the body's binders. For a match use `KernelMatch::scoped_arms`
+    /// to visit the bodies together with their declarations.
     pub fn children(&self) -> &[Self] {
-        node_children(self.node())
+        self.node().operands()
     }
 
     /// Whether a binder variable occurs among this term's operands
@@ -2277,6 +2331,12 @@ impl KernelTerm {
     /// Form a variable when the candidate type comes from a general
     /// descriptor, which may also describe a slot or a non-value.
     pub fn try_variable(ty: KernelType, variable: Variable) -> Option<Self> {
+        if let KernelType::Program(ProgramType::Parameter(name)) = ty {
+            // An abstract program slot carries a logical algebraic value.
+            // Use the same binder namespace as a variable from execution.
+            let value = Self::variable(KernelType::Algebraic(name.algebraic_type()), variable);
+            return Some(Self::program_parameter(value));
+        }
         ty.is_term_result()
             .then(|| Self::intern(ty, KernelTermNode::Variable(variable)))
     }
@@ -4094,7 +4154,7 @@ impl KernelTermExport {
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::from);
         }
-        if let Some(word) = RetainedBool::from_match(term) {
+        if let Some(word) = RetainedBool::from_control_flow(term) {
             return Ok(PureFunctionArgument::from(ProgramValue::Bool(word)));
         }
         if let Some(value) = term.boolean_value() {
@@ -4145,6 +4205,10 @@ impl KernelTermExport {
             | KernelTermNode::Pointer(value) => {
                 PureFunctionArgument::from(ProgramValue::Pointer(value.export()?))
             }
+            KernelTermNode::Variable(_) if term.pointer_payload().is_some() => term
+                .old_pointer_argument()
+                .expect("pointer binding")
+                .clone(),
             KernelTermNode::ArrayReference { .. } => term.old_pointer_argument().unwrap().clone(),
             KernelTermNode::ProgramParameter { operand } => PureFunctionArgument::from(
                 ProgramValue::Parameter(Box::new(self.algebraic(operand)?)),

@@ -76,10 +76,7 @@ pub(crate) fn collect_fold_variables(
         outside = union(&outside, &summary);
     }
     let mut body = common_variables(&fold.arguments[3], mode, &mut summaries);
-    for (variable, ty) in [
-        (fold.accumulator, fold.result_type().clone()),
-        (fold.item, fold.index.ty()),
-    ] {
+    for (variable, ty) in fold.body_binders() {
         if mode.binder_sort(&ty) {
             body = if mode.binders() {
                 body.with_value(variable)
@@ -510,10 +507,7 @@ pub(super) fn common_variables(
                         result = union(&result, &summaries[&child.id()]);
                     }
                     let mut body = summaries[&fold.arguments[3].id()].clone();
-                    for (variable, ty) in [
-                        (fold.accumulator, fold.result_type().clone()),
-                        (fold.item, fold.index.ty()),
-                    ] {
+                    for (variable, ty) in fold.body_binders() {
                         if mode.binder_sort(&ty) {
                             body = if mode.binders() {
                                 body.with_value(variable)

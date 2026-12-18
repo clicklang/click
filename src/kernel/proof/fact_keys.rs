@@ -2276,9 +2276,10 @@ fn alpha_integer_node(
                 right: alpha_integer_node(&right, bindings, memo, nodes, next_binder)?,
             }
         }
-        IntegerNode::Application(application) => AlphaIntegerNode::PureFunctionApplication {
-            name: application.name().to_owned(),
-            arguments: application
+        IntegerNode::Application { name, .. } => AlphaIntegerNode::PureFunctionApplication {
+            name: name.to_owned(),
+            arguments: shared
+                .written_application()?
                 .arguments()
                 .iter()
                 .map(|argument| {

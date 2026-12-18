@@ -2794,8 +2794,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     .unwrap_or_else(|| IntegerTerm::Machine(observed.clone()))
                     .into()
             }
-            IntegerNode::Application(application) => {
-                let Some(next) = rewrite_integer_application(application, from, to) else {
+            IntegerNode::Application { .. } => {
+                let Some(application) = term.written_application() else {
+                    // This rule rewrites written machine slots only.
+                    return term.clone();
+                };
+                let Some(next) = rewrite_integer_application(&application, from, to) else {
                     return term.clone();
                 };
                 if next.payload_id() == application.payload_id() {

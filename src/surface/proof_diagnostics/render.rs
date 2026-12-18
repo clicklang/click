@@ -2928,11 +2928,14 @@ impl Renderer<'_> {
                 self.integer_shared(&right);
                 self.push(")");
             }
-            IntegerNode::Application(application) => {
-                let name = application.name();
+            IntegerNode::Application { name, arguments } => {
                 self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
                 self.push("(");
-                self.pure_arguments(application.argument_views());
+                if let Some(application) = i.written_application() {
+                    self.pure_arguments(application.argument_views());
+                } else {
+                    self.typed_call_arguments(arguments);
+                }
                 self.push(")");
             }
             IntegerNode::Match(matched) => {
@@ -3187,6 +3190,41 @@ impl Renderer<'_> {
     }
 
     /// A call argument, spelled as a value of its type.
+    fn typed_call_arguments(&mut self, arguments: &[crate::kernel::KernelTerm]) {
+        use crate::kernel::FloatOperandView;
+        for (index, argument) in arguments.iter().enumerate() {
+            if self.truncated {
+                break;
+            }
+            if index != 0 {
+                self.push(", ");
+            }
+            if argument.pointer_choice_type().is_some() {
+                self.pointer_term(argument);
+            } else if argument.is_shared_machine_operand()
+                || FloatOperandView::from_shared(argument).is_some()
+            {
+                self.kernel_argument(argument);
+            } else if let Ok(descriptor) = argument.boolean_call_argument_descriptor() {
+                self.pure_argument(&descriptor);
+            } else if let crate::kernel::KernelTermNode::AlgebraicCall(call) = argument.node() {
+                if !self.visit() {
+                    return;
+                }
+                self.depth += 1;
+                self.push(
+                    crate::surface::lambdas::callback_source_name(&call.name).unwrap_or(&call.name),
+                );
+                self.push("(");
+                self.typed_call_arguments(&call.arguments);
+                self.push(")");
+                self.depth -= 1;
+            } else {
+                self.push("bitvector(<bounded opaque operation>)");
+            }
+        }
+    }
+
     fn kernel_argument(&mut self, argument: &crate::kernel::KernelTerm) {
         if !self.visit() {
             return;
@@ -3386,23 +3424,7 @@ impl Renderer<'_> {
         {
             self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
             self.push("(");
-            for (index, argument) in arguments.iter().enumerate() {
-                if self.truncated {
-                    break;
-                }
-                if index != 0 {
-                    self.push(", ");
-                }
-                if argument.is_shared_machine_operand()
-                    || FloatOperandView::from_shared(argument).is_some()
-                {
-                    self.kernel_argument(argument);
-                } else if let Ok(descriptor) = argument.boolean_call_argument_descriptor() {
-                    self.pure_argument(&descriptor);
-                } else {
-                    self.push("bitvector(<bounded opaque operation>)");
-                }
-            }
+            self.typed_call_arguments(arguments);
             self.push(")");
         } else {
             self.push("bitvector(<bounded opaque operation>)");
@@ -4740,6 +4762,80 @@ mod tests {
         assert!(rendered.contains("fold("));
         assert!(rendered.contains("acc=acc, item=item"), "{rendered}");
         assert!(rendered.contains("body=value A"), "{rendered}");
+    }
+
+    #[test]
+    fn an_integer_call_keeps_both_branches_of_a_pointer_argument() {
+        use crate::kernel::{
+            KernelTerm, KernelType, ProgramType, PureFunctionSignature, StoredIntegerTerm,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let mut labels = MemoryStateLabels::default();
+        let [guard, yes, no] = [Variable(30420), Variable(30421), Variable(30422)];
+        labels.source_name(guard, "flag".into());
+        for (id, name) in [(yes, "first"), (no, "second")] {
+            labels.source_name(id, name.to_owned());
+            labels.fallback_pointer_name(&Address::symbolic(id), name.into());
+        }
+        let pointer = KernelType::Program(ProgramType::Int32Pointer);
+        let argument = KernelTerm::written_conditional([
+            KernelTerm::variable(KernelType::Bool, guard),
+            KernelTerm::variable(pointer.clone(), yes),
+            KernelTerm::variable(pointer.clone(), no),
+        ])
+        .unwrap();
+        let data = KernelType::Algebraic(
+            crate::kernel::AlgebraicType::single(
+                "Boxed".into(),
+                vec![],
+                vec![crate::kernel::AlgebraicVariantType {
+                    name: "Empty".into(),
+                    fields: vec![],
+                }]
+                .into(),
+            )
+            .unwrap(),
+        );
+        let pack =
+            PureFunctionSignature::new("pack".into(), vec![pointer.clone()], data.clone()).unwrap();
+        let nested = KernelTerm::call(&pack, vec![argument.clone()]).unwrap();
+        for (ty, arg, expected) in [
+            (
+                pointer,
+                argument,
+                "observe((if flag { first } else { second }))",
+            ),
+            (
+                data,
+                nested,
+                "observe(pack((if flag { first } else { second })))",
+            ),
+        ] {
+            let function =
+                PureFunctionSignature::new("observe".into(), vec![ty], KernelType::Integer)
+                    .unwrap();
+            let root = KernelTerm::call(&function, vec![arg]).unwrap();
+            let value = StoredIntegerTerm::from_root(root).unwrap();
+            assert_eq!(
+                render_integer_term_labeled(&value.clone().into_shared(), &mut labels),
+                expected
+            );
+            let proposition = Proposition::Equal(
+                Term::Integer(value),
+                Term::Integer(IntegerTerm::from(17).into()),
+            );
+            let internal = render_proposition_labeled(&proposition, &mut labels);
+            // Internal facts spell addresses with their offsets.
+            assert_eq!(internal.contains("pack("), expected.contains("pack("));
+            let mut suffix = internal.as_str();
+            for part in ["observe(", "if ", "flag", "first", "else", "second"] {
+                let Some((_, rest)) = suffix.split_once(part) else {
+                    panic!("missing {part} in {internal}");
+                };
+                suffix = rest;
+            }
+        }
     }
 
     #[test]

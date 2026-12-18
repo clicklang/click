@@ -23,7 +23,10 @@ enum Shape {
     BoolCast(MachineIntegerType, StoredConditionTerm),
     IntegerToMachine(MachineIntegerType, SharedIntegerTerm),
     Scalar(ScalarStorageKey),
-    Application(std::sync::Arc<PureApplicationIdentity>),
+    Application(
+        Option<MachineIntegerType>,
+        std::sync::Arc<PureApplicationIdentity>,
+    ),
     WordCall(String, Vec<usize>),
     WrittenWordCall(ScalarStorageKey),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
@@ -35,6 +38,28 @@ enum Shape {
         usize,
     ),
 }
+
+impl Shape {
+    // The surrounding key records the type of this observation. A change
+    // of observation must also keep the declaration of the producing call.
+    fn application(
+        result: &DeclaredResultType,
+        identity: std::sync::Arc<PureApplicationIdentity>,
+    ) -> Self {
+        Self::Application(
+            result.get().and_then(KernelType::machine_integer_type),
+            identity,
+        )
+    }
+
+    fn typed_call(root: &KernelTerm) -> Option<Self> {
+        Some(Self::application(
+            root.declared_result(),
+            root.machine_call_identity()?,
+        ))
+    }
+}
+
 /// A node key with its hash computed once, when the key is built.
 ///
 /// Charge each field when the node is built. Table growth and probing
@@ -121,6 +146,30 @@ impl<'a> MachineSourceMatcher<'a> {
     }
 
     fn matches_roots(&mut self, source: &KernelTerm, other: &KernelTerm) -> Option<bool> {
+        use KernelTermNode as N;
+        // A direct call already has an exact key. Only a retained
+        // observation or written input can hide that head. Those still
+        // go through the structural reader below.
+        match (source.node(), other.node()) {
+            (N::Call { .. }, N::Call { .. }) => {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return None;
+                }
+                return Some(
+                    source.ty() == other.ty()
+                        && Shape::typed_call(source)? == Shape::typed_call(other)?,
+                );
+            }
+            (N::Call { .. }, node) | (node, N::Call { .. })
+                if !matches!(
+                    node,
+                    N::MachineObservationInput { .. } | N::WrittenMachine(_) | N::ImportedScalar(_)
+                ) =>
+            {
+                return (!crate::instrumentation::deadline_exceeded_with_work(1)).then_some(false);
+            }
+            _ => {}
+        }
         if Self::written_call(source).is_some()
             && let Some((name, slots)) = Self::written_call(other)
         {
@@ -229,7 +278,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some(application) = observation.captured_machine_application() =>
                 {
-                    Shape::Application(application.identity())
+                    Shape::application(application.declared(), application.identity())
                 }
                 _ if let Some((name, slots)) = Self::written_call(term) => {
                     Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
@@ -242,9 +291,10 @@ impl<'a> MachineSourceMatcher<'a> {
                     term.node().written_word_slot() =>
                 {
                     let (name, slots) = call.parts();
-                    Shape::Application(SharedPureApplication::identity_for_written_slots(
-                        name, slots,
-                    ))
+                    Shape::application(
+                        call.declared(),
+                        SharedPureApplication::identity_for_written_slots(name, slots),
+                    )
                 }
                 KernelTermNode::MachineObservationInput { .. } => {
                     let KernelType::Program(ty) = term.ty() else {
@@ -306,7 +356,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 KernelTermNode::IntegerAddress { .. } | KernelTermNode::ApplicationCount(_) => {
                     Shape::Scalar(term.scalar_storage_key())
                 }
-                KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
+                KernelTermNode::Call { .. } => Shape::typed_call(term)?,
                 // A numeric observation retains the cell and decoding, while
                 // its node omits the producer's written-point annotation.
                 KernelTermNode::MemoryLoad {
@@ -335,6 +385,38 @@ impl<'a> MachineSourceMatcher<'a> {
 mod tests {
     use super::*;
     use crate::kernel::test_terms as roots;
+
+    mod scaling_tests {
+        include!("../../scaling_tests/kernel/proof/machine_source_match/tests.rs");
+    }
+
+    #[test]
+    fn source_matching_respects_the_callee_through_a_change_of_observation() {
+        use MachineIntegerType::{Int32, UInt32};
+        let _session = VerificationSession::enter();
+        let call = |format| {
+            let f = PureFunctionSignature::new(
+                "projection".into(),
+                vec![],
+                KernelType::machine_integer(format),
+            )
+            .unwrap();
+            KernelTerm::call(&f, vec![]).unwrap()
+        };
+        let observed = call(UInt32).with_machine_observation_type(Int32);
+        let direct = call(Int32);
+        assert_ne!(observed, direct);
+        // Matching a root directly and matching it as a child must use
+        // the same declaration as congruence registration.
+        let parent = |arg| roots::int32_add(arg, roots::int32_literal(1));
+        for [a, b] in [
+            [observed.clone(), direct.clone()],
+            [parent(observed), parent(direct)],
+        ] {
+            assert_eq!(MachineSourceMatcher::same_roots(&a, &a), Some(true));
+            assert_eq!(MachineSourceMatcher::same_roots(&a, &b), Some(false));
+        }
+    }
 
     /// Work is charged when a key is built, never when the table grows or
     /// probes. A table's growth follows its random hash seed, so charging
@@ -776,6 +858,18 @@ mod tests {
         assert_eq!(KernelMatch::scalar_output_count(), arms);
     }
 
+    // Both sources below are calls declared at int32 and observed at
+    // uint32. Keep the separately declared uint32 call as a negative case.
+    fn mixed_call_readings(name: &str, arguments: Vec<KernelTerm>) -> [KernelTerm; 2] {
+        let unsigned = KernelType::machine_integer(MachineIntegerType::UInt32);
+        let signed = KernelType::machine_integer(MachineIntegerType::Int32);
+        [
+            KernelTerm::fixture_call(signed, name.into(), arguments.clone())
+                .with_machine_observation_type(MachineIntegerType::UInt32),
+            KernelTerm::fixture_call(unsigned, name.into(), arguments),
+        ]
+    }
+
     #[test]
     fn source_matching_reads_mixed_machine_call_keys_without_built_output() {
         use crate::kernel::{IntegerTerm, KernelTermImport, SharedIntegerTerm};
@@ -797,14 +891,15 @@ mod tests {
         let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&native));
         for (value, expected) in [(9, true), (8, false)] {
             let integer = KernelTermImport::default().integer(&integer(value));
-            let root = KernelTerm::fixture_call(
-                KernelType::Program(format.program_type()),
-                name.into(),
+            let [root, other_declaration] = mixed_call_readings(
+                name,
                 vec![
                     KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                     integer,
                 ],
             );
+            assert_eq!(matcher.matches(format, &other_declaration), Some(false));
+            assert!(!other_declaration.has_cached_machine_leaf());
             assert!(!root.has_cached_machine_leaf());
             assert_eq!(matcher.matches(format, &root), Some(expected));
             assert!(!root.has_cached_machine_leaf());
@@ -873,11 +968,10 @@ mod tests {
                 ProgramType::Int32,
             )
             .unwrap();
-            let call = KernelTerm::fixture_call(
-                KernelType::Program(format.program_type()),
-                name.into(),
-                vec![payload.clone(), pointer.clone(), array.clone()],
-            );
+            let [call, other_declaration] =
+                mixed_call_readings(name, vec![payload.clone(), pointer.clone(), array.clone()]);
+            assert_eq!(matcher.matches(format, &other_declaration), Some(false));
+            assert!(!other_declaration.has_cached_machine_leaf());
             assert_eq!(matcher.matches(format, &call), Some(matches));
             assert!(!call.has_cached_machine_leaf());
             for argument in [&payload, &pointer, &array] {

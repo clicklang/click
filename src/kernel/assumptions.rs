@@ -3184,7 +3184,7 @@ impl<'a> MemoryLoadCollector<'a> {
                 self.shared_integer(&left, width)?;
                 self.shared_integer(&right, width)
             }
-            IntegerNode::Application(_) => {
+            IntegerNode::Application { .. } => {
                 Err("opaque integer function may hide a current memory load".into())
             }
             IntegerNode::If {
@@ -4807,7 +4807,7 @@ impl PureFactContext {
             let view = stored.producer_view();
             if view.is_bool_value_form() || view.constant().is_some() {
                 crate::instrumentation::record_deterministic_work(1);
-                self.index_retained_boolean(stored, view.written_call(), *value);
+                self.index_retained_boolean(stored, *value);
                 continue;
             }
             let source = condition_source(stored.clone(), *value);
@@ -7525,11 +7525,8 @@ impl PureFactContext {
         operands: [MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
-            return false;
-        }
         self.equality_graph
-            .knows_int32_add_overflow_views(operands, value)
+            .knows_overflow(format, operation, operands, value)
     }
 
     fn knows_condition_or_stated_separation(
@@ -7710,20 +7707,8 @@ impl PureFactContext {
             return self
                 .assume_overflow_condition(source, value, known, format, operation, operands);
         }
-        {
-            let root = condition.operand_view().root();
-            if matches!(
-                root.node(),
-                KernelTermNode::BoolLiteral(_)
-                    | KernelTermNode::Variable(_)
-                    | KernelTermNode::BoolEqual { .. }
-                    | KernelTermNode::If { .. }
-            ) {
-                return self.assume_retained_boolean(source, None, value, known);
-            }
-            if let Some(call) = root.boolean_call_application() {
-                return self.assume_retained_boolean(source, Some(call), value, known);
-            }
+        if view.is_bool_value_form() || view.constant().is_some() {
+            return self.assume_retained_boolean(source, value, known);
         }
         if let Some((operator, operands)) =
             super::machine_integer::comparison::written_integer_comparison(
@@ -7893,7 +7878,6 @@ impl PureFactContext {
     fn assume_retained_boolean(
         mut self,
         source: std::sync::Arc<Proposition>,
-        call: Option<SharedPureApplication>,
         value: bool,
         known: Option<bool>,
     ) -> Self {
@@ -7901,9 +7885,10 @@ impl PureFactContext {
             unreachable!("Boolean fact")
         };
         let view = stored.producer_view();
+        let connective = view.call_name().is_none();
         let reduced = self.reduce_by_decided_conditions(&source);
         if !self.restates_known_condition(known, value) {
-            if call.is_none() {
+            if connective {
                 crate::kernel::eval::check_canonical_at_creation(view, value);
             }
             #[cfg(any(test, feature = "test-support"))]
@@ -7923,8 +7908,7 @@ impl PureFactContext {
             if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
                 self.file_condition_source(&source, false);
                 self.adjust_atomic_connection_fact(&source);
-                let connective = call.is_none();
-                self.index_retained_boolean(stored, call, value);
+                self.index_retained_boolean(stored, value);
                 if connective {
                     self.admit_bool_binder_truths(view);
                 }
@@ -7938,21 +7922,15 @@ impl PureFactContext {
         self
     }
 
-    fn index_retained_boolean(
-        &mut self,
-        stored: &StoredConditionTerm,
-        call: Option<SharedPureApplication>,
-        value: bool,
-    ) {
+    fn index_retained_boolean(&mut self, stored: &StoredConditionTerm, value: bool) {
         self.contradictions.adjust(stored, value);
         // A stated literal carries its exact polarity, even on an impossible
         // path. It supplies no binder or scalar equality to the e-graph.
         if stored.producer_view().constant().is_some() {
             return;
         }
-        if let Some(call) = call {
-            self.equality_graph.add_bool_call(&call, value);
-        } else {
+        let view = stored.producer_view();
+        if view.call_name().is_none() {
             let mut variables = BTreeSet::new();
             let deferred =
                 super::reasoning::variable_collection::collect_stored_condition_index_variables(
@@ -7966,9 +7944,10 @@ impl PureFactContext {
                 deferred,
             );
             self.adjust_bool_equation_partners(stored, value);
-            self.equality_graph
-                .add_bool_connective(stored.producer_view(), value);
         }
+        // The operand provides both written applications and typed roots.
+        // A call with a guarded pointer argument need not be exportable.
+        self.equality_graph.add_bool_connective(view, value);
     }
 
     fn assume_condition_with_source(

@@ -143,6 +143,10 @@ impl WrittenMixedCall {
         Self::new(self.name.clone(), slots.into(), self.declared.clone())
     }
 
+    pub(in crate::kernel) fn declared(&self) -> &crate::kernel::DeclaredResultType {
+        &self.declared
+    }
+
     pub(in crate::kernel) fn parts(&self) -> (&str, &[ApplicationSlot]) {
         (&self.name, &self.slots)
     }

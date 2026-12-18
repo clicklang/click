@@ -24,7 +24,10 @@ pub enum IntegerNode<'a> {
     /// named by `operator`; never [`KernelIntegerOperator::Negate`].
     Binary(KernelIntegerOperator, SharedIntegerTerm, SharedIntegerTerm),
     /// An opaque pure specification function application.
-    Application(SharedPureApplication),
+    Application {
+        name: &'a str,
+        arguments: &'a [KernelTerm],
+    },
     If {
         guard: &'a KernelTerm,
         then_term: SharedIntegerTerm,
@@ -63,13 +66,17 @@ impl SharedIntegerTerm {
             },
             KernelTermNode::Fold(fold) => IntegerNode::Fold(fold),
             KernelTermNode::Match(matched) => IntegerNode::Match(matched),
-            KernelTermNode::Call { .. } => IntegerNode::Application(
-                self.root()
-                    .integer_application()
-                    .expect("Integer application arguments"),
-            ),
+            KernelTermNode::Call { name, arguments } => {
+                IntegerNode::Application { name, arguments }
+            }
             _ => unreachable!("an Integer root is an Integer node"),
         }
+    }
+
+    /// The written producer, when every slot has a native descriptor.
+    /// A typed call can for example take a conditional pointer directly.
+    pub fn written_application(&self) -> Option<SharedPureApplication> {
+        self.root().integer_application()
     }
 
     /// The machine observation this term is, read from its root: the

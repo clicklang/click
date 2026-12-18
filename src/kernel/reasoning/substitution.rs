@@ -142,7 +142,8 @@ impl<'a> BitvectorSubstitution<'a> {
             rewrite.enable_registered_load_resolution();
             let next = without_match_reduction(|| rewrite.retained_match(matched))
                 .expect("Boolean match substitution");
-            return RetainedBool::from_match(&next.into_term()).expect("program Boolean match");
+            return RetainedBool::from_control_flow(&next.into_term())
+                .expect("program Boolean match");
         }
         let rewritten = if let Some((destination, guard)) = word.cast_operand() {
             let guard = StoredConditionTerm::from_root(guard.clone()).expect("Boolean guard");
@@ -4744,15 +4745,15 @@ fn collect_shared_integer_bound_variables_seen(
         N::Variable(variable) => {
             variables.insert(variable);
         }
-        N::Application(application) => {
-            for argument in application.arguments() {
+        N::Application { .. } => term.root().with_call_dependencies(|arguments| {
+            for argument in arguments {
                 if let PureFunctionArgument::Integer(value) = argument
                     && seen.insert(value.id())
                 {
                     collect_shared_integer_bound_variables_seen(value, variables, seen);
                 }
             }
-        }
+        }),
         N::Negate(value) => {
             if seen.insert(value.id()) {
                 collect_shared_integer_bound_variables_seen(&value, variables, seen);

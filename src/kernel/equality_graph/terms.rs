@@ -1,20 +1,14 @@
-//! Typed term classes inside the trusted graph: offset addition congruence and
-//! int32 addition and registered same-state int32 loads, connected by int32
-//! scaling. Full-width scaling retains its signed interpretation. Unsigned
-//! division/remainder and bitwise XOR have congruence only;
-//! UInt64 arithmetic/bitwise applications, pointer addresses and complete
-//! same-state 64-bit reads share those classes. Other integer operators
-//! and conversions use typed curried applications; congruence supplies no
-//! arithmetic definedness. Floating-point expressions and binders stay opaque.
-//! Application signatures use operand classes; parent-use indexes propagate late
-//! merges. Equal addresses in one block also equate their byte offsets.
-//! No general scalar arithmetic solving or injectivity runs here. Residue
-//! projection retains word-constructor folding identities via indexed nodes.
-//! Shallow keys preserve widths, signedness, and machine-term state identity.
+//! Typed congruence closure over retained expression and observation keys.
+//! A class id lives only in its persistent graph. Exact applications name
+//! their operands, and the signature index replaces each with its current
+//! root. Parent uses propagate late merges. The producer of a further
+//! consequence supplies its rule, such as same-block cancellation,
+//! constructor injectivity or a checked conversion. Congruence discharges
+//! no memory access, overflow or other definedness obligation.
 
 use super::{Address, AddressBase, AddressOffset, AffineOffset, MachineAtom, OffsetAtom, Variable};
 use crate::kernel::program_point::ReadKey;
-use crate::kernel::{MachineBinaryOp, MachineIntegerType, ProgramPoint};
+use crate::kernel::{CarrierWidth, MachineBinaryOp, MachineIntegerType, ProgramPoint};
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::borrow::Cow;
@@ -29,22 +23,12 @@ use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
 mod machine_relations;
+mod reads;
 mod shared_machine;
+use reads::ReadResult;
 
-/// The producer distinguishes affine definitions from assumed equalities.
-/// Keep that distinction on each edge through iterative congruence closure.
-#[derive(Default)]
-struct PendingUnions(Vec<(u64, u64, bool)>);
-
-impl PendingUnions {
-    fn push(&mut self, (left, right): (u64, u64)) {
-        self.0.push((left, right, false));
-    }
-
-    fn push_definition(&mut self, (left, right): (u64, u64)) {
-        self.0.push((left, right, true));
-    }
-}
+mod unions;
+use unions::{MergeRule, PendingUnions};
 
 #[cfg(test)]
 thread_local! {
@@ -174,7 +158,7 @@ pub(super) enum UInt64Binary {
     Xor,
 }
 
-/// The same registered four-byte read accepted by `enqueue_int32_load`.
+/// The same registered four-byte read accepted by `enqueue_scalar_read`.
 /// A scalar variable without this typed producer metadata stays opaque.
 pub(super) fn int32_read(
     term: crate::kernel::MachineOperandView<'_>,
@@ -186,8 +170,7 @@ pub(super) fn int32_read(
 pub(super) fn uint64_read(
     term: crate::kernel::MachineOperandView<'_>,
 ) -> Option<(ProgramPoint, Address)> {
-    use crate::kernel::{LoadKind, ProgramType};
-    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide integer load");
+    let kind = reads::word64_kind();
     if let Some(name) = term.variable() {
         if crate::kernel::registered_load_kind_for_variable(name) != Some(kind)
             || crate::kernel::registered_load_bytes_for_variable(name) != Some(8)
@@ -213,72 +196,60 @@ pub(super) enum IntegerOperation {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Node {
-    Apply(u64, u64),
+    App(Application),
     IntegerAtom(crate::kernel::SharedIntegerTerm),
-    IntegerFold(
-        Option<crate::kernel::MachineIntegerType>,
-        Variable,
-        Variable,
-        crate::kernel::SharedIntegerTerm,
+    Binder(congruence::ResultSort, congruence::scopes::Binder, usize),
+    Template(
+        crate::kernel::KernelType,
+        Arc<congruence::scopes::Template>,
+        usize,
     ),
+    EmptyScope,
     MachineUnary(crate::kernel::BitvectorUnaryOp, crate::kernel::CarrierWidth),
     MachineBinary(
         crate::kernel::BitvectorBinaryOp,
         crate::kernel::CarrierWidth,
     ),
     IntegerToMachine(crate::kernel::MachineIntegerType),
-    Machine128(MachineAtom),
-    /// An 8- or 16-bit native value's atom, by its bits.
-    MachineNarrow(MachineAtom),
+    /// An exact machine input at its observation width. The retained
+    /// spelling may have a different format from this bit carrier.
+    Bits(CarrierWidth, MachineAtom),
     IntegerOperation(IntegerOperation),
-    IntegerFunction(crate::kernel::SharedPureApplication, usize),
-    PointerFunction(crate::kernel::SharedPureApplication, usize),
-    PointerFunctionValue(crate::kernel::SharedPureApplication, usize),
+    // The callee has one identity at its result sort and arity. The
+    // argument applications retain the individual parameter domains.
+    Function(congruence::ResultSort, Arc<str>, usize),
+    Float(congruence::FloatHead),
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
-    AlgebraicFunction(crate::kernel::AlgebraicType, String, usize),
-    AlgebraicMemoryRead(
-        crate::kernel::AlgebraicType,
-        crate::kernel::program_point::ReadKey,
-    ),
-    Function(
-        crate::kernel::SharedPureApplication,
-        crate::kernel::CarrierWidth,
-        usize,
-    ),
+    Read(ReadKey, ReadResult),
     ArgumentTag(congruence::ArgumentTag),
-    OpaqueArgument(crate::kernel::SharedPureApplication),
-    OpaqueMachineCount(MachineAtom),
-    Condition(congruence::ConditionKind, u64, u64),
-    UInt64(MachineAtom),
-    UInt64Binary(UInt64Binary, u64, u64),
-    UInt64Address(u64),
-    UInt64Read(ReadKey, u64),
-    Address(u64, u64),
-    AddressShift(u64, i64),
-    AddressOffset(u64, u64),
-    PointerRead(ReadKey, u64, crate::kernel::LoadKind),
-    Footprint(u64, u64),
-    Int32(MachineAtom),
-    Int32Add(u64, u64),
-    Int32Binary(Int32Binary, u64, u64),
-    Int32Unary(Int32Unary, u64),
+    // Keep the constructor, its two origin domains and ordinary arguments
+    // disjoint even for a null address and an empty application name.
+    PointerConstructor {
+        wide: bool,
+    },
+    ProvenanceOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
+    BoundsOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
+    Void,
     Constant(i64),
     Variable(Variable),
-    Add(u64, u64),
-    Int32Scaled(u64, i64),
-    Int64Scaled(u64, i64, bool),
-    /// `Bool` values (`TermClasses::bool_node`): a literal, a binder, a
-    /// `-> Bool` function's head, the conditional's head, and the read head
-    /// of one state's `bool` cells.
     BoolConstant(bool),
     BoolVariable(Variable),
-    BoolFunction(crate::kernel::SharedPureApplication, usize),
-    BoolIf,
+    Choice(congruence::ResultSort),
+    Guard(u64),
     /// The head of rule C1's cast `b as F` (Stage 5), applied to `b`'s
     /// class.
     BoolCast(crate::kernel::MachineIntegerType),
+}
+
+impl Node {
+    fn literal(format: MachineIntegerType, bits: u128) -> Self {
+        Self::Bits(
+            CarrierWidth::native(format),
+            MachineAtom::literal(format, bits),
+        )
+    }
 }
 
 // Operand IDs in an application are structural; in a signature they are
@@ -289,11 +260,9 @@ enum Application {
     Condition(congruence::ConditionKind, u64, u64),
     UInt64Binary(UInt64Binary, u64, u64),
     UInt64Address(u64),
-    UInt64Read(ReadKey, u64),
     Address(u64, u64),
     AddressShift(u64, i64),
     AddressOffset(u64, u64),
-    PointerRead(ReadKey, u64, crate::kernel::LoadKind),
     Footprint(u64, u64),
     Add(u64, u64),
     Int32Add(u64, u64),
@@ -301,90 +270,65 @@ enum Application {
     Int32Unary(Int32Unary, u64),
     Int32Scaled(u64, i64),
     Int64Scaled(u64, i64, bool),
-    // Defining state, exact storage block ID, offset node/class ID.
-    // Only registered four-byte loads in the int32 interpretation enter here.
-    Int32Load(ReadKey, u64),
-    // A registered 8- or 16-bit read: its defining state, its address
-    // class, and its kind. Two reads of one state and kind at equal
-    // addresses are one value.
-    NarrowLoad(ReadKey, u64, crate::kernel::LoadKind),
 }
 
 impl Application {
-    fn operands(self) -> impl Iterator<Item = u64> {
+    /// The same description supplies the parent-use index and reindexing.
+    /// A block, scale or displacement is a parameter, never a class id.
+    fn inputs(&mut self) -> (&mut u64, Option<&mut u64>) {
         match self {
-            Self::Apply(left, right)
-            | Self::Condition(_, left, right)
-            | Self::Add(left, right)
-            | Self::UInt64Binary(_, left, right)
-            | Self::Int32Add(left, right)
-            | Self::Int32Binary(_, left, right)
-            | Self::AddressOffset(left, right)
-            | Self::Footprint(left, right) => [Some(left), Some(right)],
-            Self::Int32Unary(_, value)
-            | Self::Address(_, value)
-            | Self::UInt64Address(value)
-            | Self::UInt64Read(_, value)
-            | Self::PointerRead(_, value, _)
-            | Self::AddressShift(value, _)
-            | Self::Int32Scaled(value, _)
-            | Self::Int64Scaled(value, _, _)
-            | Self::Int32Load(_, value)
-            | Self::NarrowLoad(_, value, _) => [Some(value), None],
+            Self::Apply(a, b)
+            | Self::Condition(_, a, b)
+            | Self::Add(a, b)
+            | Self::UInt64Binary(_, a, b)
+            | Self::Int32Add(a, b)
+            | Self::Int32Binary(_, a, b)
+            | Self::AddressOffset(a, b)
+            | Self::Footprint(a, b) => (a, Some(b)),
+            Self::Int32Unary(_, a)
+            | Self::Address(_, a)
+            | Self::UInt64Address(a)
+            | Self::AddressShift(a, _)
+            | Self::Int32Scaled(a, _)
+            | Self::Int64Scaled(a, _, _) => (a, None),
         }
-        .into_iter()
-        .flatten()
     }
 
-    fn signature(self, classes: &TermClasses) -> Self {
-        match self {
-            Self::Apply(left, right) => Self::Apply(classes.root(left), classes.root(right)),
-            Self::Condition(kind, left, right) => {
-                let (mut left, mut right) = (classes.root(left), classes.root(right));
-                if matches!(
-                    kind,
-                    congruence::ConditionKind::AddressEq
-                        | congruence::ConditionKind::PointerEq
-                        | congruence::ConditionKind::OffsetEq
-                ) && left > right
-                {
-                    std::mem::swap(&mut left, &mut right);
-                }
-                Self::Condition(kind, left, right)
-            }
-            Self::UInt64Binary(op, left, right) => {
-                Self::UInt64Binary(op, classes.root(left), classes.root(right))
-            }
-            Self::UInt64Address(address) => Self::UInt64Address(classes.root(address)),
-            Self::UInt64Read(retained_state, address) => {
-                Self::UInt64Read(retained_state, classes.root(address))
-            }
-            Self::Address(block, offset) => Self::Address(block, classes.root(offset)),
-            Self::AddressShift(address, bytes) => Self::AddressShift(classes.root(address), bytes),
-            Self::AddressOffset(address, offset) => {
-                Self::AddressOffset(classes.root(address), classes.root(offset))
-            }
-            Self::PointerRead(retained_state, address, kind) => {
-                Self::PointerRead(retained_state, classes.root(address), kind)
-            }
-            Self::Footprint(start, end) => Self::Footprint(classes.root(start), classes.root(end)),
-            Self::Add(left, right) => Self::Add(classes.root(left), classes.root(right)),
-            Self::Int32Add(left, right) => Self::Int32Add(classes.root(left), classes.root(right)),
-            Self::Int32Binary(op, left, right) => {
-                Self::Int32Binary(op, classes.root(left), classes.root(right))
-            }
-            Self::Int32Unary(op, value) => Self::Int32Unary(op, classes.root(value)),
-            Self::Int32Scaled(value, width) => Self::Int32Scaled(classes.root(value), width),
-            Self::Int64Scaled(value, width, unsigned) => {
-                Self::Int64Scaled(classes.root(value), width, unsigned)
-            }
-            Self::Int32Load(retained_state, address) => {
-                Self::Int32Load(retained_state, classes.root(address))
-            }
-            Self::NarrowLoad(retained_state, address, kind) => {
-                Self::NarrowLoad(retained_state, classes.root(address), kind)
-            }
+    fn operands(mut self) -> impl Iterator<Item = u64> {
+        let (a, b) = self.inputs();
+        std::iter::once(*a).chain(b.copied())
+    }
+
+    fn signature(mut self, classes: &TermClasses) -> Self {
+        use congruence::ConditionKind::*;
+        let (a, b) = self.inputs();
+        *a = classes.root(*a);
+        if let Some(b) = b {
+            *b = classes.root(*b);
         }
+        // The input log and the application retain their written order.
+        // Only the lookup key for a symmetric relation ignores it.
+        if let Self::Condition(
+            AddressEq
+            | PointerEq
+            | PointerCasesEq
+            | OffsetEq
+            | MachineEq(_)
+            | AlgebraicEq
+            | BoolEq
+            | FloatIdentity(_)
+            | Integer(
+                crate::kernel::IntegerComparisonOperator::Equal
+                | crate::kernel::IntegerComparisonOperator::NotEqual,
+            ),
+            a,
+            b,
+        ) = &mut self
+            && *a > *b
+        {
+            std::mem::swap(a, b);
+        }
+        self
     }
 }
 
@@ -440,6 +384,8 @@ pub(super) fn byte_product_stride(
 
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
+    #[cfg(test)]
+    sorts: unions::Sorts,
     // Derived residue operations use shallow graph IDs. Repeated cancellation
     // of shared prefixes reuses this cache; a restriction starts a new graph.
     modular_word_operations: PersistentMap<(MachineBinaryOp, u64, u64), u64>,
@@ -449,7 +395,15 @@ pub(super) struct TermClasses {
     // after union; callers use root(), and persistent clones isolate branches.
     shared_machine_classes:
         PersistentMap<(u64, crate::kernel::CarrierWidth), (crate::kernel::KernelTerm, u64)>,
-    shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    // Exact word identities let cold queries share an admitted application
+    // across written read points without registering a second producer.
+    nested_word_classes: PersistentMap<MachineAtom, u64>,
+    // Boolean connectives and the pointer choices inside their comparisons.
+    condition_parts: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    shared_float_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    // Only closed binders live here. An open body is memoized locally by
+    // term and lexical scope, never under the name of a free expression.
+    binder_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     /// Classes of algebraic values interned from their roots, by storage
     /// key: equal values reach one class without walking their roots again.
     /// Bucketed by fingerprint; keys compare by equality, which is pointer
@@ -474,7 +428,9 @@ pub(super) struct TermClasses {
     // application per class. Union compares the two classes' applications:
     // one variant joins their fields (injectivity), two variants make the
     // context empty. Each union reads only its two witnesses.
-    constructor_heads: PersistentMap<u64, (String, usize)>,
+    // Each head already identifies the datatype, variant and arity,
+    // or the complete pointer shape. Lookup needs only the arity.
+    constructor_heads: PersistentMap<u64, usize>,
     constructor_applications: PersistentMap<u64, u64>,
     argument_tags: PersistentSet<u64>,
     condition_kinds: PersistentSet<(congruence::ConditionKind, bool)>,
@@ -494,7 +450,7 @@ pub(super) struct TermClasses {
     bool_cast_links: PersistentMap<u64, BoolCastLink>,
     condition_casts: PersistentMap<u64, PersistentSet<u64>>,
     // Unions a truth asked for while a merge was running, made once it ends.
-    pending_cast_unions: Vec<(u64, u64)>,
+    pending_cast_unions: PendingUnions,
     closing: bool,
     // The cross-format relations R0, R-dist and R-comp (`machine_relations`):
     // the head each machine operator or conversion node names; per class,
@@ -517,9 +473,6 @@ pub(super) struct TermClasses {
     class_casts: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     fired_machine_relations: PersistentSet<(u64, u64)>,
     pending_machine_relations: Vec<(machine_relations::Relation, u64, u64)>,
-    // Pairs of complete pointer values whose classes merged, still to be
-    // joined component by component (provenance, bounds and address).
-    pending_pointer_joins: Vec<(crate::kernel::Pointer, crate::kernel::Pointer)>,
     relating_machine_terms: bool,
     // Constant signed int32 bounds belong to a value class, not a spelling.
     // A class union intersects two intervals in constant local work.
@@ -529,6 +482,8 @@ pub(super) struct TermClasses {
     // Propagates once per affected class/application through indexed uses.
     non_affine_classes: PersistentSet<u64>,
     affine_applications: PersistentMap<u64, PersistentSet<u64>>,
+    // Only dependencies of an actual address receive an entry. An empty
+    // entry remembers that these dependencies have already been linked.
     affine_uses: PersistentMap<u64, PersistentSet<u64>>,
     // Only applications with literal-folding rules need revisiting when an
     // existing class first learns a constant. Boolean observations do not.
@@ -607,11 +562,16 @@ pub(super) struct TermClasses {
     pointer_address_merges: imbl::Vector<(crate::kernel::Address, crate::kernel::Address)>,
     nodes: PersistentMap<Node, u64>,
     load_blocks: PersistentMap<AddressBase, u64>,
-    // The load nodes, four-byte and narrow, already queued for registration.
-    registered_int32_loads: PersistentSet<u64>,
+    // Typed scalar reads already queued for registration.
+    registered_scalar_reads: PersistentSet<u64>,
     // Registration dependencies are drained before any public answer. Keeping
     // this worklist iterative handles loads used as indices of further loads.
-    pending_loads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
+    pending_scalar_reads: Vec<(
+        u64,
+        ProgramPoint,
+        crate::kernel::Address,
+        crate::kernel::LoadKind,
+    )>,
     // Signed 8-, 16- and 128-bit reads still to be related to their cell's
     // unsigned read by the sign cast (R-mem), with the signed read's kind.
     pending_signed_reads: Vec<(
@@ -623,14 +583,6 @@ pub(super) struct TermClasses {
     // `uint32` reads still to be related to their cell's `int32` read by σ
     // (R-mem at 32 bits).
     pending_unsigned_word_reads: Vec<(u64, ProgramPoint, crate::kernel::Address)>,
-    // 8- and 16-bit reads whose load application is still to be registered
-    // (`enqueue_narrow_load`).
-    pending_narrow_loads: Vec<(
-        u64,
-        ProgramPoint,
-        crate::kernel::Address,
-        crate::kernel::LoadKind,
-    )>,
     // Scalar reads, by node, whose version is a call the caller kept the
     // cell across, to be united with the same read made before that call
     // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
@@ -642,9 +594,6 @@ pub(super) struct TermClasses {
         crate::kernel::LoadKind,
         u32,
     )>,
-    // The 64-bit read nodes already queued there; four-byte and narrow
-    // reads are queued once through `registered_int32_loads`.
-    registered_call_kept_reads: PersistentSet<u64>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -829,8 +778,8 @@ impl TermClasses {
                 .contains(&(address, raw_offset))
         {
             let base = self.address_without_shift(block.clone(), base).0;
-            let shifted = self.intern_node(Node::AddressShift(base, bytes));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            let shifted = self.intern_application(Application::AddressShift(base, bytes));
+            self.join(MergeRule::AddressDefinition, (address, shifted));
             if !self.numeric_shifts.contains_key(&address) {
                 self.numeric_shifts = self.numeric_shifts.with_inserted(address, (base, bytes));
             }
@@ -856,8 +805,9 @@ impl TermClasses {
                 && self.pointer_value_witnesses.contains_key(&self.root(base))
             {
                 let displacement = self.intern(displacement);
-                let shifted = self.intern_node(Node::AddressOffset(base, displacement));
-                self.close_with_affine_definition(vec![(address, shifted)], true);
+                let shifted =
+                    self.intern_application(Application::AddressOffset(base, displacement));
+                self.join(MergeRule::AddressDefinition, (address, shifted));
                 self.registered_address_shifts = self
                     .registered_address_shifts
                     .with_value((address, raw_offset));
@@ -878,8 +828,8 @@ impl TermClasses {
         block: AddressBase,
     ) {
         let address = self.read_address(address);
-        let read = self.intern_node(Node::PointerRead(retained_state, address, kind));
-        self.close_with_affine_definition(vec![(value, read)], true);
+        let read = self.intern_read(retained_state, ReadResult::PointerAddress(kind), address);
+        self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
     }
 
@@ -890,23 +840,23 @@ impl TermClasses {
     /// pointers have equal addresses, so pointer congruence still reaches
     /// every read through this application.
     pub(super) fn read_address(&mut self, address: u64) -> u64 {
-        let numeric = self.intern_node(Node::UInt64Address(address));
+        let numeric = self.intern_application(Application::UInt64Address(address));
         // The numeric address of a displaced pointer is the base's plus the
         // displacement (modulo 2^64), so an address equality of two bases
         // relates the reads of one field of each. Defined once, on first read.
         if let Some((base, bytes)) = self.numeric_shifts.get(&address).copied() {
             self.numeric_shifts = self.numeric_shifts.without_key(&address);
             let numeric_base = self.read_address(base);
-            let displacement = self.intern_node(Node::UInt64(MachineAtom::literal(
+            let displacement = self.intern_node(Node::literal(
                 crate::kernel::MachineIntegerType::UInt64,
                 u128::from(bytes as u64),
-            )));
-            let sum = self.intern_node(Node::UInt64Binary(
+            ));
+            let sum = self.intern_application(Application::UInt64Binary(
                 UInt64Binary::Add,
                 numeric_base,
                 displacement,
             ));
-            self.close_with_affine_definition(vec![(numeric, sum)], true);
+            self.join(MergeRule::CoordinateDefinition, (numeric, sum));
         }
         numeric
     }
@@ -982,12 +932,13 @@ impl TermClasses {
         let base_address = self.address(base.base.clone(), base.offset.clone()).0;
         let base_offset = self.intern(&base.offset);
         let index_class = self.shared_int32_class(index);
-        let displacement = self.intern_node(Node::Int32Scaled(index_class, i64::from(width)));
+        let displacement =
+            self.intern_application(Application::Int32Scaled(index_class, i64::from(width)));
         let zero_base = matches!(base.offset.view(), OffsetView::Constant(0));
         let raw = if zero_base {
             displacement
         } else {
-            self.intern_node(Node::Add(base_offset, displacement))
+            self.intern_application(Application::Add(base_offset, displacement))
         };
         let affine = AffineOffset::of(&base.offset).and_then(|mut affine| {
             affine.add_atom(
@@ -1004,19 +955,19 @@ impl TermClasses {
             .and_then(|a| self.intern_affine_offset(a))
             .unwrap_or(raw);
         self.register_pending_loads();
-        self.close_with_affine_definition(vec![(raw, normalized)], true);
+        self.join(MergeRule::OffsetDefinition, (raw, normalized));
         let block = *self
             .load_blocks
             .get(&base.base)
             .expect("registered base block");
-        let address = self.intern_node(Node::Address(block, normalized));
+        let address = self.intern_application(Application::Address(block, normalized));
         if let crate::kernel::assumptions::SignedConstantResolution::Known(value) =
             self.scalar_constant_of_class(index_class)
             && let bytes = i64::from(value as i32) * i64::from(width)
             && bytes != 0
         {
-            let shifted = self.intern_node(Node::AddressShift(base_address, bytes));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            let shifted = self.intern_application(Application::AddressShift(base_address, bytes));
+            self.join(MergeRule::AddressDefinition, (address, shifted));
         }
 
         if !zero_base
@@ -1024,25 +975,26 @@ impl TermClasses {
                 .pointer_value_witnesses
                 .contains_key(&self.root(base_address))
         {
-            let shifted = self.intern_node(Node::AddressOffset(base_address, displacement));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            let shifted =
+                self.intern_application(Application::AddressOffset(base_address, displacement));
+            self.join(MergeRule::AddressDefinition, (address, shifted));
         }
         if representative != base.base
             && let Some(delta_node) = self.intern_affine_offset(delta)
         {
             self.address(representative.clone(), AddressOffset::constant(0));
-            let translated = self.intern_node(Node::Add(raw, delta_node));
+            let translated = self.intern_application(Application::Add(raw, delta_node));
             let normalized = affine
                 .as_ref()
                 .and_then(|a| a.checked_add(delta))
                 .and_then(|a| self.intern_affine_offset(&a))
                 .unwrap_or(translated);
-            self.close_with_affine_definition(vec![(translated, normalized)], true);
+            self.join(MergeRule::OffsetDefinition, (translated, normalized));
             let block = *self
                 .load_blocks
                 .get(&representative)
                 .expect("registered representative");
-            let canonical = self.intern_node(Node::Address(block, normalized));
+            let canonical = self.intern_application(Application::Address(block, normalized));
             self.add_address_equality(address, canonical);
         }
         self.root(address)
@@ -1067,7 +1019,7 @@ impl TermClasses {
             .and_then(|value| self.intern_affine_offset(&value))
             .unwrap_or(raw);
         self.register_pending_loads();
-        self.close_with_affine_definition(vec![(raw, operand)], true);
+        self.join(MergeRule::OffsetDefinition, (raw, operand));
         let next_block = self.load_blocks.len() as u64;
         let new_block = !self.load_blocks.contains_key(&block);
         let block_id = match self.load_blocks.get(&block) {
@@ -1078,7 +1030,7 @@ impl TermClasses {
                 next_block
             }
         };
-        let node = Node::Address(block_id, operand);
+        let node = Node::App(Application::Address(block_id, operand));
         let new = !self.nodes.contains_key(&node);
         let id = self.intern_node(node);
         self.registered_addresses.insert((block_id, raw), id);
@@ -1136,7 +1088,7 @@ impl TermClasses {
         for (block, offset) in moved_offsets.iter() {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(previous) = kept_offsets.get(block) {
-                pending.push((*previous, *offset));
+                pending.push(MergeRule::BaseCancellation, (*previous, *offset));
             } else {
                 kept_offsets.insert(*block, *offset);
             }
@@ -1331,7 +1283,7 @@ impl TermClasses {
     }
 
     pub(super) fn footprint(&mut self, start: u64, end: u64) -> u64 {
-        let id = self.intern_node(Node::Footprint(start, end));
+        let id = self.intern_application(Application::Footprint(start, end));
         self.root(id)
     }
 
@@ -1359,7 +1311,7 @@ impl TermClasses {
             crate::instrumentation::record_deterministic_work(1);
             let translated = AddressOffset::raw_add((**offset).clone(), delta.clone());
             let (new, _) = self.address(kept.clone(), translated);
-            self.close(vec![(*id, new)]);
+            self.join(MergeRule::AddressEquality, (*id, new));
         }
     }
 
@@ -1368,7 +1320,7 @@ impl TermClasses {
     pub(super) fn add_address_equality(&mut self, left: u64, right: u64) -> bool {
         debug_assert!(self.address_nodes.contains(&left));
         debug_assert!(self.address_nodes.contains(&right));
-        self.close(vec![(left, right)])
+        self.join(MergeRule::AddressEquality, (left, right))
     }
 
     pub(super) fn class_root(&self, id: u64) -> u64 {
@@ -1391,6 +1343,70 @@ impl TermClasses {
     /// that equality's registered parent dependencies. No class/frame walk.
     pub(super) fn affine_addresses_complete(&self, block: &AddressBase) -> bool {
         !self.non_affine_address_blocks.contains(block)
+    }
+
+    /// Install completeness edges backwards from an address on first use.
+    /// Congruence tracks every application, but an alias of a scrutinee
+    /// should not invalidate all its matches just to answer an address
+    /// index question. Each selected edge is visited once. A previously
+    /// dirty child invalidates a newly selected parent immediately.
+    fn watch_affine_applications(&mut self, mut pending: Vec<u64>) {
+        while let Some(id) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let class = self.root(id);
+            if self.non_affine_classes.contains(&class) {
+                continue;
+            }
+            let application = *self.applications.get(&id).expect("registered application");
+            for child in application.operands() {
+                let root = self.root(child);
+                if !self.watch_affine_operand(id, class, root, &mut pending) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Record one demanded edge. Registration already reads the root of
+    /// each operand. Only an older subtree needs a separate traversal.
+    fn watch_affine_operand(
+        &mut self,
+        id: u64,
+        class: u64,
+        root: u64,
+        pending: &mut Vec<u64>,
+    ) -> bool {
+        if self.non_affine_classes.contains(&root) {
+            self.mark_non_affine(class);
+            return false;
+        }
+        let uses = self.affine_uses.get(&root).cloned().unwrap_or_else(|| {
+            if let Some(children) = self.affine_applications.get(&root) {
+                pending.extend(children.iter().copied());
+            }
+            PersistentSet::default()
+        });
+        self.affine_uses.insert(root, uses.with_value(id));
+        true
+    }
+
+    /// A definition can attach a new spelling to an already watched
+    /// class. Activate only the side which has no completeness edges yet.
+    fn watch_affine_definition(&mut self, a: u64, b: u64) {
+        let root = match (
+            self.affine_uses.contains_key(&a),
+            self.affine_uses.contains_key(&b),
+        ) {
+            (true, false) => b,
+            (false, true) => a,
+            _ => return,
+        };
+        if !self.non_affine_classes.contains(&root) {
+            self.affine_uses.insert(root, PersistentSet::default());
+            if let Some(children) = self.affine_applications.get(&root) {
+                self.watch_affine_applications(children.iter().copied().collect());
+            }
+        }
     }
 
     fn mark_non_affine(&mut self, id: u64) {
@@ -1423,16 +1439,13 @@ impl TermClasses {
                     let operand = self.root(operand);
                     if let Some(uses) = self.affine_uses.get(&operand) {
                         let uses = uses.without_value(id);
-                        if uses.is_empty() {
-                            self.affine_uses.remove(&operand);
-                        } else {
-                            self.affine_uses.insert(operand, uses);
-                        }
+                        self.affine_uses.insert(operand, uses);
                     }
                 }
             }
             if let Some(uses) = self.affine_uses.get(&root) {
                 pending.extend(uses.iter().copied());
+                self.affine_uses.remove(&root);
             }
         }
     }
@@ -1467,36 +1480,32 @@ impl TermClasses {
                 OffsetAtom::Variable(variable) if coefficient == 1 => Node::Variable(*variable),
                 OffsetAtom::Variable(_) => return None,
                 OffsetAtom::Int32(atom) => {
-                    let value = self.intern_shared_machine(
-                        atom.0.arithmetic_root(),
-                        crate::kernel::CarrierWidth::Bits32,
-                    );
+                    let value =
+                        self.intern_shared_machine(atom.0.arithmetic_root(), CarrierWidth::Bits32);
                     if coefficient == 1 {
-                        let id = self.intern_node(Node::Int32Scaled(value, 1));
+                        let id = self.intern_application(Application::Int32Scaled(value, 1));
                         self.register_byte_product_node(&atom.0, id);
                         result = if empty {
                             id
                         } else {
-                            self.intern_node(Node::Add(result, id))
+                            self.intern_application(Application::Add(result, id))
                         };
                         empty = false;
                         continue;
                     }
-                    Node::Int32Scaled(value, coefficient)
+                    Node::App(Application::Int32Scaled(value, coefficient))
                 }
                 OffsetAtom::Int64 { value, unsigned } => {
-                    let value = self.intern_shared_machine(
-                        value.0.arithmetic_root(),
-                        crate::kernel::CarrierWidth::Bits64,
-                    );
-                    Node::Int64Scaled(value, coefficient, *unsigned)
+                    let value =
+                        self.intern_shared_machine(value.0.arithmetic_root(), CarrierWidth::Bits64);
+                    Node::App(Application::Int64Scaled(value, coefficient, *unsigned))
                 }
             };
             let addend = self.intern_node(node);
             result = if empty {
                 addend
             } else {
-                self.intern_node(Node::Add(result, addend))
+                self.intern_application(Application::Add(result, addend))
             };
             empty = false;
         }
@@ -1517,7 +1526,7 @@ impl TermClasses {
                 Work::Add => {
                     let right = values.pop().expect("right offset");
                     let left = values.pop().expect("left offset");
-                    Node::Add(left, right)
+                    Node::App(Application::Add(left, right))
                 }
                 Work::Term(term) => match term.view() {
                     OffsetView::Constant(value) => Node::Constant(value),
@@ -1529,13 +1538,13 @@ impl TermClasses {
                         continue;
                     }
                     OffsetView::Int32Scaled { index, byte_width } => {
-                        let node = Node::Int32Scaled(
+                        let node = Node::App(Application::Int32Scaled(
                             self.intern_shared_machine(
                                 index.arithmetic_root(),
-                                crate::kernel::CarrierWidth::Bits32,
+                                CarrierWidth::Bits32,
                             ),
                             byte_width,
-                        );
+                        ));
                         if byte_width == 1 {
                             let id = self.intern_node(node);
                             byte_products.push((index, id));
@@ -1548,14 +1557,11 @@ impl TermClasses {
                         index,
                         byte_width,
                         unsigned,
-                    } => Node::Int64Scaled(
-                        self.intern_shared_machine(
-                            index.arithmetic_root(),
-                            crate::kernel::CarrierWidth::Bits64,
-                        ),
+                    } => Node::App(Application::Int64Scaled(
+                        self.intern_shared_machine(index.arithmetic_root(), CarrierWidth::Bits64),
                         byte_width,
                         unsigned,
-                    ),
+                    )),
                 },
             };
             let id = self.intern_node(node);
@@ -1591,7 +1597,7 @@ impl TermClasses {
         }
         if let Some((_, index, stride)) = self.defined_byte_products.get(&key).cloned() {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
-            self.close(vec![(id, element)]);
+            self.join(MergeRule::DefinedProduct, (id, element));
         }
     }
 
@@ -1612,37 +1618,42 @@ impl TermClasses {
             .insert(key, (product.clone(), index.clone(), stride));
         if let Some(&(_, node)) = self.byte_product_nodes.get(&key) {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
-            self.close(vec![(node, element)]);
+            self.join(MergeRule::DefinedProduct, (node, element));
         }
+    }
+
+    fn apply(&mut self, function: u64, argument: u64) -> u64 {
+        self.intern_application(Application::Apply(function, argument))
+    }
+
+    fn intern_application(&mut self, application: Application) -> u64 {
+        self.intern_node(Node::App(application))
     }
 
     fn intern_node(&mut self, node: Node) -> u64 {
         if let Some(id) = self.nodes.get(&node).copied() {
-            self.enqueue_int32_load(id, &node);
-            self.enqueue_narrow_load(id, &node);
+            self.enqueue_scalar_read(id, &node);
             return id;
         }
         let id = self.nodes.len() as u64;
         match &node {
-            Node::AlgebraicConstructor(_, variant, arity) => {
-                self.constructor_heads.insert(id, (variant.clone(), *arity));
+            Node::AlgebraicConstructor(_, _, arity) => {
+                self.constructor_heads.insert(id, *arity);
             }
-            Node::ArgumentTag(_) => self.argument_tags = self.argument_tags.with_value(id),
+            Node::PointerConstructor { wide } => {
+                self.constructor_heads.insert(id, 3 + usize::from(*wide));
+            }
+            // Only a transparent field type tag can be stripped by
+            // injectivity. An observation of an input may lose information.
+            Node::ArgumentTag(
+                congruence::ArgumentTag::Value(_)
+                | congruence::ArgumentTag::Algebraic
+                | congruence::ArgumentTag::Integer,
+            ) => self.argument_tags = self.argument_tags.with_value(id),
             _ => {}
         }
         let application = match &node {
-            Node::Apply(left, right) => Some(Application::Apply(*left, *right)),
-            Node::Condition(kind, left, right) => {
-                Some(Application::Condition(*kind, *left, *right))
-            }
-            Node::UInt64Binary(op, left, right) => {
-                Some(Application::UInt64Binary(*op, *left, *right))
-            }
-            Node::UInt64Address(address) => Some(Application::UInt64Address(*address)),
-            Node::UInt64Read(retained_state, address) => {
-                Some(Application::UInt64Read(*retained_state, *address))
-            }
-            Node::Address(block, offset) => {
+            Node::App(app @ Application::Address(block, offset)) => {
                 self.address_nodes = self.address_nodes.with_value(id);
                 self.offsets_by_address_block
                     .insert(id, PersistentMap::default().with_inserted(*block, *offset));
@@ -1656,31 +1667,14 @@ impl TermClasses {
                     addresses.insert(*block, id);
                     self.addresses_by_offset.insert(root, addresses);
                 }
-                Some(Application::Address(*block, *offset))
+                Some(*app)
             }
-            Node::AddressShift(address, bytes) => {
+            Node::App(app @ (Application::AddressShift(..) | Application::AddressOffset(..))) => {
                 self.address_nodes = self.address_nodes.with_value(id);
-                Some(Application::AddressShift(*address, *bytes))
+                Some(*app)
             }
-            Node::AddressOffset(address, offset) => {
-                self.address_nodes = self.address_nodes.with_value(id);
-                Some(Application::AddressOffset(*address, *offset))
-            }
-            Node::PointerRead(retained_state, address, kind) => {
-                Some(Application::PointerRead(*retained_state, *address, *kind))
-            }
-            Node::Footprint(start, end) => Some(Application::Footprint(*start, *end)),
-            Node::Add(left, right) => Some(Application::Add(*left, *right)),
-            Node::Int32Add(left, right) => Some(Application::Int32Add(*left, *right)),
-            Node::Int32Binary(op, left, right) => {
-                Some(Application::Int32Binary(*op, *left, *right))
-            }
-            Node::Int32Unary(op, value) => Some(Application::Int32Unary(*op, *value)),
-            Node::Int32Scaled(value, width) => Some(Application::Int32Scaled(*value, *width)),
-            Node::Int64Scaled(value, width, unsigned) => {
-                Some(Application::Int64Scaled(*value, *width, *unsigned))
-            }
-            Node::Int32(value) => {
+            Node::App(app) => Some(*app),
+            Node::Bits(CarrierWidth::Bits32, value) => {
                 if let Some(variable) = value.operand_view().variable() {
                     self.register_scalar_variable(id, *variable);
                 }
@@ -1689,7 +1683,7 @@ impl TermClasses {
                 }
                 None
             }
-            Node::MachineNarrow(atom) => {
+            Node::Bits(CarrierWidth::Bits8 | CarrierWidth::Bits16, atom) => {
                 if let Some((
                     crate::kernel::MachineIntegerType::Int8
                     | crate::kernel::MachineIntegerType::UInt8
@@ -1704,7 +1698,7 @@ impl TermClasses {
                 }
                 None
             }
-            Node::UInt64(value) => {
+            Node::Bits(CarrierWidth::Bits64, value) => {
                 if let Some(handle) = value.operand_view().thread_handle() {
                     self.thread_handles.insert(id, Some(handle));
                 }
@@ -1719,7 +1713,7 @@ impl TermClasses {
                 }
                 None
             }
-            Node::Machine128(atom) => {
+            Node::Bits(CarrierWidth::Bits128, atom) => {
                 if let Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, bits)) =
                     atom.operand_view().written_literal_bits()
                 {
@@ -1729,13 +1723,13 @@ impl TermClasses {
             }
             _ => None,
         };
-        self.enqueue_int32_load(id, &node);
-        self.enqueue_narrow_load(id, &node);
-        self.enqueue_signed_read(id, &node);
+        self.enqueue_scalar_read(id, &node);
         self.retain_machine_head(id, &node);
         if let Node::IntegerOperation(IntegerOperation::Observe(ty)) = &node {
             self.integer_observe_heads.insert(id, *ty);
         }
+        #[cfg(test)]
+        self.sorts.record(id, &node);
         self.nodes.insert(node, id);
         self.markers.insert(id, Arc::new(()));
         if let Some(application) = application {
@@ -1744,106 +1738,12 @@ impl TermClasses {
         id
     }
 
-    fn enqueue_int32_load(&mut self, id: u64, node: &Node) {
-        let Node::Int32(atom) = node else { return };
-        if self.registered_int32_loads.contains(&id) {
-            return;
-        }
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        if read.bytes != 4 || !read.kind.is_word32() {
-            return;
-        }
-        self.registered_int32_loads = self.registered_int32_loads.with_value(id);
-        if read.kind == crate::kernel::LoadKind::UInt32 {
-            self.pending_unsigned_word_reads
-                .push((id, read.point, read.pointer));
-            return;
-        }
-        self.pending_loads.push((id, read.point, read.pointer));
-    }
-
-    fn uint64_read_node(&mut self, point: &ProgramPoint, pointer: &Address) -> Node {
-        let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-        let numeric = self.read_address(address);
-        Node::UInt64Read(point.congruence_read_key(), numeric)
-    }
-
-    /// Queues a 64-bit read for [`Self::register_pending_loads`]'s call-kept
-    /// source: once per node, no scan.
-    pub(super) fn enqueue_call_kept_uint64_read(
-        &mut self,
-        id: u64,
-        point: ProgramPoint,
-        pointer: crate::kernel::Address,
-    ) {
-        if self.registered_call_kept_reads.contains(&id) {
-            return;
-        }
-        self.registered_call_kept_reads = self.registered_call_kept_reads.with_value(id);
-        let kind = crate::kernel::LoadKind::of_type(crate::kernel::ProgramType::UInt64)
-            .expect("a 64-bit word has a read kind");
-        self.pending_call_kept_reads
-            .push((id, point, pointer, kind, 8));
-    }
-
-    fn enqueue_narrow_load(&mut self, id: u64, node: &Node) {
-        let Node::MachineNarrow(atom) = node else {
-            return;
-        };
-        if self.registered_int32_loads.contains(&id) {
-            return;
-        }
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        let bytes = match read.kind {
-            crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8 => 1,
-            crate::kernel::LoadKind::Int16 | crate::kernel::LoadKind::UInt16 => 2,
-            _ => return,
-        };
-        // A wider recorded observation must not acquire a narrower read rule.
-        if read.bytes != bytes {
-            return;
-        }
-        self.registered_int32_loads = self.registered_int32_loads.with_value(id);
-        self.pending_narrow_loads
-            .push((id, read.point, read.pointer, read.kind));
-    }
-
-    /// Queues a signed 8-, 16- or 128-bit read for its sign relation: one
-    /// entry, keyed by the read's own observation, no scan.
-    fn enqueue_signed_read(&mut self, id: u64, node: &Node) {
-        let (Node::MachineNarrow(atom) | Node::Machine128(atom)) = node else {
-            return;
-        };
-        let Some(read) = crate::kernel::eval::scalar_read_observation(atom.operand_view()) else {
-            return;
-        };
-        let bytes = match (node, read.kind) {
-            (Node::MachineNarrow(_), crate::kernel::LoadKind::Int8) => 1,
-            (Node::MachineNarrow(_), crate::kernel::LoadKind::Int16) => 2,
-            (Node::Machine128(_), crate::kernel::LoadKind::Int128) => 16,
-            _ => return,
-        };
-        // A wider recorded observation must not acquire a narrower relation.
-        if read.bytes != bytes {
-            return;
-        }
-        self.pending_signed_reads
-            .push((id, read.point, read.pointer, read.kind));
-    }
-
     fn register_pending_loads(&mut self) {
         if self.registering_dependencies {
             return;
         }
         self.registering_dependencies = true;
         loop {
-            if self.register_queued_constructor_match() {
-                continue;
-            }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(root) = application.integer_address_root() {
@@ -1852,13 +1752,15 @@ impl TermClasses {
                     // The existing dependency worklist also handles nested
                     // casts without recursively registering their states.
                     let numeric = self.read_address(value);
-                    let bits =
-                        self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64);
-                    self.close_with_affine_definition(vec![(numeric, bits)], true);
+                    let bits = self.intern_shared_machine(root, CarrierWidth::Bits64);
+                    self.join(MergeRule::CoordinateDefinition, (numeric, bits));
                     continue;
                 }
-                let call = self.intern_pointer_call(&application);
-                self.close_with_affine_definition(vec![(value, call)], true);
+                let call = self.project_pointer_call(
+                    &application,
+                    congruence::ArgumentTag::PointerCallAddress,
+                );
+                self.join(MergeRule::AddressDefinition, (value, call));
                 self.retain_pointer_value_witness(
                     self.root(value),
                     AddressBase::PureFunctionApplication(application),
@@ -1868,7 +1770,7 @@ impl TermClasses {
             if let Some((identity, application)) = self.pending_pointer_identities.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 let value = self.intern_pointer_call_identity(&application);
-                self.close_with_affine_definition(vec![(identity, value)], true);
+                self.join(MergeRule::PointerCallDefinition, (identity, value));
                 continue;
             }
             // R-mem at 32 bits: a `uint32` read is σ of its cell's `int32`
@@ -1884,14 +1786,14 @@ impl TermClasses {
                     kind.byte_width(),
                 );
                 let signed = self.intern_selected_read(&signed.written_read(kind));
-                let cast = self.intern_node(Node::Int32Unary(
+                let cast = self.intern_application(Application::Int32Unary(
                     Int32Unary::Cast(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::MachineIntegerType::UInt32,
                     ),
                     signed,
                 ));
-                self.close(vec![(unsigned, cast)]);
+                self.join(MergeRule::ReadTransport, (unsigned, cast));
                 continue;
             }
             // R-mem at 8, 16 and 128 bits: a signed read is the sign cast
@@ -1924,11 +1826,11 @@ impl TermClasses {
                         },
                         W::Bits128,
                     ));
-                    self.intern_node(Node::Apply(head, unsigned))
+                    self.apply(head, unsigned)
                 } else {
                     self.narrow_cast_node(from, to, unsigned, false)
                 };
-                self.close(vec![(signed, cast)]);
+                self.join(MergeRule::ReadTransport, (signed, cast));
                 continue;
             }
             // A read whose version is a call the caller kept the cell across
@@ -1942,61 +1844,13 @@ impl TermClasses {
                     continue;
                 };
                 let source = self.intern_selected_read(&source);
-                self.close(vec![(id, source)]);
+                self.join(MergeRule::ReadTransport, (id, source));
                 continue;
             }
-            if let Some((id, point, pointer, kind)) = self.pending_narrow_loads.pop() {
-                crate::instrumentation::record_deterministic_work(1);
-                #[cfg(any(test, feature = "test-support"))]
-                crate::kernel::mixed_read_names::observe(&point, &pointer, kind);
-                let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-                let address = self.read_address(address);
-                self.register_application(
-                    id,
-                    Application::NarrowLoad(point.congruence_read_key(), address, kind),
-                );
-                let bytes = if matches!(
-                    kind,
-                    crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8
-                ) {
-                    1
-                } else {
-                    2
-                };
-                self.pending_call_kept_reads
-                    .push((id, point, pointer, kind, bytes));
-                // Value equalities come from explicit producer equations.
-                continue;
-            }
-            let Some((id, point, pointer)) = self.pending_loads.pop() else {
+            let Some((id, point, pointer, kind)) = self.pending_scalar_reads.pop() else {
                 break;
             };
-            crate::instrumentation::record_deterministic_work(1);
-            // Integer reads use the same complete address application as
-            // pointer and uint64 reads. A checked equality between addresses
-            // must reindex this read even when no affine block relabel exists.
-            #[cfg(any(test, feature = "test-support"))]
-            crate::kernel::mixed_read_names::observe(
-                &point,
-                &pointer,
-                crate::kernel::LoadKind::Int32,
-            );
-            let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
-            let address = self.read_address(address);
-            self.register_application(
-                id,
-                Application::Int32Load(point.congruence_read_key(), address),
-            );
-            self.pending_call_kept_reads.push((
-                id,
-                point,
-                pointer,
-                crate::kernel::LoadKind::Int32,
-                4,
-            ));
-            // The store's explicit equation supplies a word read's value.
-            // Registering a read only establishes its address/state application;
-            // it must not import additional equalities from cached memory.
+            self.register_scalar_read(id, point, pointer, kind);
         }
         self.registering_dependencies = false;
         self.fire_queued_constructor_matches();
@@ -2055,7 +1909,7 @@ impl TermClasses {
 
     pub(super) fn machine_classes<const N: usize>(
         &mut self,
-        width: crate::kernel::CarrierWidth,
+        width: CarrierWidth,
         operands: [crate::kernel::MachineOperandView<'_>; N],
     ) -> [u64; N] {
         let ids = operands.map(|operand| self.intern_machine_operand(operand, width));
@@ -2073,11 +1927,11 @@ impl TermClasses {
 
     pub(super) fn add_machine_equality(
         &mut self,
-        width: crate::kernel::CarrierWidth,
+        width: CarrierWidth,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> bool {
         let [left, right] = self.machine_classes(width, operands);
-        left != right && self.close(vec![(left, right)])
+        left != right && self.join(MergeRule::MachineEquality, (left, right))
     }
 
     pub(super) fn scalar_class_root(&self, id: u64) -> u64 {
@@ -2085,7 +1939,7 @@ impl TermClasses {
     }
 
     pub(super) fn shared_int32_class(&mut self, term: &crate::kernel::KernelTerm) -> u64 {
-        let node = self.intern_shared_machine(term, crate::kernel::CarrierWidth::Bits32);
+        let node = self.intern_shared_machine(term, CarrierWidth::Bits32);
         self.register_pending_loads();
         self.root(node)
     }
@@ -2094,10 +1948,7 @@ impl TermClasses {
     /// Registered variables must follow their read before testing membership.
     fn scalar_atom(term: crate::kernel::MachineOperandView<'_>) -> Option<Node> {
         if let Some(bits) = term.written_word32() {
-            return Some(Node::Int32(MachineAtom::literal(
-                MachineIntegerType::Int32,
-                u128::from(bits),
-            )));
+            return Some(Node::literal(MachineIntegerType::Int32, u128::from(bits)));
         }
         let name = term.variable()?;
         if crate::kernel::is_load_variable(name) {
@@ -2107,10 +1958,13 @@ impl TermClasses {
             crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
             *name,
         );
-        Some(Node::Int32(MachineAtom::from_numeric_operand(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineOperandView::Shared(&root),
-        )))
+        Some(Node::Bits(
+            CarrierWidth::Bits32,
+            MachineAtom::from_numeric_operand(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Shared(&root),
+            ),
+        ))
     }
 
     pub(super) fn existing_scalar_atom(
@@ -2134,7 +1988,7 @@ impl TermClasses {
         lower: i64,
         upper: i64,
     ) {
-        let node = self.intern_machine_operand(term, crate::kernel::CarrierWidth::Bits32);
+        let node = self.intern_machine_operand(term, CarrierWidth::Bits32);
         self.register_pending_loads();
         let root = self.root(node);
         let previous = self
@@ -2176,9 +2030,11 @@ impl TermClasses {
         };
         if let Some((op, operand)) = unary {
             let operand = self.existing_scalar_atom(operand)?;
-            return Some(
-                operand.and_then(|operand| self.nodes.get(&Node::Int32Unary(op, operand)).copied()),
-            );
+            return Some(operand.and_then(|operand| {
+                self.nodes
+                    .get(&Node::App(Application::Int32Unary(op, operand)))
+                    .copied()
+            }));
         }
         let (format, op, [left, right]) = term.binary()?;
         if format.bits() != 32
@@ -2191,11 +2047,11 @@ impl TermClasses {
         let op = Int32Binary::other(format, op);
         let left = self.existing_scalar_atom(left)?;
         let right = self.existing_scalar_atom(right)?;
-        Some(
-            left.zip(right).and_then(|(left, right)| {
-                self.nodes.get(&Node::Int32Binary(op, left, right)).copied()
-            }),
-        )
+        Some(left.zip(right).and_then(|(left, right)| {
+            self.nodes
+                .get(&Node::App(Application::Int32Binary(op, left, right)))
+                .copied()
+        }))
     }
 
     pub(super) fn existing_int32_atom_equality(
@@ -2212,7 +2068,7 @@ impl TermClasses {
         // (for example, a wide cast round trip). Do not reject its missing
         // opaque endpoint before registering that explicit expression.
         for atom in [&left, &right] {
-            if let Node::Int32(value) = atom
+            if let Node::Bits(CarrierWidth::Bits32, value) = atom
                 && value.operand_view().written_word32().is_none()
                 && !self.nodes.contains_key(atom)
             {
@@ -2243,7 +2099,7 @@ impl TermClasses {
     ) -> bool {
         let left = self.shared_int32_class(left);
         let right = self.shared_int32_class(right);
-        left != right && self.close(vec![(left, right)])
+        left != right && self.join(MergeRule::WordIdentity, (left, right))
     }
 
     fn root(&self, mut id: u64) -> u64 {
@@ -2278,7 +2134,7 @@ impl TermClasses {
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
         self.register_pending_loads();
-        self.close(vec![(left_id, right_id)])
+        self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
 
     fn weight(&self, id: u64) -> usize {
@@ -2302,9 +2158,17 @@ impl TermClasses {
                 .unwrap_or_default();
             self.affine_applications
                 .insert(class, applications.with_value(id));
+            if self.address_nodes.contains(&id) && !self.affine_uses.contains_key(&class) {
+                self.affine_uses.insert(class, PersistentSet::default());
+            }
         }
+        let mut watch = affine && self.affine_uses.contains_key(&class);
+        let mut dependencies = Vec::new();
         for operand in application.operands() {
             let root = self.root(operand);
+            if watch {
+                watch = self.watch_affine_operand(id, class, root, &mut dependencies);
+            }
             if matches!(
                 application,
                 Application::Add(..)
@@ -2320,16 +2184,13 @@ impl TermClasses {
                 let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
                 self.constant_uses.insert(root, uses.with_value(id));
             }
-            if affine {
-                let uses = self.affine_uses.get(&root).cloned().unwrap_or_default();
-                self.affine_uses.insert(root, uses.with_value(id));
-            }
             let uses = self.uses.get(&root).cloned().unwrap_or_default();
             if !uses.contains(&id) {
                 self.uses.insert(root, uses.with_value(id));
                 self.class_links.set_weight(root, self.weight(root) + 1);
             }
         }
+        self.watch_affine_applications(dependencies);
         let mut pending = PendingUnions::default();
         self.reindex_application(id, &mut pending);
         self.close_pending(pending);
@@ -2368,13 +2229,7 @@ impl TermClasses {
         ) else {
             return;
         };
-        let (Some((left_variant, _)), Some((right_variant, _))) = (
-            self.constructor_heads.get(&left_head),
-            self.constructor_heads.get(&right_head),
-        ) else {
-            return;
-        };
-        if left_variant != right_variant {
+        if left_head != right_head {
             self.scalar_constant_conflict = true;
             return;
         }
@@ -2383,7 +2238,7 @@ impl TermClasses {
         }
         for (left, right) in left_fields.into_iter().zip(right_fields) {
             crate::instrumentation::record_deterministic_work(1);
-            pending.push((left, right));
+            pending.push(MergeRule::ConstructorField, (left, right));
             if let (
                 Some(Application::Apply(left_tag, left)),
                 Some(Application::Apply(right_tag, right)),
@@ -2391,7 +2246,7 @@ impl TermClasses {
                 && left_tag == right_tag
                 && self.argument_tags.contains(left_tag)
             {
-                pending.push((*left, *right));
+                pending.push(MergeRule::ConstructorField, (*left, *right));
             }
         }
     }
@@ -2406,7 +2261,7 @@ impl TermClasses {
             fields.push(*field);
             id = *head;
         }
-        let (_, arity) = self.constructor_heads.get(&id)?;
+        let arity = self.constructor_heads.get(&id)?;
         if fields.len() != *arity {
             return None;
         }
@@ -2447,7 +2302,8 @@ impl TermClasses {
                     crate::instrumentation::record_deterministic_work(1);
                     if let Some(link) = self.bool_cast_links.get(&self.root(*cast)).copied() {
                         let constant = if combined == 1 { link.one } else { link.zero };
-                        self.pending_cast_unions.push((*cast, constant));
+                        self.pending_cast_unions
+                            .push(MergeRule::BoolCast, (*cast, constant));
                     }
                 }
                 self.flush_cast_unions();
@@ -2465,7 +2321,8 @@ impl TermClasses {
             // Two casts in one class: `a as F == b as F` holds exactly when
             // `a` and `b` have the same truth.
             Some(link) if self.root(link.condition) != condition_root => {
-                self.pending_cast_unions.push((link.condition, condition));
+                self.pending_cast_unions
+                    .push(MergeRule::BoolCast, (link.condition, condition));
             }
             Some(_) => {}
             None => {
@@ -2487,8 +2344,12 @@ impl TermClasses {
             .with_value(cast);
         self.condition_casts.insert(condition_root, casts);
         match self.condition_truth.get(&condition_root).copied() {
-            Some(1) => self.pending_cast_unions.push((cast, one)),
-            Some(2) => self.pending_cast_unions.push((cast, zero)),
+            Some(1) => self
+                .pending_cast_unions
+                .push(MergeRule::BoolCast, (cast, one)),
+            Some(2) => self
+                .pending_cast_unions
+                .push(MergeRule::BoolCast, (cast, zero)),
             _ => {}
         }
         self.cast_value_truth(cast_root);
@@ -2534,11 +2395,8 @@ impl TermClasses {
     /// unequal to 0 makes `b` true, and unequal to 1 makes it false. `node`
     /// is a false equality's condition node; one lookup per operand.
     fn cast_disequality_truth(&mut self, node: u64) {
-        let Some(Application::Condition(
-            congruence::ConditionKind::Int32Eq | congruence::ConditionKind::UInt64Eq,
-            left,
-            right,
-        )) = self.applications.get(&node).copied()
+        let Some(Application::Condition(congruence::ConditionKind::MachineEq(_), left, right)) =
+            self.applications.get(&node).copied()
         else {
             return;
         };
@@ -2563,8 +2421,11 @@ impl TermClasses {
                 (left.condition, right.condition),
                 (right.condition, left.condition),
             ] {
-                let equality =
-                    self.intern_node(Node::Condition(congruence::ConditionKind::BoolEq, a, b));
+                let equality = self.intern_application(Application::Condition(
+                    congruence::ConditionKind::BoolEq,
+                    a,
+                    b,
+                ));
                 self.retain_condition_truth(equality, 2);
             }
         }
@@ -2575,14 +2436,14 @@ impl TermClasses {
             return;
         }
         let unions = std::mem::take(&mut self.pending_cast_unions);
-        self.close(unions);
+        self.close_pending(unions);
     }
 
     /// A class stores a narrow constant by its low bits. Interpret those bits
     /// at the cast's source format before selecting the destination class.
     fn unary_constant(&self, op: Int32Unary, operand: u64) -> Option<Node> {
         use crate::kernel::MachineIntegerType as M;
-        let word = |bits| Node::Int32(MachineAtom::literal(M::Int32, bits));
+        let word = |bits| Node::literal(M::Int32, bits);
         let Int32Unary::Cast(source, destination) = op else {
             return Some(word(u128::from(
                 !(*self.int32_constants.get(&operand)? as u32),
@@ -2597,8 +2458,8 @@ impl TermClasses {
             .expect("the selected bits fit their source width");
         let bits = value.convert_modulo(destination).bits();
         Some(match destination {
-            M::Int8 | M::UInt8 => Node::MachineNarrow(MachineAtom::literal(M::UInt8, bits)),
-            M::Int16 | M::UInt16 => Node::MachineNarrow(MachineAtom::literal(M::UInt16, bits)),
+            M::Int8 | M::UInt8 => Node::literal(M::UInt8, bits),
+            M::Int16 | M::UInt16 => Node::literal(M::UInt16, bits),
             M::Int32 | M::UInt32 => word(bits),
             _ => unreachable!("a word cast produces at most 32 bits"),
         })
@@ -2672,10 +2533,15 @@ impl TermClasses {
         {
             use congruence::ConditionKind::*;
             let truth = match kind {
-                Int32Eq | UInt64Eq | AddressEq | OffsetEq | AlgebraicEq | IntegerEq | BoolEq => {
-                    Some(1)
-                }
-                IntegerNe => Some(2),
+                MachineEq(_)
+                | AddressEq
+                | OffsetEq
+                | AlgebraicEq
+                | Integer(crate::kernel::IntegerComparisonOperator::Equal)
+                | BoolEq
+                | FloatIdentity(_)
+                | PointerEq => Some(1),
+                Integer(crate::kernel::IntegerComparisonOperator::NotEqual) => Some(2),
                 _ => None,
             };
             if let Some(truth) = truth {
@@ -2700,7 +2566,7 @@ impl TermClasses {
             && let Some(bytes) = i64::from(*value).checked_mul(width)
         {
             let constant = self.intern_node(Node::Constant(bytes));
-            pending.push((id, constant));
+            pending.push(MergeRule::ScaleConstant, (id, constant));
         }
         // Full-word equality selects the index value. Scaling is exact
         // offset arithmetic: preserve signedness and reject products outside
@@ -2715,7 +2581,7 @@ impl TermClasses {
             && let Some(bytes) = index.checked_mul(width)
         {
             let constant = self.intern_node(Node::Constant(bytes));
-            pending.push((id, constant));
+            pending.push(MergeRule::ScaleConstant, (id, constant));
         }
         // AddressOffset removes zero addends at construction. Retain
         // that identity when a selected scaled index learns zero later;
@@ -2725,18 +2591,18 @@ impl TermClasses {
         {
             let zero = self.root(zero);
             if left == zero {
-                pending.push_definition((id, right));
+                pending.push(MergeRule::OffsetDefinition, (id, right));
             } else if right == zero {
-                pending.push_definition((id, left));
+                pending.push(MergeRule::OffsetDefinition, (id, left));
             }
         }
         // The checking constructor removes a zero addend. Keep that same
         // equality on shared word nodes, including when an operand learns zero.
         if let Application::Int32Add(left, right) = signature {
             if self.int32_constants.get(&left) == Some(&0) {
-                pending.push((id, right));
+                pending.push(MergeRule::WordIdentity, (id, right));
             } else if self.int32_constants.get(&right) == Some(&0) {
-                pending.push((id, left));
+                pending.push(MergeRule::WordIdentity, (id, left));
             }
         }
         // Folding this sum wraps at 32 bits. C signed definedness remains
@@ -2748,11 +2614,8 @@ impl TermClasses {
             )
         {
             let value = left.wrapping_add(*right) as u32;
-            let constant = self.intern_node(Node::Int32(MachineAtom::literal(
-                MachineIntegerType::Int32,
-                value.into(),
-            )));
-            pending.push((id, constant));
+            let constant = self.intern_node(Node::literal(MachineIntegerType::Int32, value.into()));
+            pending.push(MergeRule::WordIdentity, (id, constant));
         }
         // Root-local identities formerly supplied by the boxed checking
         // constructors. Each firing reads the two selected operand summaries;
@@ -2780,29 +2643,25 @@ impl TermClasses {
                 _ => None,
             };
             if let Some(other) = identity {
-                pending.push((id, other));
+                pending.push(MergeRule::WordIdentity, (id, other));
             } else if let Some(value) = constant {
-                let other = self.intern_node(Node::Int32(MachineAtom::literal(
-                    MachineIntegerType::Int32,
-                    value.into(),
-                )));
-                pending.push((id, other));
+                let other =
+                    self.intern_node(Node::literal(MachineIntegerType::Int32, value.into()));
+                pending.push(MergeRule::WordIdentity, (id, other));
             }
             if let (Some(a), Some(b)) = (a, b)
                 && let Some(value) = operation.evaluate_word32(format, a, b)
             {
-                let literal = self.intern_node(Node::Int32(MachineAtom::literal(
-                    MachineIntegerType::Int32,
-                    value.into(),
-                )));
-                pending.push((id, literal));
+                let literal =
+                    self.intern_node(Node::literal(MachineIntegerType::Int32, value.into()));
+                pending.push(MergeRule::WordIdentity, (id, literal));
             }
         }
         if let Application::Int32Unary(op, value) = signature
             && let Some(node) = self.unary_constant(op, value)
         {
             let literal = self.intern_node(node);
-            pending.push((id, literal));
+            pending.push(MergeRule::WordIdentity, (id, literal));
         }
         if let Application::UInt64Binary(op, left, right) = signature
             && let (Some(a), Some(b)) = (
@@ -2821,11 +2680,9 @@ impl TermClasses {
                 UInt64Binary::Xor => Some(a ^ b),
             };
             if let Some(value) = value {
-                let literal = self.intern_node(Node::UInt64(MachineAtom::literal(
-                    MachineIntegerType::UInt64,
-                    value.into(),
-                )));
-                pending.push((id, literal));
+                let literal =
+                    self.intern_node(Node::literal(MachineIntegerType::UInt64, value.into()));
+                pending.push(MergeRule::WordIdentity, (id, literal));
             }
         }
         // A widening of a 32-bit class that holds a constant is that
@@ -2838,11 +2695,8 @@ impl TermClasses {
             && let Some(value) = self.int32_constants.get(&operand).copied()
             && let Some(bits) = machine_relations::widened_word32_constant(op, value)
         {
-            let literal = self.intern_node(Node::UInt64(MachineAtom::literal(
-                MachineIntegerType::UInt64,
-                bits.into(),
-            )));
-            pending.push((id, literal));
+            let literal = self.intern_node(Node::literal(MachineIntegerType::UInt64, bits.into()));
+            pending.push(MergeRule::WordIdentity, (id, literal));
         }
         // An Integer observation of a machine class holding a constant joins
         // that canonical Integer literal on demand, without eagerly interning
@@ -2865,12 +2719,12 @@ impl TermClasses {
                 self.record_integer_unit_literal(literal, unit);
             }
             if self.root(id) != self.root(literal) {
-                pending.push((id, literal));
+                pending.push(MergeRule::IntegerIdentity, (id, literal));
             }
         }
         if let Some(other) = self.signatures.get(&signature) {
             if *other != id {
-                pending.push((id, *other));
+                pending.push(MergeRule::Congruence, (id, *other));
             }
         } else {
             self.signatures.insert(signature, id);
@@ -2879,48 +2733,27 @@ impl TermClasses {
         self.relate_machine_application(id);
     }
 
-    fn close(&mut self, pending: Vec<(u64, u64)>) -> bool {
-        self.close_with_affine_definition(pending, false)
-    }
-
-    fn close_with_affine_definition(
-        &mut self,
-        pending: Vec<(u64, u64)>,
-        affine_definition: bool,
-    ) -> bool {
-        let last = pending.len().checked_sub(1);
-        self.close_pending(PendingUnions(
-            pending
-                .into_iter()
-                .enumerate()
-                .map(|(index, (left, right))| {
-                    (left, right, affine_definition && Some(index) == last)
-                })
-                .collect(),
-        ))
+    fn join(&mut self, rule: MergeRule, pair: (u64, u64)) -> bool {
+        let mut pending = PendingUnions::default();
+        pending.push(rule, pair);
+        self.close_pending(pending)
     }
 
     fn close_pending(&mut self, mut pending: PendingUnions) -> bool {
         let mut changed = false;
         let was_closing = std::mem::replace(&mut self.closing, true);
         loop {
-            pending.0.extend(
-                self.pending_cast_unions
-                    .drain(..)
-                    .map(|(left, right)| (left, right, false)),
-            );
-            let Some((left, right, definitional)) = pending.0.pop() else {
+            pending.append(&mut self.pending_cast_unions);
+            let Some((left, right, rule)) = pending.pop() else {
                 if !self.pending_machine_relations.is_empty() && !self.relating_machine_terms {
                     self.fire_machine_relation(&mut pending);
-                    continue;
-                }
-                if let Some((left, right)) = self.pending_pointer_joins.pop() {
-                    self.join_pointer_components(&left, &right, &mut pending);
                     continue;
                 }
                 break;
             };
             crate::instrumentation::record_deterministic_work(1);
+            #[cfg(test)]
+            self.sorts.check(rule, left, right);
             let mut kept = self.root(left);
             let mut moved = self.root(right);
             if kept == moved {
@@ -2933,7 +2766,11 @@ impl TermClasses {
                 .nodes
                 .get(&Node::Constant(0))
                 .is_some_and(|zero| self.root(*zero) == moved);
-            let non_affine = (!definitional && !self.address_nodes.contains(&kept))
+            let definition = rule.is_definition() || self.address_nodes.contains(&kept);
+            if definition {
+                self.watch_affine_definition(kept, moved);
+            }
+            let non_affine = !definition
                 || self.non_affine_classes.contains(&kept)
                 || self.non_affine_classes.contains(&moved);
             if non_affine {
@@ -2946,12 +2783,11 @@ impl TermClasses {
             }
             if let Some(value) = self.pointer_values.get(&moved).cloned() {
                 self.pointer_values.remove(&moved);
-                // Two complete pointer values in one class are one value:
-                // their provenance, bounds and address are equal too, as for
-                // a stated pointer equality. Injectivity of a constructor
-                // over a pointer field reaches the components this way.
-                if let Some(previous) = self.pointer_values.get(&kept).cloned() {
-                    self.pending_pointer_joins.push((previous, value.clone()));
+                // Structured block-relative addresses also feed the affine
+                // index. Constructor projection handles all value fields.
+                if let Some(previous) = self.pointer_values.get(&kept) {
+                    self.pointer_address_merges
+                        .push_back((previous.address().clone(), value.address().clone()));
                 }
                 self.retain_pointer_value(kept, value);
             }
@@ -3041,7 +2877,7 @@ impl TermClasses {
                 match self.bool_cast_links.get(&kept).copied() {
                     Some(kept_link) => self
                         .pending_cast_unions
-                        .push((kept_link.condition, link.condition)),
+                        .push(MergeRule::BoolCast, (kept_link.condition, link.condition)),
                     None => {
                         self.bool_cast_links.insert(kept, link);
                     }
@@ -3490,6 +3326,26 @@ mod tests {
     }
 
     #[test]
+    fn a_late_address_links_existing_dependencies_and_finds_a_prior_alias() {
+        let base = Address::symbolic(Variable(895_060)).base.clone();
+        let child = var(895_061);
+        let parent = add(child.clone(), var(895_062));
+        let outer = add(parent.clone(), var(895_063));
+        let mut graph = TermClasses::default();
+        graph.intern(&outer);
+        let child_id = graph.intern(&child);
+        assert!(!graph.affine_uses.contains_key(&child_id));
+        let mut early = graph.clone();
+        early.add_equality(&child, &var(895_064));
+        early.address(base.clone(), outer.clone());
+        assert!(!early.affine_addresses_complete(&base));
+        graph.address(base.clone(), outer);
+        assert!(graph.affine_addresses_complete(&base));
+        graph.add_equality(&child, &var(895_064));
+        assert!(!graph.affine_addresses_complete(&base));
+    }
+
+    #[test]
     fn offset_equality_is_transitive_symmetric_and_branch_local() {
         let (a, b, c) = (var(1), var(2), var(3));
         let mut parent = EqualityGraph::default();
@@ -3639,7 +3495,7 @@ mod tests {
         let mut classes = TermClasses::default();
         assert!(!classes.pointer_values_equal(&dynamic, &four));
         classes.add_machine_equality(
-            crate::kernel::CarrierWidth::Bits32,
+            CarrierWidth::Bits32,
             [t::view(&width), t::view(&t::int32_literal(4))],
         );
         assert!(classes.pointer_values_equal(&dynamic, &four));

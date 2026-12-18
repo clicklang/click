@@ -72,7 +72,9 @@ impl ProgramValue {
                 let arguments = if let Some(application) = root.captured_machine_application() {
                     application.arguments()
                 } else {
-                    selected = KernelTermExport::default().machine_call_arguments(arguments);
+                    selected = KernelTermExport::default()
+                        .machine_call_arguments(arguments)
+                        .ok()?;
                     &selected
                 };
                 let key = ExactWrittenKey::mixed_call(name, arguments)?;

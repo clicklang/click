@@ -27,6 +27,7 @@ impl BooleanStorageKey {
             return match root.node() {
                 KernelTermNode::Variable(_)
                 | KernelTermNode::ImportedScalar(_)
+                | KernelTermNode::If { .. }
                 | KernelTermNode::Match(_) => root.scalar_storage_key().into_boolean(),
                 KernelTermNode::NativeDescriptor(_)
                 | KernelTermNode::ObservedArgument(_)
@@ -259,6 +260,9 @@ pub(in crate::kernel) enum ProgramStorageKey {
     Algebraic(AlgebraicStorageKey),
     Void,
     PointerInteger(Arc<PointerIntegerStorageKey>),
+    /// Guarded pointer arguments have no selected address. Reuse the
+    /// typed comparison's iterative key for both arms and their guard.
+    PointerChoice(ProgramType, ConditionStorageKey),
 }
 
 /// The complete word keeps the C numeric carrier, pointer identity, and tag.
@@ -348,6 +352,9 @@ impl ProgramStorageKey {
         }
         match (root.ty(), root.node()) {
             (KernelType::Algebraic(_), _) => Self::Algebraic(algebraic_for_root(root)),
+            _ if let Some(ty) = root.pointer_choice_type() => {
+                Self::PointerChoice(ty, root.condition_storage_key())
+            }
             (_, KernelTermNode::ProgramParameter { operand }) => {
                 Self::Algebraic(algebraic_for_root(operand))
             }
@@ -397,6 +404,7 @@ impl ProgramStorageKey {
             Self::Boolean(_) => 2,
             Self::Pointer(_) => 15,
             Self::Algebraic(_) => 16,
+            Self::PointerChoice(..) => 17,
             Self::Scalar(ty, _) => scalar_carrier_rank(*ty),
             Self::PointerInteger(_) => 0,
             Self::Void => 1,
@@ -431,6 +439,7 @@ impl Hash for ProgramStorageKey {
             Self::Pointer(key) => key.hash(state),
             Self::Algebraic(key) => key.hash(state),
             Self::PointerInteger(word) => word.hash(state),
+            Self::PointerChoice(ty, choice) => (ty, choice).hash(state),
             Self::Void => (),
         }
     }
@@ -452,6 +461,7 @@ impl Ord for ProgramStorageKey {
                 (Self::Pointer(a), Self::Pointer(b)) => a.cmp(b),
                 (Self::Algebraic(a), Self::Algebraic(b)) => a.cmp(b),
                 (Self::PointerInteger(a), Self::PointerInteger(b)) => a.cmp(b),
+                (Self::PointerChoice(at, a), Self::PointerChoice(bt, b)) => (at, a).cmp(&(bt, b)),
                 (Self::Void, Self::Void) => Ordering::Equal,
                 _ => unreachable!("same program value rank"),
             })

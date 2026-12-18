@@ -32,12 +32,14 @@ impl RetainedBool {
 
     /// The Boolean word whose root is `root` exactly as given: a byte-sized
     /// machine root (an unselected read refused), a Boolean cast, or a
-    /// Boolean match. Unlike [`Self::from_rewritten_root`], a literal keeps
+    /// Boolean match or conditional. Unlike [`Self::from_rewritten_root`], a literal keeps
     /// its bits, so two distinct canonical roots stay distinct.
     pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         let admitted = match root.node() {
             KernelTermNode::BoolCast { .. } => true,
-            KernelTermNode::Match(_) if root.ty() == &KernelType::Program(ProgramType::Bool) => {
+            KernelTermNode::Match(_) | KernelTermNode::If { .. }
+                if root.ty() == &KernelType::Program(ProgramType::Bool) =>
+            {
                 true
             }
             KernelTermNode::MemoryLoad { .. } => {
@@ -71,9 +73,12 @@ impl RetainedBool {
         Self::from_root(root)
     }
 
-    pub(in crate::kernel) fn from_match(root: &KernelTerm) -> Option<Self> {
+    pub(in crate::kernel) fn from_control_flow(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(ProgramType::Bool)
-            && matches!(root.node(), KernelTermNode::Match(_)))
+            && matches!(
+                root.node(),
+                KernelTermNode::Match(_) | KernelTermNode::If { .. }
+            ))
         .then(|| Self::from_root(root.clone()))
     }
 

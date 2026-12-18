@@ -10,10 +10,7 @@
 //! Nothing is scanned: a union folds the smaller waiting set into the larger.
 use super::TermClasses;
 use crate::kernel::equality_graph::AlgebraicOperand;
-use crate::kernel::{
-    AlgebraicTermNode, CarrierWidth as W, KernelTerm, KernelTermExport, KernelTermNode,
-    StoredAlgebraicTerm,
-};
+use crate::kernel::{CarrierWidth as W, KernelTerm, KernelTermNode, StoredAlgebraicTerm};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::sync::Arc;
 
@@ -21,61 +18,54 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum MatchCarrier {
     Machine(W),
+    Float,
     Integer,
     Algebraic,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct ConstructorMatches {
-    /// A waiting match by its node: its retained form and carrier.
-    matches: PersistentMap<u64, (KernelTerm, MatchCarrier)>,
+    /// The producer and result carrier until a witness selects an arm.
+    /// A completed entry prevents firing again for an alpha-renamed term.
+    matches: PersistentMap<u64, Option<(KernelTerm, MatchCarrier)>>,
     /// The matches waiting on each scrutinee class.
     waiting: PersistentMap<u64, PersistentSet<u64>>,
-    /// Matches interned but not yet filed under their scrutinee's class.
-    registrations: Vec<(u64, KernelTerm, MatchCarrier)>,
     /// Matches whose scrutinee's class holds this constructor.
     firings: Vec<(u64, Arc<StoredAlgebraicTerm>)>,
     firing: bool,
 }
 
 impl TermClasses {
-    /// File the match `term`, interned as `node` at `carrier`, once the
-    /// current interning ends.
-    pub(super) fn queue_constructor_match(
+    /// The binder traversal already registered this selected scrutinee.
+    /// Only arm evaluation is deferred until outside the union worklist.
+    pub(super) fn index_constructor_match(
         &mut self,
         node: u64,
-        term: KernelTerm,
+        term: &KernelTerm,
         carrier: MatchCarrier,
+        scrutinee_node: u64,
     ) {
         if self.constructor_matches.matches.contains_key(&node) {
             return;
         }
-        self.constructor_matches
-            .registrations
-            .push((node, term, carrier));
-    }
-
-    /// File one queued match under its scrutinee's class. Returns false when
-    /// none is queued.
-    pub(super) fn register_queued_constructor_match(&mut self) -> bool {
-        let Some((node, term, carrier)) = self.constructor_matches.registrations.pop() else {
-            return false;
-        };
-        crate::instrumentation::record_deterministic_work(1);
         let KernelTermNode::Match(matched) = term.node() else {
-            return true;
+            unreachable!("match registration")
         };
-        let Ok(scrutinee) = KernelTermExport::default().algebraic(&matched.arguments[0]) else {
-            return true;
-        };
-        let scrutinee_node = self.intern_algebraic(&scrutinee);
-        if matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. }) {
-            self.retain_algebraic_constructor(scrutinee_node, scrutinee.into());
+        let scrutinee = &matched.arguments[0];
+        if matches!(scrutinee.node(), KernelTermNode::Constructor(_)) {
+            self.retain_algebraic_constructor(
+                scrutinee_node,
+                StoredAlgebraicTerm::from_root(scrutinee.clone()).expect("algebraic scrutinee"),
+            );
         }
         let class = self.root(scrutinee_node);
         self.constructor_matches
             .matches
-            .insert(node, (term.clone(), carrier));
+            .insert(node, Some((term.clone(), carrier)));
+        if let Some(witness) = self.algebraic_constructors.get(&class).cloned() {
+            self.constructor_matches.firings.push((node, witness));
+            return;
+        }
         let waiting = self
             .constructor_matches
             .waiting
@@ -85,10 +75,6 @@ impl TermClasses {
         self.constructor_matches
             .waiting
             .insert(class, waiting.with_value(node));
-        if let Some(witness) = self.algebraic_constructors.get(&class).cloned() {
-            self.constructor_matches.firings.push((node, witness));
-        }
-        true
     }
 
     /// Record `witness`, a constructor, as the witness of `node`'s class when
@@ -109,13 +95,12 @@ impl TermClasses {
         let Some(waiting) = self.constructor_matches.waiting.get(&class).cloned() else {
             return;
         };
+        self.constructor_matches.waiting.remove(&class);
         for node in waiting.iter() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.constructor_matches.matches.contains_key(node) {
-                self.constructor_matches
-                    .firings
-                    .push((*node, witness.clone()));
-            }
+            self.constructor_matches
+                .firings
+                .push((*node, witness.clone()));
         }
     }
 
@@ -160,28 +145,26 @@ impl TermClasses {
         self.constructor_matches.firing = true;
         while let Some((node, witness)) = self.constructor_matches.firings.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            let Some((term, carrier)) = self.constructor_matches.matches.get(&node).cloned() else {
+            let Some(Some((term, carrier))) = self.constructor_matches.matches.get(&node).cloned()
+            else {
                 continue;
             };
-            self.constructor_matches.matches.remove(&node);
+            self.constructor_matches.matches.insert(node, None);
             let Some(arm) = taken_arm(&term, &witness) else {
                 continue;
             };
             let arm_node = match carrier {
-                MatchCarrier::Machine(width) => Some(self.intern_shared_machine(&arm, width)),
-                MatchCarrier::Integer => KernelTermExport::default()
-                    .integer(&arm)
-                    .ok()
-                    .map(|value| self.intern_shared_integer(&value)),
+                MatchCarrier::Machine(width) => self.intern_shared_machine(&arm, width),
+                MatchCarrier::Float => self.intern_float(&arm),
+                MatchCarrier::Integer => {
+                    self.intern_shared_integer(&crate::kernel::SharedIntegerTerm::from_root(arm))
+                }
                 MatchCarrier::Algebraic => {
-                    Some(self.intern_algebraic_operand(AlgebraicOperand::Root(&arm)))
+                    self.intern_algebraic_operand(AlgebraicOperand::Root(&arm))
                 }
             };
-            let Some(arm_node) = arm_node else {
-                continue;
-            };
             self.register_pending_loads();
-            self.close(vec![(node, arm_node)]);
+            self.join(super::MergeRule::MatchArm, (node, arm_node));
         }
         self.constructor_matches.firing = false;
     }

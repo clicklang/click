@@ -7,7 +7,9 @@ fn selected_call_arguments(root: &KernelTerm, expected: &str) -> Vec<PureFunctio
     };
     assert_eq!(name, expected);
     let before = KernelTermExport::machine_export_count();
-    let selected = KernelTermExport::default().machine_call_arguments(arguments);
+    let selected = KernelTermExport::default()
+        .machine_call_arguments(arguments)
+        .unwrap();
     assert_eq!(KernelTermExport::machine_export_count(), before);
     selected
 }
@@ -589,7 +591,9 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         if warm {
             let identity = imported.machine_call_identity().unwrap();
             assert_eq!(identity, application.identity());
-            let arguments = KernelTermExport::default().machine_call_arguments(imported.children());
+            let arguments = KernelTermExport::default()
+                .machine_call_arguments(imported.children())
+                .unwrap();
             assert!(matches!(
                 arguments.as_slice(),
                 [PureFunctionArgument::SharedMachine(_)]
@@ -866,7 +870,9 @@ fn algebraic_call_arguments_keep_their_root_until_a_reader_asks() {
     };
     let root = KernelTermImport::for_exact_field_inputs().algebraic(&written);
     let before = crate::omt_census::conversion_count();
-    let arguments = KernelTermExport::default().machine_call_arguments(std::slice::from_ref(&root));
+    let arguments = KernelTermExport::default()
+        .machine_call_arguments(std::slice::from_ref(&root))
+        .unwrap();
     assert_eq!(crate::omt_census::conversion_count(), before);
     let [PureFunctionArgument::Algebraic(argument)] = arguments.as_slice() else {
         panic!("an algebraic argument: {arguments:?}");
