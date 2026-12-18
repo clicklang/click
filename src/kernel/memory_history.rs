@@ -7653,11 +7653,6 @@ mod opaque_pointer_frame_tests {
             let ExpressionOutcome::Value(ProgramValue::Pointer(value)) = &path.outcome else {
                 panic!("pointer observation")
             };
-            crate::kernel::eval::typed_reads::record_at(
-                &state.program_point(),
-                field,
-                &ProgramValue::Pointer(value.clone()),
-            );
             value.clone()
         };
         let before_value = observe(&entry);
@@ -7838,7 +7833,6 @@ mod opaque_pointer_frame_tests {
     #[test]
     fn copied_pointer_value_uses_explicit_whole_header_separation() {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = crate::kernel::TransportReadScope::enter();
         let header = Address::symbolic(Variable(9_880_420));
         let field = header.clone().offset_by_bytes(8);
         let buffer = Address::symbolic(Variable(9_880_421));

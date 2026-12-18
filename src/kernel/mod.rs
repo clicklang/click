@@ -35,8 +35,7 @@ mod equality_graph;
 mod eval;
 mod execution_value;
 pub use eval::typed_reads::{
-    FieldScope as TransportFieldScope, ReadScope as TransportReadScope,
-    record_field as record_transport_field,
+    FieldScope as TransportFieldScope, record_field as record_transport_field,
 };
 pub use execution_value::{ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 pub use execution_value::{RetainedProgramValue, storage_keys::ScalarStorageKey};

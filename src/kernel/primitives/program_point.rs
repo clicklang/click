@@ -3348,6 +3348,13 @@ impl ProgramPoint {
         let (other_arena, other_id) = other.seen_memory_arena_id();
         arena == other_arena && id > other_id
     }
+
+    /// True when both points see one interned memory state: equal arena
+    /// identities, compared without a lookup. Memories interned in different
+    /// arenas compare unequal even when their contents agree.
+    pub(crate) fn sees_the_memory_of(&self, other: &Self) -> bool {
+        self.seen_memory_arena_id() == other.seen_memory_arena_id()
+    }
 }
 
 #[cfg(test)]

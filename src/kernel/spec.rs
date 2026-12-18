@@ -7987,8 +7987,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 } else {
                     None
                 };
-                let observation = crate::kernel::eval::typed_reads::is_active()
-                    .then(|| (read_point.clone(), pointer.clone()));
                 if *exact || version.is_some() {
                     let path = match version {
                         Some(version) => crate::kernel::eval::evaluate_retained_indexed_read(
@@ -8012,13 +8010,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     } else {
                         path
                     };
-                    if let Some((point, address)) = observation
-                        && let ExpressionOutcome::Value(value) = &path.outcome
-                    {
-                        crate::kernel::eval::typed_reads::record_execution_at(
-                            &point, &address, value,
-                        );
-                    }
                     if value_type.is_pointer() {
                         path = path.map_value(SpecValue::retain_pointer_result);
                     }
@@ -8050,12 +8041,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         assumptions,
                     )
                 };
-                if let Some((point, address)) = observation
-                    && let [read] = read_paths.as_slice()
-                    && let ExpressionOutcome::Value(value) = &read.outcome
-                {
-                    crate::kernel::eval::typed_reads::record_at(&point, &address, value);
-                }
                 paths.extend(spec_value_paths_in(read_paths, budget));
             }
             paths

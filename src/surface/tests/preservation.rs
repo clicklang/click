@@ -2011,6 +2011,23 @@ fn a_region_that_makes_no_transition_is_named_by_its_exit() {
     );
 }
 
+/// Preservation reads both endpoint values from the goal term, so how the
+/// goal names the entry value does not matter. Nothing writes before
+/// statement 1, so `old(g[0])` and the region-entry read lower to the same
+/// term and `close()` proves the goal under either spelling.
+#[test]
+fn preservation_does_not_depend_on_how_the_goal_names_the_entry_value() {
+    let (source, programs) =
+        mdtest_sources("mdtests/return_proofs_retain_definedness_without_resource_rewrites.md");
+    let programs = crate::source::source_refs(&programs);
+    let written = "g[0] == at(statement(1).region(1).entry, g[0])";
+    assert_eq!(source.matches(written).count(), 2);
+    let respelled = source.replace(written, "g[0] == old(g[0])");
+    for proof in [&source, &respelled] {
+        verify_c_sources(proof, &programs).unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
 #[test]
 fn interior_read_expands_to_a_replayable_cell_restriction() {
     let (source, files) =

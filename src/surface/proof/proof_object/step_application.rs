@@ -743,7 +743,6 @@ impl<'a> Proof<'a> {
         )) {
             regions.push(region.clone());
         }
-        let _reads = crate::kernel::TransportReadScope::enter();
         let fields = crate::kernel::TransportFieldScope::enter();
         self.lower_surface_proposition_direct(target, "frame goal")
             .ok()?;

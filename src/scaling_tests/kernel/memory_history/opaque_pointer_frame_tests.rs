@@ -143,7 +143,6 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
 fn copied_pointer_frames_ignore_unrelated_separations() {
     let costs = [16u64, 64, 256, 1024].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = crate::kernel::TransportReadScope::enter();
         let separation = |a: Address, a_words: u32, b: Address| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(
                 crate::kernel::test_terms::int32_literal_range(a, 0, a_words),

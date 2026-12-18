@@ -511,18 +511,15 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
 }
 
 #[test]
-fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() {
+fn selected_machine_call_values_keep_the_producer_when_retained() {
     use crate::kernel::ExecutionValue;
-    use crate::kernel::eval::typed_reads::{ReadScope, ReadType, get_at, record_execution_at};
 
     let _session = crate::kernel::VerificationSession::enter();
-    let _observations = ReadScope::enter();
     let point = crate::kernel::ExecutionState::new()
         .begin_function_entry_memory()
         .program_point();
     let entry = point.clone().for_exact_read();
     let cell = Address::symbolic(Variable(1_008_571));
-    let result_cell = Address::symbolic(Variable(1_008_572));
     let format = MachineIntegerType::UInt16;
     let read = roots::read_root(format, entry.clone(), cell.clone(), LoadKind::UInt16);
     let call = KernelTerm::written_word_call(
@@ -552,8 +549,7 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
     let descriptor = KernelTerm::written_call_argument(&application, 0);
     let value = ExecutionValue::from(descriptor.clone());
     let exports = KernelTermExport::machine_export_count();
-    record_execution_at(&point, &result_cell, &value);
-    let selected = get_at(&point, &result_cell, ReadType::Integer(format)).unwrap();
+    let selected = crate::kernel::RetainedProgramValue::from(value).numeric_value();
     assert_eq!(selected.root(), Some(&descriptor));
     let (actual_format, MachineOperandView::Shared(root)) =
         selected.value().written_machine().unwrap();
