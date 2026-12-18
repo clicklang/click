@@ -6,6 +6,34 @@ use super::*;
 use crate::kernel::test_terms::{binary, int32_var, integer_observation, uint64_literal};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
+/// An undecided guard still pays for only one Boolean decision. Its
+/// negative arm needs just the independent exact lookup.
+#[test]
+fn undecided_branches_share_one_decision() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::test_terms::root_condition::int32_equal;
+    let _session = VerificationSession::enter();
+    let context = PureFactContext::new();
+    for size in [2, 4, 8] {
+        let mut actual = 0;
+        let mut exact = 0;
+        for i in 0..size {
+            let positive = Proposition::condition_is(
+                int32_equal(int32_var(Variable(1)), int32_var(Variable(i + 2))),
+                true,
+            );
+            let negative = Proposition::Not(Box::new(positive.clone()));
+            let mut lookup = branch_fact_lookup(&context);
+            assert!(!lookup(&positive));
+            let (known, work) = measure_deterministic_work(|| lookup(&negative));
+            assert!(!known);
+            actual += work;
+            exact += measure_deterministic_work(|| context.proves_exact(&negative)).1;
+        }
+        assert_eq!(actual, exact, "size {size}");
+    }
+}
+
 #[test]
 fn enumerate_equality_leaf_lookup_is_independent_of_ambient_facts() {
     let equality = |a, b| {

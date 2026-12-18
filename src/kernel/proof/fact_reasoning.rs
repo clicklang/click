@@ -2378,6 +2378,33 @@ pub fn fact_conflicts_with_assumptions(fact: &Proposition, assumptions: &PureFac
 #[cfg(test)]
 mod tests {
     #[test]
+    fn branch_lookup_preserves_each_spelling_and_operand() {
+        use super::*;
+        use crate::kernel::test_terms::{int32_var, root_condition::int32_equal};
+        let _session = VerificationSession::enter();
+        let condition = int32_equal(int32_var(Variable(1)), int32_var(Variable(2)));
+        let positive = Proposition::condition_is(condition.clone(), true);
+        let negative = Proposition::Not(Box::new(positive.clone()));
+        let inverted = Proposition::condition_is(condition, false);
+        let other = Proposition::condition_is(StoredConditionTerm::constant(true), true);
+        for facts in [
+            vec![],
+            vec![positive.clone()],
+            vec![negative.clone()],
+            vec![inverted.clone()],
+            vec![positive.clone(), negative.clone()],
+        ] {
+            let context = facts
+                .into_iter()
+                .fold(PureFactContext::new(), PureFactContext::assume_proposition);
+            let mut lookup = branch_fact_lookup(&context);
+            for fact in [&positive, &negative, &inverted, &other, &negative] {
+                assert_eq!(lookup(fact), holds_by_lookup_or_decision(&context, fact));
+            }
+        }
+    }
+
+    #[test]
     fn constant_comparison_subject_keeps_calls_and_conversions_on_their_producers() {
         use super::*;
         use crate::kernel::test_terms::{int32_literal, int32_variable};
@@ -5135,19 +5162,36 @@ mod index_sum_offset_tests {
 
 /// Decide the supplied proposition without premise discovery.
 pub fn holds_by_lookup_or_decision(context: &PureFactContext, proposition: &Proposition) -> bool {
-    if context.proves_exact(proposition) {
-        return true;
-    }
-    match proposition {
-        Proposition::ConditionIs(condition, value) => {
-            context.decide_boolean_operand(condition.producer_view()) == Some(*value)
+    branch_fact_lookup(context)(proposition)
+}
+
+/// Check the alternatives of one split in a fixed context. Exact evidence
+/// belongs to each spelling separately. A Boolean decision (even unknown)
+/// belongs to the underlying operand and can serve either polarity.
+pub fn branch_fact_lookup(context: &PureFactContext) -> impl FnMut(&Proposition) -> bool + '_ {
+    let mut last = None;
+    move |proposition| {
+        if context.proves_exact(proposition) {
+            return true;
         }
-        Proposition::Not(body) => matches!(
-            body.as_ref(),
-            Proposition::ConditionIs(condition, value)
-                if context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
-        ),
-        _ => false,
+        let (body, negated) = match proposition {
+            Proposition::Not(body) => (body.as_ref(), true),
+            other => (other, false),
+        };
+        let Proposition::ConditionIs(condition, value) = body else {
+            return false;
+        };
+        let view = condition.producer_view();
+        let id = view.root().id();
+        let decision = match last {
+            Some((previous, decision)) if previous == id => decision,
+            _ => {
+                let decision = context.decide_boolean_operand(view);
+                last = Some((id, decision));
+                decision
+            }
+        };
+        decision == Some(*value ^ negated)
     }
 }
 
