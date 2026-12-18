@@ -569,7 +569,7 @@ pub(crate) fn allow_cross_arena_loads() -> impl Drop {
 }
 
 /// How many loads are interned.
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
 pub(crate) fn interned_load_count() -> usize {
     LOAD_INTERNER.with(|interner| interner.borrow().len())
 }
