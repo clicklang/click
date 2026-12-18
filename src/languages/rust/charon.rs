@@ -3321,32 +3321,18 @@ impl BodyAdapter<'_, '_> {
                 }
                 // A Rust core method the library specifies calls its
                 // external function, whose contract is the library's.
-                let core_method = match self.adapter.core_method_call(callee, ptr, call)? {
-                    Some(function) => Some(function),
-                    None => match self.adapter.unwrap_method_call(callee, ptr, call)? {
-                        Some(function) => Some(function),
-                        None => match self.adapter.slice_method_call(callee, ptr, call)? {
-                            Some(function) => Some(function),
-                            None if let Some(function) =
-                                self.adapter.str_method_call(callee, ptr, call)? =>
-                            {
-                                Some(function)
-                            }
-                            None if let Some(function) =
-                                self.adapter.slice_split_at_call(callee, ptr, call)? =>
-                            {
-                                Some(function)
-                            }
-                            None => {
-                                match self.adapter.option_take_method_call(callee, ptr, call)? {
-                                    Some(function) => Some(function),
-                                    None => self.adapter.vec_method_call(callee, ptr, call)?,
-                                }
-                            }
-                        },
-                    },
-                };
-                if let Some(function) = core_method {
+                for recognize in [
+                    Adapter::core_method_call,
+                    Adapter::unwrap_method_call,
+                    Adapter::slice_method_call,
+                    Adapter::str_method_call,
+                    Adapter::slice_split_at_call,
+                    Adapter::option_take_method_call,
+                    Adapter::vec_method_call,
+                ] {
+                    let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
+                        continue;
+                    };
                     let a::PlaceKind::Local(destination) = call.dest.kind else {
                         return Err(unsupported("projected call destination"));
                     };

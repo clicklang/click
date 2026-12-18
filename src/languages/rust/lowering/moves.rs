@@ -159,6 +159,15 @@ pub(super) fn lower(
         .chain(&mir.locals)
         .map(|local| (&local.name, &local.value_type))
         .collect();
+    let iterator_payload = |name: Option<&MirLocalId>, error: &'static str| {
+        name.map(|name| {
+            local_types
+                .get_key_value(name)
+                .map(|(&id, &ty)| (id, ty))
+                .ok_or(error)
+        })
+        .transpose()
+    };
     for (name, last_use) in super::super::charon::scalar_expression_operands(mir, &loop_tests) {
         cx.scalar_operands
             .insert(name, (cx.result_step(), last_use));
@@ -905,15 +914,8 @@ pub(super) fn lower(
                     payload,
                     taken,
                 } => {
-                    let payload = payload
-                        .as_ref()
-                        .map(|name| {
-                            local_types
-                                .get(name)
-                                .map(|ty| (name, *ty))
-                                .ok_or("unknown Rust slice iterator payload")
-                        })
-                        .transpose()?;
+                    let payload =
+                        iterator_payload(payload.as_ref(), "unknown Rust slice iterator payload")?;
                     cx.shared_array_next(iterator, option.as_ref(), payload, *taken)?
                 }
                 S::ChunkInitialize {
@@ -933,15 +935,10 @@ pub(super) fn lower(
                     element,
                     taken,
                 } => {
-                    let element = element
-                        .as_ref()
-                        .map(|name| {
-                            local_types
-                                .get(name)
-                                .map(|ty| (name, *ty))
-                                .ok_or("unknown Rust enumerate iterator payload")
-                        })
-                        .transpose()?;
+                    let element = iterator_payload(
+                        element.as_ref(),
+                        "unknown Rust enumerate iterator payload",
+                    )?;
                     cx.enumerate_next(iterator, option.as_ref(), index.as_ref(), element, *taken)?
                 }
                 S::RangeInitialize { target, start, end } => {
@@ -1004,12 +1001,12 @@ pub(super) fn lower(
                             return Err("array repeat length disagrees with destination".into());
                         }
                         value => {
-                            let (source, count, source_element) = cx.indexed_parts(value)?;
-                            if count != crate::kernel::program_expression::uint64_literal(length)
-                                || source_element != element
-                            {
-                                return Err("array copy type disagrees with destination".into());
-                            }
+                            let (source, _) = cx.array_source(
+                                value,
+                                length,
+                                || Ok(element),
+                                "array copy type disagrees with destination",
+                            )?;
                             program_write_scalar_array_region(
                                 pointer,
                                 source,
@@ -1057,20 +1054,7 @@ pub(super) fn lower(
                         let address = cx.address(target)?;
                         cx.assign_array_region(address, element, u64::from(length), value)?
                     } else {
-                        let (mut checks, mut value) = cx.prepared_expr(value)?;
-                        if matches!(target, E::Index { .. }) {
-                            let value_type = indexed_element_type(cx.place_type(target)?)
-                                .ok_or("unsupported Rust indexed assignment type")?;
-                            let (capture, result) = cx.capture_operand(value, &value_type)?;
-                            checks = program_seq(checks, capture);
-                            value = result;
-                        }
-                        let (target_checks, address) = cx.prepared_address(target)?;
-                        let value_type = cx.place_type(target)?;
-                        program_seq(
-                            program_seq(checks, target_checks),
-                            cx.source_store(target, address, value, value_type),
-                        )
+                        cx.assign_place(target, value)?
                     }
                 }
                 S::Initialize {

@@ -1648,20 +1648,25 @@ impl Context<'_> {
             kind,
         })
     }
-    fn source_store(
-        &self,
-        target: &E,
-        pointer: ProgramExpression,
-        value: ProgramExpression,
-        value_type: ProgramType,
-    ) -> ProgramStatement {
-        let mut statement = program_typed_store(pointer, value, value_type);
+    fn assign_place(&mut self, target: &E, value: &E) -> Result<ProgramStatement, String> {
+        let (mut checks, mut value) = self.prepared_expr(value)?;
+        if matches!(target, E::Index { .. }) {
+            // Rust evaluates the RHS before the destination index,
+            // which may call a function that changes the RHS storage.
+            let value_type = indexed_element_type(self.place_type(target)?)
+                .ok_or("unsupported Rust indexed assignment type")?;
+            let (capture, result) = self.capture_operand(value, &value_type)?;
+            checks = program_seq(checks, capture);
+            value = result;
+        }
+        let (target_checks, address) = self.prepared_address(target)?;
+        let mut statement = program_typed_store(address, value, self.place_type(target)?);
         if let ProgramStatement::TypedStore { source, .. } = &mut statement
             && let Some(id) = self.reference_source(target, ReferenceAccessKind::Write)
         {
             *source = StatementStoreSource::new(id);
         }
-        statement
+        Ok(program_seq(program_seq(checks, target_checks), statement))
     }
     /// Declares the slice local `place`, one wide value of type
     /// `slice_type`.
@@ -1714,13 +1719,12 @@ impl Context<'_> {
                 if let Type::Reference { mutable, pointee } = &place.value_type
                     && let Type::Array { element, length } = pointee.as_ref()
                 {
-                    let (pointer, source_length, source_element) =
-                        self.indexed_parts(initializer)?;
-                    if source_length != crate::kernel::program_expression::uint64_literal(*length)
-                        || source_element != scalar_type(element)?.to_kernel_type()
-                    {
-                        return Err("fixed array local disagrees with initializer".into());
-                    }
+                    let (pointer, source_element) = self.array_source(
+                        initializer,
+                        *length,
+                        || Ok(scalar_type(element)?.to_kernel_type()),
+                        "fixed array local disagrees with initializer",
+                    )?;
                     let t = scalar_type(&place.value_type)?.to_kernel_type();
                     self.arrays
                         .insert(place.name.clone(), (*length, source_element, !mutable));
@@ -1776,21 +1780,7 @@ impl Context<'_> {
                         )?,
                     ));
                 }
-                let (mut checks, mut value) = self.prepared_expr(value)?;
-                if matches!(target, E::Index { .. }) {
-                    // Rust evaluates the RHS before the destination index,
-                    // which may call a function that changes the RHS storage.
-                    let value_type = indexed_element_type(self.place_type(target)?)
-                        .ok_or("unsupported Rust indexed assignment type")?;
-                    let (capture, result) = self.capture_operand(value, &value_type)?;
-                    checks = program_seq(checks, capture);
-                    value = result;
-                }
-                let (target_checks, address) = self.prepared_address(target)?;
-                Ok(program_seq(
-                    program_seq(checks, target_checks),
-                    program_typed_store(address, value, self.place_type(target)?),
-                ))
+                self.assign_place(target, value)
             }
             S::While { condition, body } => {
                 fn simple_guard(expression: &E) -> bool {
@@ -1943,12 +1933,12 @@ impl Context<'_> {
             ));
         }
         if let Some((length, element, constant)) = self.arrays.get(name).copied() {
-            let (pointer, source_length, source_element) = self.indexed_parts(e)?;
-            if source_length != crate::kernel::program_expression::uint64_literal(length)
-                || source_element != element
-            {
-                return Err("fixed array assignment disagrees with destination".into());
-            }
+            let (pointer, _) = self.array_source(
+                e,
+                length,
+                || Ok(element),
+                "fixed array assignment disagrees with destination",
+            )?;
             let pointer_type = arrays::pointer_type(element)?;
             return Ok(program_assign(
                 self.binding(name)?,
@@ -2734,10 +2724,7 @@ impl Context<'_> {
                 record,
                 field,
             } => {
-                let (offset, _) = *self
-                    .fields
-                    .get(&(record.as_str(), field.as_str()))
-                    .ok_or("unknown Rust field")?;
+                let offset = self.field_offset(record, field)?;
                 // Field bases are either record references or local stack objects.
                 let pointer = match base.as_ref() {
                     E::Deref { reference, .. } => self.expr(reference)?,
