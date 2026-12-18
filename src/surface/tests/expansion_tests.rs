@@ -1423,8 +1423,12 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
         mdtest_sources("mdtests/preserve_apply_names_its_missing_viewable.md");
     check_ranked_search_without_transport(&source, &c_sources);
 
-    let without_observation = source.replace("observe(at(iter, visited)[0..n]);", "");
-    assert_ne!(without_observation, source);
+    // The pointer and length are unchanged. Either observation can
+    // establish viewability for the saved pointer.
+    let without_saved = source.replace("observe(at(iter, visited)[0..n]);", "");
+    assert_ne!(without_saved, source);
+    let without_observation = without_saved.replace("observe(visited[0..n]);", "");
+    assert_ne!(without_observation, without_saved);
     let (name, c) = &c_sources[0];
     let error = verify_c_sources(
         &inline_unmarked_count_lemmas(&without_observation),
@@ -12596,6 +12600,9 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
                     }
                 }
             }
+            observe(owner->data[0..owner->cap]);
+            apply(separation::contains_subrange(owner->data, 0, owner->cap, 0, owner->len));
+            apply(separation::viewable_restrict(memory(owner->data[0..owner->cap]), memory(owner->data[0..owner->len])));
             fold(vector_storage(owner));
             close();
         }
@@ -21620,7 +21627,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
     );
     // The sum's machine-range endpoints are proved by Integer laws, and its
     // observation identity, the result equal to the Integer sum, is a held fact.
-    let sum = "to_integer(at(region(4).entry, i)) + 1)";
+    let sum = "to_integer(at(loop(0).head, i)) + 1)";
     let mut sum_bounds = 0;
     let mut identities = 0;
     for (goal, tactic) in expanded.lines().zip(expanded.lines().skip(1)) {

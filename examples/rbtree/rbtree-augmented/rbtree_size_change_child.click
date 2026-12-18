@@ -86,6 +86,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             let { frames: frames } = unfold(before);
             let { metadata: a_size, sibling: sibling, up: up } = unfold(frames);
+            have to_integer(value) == 1 + to_integer(old((old as (uint8 *) as (struct sized_node *))->size)) + to_integer(sized_value(sibling_model)) by close();
             have parent != 0 by { rewrite(parent, a); close(); }
             have new != a by {
                 rewrite(a, parent);
@@ -118,6 +119,7 @@ void insert::__rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             let { frames: frames } = unfold(before);
             let { metadata: a_size, sibling: sibling, up: up } = unfold(frames);
+            have to_integer(value) == 1 + to_integer(sized_value(sibling_model)) + to_integer(old((old as (uint8 *) as (struct sized_node *))->size)) by close();
             have parent != 0 by { rewrite(parent, a); close(); }
             have new != a by {
                 rewrite(a, parent);

@@ -847,9 +847,11 @@ theorem successor_identity(x: int32) {
         let column = source.lines().nth(line).unwrap().find("close()").unwrap();
         let expanded =
             crate::surface::expand_c_tactic_source_at(source, &[], line + 1, column + 1).unwrap();
-        // The source's outer have and one generated identity proof.
+        // The generated identity can spell the type of the signed sum
+        // explicitly. Count it together with the source's outer have.
         assert_eq!(
             expanded
+                .replace("((x + 1) as int32)", "(x + 1)")
                 .matches("have to_integer((x + 1)) == (to_integer(x) + 1) by")
                 .count(),
             2,

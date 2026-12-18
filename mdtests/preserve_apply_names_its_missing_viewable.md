@@ -4,7 +4,7 @@ Like `search_terminates_by_unmarked_count.md`, this frames individual reads
 with explicit separation. The point-update application leaves its viewability
 premises implicit. A saved array argument supplies the pointer value, and
 `observe(at(iter, visited)[0..n])` establishes the theorem's viewability premise
-for that range in current memory. The regression removes the observation and
+for that range in current memory. The regression removes both observations of the visited range and
 checks that the theorem application reports the missing viewability premise.
 
 ```c filename=preserve_apply_names_its_missing_viewable.c
