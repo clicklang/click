@@ -4,7 +4,9 @@
 //! declarations can differ only in the class a pointer field carries.
 use super::TypeApplication;
 use super::intern::{Interned, Key, Pool};
-use crate::kernel::{AlgebraicValueType, ProgramType, ProgramValue, Variable};
+#[cfg(test)]
+use crate::kernel::ProgramType;
+use crate::kernel::{AlgebraicValueType, ProgramValue, Variable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -409,25 +411,28 @@ impl AlgebraicType {
             .clone()
     }
 
-    /// A fresh symbolic value for field `index` of constructor `variant`,
-    /// of kernel type `program_type`, carrying the class its declaration gives a
-    /// pointer field's object.
+    /// Select the carrier and the original object evidence together. A
+    /// declared class on an ordinary program field takes precedence over
+    /// the requirement supplied by a model field.
     pub(crate) fn symbolic_program_field_value(
         &self,
-        variant: &str,
+        variant: &AlgebraicVariantType,
         index: usize,
-        program_type: ProgramType,
         variable: Variable,
-    ) -> ProgramValue {
-        let value = crate::kernel::symbolic_call_result(program_type, variable);
-        match program_type
-            .is_pointer()
-            .then(|| self.field_object_class(variant, index))
-            .flatten()
-        {
-            Some(class) => value.with_pointer_object_class(Some(class)),
-            None => value,
-        }
+    ) -> Option<ProgramValue> {
+        let field = variant.fields.get(index)?;
+        let (AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _)) = field
+        else {
+            return None;
+        };
+        let value = ty.symbolic_binding(variable)?;
+        let class = if ty.is_object_pointer() {
+            self.field_object_class(&variant.name, index)
+                .or_else(|| field.object_class())
+        } else {
+            None
+        };
+        Some(value.with_pointer_object_class(class))
     }
 }
 

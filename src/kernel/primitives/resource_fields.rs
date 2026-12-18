@@ -128,6 +128,27 @@ pub enum ResourceFieldRoot<'a> {
 }
 
 impl<'a> ResourceFieldRoot<'a> {
+    /// Native algebraic inputs need their complete admission check.
+    /// Retained roots have already been checked, but their storage tag
+    /// must agree with the root even for a forged public input.
+    fn matches_type(self, expected: &KernelType) -> bool {
+        match self {
+            Self::Input(ResourceFieldValue::Integer(_)) => *expected == KernelType::Integer,
+            Self::Input(ResourceFieldValue::Program(value)) => {
+                *expected == KernelType::Program(value.program_type())
+            }
+            Self::Input(ResourceFieldValue::Algebraic(value)) => {
+                matches!(expected, KernelType::Algebraic(ty) if *ty == value.algebraic_type)
+                    && value.is_well_formed()
+            }
+            Self::Program(value) => *expected == KernelType::Program(value.program_type()),
+            Self::Integer(root) => *expected == KernelType::Integer && root.ty() == expected,
+            Self::Algebraic(root) => {
+                matches!(expected, KernelType::Algebraic(_)) && root.ty() == expected
+            }
+        }
+    }
+
     /// The native view of this field, for a reader not yet moved to roots:
     /// a retained field builds its native form.
     pub(crate) fn native(self) -> ResourceFieldValue<'a> {
@@ -387,27 +408,11 @@ impl ResourceFieldValues {
         }
     }
     pub(crate) fn matches_schema(&self, schema: &ResourceFieldSchema) -> bool {
-        if self.len() != schema.fields().len() {
-            return false;
-        }
-        schema.fields().iter().enumerate().all(|(index, (_, ty))| {
-            if let FieldStorage::Retained(values) = &self.0.values {
-                // Retained values come from the existing typed producers. Raw
-                // public inputs still take the native admission checks below.
-                match &values[index] {
-                    StoredResourceField::Program(value) => return matches!(ty, ResourceFieldType::Program(expected) if *expected == value.program_type()),
-                    StoredResourceField::Integer(root) => return *ty == ResourceFieldType::Integer && root.ty() == &KernelType::Integer,
-                    StoredResourceField::Algebraic(root) => return matches!((ty,root.ty()), (ResourceFieldType::Algebraic(expected),KernelType::Algebraic(actual)) if expected==actual),
-                    StoredResourceField::Input(_) => {},
-                }
-            }
-            match (ty, self.get(index).expect("field index")) {
-                (ResourceFieldType::Integer, ResourceFieldValue::Integer(_)) => true,
-                (ResourceFieldType::Program(ty), ResourceFieldValue::Program(value)) => *ty == value.program_type(),
-                (ResourceFieldType::Algebraic(ty), ResourceFieldValue::Algebraic(value)) => *ty == value.algebraic_type && value.is_well_formed(),
-                _ => false,
-            }
-        })
+        self.len() == schema.fields().len()
+            && self
+                .roots()
+                .zip(schema.fields())
+                .all(|(root, (_, ty))| root.matches_type(&ty.value_type()))
     }
     fn new(values: FieldStorage) -> Self {
         Self(Arc::new(FieldData {

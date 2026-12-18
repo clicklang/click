@@ -1,8 +1,9 @@
 //! Result types and the domains over which a proof may bind a variable.
 //! Formation depends on the written type alone, never on a proof context.
+use super::{KernelFloatType, NumericType};
 use crate::kernel::{
-    Address, AlgebraicType, MachineIntegerType, Pointer, ProgramType, ProgramValue, Variable,
-    effective_type::CAccessClass,
+    Address, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, MachineIntegerType, Pointer,
+    ProgramType, ProgramValue, Variable, effective_type::CAccessClass,
 };
 
 /// The type of an expression. A Boolean condition and a stored program
@@ -49,6 +50,41 @@ impl KernelType {
     }
 }
 
+impl ProgramType {
+    /// Program carriers admitted in sequences and logical resource fields.
+    /// Pointer arrays retain their legacy use as addresses.
+    pub(super) fn is_model_value(self) -> bool {
+        !matches!(self, Self::Void | Self::FunctionPointer(_)) && !self.is_non_pointer_array()
+    }
+
+    /// The value of a typed variable. A pointer array can name an address
+    /// here, even though a C function cannot return an array. A source
+    /// declaring no result has no variable to bind.
+    pub(in crate::kernel) fn symbolic_binding(self, variable: Variable) -> Option<ProgramValue> {
+        Some(match self {
+            Self::Void => return None,
+            Self::Parameter(name) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
+                algebraic_type: name.algebraic_type(),
+                node: AlgebraicTermNode::Variable(variable),
+            })),
+            // A Boolean binder carries its own name through its cast (rule C1).
+            Self::Bool => ProgramValue::bool_variable(variable),
+            Self::Number(NumericType::Integer(format)) => format.symbolic_value(variable),
+            Self::Number(NumericType::Float(KernelFloatType::Float32)) => {
+                crate::kernel::float32(variable)
+            }
+            Self::Number(NumericType::Float(KernelFloatType::Float64)) => {
+                crate::kernel::float64(variable)
+            }
+            Self::PointerTo(_)
+            | Self::OpaquePointer
+            | Self::FunctionPointer(_)
+            | Self::SlicePointer(_)
+            | Self::Array(..) => PointerDomain::new(self, None)?.symbolic_value(variable),
+        })
+    }
+}
+
 /// The empty literal can be used at any supported sequence element type.
 /// Resolution is local to each use and never mutates an earlier identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -58,9 +94,7 @@ impl SequenceType {
     pub const EMPTY: Self = Self(None);
 
     pub fn of(element: ProgramType) -> Option<Self> {
-        (!matches!(element, ProgramType::Void | ProgramType::FunctionPointer(_))
-            && !element.is_non_pointer_array())
-        .then_some(Self(Some(element)))
+        element.is_model_value().then_some(Self(Some(element)))
     }
 
     pub fn element(self) -> Option<ProgramType> {
@@ -94,6 +128,15 @@ pub struct PointerDomain {
 }
 
 impl PointerDomain {
+    fn new(ty: ProgramType, class: Option<CAccessClass>) -> Option<Self> {
+        let admissible = if class.is_some() {
+            ty.is_object_pointer()
+        } else {
+            ty.is_pointer() || ty.is_slice_pointer()
+        };
+        admissible.then_some(Self { ty, class })
+    }
+
     pub fn program_type(&self) -> ProgramType {
         self.ty
     }
@@ -120,8 +163,17 @@ impl PointerDomain {
     }
 
     pub fn symbolic_value(&self, variable: Variable) -> ProgramValue {
-        crate::kernel::symbolic_call_result(self.ty, variable)
-            .with_pointer_object_class(self.class.clone())
+        let address = self.symbolic_address(variable);
+        // A slice binds both components under one name (design/rust-slice-values.md).
+        match self.ty {
+            ProgramType::SlicePointer(element) => ProgramValue::Pointer(
+                Pointer::new(address, element.thin_pointer_type())
+                    .with_element_count_variable(variable.element_count())
+                    .with_type(self.ty),
+            ),
+            _ => ProgramValue::typed_pointer(address, self.ty)
+                .with_pointer_object_class(self.class.clone()),
+        }
     }
 }
 
@@ -144,12 +196,7 @@ impl Sort {
     pub const INT64: Self = Self::ProgramInteger(MachineIntegerType::Int64);
 
     pub fn for_pointer(ty: ProgramType, class: Option<CAccessClass>) -> Option<Self> {
-        let admissible = if class.is_some() {
-            ty.is_object_pointer()
-        } else {
-            ty.is_pointer() || ty.is_slice_pointer()
-        };
-        admissible.then_some(Self::Pointer(PointerDomain { ty, class }))
+        PointerDomain::new(ty, class).map(Self::Pointer)
     }
 
     pub fn pointer_type(&self) -> Option<ProgramType> {
@@ -264,6 +311,20 @@ mod tests {
             domain.symbolic_address(variable),
             Address::symbolic(variable)
         );
+    }
+
+    #[test]
+    fn only_a_pointer_array_binds_an_address() {
+        use crate::kernel::{ArrayCell, PointerArrayElement};
+        let addresses = ProgramType::Array(ArrayCell::Pointer(PointerArrayElement::Int32), 3);
+        let data = ProgramType::Array(ArrayCell::Int32, 3);
+        let variable = Variable(8);
+        let sort = Sort::for_program_value(addresses).unwrap();
+        let value = sort.symbolic_pointer_value(variable).unwrap();
+        assert_eq!(value.program_type(), addresses);
+        assert_eq!(addresses.symbolic_binding(variable), Some(value));
+        assert!(data.symbolic_binding(variable).is_none());
+        assert!(ProgramType::Void.symbolic_binding(variable).is_none());
     }
 
     #[test]

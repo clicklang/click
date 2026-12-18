@@ -625,41 +625,19 @@ pub(super) fn symbolic_contract_result_with_freshness(
         .with_pointer_declared_object_class(interface.return_pointee_class())
 }
 
+/// A C result may be void and cannot be an array, including an array of
+/// pointers. The remaining values share the ordinary variable construction.
 pub fn symbolic_call_result(program_type: ProgramType, variable: Variable) -> ProgramValue {
-    match program_type {
-        ProgramType::Parameter(name) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
-            algebraic_type: name.algebraic_type(),
-            node: AlgebraicTermNode::Variable(variable),
-        })),
-        ProgramType::Void => ProgramValue::Void,
-        // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
-        // as its cast (rule C1), so the binder is the parameter's own name.
-        ProgramType::Bool => ProgramValue::bool_variable(variable),
-        ProgramType::Float32 => crate::kernel::float32(variable),
-        ProgramType::Float64 => crate::kernel::float64(variable),
-        ProgramType::FunctionPointer(_) => {
-            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
-        }
-        // A slice named by one variable names its element count from it
-        // (`design/rust-slice-values.md`, step 2b-iii-a): the thin part is the
-        // variable's address, as for a thin pointer, and the count is the
-        // variable's count, so the one name gives both components.
-        ProgramType::SlicePointer(element) => ProgramValue::Pointer(
-            Pointer::new(Address::symbolic(variable), element.thin_pointer_type())
-                .with_element_count_variable(variable.element_count())
-                .with_type(program_type),
-        ),
-        // Pointer arrays have a pointee, but cannot be returned by value.
-        ty if ty.array_elements().is_some() => {
-            unreachable!("C functions cannot return array values")
-        }
-        ty if ty.is_object_pointer() => {
-            ProgramValue::typed_pointer(Address::symbolic(variable), ty)
-        }
-        ty => MachineIntegerType::from_program_type(ty)
-            .expect("remaining scalar return type is a machine integer")
-            .symbolic_value(variable),
+    if program_type == ProgramType::Void {
+        return ProgramValue::Void;
     }
+    assert!(
+        program_type.array_elements().is_none(),
+        "C functions cannot return array values"
+    );
+    program_type
+        .symbolic_binding(variable)
+        .expect("non-void C result")
 }
 
 pub(in crate::kernel) fn add_memory_store_obligation(

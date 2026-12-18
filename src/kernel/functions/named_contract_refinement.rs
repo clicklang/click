@@ -901,23 +901,6 @@ pub(super) fn refinement_bindings_at_post(
     Ok(Some(at_post))
 }
 
-/// An arbitrary model field of `field_type` named by `variable`.
-pub(in crate::kernel) fn resource_instance_field_value(
-    field_type: &ResourceFieldType,
-    variable: Variable,
-) -> AlgebraicValue {
-    match field_type {
-        ResourceFieldType::Integer => AlgebraicValue::Integer(IntegerTerm::Variable(variable)),
-        ResourceFieldType::Program(program_type) => {
-            AlgebraicValue::Program(symbolic_call_result(*program_type, variable))
-        }
-        ResourceFieldType::Algebraic(algebraic_type) => AlgebraicValue::Algebraic(AlgebraicTerm {
-            algebraic_type: algebraic_type.clone(),
-            node: AlgebraicTermNode::Variable(variable),
-        }),
-    }
-}
-
 /// Which instance's model is being replaced, and why. Carried to the two
 /// field-minting funnels below so each fresh variable is registered as what it
 /// is: a refusal that meets one later has no other way to find out
@@ -973,13 +956,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
-    let mut fields = Vec::with_capacity(schema.fields().len());
-    for (_, field_type) in schema.fields() {
-        fields.push(resource_instance_field_value(
-            field_type,
-            variables.next_in(budget)?,
-        ));
-    }
+    let fields = schema.symbolic_fields(|| variables.next_in(budget))?;
     let origins = minted_model_field_origins(schema, &site, &fields);
     Ok((ResourceFieldValues::from_minted(fields), origins))
 }
@@ -1021,13 +998,7 @@ pub(in crate::kernel) fn arbitrary_resource_instance_fields(
     site: ModelFieldMintSite<'_>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
-    let mut fields = Vec::with_capacity(schema.fields().len());
-    for (_, field_type) in schema.fields() {
-        fields.push(resource_instance_field_value(
-            field_type,
-            budget.allocate_kernel_variable()?,
-        ));
-    }
+    let fields = schema.symbolic_fields(|| budget.allocate_kernel_variable())?;
     let origins = minted_model_field_origins(schema, &site, &fields);
     Ok((ResourceFieldValues::from_minted(fields), origins))
 }

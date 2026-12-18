@@ -83,13 +83,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
                         }
                         _ => value
                             .algebraic_type
-                            .symbolic_program_field_value(
-                                &variant.name,
-                                index,
-                                *program_type,
-                                variable,
-                            )
-                            .with_pointer_object_class(field_type.object_class()),
+                            .symbolic_program_field_value(variant, index, variable)?,
                     };
                     (sort, AlgebraicValue::Program(field))
                 }

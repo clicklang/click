@@ -1,6 +1,6 @@
 use super::*;
 use crate::kernel::ArrayCell;
-use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
+use crate::kernel::{AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
 
@@ -553,30 +553,13 @@ pub(in crate::surface) fn annotate_resource_field_schemas(
             let schema = schemas
                 .get(name)
                 .ok_or_else(|| ClickError::new("named resource has no checked fields"))?;
-            let fields = schema
-                .fields()
-                .iter()
-                .map(|(_, ty)| {
-                    let variable = Variable(next_field_variable);
-                    next_field_variable += 1;
-                    match ty {
-                        crate::kernel::ResourceFieldType::Integer => {
-                            AlgebraicValue::Integer(crate::kernel::IntegerTerm::Variable(variable))
-                        }
-                        crate::kernel::ResourceFieldType::Program(ty) => AlgebraicValue::Program(
-                            crate::kernel::symbolic_call_result(*ty, variable),
-                        ),
-                        crate::kernel::ResourceFieldType::Algebraic(ty) => {
-                            AlgebraicValue::Algebraic(AlgebraicTerm {
-                                algebraic_type: ty.clone(),
-                                node: AlgebraicTermNode::Variable(variable),
-                            })
-                        }
-                    }
-                })
-                .collect::<crate::kernel::ResourceFieldValues>();
+            let fields = schema.symbolic_fields(|| {
+                let variable = Variable(next_field_variable);
+                next_field_variable += 1;
+                Ok::<_, ClickError>(variable)
+            })?;
             binding.schema = Some(schema.clone());
-            binding.fields = Some(fields);
+            binding.fields = Some(fields.into());
             bindings.insert(binding.identity, binding.clone());
         }
         for ensure in &mut function.ensures {

@@ -11,8 +11,9 @@ pub use super::types::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, PointerDomain, ProgramType, PureFunctionSignature, ScalarPointee,
-    SequenceType, SliceElement, Sort, SpecPureCall, TypeApplication, TypeParameterName,
+    Pointee, PointerArrayElement, PointerDomain, ProgramType, PureFunctionSignature,
+    ResourceFieldSchema, ResourceFieldType, ScalarPointee, SequenceType, SliceElement, Sort,
+    SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -4116,54 +4117,6 @@ pub struct SpecIntegerMatchArm {
     /// C and algebraic binders are represented by their typed environments.
     pub binding_variables: Vec<Option<Variable>>,
     pub body: Box<SpecIntegerExpression>,
-}
-
-/// A resource field has a logical type, never a C storage location.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum ResourceFieldType {
-    Integer,
-    Program(ProgramType),
-    Algebraic(AlgebraicType),
-}
-
-/// Checked declaration metadata. This does not create an owned instance or
-/// authorize a memory access; `ResourceInstance` carries identity and state.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct ResourceFieldSchema {
-    fields: std::sync::Arc<[(String, ResourceFieldType)]>,
-}
-
-impl ResourceFieldSchema {
-    pub fn new(fields: Vec<(String, ResourceFieldType)>) -> Option<Self> {
-        let mut names = BTreeSet::new();
-        for (name, ty) in &fields {
-            if name.is_empty() || !names.insert(name) {
-                return None;
-            }
-            let valid = match ty {
-                ResourceFieldType::Program(ty) => {
-                    !matches!(ty, ProgramType::Void | ProgramType::FunctionPointer(_))
-                        && !ty.is_non_pointer_array()
-                }
-                ResourceFieldType::Integer => true,
-                ResourceFieldType::Algebraic(ty) => ty.has_consistent_root_schema(),
-            };
-            if !valid {
-                return None;
-            }
-        }
-        Some(Self {
-            fields: fields.into(),
-        })
-    }
-
-    pub fn fields(&self) -> &[(String, ResourceFieldType)] {
-        &self.fields
-    }
-
-    pub fn is_fieldless(&self) -> bool {
-        self.fields.is_empty()
-    }
 }
 
 /// A logical algebraic value. An arbitrary Click binder is one typed

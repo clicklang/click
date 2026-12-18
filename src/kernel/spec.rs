@@ -3839,18 +3839,11 @@ fn symbolic_algebraic_fields(
         .map(|(index, value_type)| {
             let variable = allocate()?;
             match value_type {
-                AlgebraicValueType::Program(program_type)
-                | AlgebraicValueType::ObjectPointer(program_type, _) => {
-                    Ok(AlgebraicValue::Program(
-                        algebraic_type
-                            .symbolic_program_field_value(
-                                &variant.name,
-                                index,
-                                *program_type,
-                                variable,
-                            )
-                            .with_pointer_object_class(value_type.object_class()),
-                    ))
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    algebraic_type
+                        .symbolic_program_field_value(variant, index, variable)
+                        .map(AlgebraicValue::Program)
+                        .ok_or(ExecutionLimit::Paths)
                 }
                 AlgebraicValueType::Integer => {
                     Ok(AlgebraicValue::Integer(IntegerTerm::var(variable)))
