@@ -2013,6 +2013,19 @@ fn algebraic_parameter_types(
         .collect()
 }
 
+#[derive(Default)]
+struct ArrayMetadata {
+    struct_array_element_width: Option<u32>,
+    struct_array_shape: Option<Vec<u32>>,
+    scalar_array_shape: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldUse {
+    Load,
+    Resource,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ResolvedField {
     interface_type: InterfaceType,
@@ -2025,8 +2038,8 @@ struct ResolvedField {
     /// A number, or in a symbolic layout the field's `offsetof` term.
     offset: crate::kernel::LayoutOffset,
     byte_width: u32,
-    /// The end of the field's resource slot; unused for a symbolic layout's
-    /// field, whose slot is exactly its extent.
+    /// Only concrete resource slots need a padded end. Loads and fields
+    /// at symbolic offsets leave this zero.
     slot_end_bytes: u32,
 }
 
@@ -14127,31 +14140,7 @@ impl Parser {
             }
             _ => None,
         };
-        if let SyntaxTerm::Binding(name)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) = &surface_base
-            && self
-                .names
-                .struct_params
-                .contains_key(&struct_pointer_pointer_key(name))
-        {
-            struct_name = None;
-        }
-        // `b.value` for a Rust reference to a box, `b: &Box<S>`, is the
-        // field of the struct the box holds: its base is one load of `b`.
-        if self.language == SourceLanguage::Rust
-            && self.peek() == Some(&Token::Dot)
-            && let SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) = &surface_base
-            && let Some(boxed) = self
-                .names
-                .struct_params
-                .get(&struct_pointer_pointer_key(name))
-        {
-            struct_name = Some(boxed.clone());
+        if self.adjust_struct_pointer(&surface_base, &mut struct_name) {
             base = ProgramExpression::Load(Box::new(base));
         }
         let names_aggregate_object = match &surface_base {
@@ -14172,77 +14161,11 @@ impl Parser {
         };
         let mut dereferences_pointer = !names_aggregate_object;
         let mut union_name: Option<String> = None;
-        let mut struct_array_element_width = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.array_shape.is_some())
-                .and_then(|info| info.struct_name.as_ref())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) if self.names.contains(NameKind::StructArrayParameter, name) => struct_name
-                .as_ref()
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name.is_some() && object.array_shape.is_some())
-                .and_then(|object| object.struct_name.as_ref())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            _ => None,
-        };
-        let mut struct_array_shape = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name.is_some())
-                .and_then(|info| info.array_shape.clone()),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name.is_some())
-                .and_then(|object| object.array_shape.clone()),
-            _ => None,
-        };
-        let mut scalar_array_shape = match &surface_base {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name.is_none())
-                .and_then(|info| info.array_shape.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .global_array_shapes
-                .get(name)
-                .map(|array| array.shape.clone())
-                .or_else(|| {
-                    self.qualified_object(name)
-                        .and_then(|object| object.array_shape.clone())
-                }),
-            _ => None,
-        };
+        let ArrayMetadata {
+            mut struct_array_element_width,
+            mut struct_array_shape,
+            mut scalar_array_shape,
+        } = self.array_metadata(&surface_base, struct_name.as_deref(), FieldUse::Resource);
         let mut indexed_scalar_field = false;
         let mut scalar_range_offset = None;
         let mut postfixes = 0;
@@ -14417,8 +14340,11 @@ impl Parser {
                 } else if let Some(base_struct_name) = &struct_name
                     && self.struct_layouts.contains_key(base_struct_name)
                 {
-                    let field =
-                        self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                    let field = self.resolve_struct_field_metadata(
+                        base_struct_name,
+                        &field_name,
+                        FieldUse::Resource,
+                    )?;
                     if field.struct_name.is_some() && !field.interface_type.is_pointer() {
                         if !allow_aggregates {
                             return Err(self.error(
@@ -14485,7 +14411,11 @@ impl Parser {
             } else if let Some(base_struct_name) = &struct_name
                 && self.struct_layouts.contains_key(base_struct_name)
             {
-                let field = self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                let field = self.resolve_struct_field_metadata(
+                    base_struct_name,
+                    &field_name,
+                    FieldUse::Load,
+                )?;
                 dereferences_pointer = field.interface_type.is_pointer();
                 field_type = field.value_type();
                 let pointer = self.member_field_pointer(base, &field);
@@ -15032,7 +14962,8 @@ impl Parser {
             ))
         })?;
         for (field_name, _) in layout.fields_in_order() {
-            let resolved = self.resolve_struct_field_metadata(struct_name, field_name)?;
+            let resolved =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Resource)?;
             let full_name = format!("{name_prefix}.{field_name}");
             if let Some(nested_name) = resolved
                 .struct_name
@@ -15144,7 +15075,8 @@ impl Parser {
         surface_base: Option<SyntaxTerm>,
         field_name: &str,
     ) -> Result<ContractSegment, ClickError> {
-        let Some(field) = self.resolve_field_metadata(&base, field_name)? else {
+        let Some(field) = self.resolve_field_metadata(&base, field_name, FieldUse::Resource)?
+        else {
             // A base whose layout this parse cannot name, such as a loaded
             // pointer, keeps its field name for later lowering to resolve.
             return Ok(ContractSegment {
@@ -15279,7 +15211,7 @@ impl Parser {
         self.refuse_trait_receiver_field(
             named_place_base(&base).and_then(crate::kernel::BindingName::named),
         )?;
-        let Some(field) = self.resolve_field_metadata(&base, field_name)? else {
+        let Some(field) = self.resolve_field_metadata(&base, field_name, FieldUse::Load)? else {
             return Ok(ProgramExpression::Load(Box::new(base)));
         };
         Ok(ProgramExpression::TypedLoad {
@@ -15321,47 +15253,41 @@ impl Parser {
             _ => None,
         };
         if let Some(struct_name) = struct_name {
-            let field = self.resolve_struct_field_metadata(struct_name, field_name)?;
-            let pointer = offset_c_field_pointer(base.clone(), field.offset.concrete());
-            return Ok(Some(if let Some(union_name) = field.union_name {
-                CExpression::UnionAddress {
-                    pointer: Box::new(pointer),
+            let field =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Load)?;
+            let pointer = Box::new(offset_c_field_pointer(base, field.offset.concrete()));
+            if let Some(union_name) = field.union_name {
+                return Ok(Some(CExpression::UnionAddress {
+                    pointer,
                     union_name,
-                }
-            } else if field.interface_type == InterfaceType::Int32 {
-                if let Some(struct_name) = field.struct_name {
-                    CExpression::AggregateAddress {
-                        pointer: Box::new(pointer),
-                        struct_name,
-                    }
+                }));
+            }
+            let scalar_int = field.interface_type == InterfaceType::Int32;
+            if scalar_int && let Some(struct_name) = field.struct_name {
+                return Ok(Some(CExpression::AggregateAddress {
+                    pointer,
+                    struct_name,
+                }));
+            }
+            return Ok(Some(CExpression::Field {
+                pointer,
+                field_type: field.interface_type,
+                pointee_constant: field.pointee_constant,
+                field_struct_name: field.struct_name,
+                function_pointer_signature: if scalar_int {
+                    None
                 } else {
-                    CExpression::Field {
-                        pointer: Box::new(pointer),
-                        field_type: field.interface_type,
-                        pointee_constant: field.pointee_constant,
-                        field_struct_name: None,
-                        function_pointer_signature: None,
-                        array_shape: None,
-                        source: None,
-                        access_class: None,
-                    }
-                }
-            } else {
-                CExpression::Field {
-                    pointer: Box::new(pointer),
-                    field_type: field.interface_type,
-                    pointee_constant: field.pointee_constant,
-                    field_struct_name: field.struct_name,
-                    function_pointer_signature: field.function_pointer_signature.clone(),
-                    array_shape: field.array_shape,
-                    source: None,
-                    access_class: None,
-                }
+                    field.function_pointer_signature
+                },
+                array_shape: if scalar_int { None } else { field.array_shape },
+                source: None,
+                access_class: None,
             }));
         }
         if let CExpression::UnionAddress { union_name, .. } = &base {
             let field = self.resolve_union_field_metadata(union_name, field_name)?;
-            let pointer = offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let union_name = union_name.clone();
+            let pointer = offset_c_field_pointer(base, field.offset.concrete());
             let pointer = if field.is_flat_array() {
                 CExpression::Subobject {
                     pointer: Box::new(pointer),
@@ -15373,7 +15299,7 @@ impl Parser {
             return Ok(Some(CExpression::UnionField {
                 pointer: Box::new(pointer),
                 field_type: field.interface_type,
-                union_name: union_name.clone(),
+                union_name,
                 pointee_constant: field.pointee_constant,
             }));
         }
@@ -15384,6 +15310,7 @@ impl Parser {
         &self,
         base: &ProgramExpression,
         field_name: &str,
+        usage: FieldUse,
     ) -> Result<Option<ResolvedField>, ClickError> {
         let Some(base_name) = named_place_base(base) else {
             return Ok(None);
@@ -15397,7 +15324,7 @@ impl Parser {
         if !self.struct_layouts.contains_key(struct_name) {
             return Ok(None);
         }
-        self.resolve_struct_field_metadata(struct_name, field_name)
+        self.resolve_struct_field_metadata(struct_name, field_name, usage)
             .map(Some)
     }
 
@@ -15464,16 +15391,92 @@ impl Parser {
         }
     }
 
-    /// Whether `pointer` is a struct double pointer's slot, whose `*`
-    /// reads a pointer, not a struct.
-    fn contract_expression_designates_struct_pointer_slot(&self, pointer: &SyntaxTerm) -> bool {
-        matches!(pointer, SyntaxTerm::Binding(name)
+    fn struct_pointer_slot(&self, term: &SyntaxTerm) -> Option<&String> {
+        match term {
+            SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if self
+            )) => self
                 .names
                 .struct_params
-                .contains_key(&struct_pointer_pointer_key(name)))
+                .get(&struct_pointer_pointer_key(name)),
+            _ => None,
+        }
+    }
+
+    /// A double pointer indexes pointer slots. For Rust `b: &Box<S>`,
+    /// `b.value` instead reads the boxed struct through one extra load.
+    fn adjust_struct_pointer(&self, term: &SyntaxTerm, struct_name: &mut Option<String>) -> bool {
+        let Some(boxed) = self.struct_pointer_slot(term) else {
+            return false;
+        };
+        let dereference = self.language == SourceLanguage::Rust && self.peek() == Some(&Token::Dot);
+        *struct_name = dereference.then(|| boxed.clone());
+        dereference
+    }
+
+    fn array_metadata(
+        &self,
+        term: &SyntaxTerm,
+        struct_name: Option<&str>,
+        usage: FieldUse,
+    ) -> ArrayMetadata {
+        use crate::kernel::BindingName::Named;
+        let width = |name: &str| self.struct_layouts.get(name)?.size().bytes();
+        let mut metadata = ArrayMetadata::default();
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binding)) = term
+            && let Some(info) = self.local_bindings.info(binding)
+        {
+            if let Some(name) = &info.struct_name {
+                metadata.struct_array_shape = info.array_shape.clone();
+                metadata.struct_array_element_width =
+                    info.array_shape.as_ref().and_then(|_| width(name));
+            } else {
+                metadata.scalar_array_shape = info.array_shape.clone();
+            }
+            return metadata;
+        }
+
+        // Resource bases still carry qualified objects as named variables.
+        // Postfix expressions have already resolved them to QualifiedC.
+        let object = match (usage, term) {
+            (FieldUse::Load, SyntaxTerm::QualifiedC { name, .. })
+            | (
+                FieldUse::Resource,
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(Named(name))),
+            ) => self.qualified_object(name),
+            _ => None,
+        };
+        if let Some(object) = object {
+            metadata.scalar_array_shape = object.array_shape.clone();
+            if let Some(name) = &object.struct_name {
+                metadata.struct_array_shape = object.array_shape.clone();
+                metadata.struct_array_element_width =
+                    object.array_shape.as_ref().and_then(|_| width(name));
+            }
+        }
+        // Parameter widths and global shapes take precedence over qualified metadata.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(Named(name))) = term
+        {
+            if self.names.contains(NameKind::StructArrayParameter, name) {
+                metadata.struct_array_element_width = struct_name.and_then(width);
+            }
+            if let Some(array) = self.names.global_array_shapes.get(name) {
+                metadata.scalar_array_shape = Some(array.shape.clone());
+            } else if usage == FieldUse::Resource && matches!(term, SyntaxTerm::Binding(_)) {
+                metadata.scalar_array_shape = self
+                    .qualified_object(name)
+                    .and_then(|o| o.array_shape.clone());
+            }
+        }
+        metadata
+    }
+
+    fn cached_struct_value(&self, name: &str) -> &super::struct_values::StructValue {
+        self.struct_value_types[name]
+            .struct_value()
+            .expect("struct value type records its fields")
     }
 
     /// The name of the datatype whose one constructor is a value of struct
@@ -15688,13 +15691,8 @@ impl Parser {
             }
         }
         self.expect(Token::RBrace)?;
-        let layout = self
-            .struct_layouts
-            .get(&struct_name)
-            .cloned()
-            .expect("the struct's value type was formed from its layout");
         let mut arguments = Vec::new();
-        for (field, _) in layout.fields_in_order() {
+        for field in self.cached_struct_value(&struct_name).fields() {
             let Some(value) = values.remove(field) else {
                 return Err(self.error(format!("the struct value has no field `{field}`")));
             };
@@ -15770,12 +15768,7 @@ impl Parser {
         struct_name: &str,
     ) -> Result<SyntaxTerm, ClickError> {
         let type_name = self.struct_value_type(struct_name)?;
-        let layout = self
-            .struct_layouts
-            .get(struct_name)
-            .cloned()
-            .expect("the struct's value type was formed from its layout");
-        let surface_base = place.clone();
+        let value = self.cached_struct_value(struct_name).clone();
         let base = match &place {
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
@@ -15786,17 +15779,17 @@ impl Parser {
         }
         .ok_or_else(|| self.error("a struct value requires a C pointer expression"))?;
         let mut arguments = Vec::new();
-        for (field_name, _) in layout.fields_in_order() {
-            let field_name = field_name.to_string();
-            let field = self.resolve_struct_field_metadata(struct_name, &field_name)?;
+        for field_name in value.fields() {
+            let field =
+                self.resolve_struct_field_metadata(struct_name, field_name, FieldUse::Load)?;
             let pointer = self.member_field_pointer(base.clone(), &field);
             let access = SyntaxTerm::Field {
                 pointee_struct: field
                     .struct_name
                     .clone()
                     .filter(|_| field.interface_type.is_pointer()),
-                base: Box::new(surface_base.clone()),
-                field: field_name,
+                base: Box::new(place.clone()),
+                field: field_name.clone(),
                 field_type: field.value_type(),
                 lowered: lowered_field_expression(pointer, &field),
                 offset_bytes: field.offset,
@@ -15889,6 +15882,7 @@ impl Parser {
         &self,
         struct_name: &str,
         field_name: &str,
+        usage: FieldUse,
     ) -> Result<ResolvedField, ClickError> {
         let Some(layout) = self.struct_layouts.get(struct_name) else {
             return Err(self.error(format!("unknown struct declaration `{struct_name}`")));
@@ -15906,11 +15900,11 @@ impl Parser {
         // A field's resource slot runs to the next field's offset (or the
         // struct's end), so ownership covers trailing alignment padding:
         // padding belongs to the object and no one else can own it.
-        let slot_end_bytes = match field.offset().bytes() {
+        let slot_end_bytes = match (usage, field.offset().bytes()) {
             // A fixed-prefix field of a symbolic layout ends its slot at the
             // next field at a number, else at its own bytes: the fields
             // after it are at terms.
-            Some(offset) => layout
+            (FieldUse::Resource, Some(offset)) => layout
                 .fields()
                 .values()
                 .filter_map(|other| other.offset().bytes())
@@ -15922,8 +15916,7 @@ impl Parser {
                         .bytes()
                         .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
                 }),
-            // A symbolic layout's field slot is exactly its extent.
-            None => 0,
+            _ => 0,
         };
         Ok(ResolvedField {
             interface_type: field.interface_type(),
@@ -16492,7 +16485,7 @@ impl Parser {
             // its address.
             if let Some(struct_name) = self.contract_expression_struct_name(&pointer)
                 && self.struct_layouts.contains_key(&struct_name)
-                && !self.contract_expression_designates_struct_pointer_slot(&pointer)
+                && self.struct_pointer_slot(&pointer).is_none()
             {
                 return self.struct_value_expression(pointer, &struct_name);
             }
@@ -16824,109 +16817,13 @@ impl Parser {
             SyntaxTerm::Field { .. } => self.contract_expression_struct_name(&expression),
             _ => self.resolve_struct_name(&expression),
         };
-        // A struct double pointer indexes pointer slots, not struct objects.
-        if let SyntaxTerm::Binding(name)
-        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) = &expression
-            && self
-                .names
-                .struct_params
-                .contains_key(&struct_pointer_pointer_key(name))
-        {
-            struct_name = None;
-        }
-        // A Rust reference to a box, `b: &Box<S>`, is a `struct S**`, and
-        // `b.value` reads the field of the struct the box holds, as Rust's
-        // auto-dereference does: through one load of `b`.
-        let mut box_reference = false;
-        if self.language == SourceLanguage::Rust
-            && self.peek() == Some(&Token::Dot)
-            && let SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) = &expression
-            && let Some(boxed) = self
-                .names
-                .struct_params
-                .get(&struct_pointer_pointer_key(name))
-        {
-            struct_name = Some(boxed.clone());
-            box_reference = true;
-        }
+        let mut box_reference = self.adjust_struct_pointer(&expression, &mut struct_name);
         let mut union_name: Option<String> = None;
-        let mut struct_array_element_width = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.array_shape.is_some())
-                .and_then(|info| info.struct_name.as_ref())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .contains(NameKind::StructArrayParameter, name)
-                .then(|| {
-                    struct_name
-                        .as_ref()
-                        .and_then(|name| self.struct_layouts.get(name))
-                        .and_then(|layout| layout.size().bytes())
-                })
-                .flatten(),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name.is_some() && object.array_shape.is_some())
-                .and_then(|object| object.struct_name.as_ref())
-                .and_then(|name| self.struct_layouts.get(name))
-                .and_then(|layout| layout.size().bytes()),
-            _ => None,
-        };
-        let mut struct_array_shape = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name.is_some())
-                .and_then(|info| info.array_shape.clone()),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .filter(|object| object.struct_name.is_some())
-                .and_then(|object| object.array_shape.clone()),
-            _ => None,
-        };
-        let mut scalar_array_shape = match &expression {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
-                | crate::kernel::BindingName::Local(_)
-                | crate::kernel::BindingName::Static(_)),
-            )) => self
-                .local_bindings
-                .info(binding)
-                .filter(|info| info.struct_name.is_none())
-                .and_then(|info| info.array_shape.clone()),
-            SyntaxTerm::QualifiedC { name, .. } => self
-                .qualified_object(name)
-                .and_then(|object| object.array_shape.clone()),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => self
-                .names
-                .global_array_shapes
-                .get(name)
-                .map(|array| array.shape.clone()),
-            _ => None,
-        };
+        let ArrayMetadata {
+            mut struct_array_element_width,
+            mut struct_array_shape,
+            mut scalar_array_shape,
+        } = self.array_metadata(&expression, struct_name.as_deref(), FieldUse::Load);
         let mut postfixes = 0;
         loop {
             if self.certificate_operand_boundary && self.peek() == Some(&Token::LParen) {
@@ -17286,8 +17183,11 @@ impl Parser {
                     } else if let Some(base_struct_name) = &struct_name
                         && self.struct_layouts.contains_key(base_struct_name)
                     {
-                        let field =
-                            self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
+                        let field = self.resolve_struct_field_metadata(
+                            base_struct_name,
+                            &field_name,
+                            FieldUse::Load,
+                        )?;
                         let pointer = self.member_field_pointer(base, &field);
                         struct_name = field.struct_name.clone();
                         union_name = field.union_name.clone();

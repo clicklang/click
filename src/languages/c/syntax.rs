@@ -886,12 +886,7 @@ impl CGlobalAggregateArray {
                 initializers,
             )
             .with_constant(self.is_constant())
-            .with_declared_class(
-                self.layout
-                    .class
-                    .clone()
-                    .map(crate::kernel::effective_type::CAccessClass::Struct),
-            ),
+            .with_declared_class(self.layout.declared_class()),
         )
     }
 }
@@ -1007,12 +1002,7 @@ impl CGlobalAggregate {
                 initializers,
             )
             .with_constant(self.is_constant())
-            .with_declared_class(
-                self.layout
-                    .class
-                    .clone()
-                    .map(crate::kernel::effective_type::CAccessClass::Struct),
-            )
+            .with_declared_class(self.layout.declared_class())
         })
     }
 }
@@ -4141,15 +4131,9 @@ impl CStatement {
                 pointee_constant,
                 ..
             } => crate::kernel::ProgramStatement::StepValue {
-                aggregate_layout: aggregate_layout.as_ref().map(|record| {
-                    crate::kernel::AggregateResultLayout {
-                        layout: record.to_kernel_aggregate_layout(),
-                        declared_class: record
-                            .class
-                            .clone()
-                            .map(crate::kernel::effective_type::CAccessClass::Struct),
-                    }
-                }),
+                aggregate_layout: aggregate_layout
+                    .as_ref()
+                    .map(RecordLayout::to_kernel_result_layout),
                 steps: steps.clone(),
                 expression: expression.to_kernel_expression(),
                 value_type: interface_type.map(|interface_type| interface_type.to_kernel_type()),
@@ -4234,10 +4218,7 @@ impl CStatement {
                 crate::kernel::program_declare_classed_aggregate(
                     name.clone(),
                     layout.to_kernel_aggregate_layout(),
-                    layout
-                        .class
-                        .clone()
-                        .map(crate::kernel::effective_type::CAccessClass::Struct),
+                    layout.declared_class(),
                 )
             }
             Self::Assign {
@@ -4262,15 +4243,9 @@ impl CStatement {
                 callee,
                 ..
             } => crate::kernel::ProgramStatement::CallResult {
-                aggregate_layout: aggregate_layout.as_ref().map(|record| {
-                    crate::kernel::AggregateResultLayout {
-                        layout: record.to_kernel_aggregate_layout(),
-                        declared_class: record
-                            .class
-                            .clone()
-                            .map(crate::kernel::effective_type::CAccessClass::Struct),
-                    }
-                }),
+                aggregate_layout: aggregate_layout
+                    .as_ref()
+                    .map(RecordLayout::to_kernel_result_layout),
                 call: *call,
                 function_name: function_name.clone(),
                 arguments: arguments
