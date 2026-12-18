@@ -8883,36 +8883,35 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
     let range = le(observe(value.clone()), max.clone());
     let lower_bound = le(min, difference.clone());
     let upper_bound = le(difference, max);
-    let expected_certificate =
-        |steps: &[ProofStep], label: &str| match (label, steps) {
-            ("symbolic-add", [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]) => {
-                application.name == "click::integer::int32_add_defined_of_nonneg_of_le_max_sub"
-            }
-            (
-                "symbolic-subtract",
-                [
-                    ProofStep::Have {
-                        proposition: first,
-                        proof,
-                        ..
-                    },
-                    ProofStep::Have {
-                        proposition: second,
-                        ..
-                    },
-                    ProofStep::Have {
-                        proposition: third, ..
-                    },
-                    ProofStep::CloseByFact,
-                ],
-            ) => {
-                first == &range
-                    && matches!(proof.steps(), [ProofStep::CloseByFact])
-                    && second == &lower_bound
-                    && third == &upper_bound
-            }
-            _ => false,
-        };
+    let expected_certificate = |steps: &[ProofStep], label: &str| match (label, steps) {
+        ("symbolic-add", [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]) => {
+            application.name == "click::integer::int32_add_defined_of_nonneg_of_le_max_sub"
+        }
+        (
+            "symbolic-subtract",
+            [
+                ProofStep::Have {
+                    proposition: first,
+                    proof,
+                    ..
+                },
+                ProofStep::Have {
+                    proposition: second,
+                    ..
+                },
+                ProofStep::Have {
+                    proposition: third, ..
+                },
+                ProofStep::CloseByFact,
+            ],
+        ) => {
+            first == &range
+                && matches!(proof.steps(), [ProofStep::CloseByFact])
+                && second == &lower_bound
+                && third == &upper_bound
+        }
+        _ => false,
+    };
     for size in [16_u32, 64, 256, 1024, 4096] {
         for (kernel_goal, selected, kernel_premises, label) in &cases {
             let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();

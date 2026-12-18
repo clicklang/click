@@ -14925,7 +14925,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
-        if typed_first && !arithmetic_domain && let Some(closed) = try_typed_derivation() {
+        if typed_first
+            && !arithmetic_domain
+            && let Some(closed) = try_typed_derivation()
+        {
             return Some(closed);
         }
         if crate::kernel::proof::arithmetic_special::checks_selected_float_bounds(goal, &restricted)

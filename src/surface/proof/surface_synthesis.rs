@@ -10147,9 +10147,9 @@ pub(super) fn synthesize_surface_resource_subject(
     // The return slot can be named before construction, even at a
     // recorded point where the result value has no binding yet.
     let surface_base = match surface_base {
-        SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(
-            crate::kernel::BindingName::ContractResult,
-        )) if matches!(range.base().base, AddressBase::ExternalObject(_)) => {
+        SyntaxTerm::ProgramExpression(
+            base @ ProgramExpression::Variable(crate::kernel::BindingName::ContractResult),
+        ) if matches!(range.base().base, AddressBase::ExternalObject(_)) => {
             program_operand(ProgramExpression::AddressOf(Box::new(base)))
         }
         base => base,
@@ -13081,7 +13081,8 @@ fn synthesize_parameter_field_load_matching(
         // An embedded record can put a scalar between the outer
         // record's field starts. Keep its full path at the original offset.
         if let Some(ty) = value_type
-            && layout.scalar_field_at_byte_offset(offset_bytes)
+            && layout
+                .scalar_field_at_byte_offset(offset_bytes)
                 .is_some_and(|(name, ..)| name.contains('.'))
         {
             let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
