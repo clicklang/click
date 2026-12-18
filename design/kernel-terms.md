@@ -360,3 +360,28 @@ bound growth so that small changes to instrumentation remain possible.
 | Register a selected read after intervening writes | 19 | 19 | 19 |
 | Register it with earlier versions already indexed | 12 | 12 | 12 |
 | Look up the read again in either graph | 4 | 4 | 4 |
+
+### Development gate
+
+At `6f4dda240f`, both runs of `scripts/check.sh` passed all 10,561 selected
+library tests and five fixture suites, including 60 example projects and
+5,831 Markdown tests. Each run had a fresh four-CPU cgroup with a limit
+of 8,000,000,000 bytes and swap disabled. The tools were Rust 1.98.1
+and nextest 0.9.146. Dependency sources and the pinned C++ and Rust
+frontends were present. The first run started with an empty test target.
+The second reused its artifacts.
+
+| Run | Elapsed | Sampled anonymous + kernel peak | Peak including file cache |
+| --- | ---: | ---: | ---: |
+| Cold | 25m 10s | 7.13 GB | 8.00 GB |
+| Warm | 7m 24s | 2.83 GB | 3.40 GB |
+
+Memory uses decimal GB. We sampled the sum of `anon` and `kernel` in
+`memory.stat` every half second and read `memory.peak` at exit.
+Both runs used zero swap and recorded no out-of-memory events. The
+largest compiler process observed was the kernel test build at 7.15 GB
+resident (`VmHWM`). This includes mapped files and overlaps with the
+cgroup's anonymous memory.
+The cold run exceeded the ten-minute reporting budget. The warm run
+finished within it. See the [gate measurements](../docs/internals/testing.md#measurement-evidence)
+for the low-memory build settings.
