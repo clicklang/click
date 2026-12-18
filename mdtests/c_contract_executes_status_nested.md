@@ -37,7 +37,13 @@ theorem lift(callback: int32 (*)(int32*, int32))
         unfold(Cell(cell));
         step(Raw);
         if result != 0 {
+            finish();
             have cell[0] == item by { apply(result != 0 implies cell[0] == item); }
+            if item == 1 ensuring {} then {
+                have cell[0] == 1;
+            } else {
+                have cell[0] != 1;
+            }
             if item == 0 ensuring { fact cell[0] == item; } then {
                 if item != 0 {
                     have cell[0] == 123;
@@ -47,16 +53,10 @@ theorem lift(callback: int32 (*)(int32*, int32))
             } else {
                 have cell[0] != 0;
             }
-            if item == 1 ensuring {} then {
-                have cell[0] == 1;
-            } else {
-                have cell[0] != 1;
-            }
-            finish();
             fold(Cell(cell)); close();
         } else {
-            have cell[0] == old(cell[0]) by { apply(result == 0 implies cell[0] == old(cell[0])); }
             finish();
+            have cell[0] == old(cell[0]) by { apply(result == 0 implies cell[0] == old(cell[0])); }
             fold(Cell(cell)); close();
         }
     }

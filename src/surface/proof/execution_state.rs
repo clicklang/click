@@ -1738,10 +1738,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             // contract suffix. All their guards precede that suffix.
             let suffixes = paths
                 .iter()
-                .map(|path| {
-                    let steps = finishing_suffix(path.steps());
-                    steps
-                })
+                .map(|path| finishing_suffix(path.steps()))
                 .collect::<Vec<_>>();
             let paths = paths
                 .into_iter()
