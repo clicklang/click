@@ -429,12 +429,9 @@ impl Project {
         })
     }
 
-    pub(crate) fn cpp_unit(
-        &self,
-        name: &str,
-    ) -> Result<(cpp_import::UnitConfig, Vec<cpp_import::UnitSource>), String> {
+    fn cpp_unit(&self, name: &str) -> Result<cpp_import::UnitConfig, String> {
         let unit = &self.units[name];
-        let config = cpp_import::UnitConfig {
+        Ok(cpp_import::UnitConfig {
             interfaces: self.interfaces.clone(),
             unit_name: name.to_string(),
             project_root: self.root.clone(),
@@ -445,27 +442,24 @@ impl Project {
             optimization: self.optimization,
             args: unit.spec.args.clone(),
             lock_path: self.lock_path(),
-        };
-        let sources = unit
-            .spec
-            .sources
-            .iter()
-            .map(|(path, source)| cpp_import::UnitSource {
-                logical_source: path.clone(),
-                translation_unit: source
-                    .translation_unit
-                    .clone()
-                    .unwrap_or_else(|| path.clone()),
-                functions: source.functions.clone(),
-                dependencies: source.dependencies.clone(),
-                library_assertions: source.library_assertions.clone(),
-                exception_behavior: source.exception_behavior.unwrap_or_default(),
-                args: source.args.clone(),
-                templates: source.templates.clone(),
-                artifact: format!("{ARTIFACT_DIRECTORY}/{name}/{path}.click-cpp.json"),
-            })
-            .collect();
-        Ok((config, sources))
+        })
+    }
+
+    fn cpp_source(name: &str, path: &str, source: &SourceJson) -> cpp_import::UnitSource {
+        cpp_import::UnitSource {
+            logical_source: path.to_owned(),
+            translation_unit: source
+                .translation_unit
+                .clone()
+                .unwrap_or_else(|| path.to_owned()),
+            functions: source.functions.clone(),
+            dependencies: source.dependencies.clone(),
+            library_assertions: source.library_assertions.clone(),
+            exception_behavior: source.exception_behavior.unwrap_or_default(),
+            args: source.args.clone(),
+            templates: source.templates.clone(),
+            artifact: format!("{ARTIFACT_DIRECTORY}/{name}/{path}.click-cpp.json"),
+        }
     }
 
     /// Prepares every unit and writes the project lock and its artifacts.
@@ -559,8 +553,14 @@ impl Project {
             }
             let (language, mut lock, unit_artifacts) = match unit.spec.language.as_str() {
                 "c++" => {
-                    let (config, mut sources) = self.cpp_unit(name)?;
-                    sources.retain(|source| wanted(name, &source.logical_source));
+                    let config = self.cpp_unit(name)?;
+                    let sources: Vec<_> = unit
+                        .spec
+                        .sources
+                        .iter()
+                        .filter(|(path, _)| wanted(name, path))
+                        .map(|(path, source)| Self::cpp_source(name, path, source))
+                        .collect();
                     let exporter = match cpp_exporter {
                         Some(exporter) => exporter.as_os_str().to_owned(),
                         None => crate::languages::cpp::resolve_exporter()
@@ -707,22 +707,12 @@ impl Project {
             "c++" if selected.len() > 1 => {
                 let sources = selected
                     .iter()
-                    .map(|source| {
-                        Ok(self
-                            .load_cpp_unit(source.unit, &source.relative, &lock)?
-                            .named(source.spelling))
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
+                    .map(|source| self.load_cpp_unit(source, &lock))
+                    .collect::<Result<Vec<_>, _>>()?;
                 cpp_import::LinkedCppProgram::new(sources).into()
             }
-            "c++" => self
-                .load_cpp_unit(first.unit, &first.relative, &lock)?
-                .named(first.spelling)
-                .into(),
-            "rust" => self
-                .load_rust_unit(first.unit, &lock)?
-                .named(first.spelling)
-                .into(),
+            "c++" => self.load_cpp_unit(first, &lock)?.into(),
+            "rust" => self.load_rust_unit(first, &lock)?.into(),
             _ => {
                 let mut selected_by_unit = BTreeMap::<&str, BTreeSet<&str>>::new();
                 for source in selected {
@@ -892,27 +882,29 @@ impl Project {
 
     fn load_cpp_unit(
         &self,
-        name: &str,
-        logical_source: &str,
+        selected: &SelectedSource<'_>,
         lock: &serde_json::Value,
     ) -> Result<cpp_import::PreparedCppImport, String> {
+        let name = selected.unit;
         let unit_lock = self.lock_entry(name, "c++", lock)?;
-        let (config, sources) = self.cpp_unit(name)?;
-        let source = sources
-            .iter()
-            .find(|source| source.logical_source == logical_source)
-            .expect("the unit lists the selected source");
-        cpp_import::load_unit(&config, source, unit_lock)
+        let config = self.cpp_unit(name)?;
+        let source = Self::cpp_source(
+            name,
+            &selected.relative,
+            &self.units[name].spec.sources[&selected.relative],
+        );
+        cpp_import::load_unit(&config, &source, unit_lock, selected.spelling)
             .map_err(|error| format!("unit `{name}`: {error}"))
     }
 
     fn load_rust_unit(
         &self,
-        name: &str,
+        selected: &SelectedSource<'_>,
         lock: &serde_json::Value,
     ) -> Result<rust_import::PreparedRustImport, String> {
+        let name = selected.unit;
         let unit_lock = self.lock_entry(name, "rust", lock)?;
-        rust_import::load_unit(&self.rust_unit(name)?, unit_lock)
+        rust_import::load_unit(&self.rust_unit(name)?, unit_lock, selected.spelling)
             .map_err(|error| format!("unit `{name}`: {error}"))
     }
 }
