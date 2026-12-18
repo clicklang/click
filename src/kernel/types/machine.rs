@@ -26,7 +26,7 @@ impl MachineIntegerWidth {
 
 // Both directions are exhaustive. Keep the historical type order.
 macro_rules! integer_formats {
-    ($($variant:ident => ($width:ident, $signed:literal, $name:literal)),+ $(,)?) => {
+    ($($variant:ident => ($width:ident, $signed:literal)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
         pub enum MachineIntegerType {
             $($variant,)+
@@ -50,28 +50,21 @@ macro_rules! integer_formats {
                     $(Self::$variant => $signed,)+
                 }
             }
-
-            pub const fn name(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $name,)+
-                }
-            }
-
         }
     }
 }
 
 integer_formats! {
-    Int8 => (Bits8, true, "int8"),
-    Int16 => (Bits16, true, "int16"),
-    Int32 => (Bits32, true, "int32"),
-    UInt8 => (Bits8, false, "uint8"),
-    UInt16 => (Bits16, false, "uint16"),
-    UInt32 => (Bits32, false, "uint32"),
-    Int64 => (Bits64, true, "int64"),
-    UInt64 => (Bits64, false, "uint64"),
-    Int128 => (Bits128, true, "int128"),
-    UInt128 => (Bits128, false, "uint128"),
+    Int8 => (Bits8, true),
+    Int16 => (Bits16, true),
+    Int32 => (Bits32, true),
+    UInt8 => (Bits8, false),
+    UInt16 => (Bits16, false),
+    UInt32 => (Bits32, false),
+    Int64 => (Bits64, true),
+    UInt64 => (Bits64, false),
+    Int128 => (Bits128, true),
+    UInt128 => (Bits128, false),
 }
 
 impl MachineIntegerType {
@@ -141,6 +134,7 @@ mod tests {
             );
             assert_eq!(format.signed_of_width().bits(), format.bits());
             let ty = format.program_type();
+            assert_eq!(format.name(), ty.spelling());
             assert_eq!(MachineIntegerType::from_program_type(ty), Some(format));
             let domain = Sort::for_program_value(ty).unwrap();
             assert_eq!(domain, Sort::ProgramInteger(format));
