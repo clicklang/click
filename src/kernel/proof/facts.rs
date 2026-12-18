@@ -1892,19 +1892,19 @@ impl PureFactStore {
             return Some(form);
         }
 
-        // A scoped equality derivation can establish this exact requirement
-        // without any one stored proposition spelling the whole chain. The
-        // explicit checker accepts it through the same indexed graph lookup.
-        if self.available(required) {
-            return Some(required.clone());
-        }
-
         // A checked Integer comparison may contain range-fold binders freshly
         // allocated by the preceding rewrite. Return the stored proposition
         // so callers retain the source fact and its certificate evidence;
         // do not synthesize the requested presentation here.
         if let Some(candidate) = self.matching_integer_condition_alpha_fact(required) {
             return Some(candidate);
+        }
+
+        // A scoped equality derivation can establish this exact requirement
+        // without any one stored proposition spelling the whole chain. The
+        // explicit checker accepts it through the same indexed graph lookup.
+        if self.available(required) {
+            return Some(required.clone());
         }
 
         if let Some(quantified) = self.matching_quantified_fact(required) {

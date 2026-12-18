@@ -308,14 +308,11 @@ impl TermClasses {
                 continue;
             }
             let class = match term.node() {
-                N::Match(_) => {
-                    let node = self.intern_opaque_shared_machine(term, width);
-                    self.queue_constructor_match(
-                        node,
-                        term.clone(),
-                        super::MatchCarrier::Machine(width),
-                    );
-                    node
+                N::Fold(_) | N::Match(_)
+                    if matches!(term.ty(), crate::kernel::KernelType::Program(ty)
+                        if super::congruence::scopes::scalar_width(*ty) == Some(width)) =>
+                {
+                    self.intern_binder(term)
                 }
                 N::FloatConvert {
                     source,
@@ -330,7 +327,7 @@ impl TermClasses {
                     let input = self.intern_float(operand);
                     self.intern_node(Node::Apply(head, input))
                 }
-                N::ThreadHandle(_) | N::Fold(_) | N::FloatConvert { .. } => {
+                N::ThreadHandle(_) | N::Fold(_) | N::Match(_) | N::FloatConvert { .. } => {
                     self.intern_opaque_shared_machine(term, width)
                 }
                 N::MachineWordCall { name, arguments } => {

@@ -3,6 +3,7 @@
 //! operand merge therefore updates precisely the applications depending on it.
 use super::*;
 mod floats;
+pub(super) mod scopes;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
@@ -218,8 +219,7 @@ enum Work<'a> {
 // written input or of a shared machine word, whose word the root
 // holds; and an application whose arguments the root has captured.
 // A root's identity is its content's, as its native reading's is. A
-// fold, or an observation of an unshared word, still takes its
-// native reading: its parts are walked borrowed from that reading.
+// native observation of an unshared word still takes its written reading.
 // Choosing here keeps one work item, and one work unit, per node.
 fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
     use crate::kernel::KernelTermNode as K;
@@ -228,6 +228,7 @@ fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
         | K::Variable(_)
         | K::IntegerOperation { .. }
         | K::If { .. }
+        | K::Fold(_)
         | K::Match(_) => true,
         K::MachineObservation { operand, .. } => {
             matches!(
@@ -783,16 +784,19 @@ impl TermClasses {
         sort: ResultSort,
         guard: &crate::kernel::KernelTerm,
     ) -> u64 {
-        let guard = self
-            .bool_operand_node(crate::kernel::BooleanOperandView::Shared(guard))
+        let guard = self.guard_node(guard);
+        let head = self.intern_node(Node::Choice(sort));
+        self.intern_node(Node::Apply(head, guard))
+    }
+
+    fn guard_node(&mut self, guard: &crate::kernel::KernelTerm) -> u64 {
+        self.bool_operand_node(crate::kernel::BooleanOperandView::Shared(guard))
             .unwrap_or_else(|| {
                 let id = self.intern_node(Node::Guard(guard.id()));
                 self.shared_boolean_classes
                     .insert(guard.id(), (guard.clone(), id));
                 id
-            });
-        let head = self.intern_node(Node::Choice(sort));
-        self.intern_node(Node::Apply(head, guard))
+            })
     }
 
     fn function_head(&mut self, result: ResultSort, name: &str, arity: usize) -> u64 {
@@ -1023,16 +1027,8 @@ impl TermClasses {
                             pending.push(integer_work(yes));
                             continue;
                         }
-                        // As the native match arm: filed under its
-                        // scrutinee's class.
-                        K::Match(_) => {
-                            let node = self.intern_node(Node::IntegerAtom(shared.clone()));
-                            self.queue_constructor_match(
-                                node,
-                                root.clone(),
-                                super::MatchCarrier::Integer,
-                            );
-                            values.push(node);
+                        K::Fold(_) | K::Match(_) => {
+                            values.push(self.intern_binder(root));
                             continue;
                         }
                         _ => Node::IntegerAtom(shared),
@@ -1097,65 +1093,8 @@ impl TermClasses {
                             ));
                             continue;
                         }
-                        I::RangeFold {
-                            index,
-                            initial,
-                            accumulator,
-                            item,
-                            body,
-                        } => {
-                            // Keep the bound body opaque and exact. Endpoints
-                            // and initial value are outside its binding scope,
-                            // so ordinary congruence applies to those children.
-                            let head = self.intern_node(Node::IntegerFold(
-                                index.machine_item_type(),
-                                *accumulator,
-                                *item,
-                                body.clone(),
-                            ));
-                            pending.push(Work::Call(head, 3));
-                            pending.push(integer_work(initial.root()));
-                            match index {
-                                crate::kernel::IntegerRangeFoldIndex::Int32 { start, end } => {
-                                    pending.push(Work::CommonMachine(
-                                        end.machine_operand().arithmetic_root(),
-                                        W::Bits32,
-                                    ));
-                                    pending.push(Work::CommonMachine(
-                                        start.machine_operand().arithmetic_root(),
-                                        W::Bits32,
-                                    ));
-                                }
-                                crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
-                                    pending.push(Work::CommonMachine(
-                                        end.machine_operand().arithmetic_root(),
-                                        W::Bits64,
-                                    ));
-                                    pending.push(Work::CommonMachine(
-                                        start.machine_operand().arithmetic_root(),
-                                        W::Bits64,
-                                    ));
-                                }
-                                crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
-                                    pending.push(integer_work(end.root()));
-                                    pending.push(integer_work(start.root()));
-                                }
-                            }
-                            continue;
-                        }
-                        // A match is filed under its scrutinee's class, to
-                        // join its taken arm once that class holds a
-                        // constructor.
-                        I::AlgebraicMatch { .. } => {
-                            let node = self.intern_node(Node::IntegerAtom(shared.clone()));
-                            let matched =
-                                crate::kernel::KernelTermImport::default().integer(&shared);
-                            self.queue_constructor_match(
-                                node,
-                                matched,
-                                super::MatchCarrier::Integer,
-                            );
-                            values.push(node);
+                        I::RangeFold { .. } | I::AlgebraicMatch { .. } => {
+                            values.push(self.intern_binder(shared.root()));
                             continue;
                         }
                         I::If {
@@ -1212,21 +1151,13 @@ impl TermClasses {
                             ));
                             continue;
                         }
-                        // Match binds payload variables. Do not equate bodies
-                        // by a signature that would forget their binding scope.
                         N::Match { .. } => {
-                            let node = self.algebraic_atom(ty, A::algebraic(term.clone()));
-                            if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
+                            let matched = crate::kernel::KernelMatch::import_algebraic(
                                 &mut crate::kernel::KernelTermImport::default(),
                                 term,
-                            ) {
-                                self.queue_constructor_match(
-                                    node,
-                                    matched.into_term(),
-                                    super::MatchCarrier::Algebraic,
-                                );
-                            }
-                            values.push(node);
+                            )
+                            .expect("native match");
+                            values.push(self.intern_binder(&matched.into_term()));
                             continue;
                         }
                         N::If {
@@ -1604,20 +1535,7 @@ impl TermClasses {
                             pending.push(Work::AlgebraicRoot(yes));
                         }
                         K::Match(_) => {
-                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
-                                unreachable!("algebraic root")
-                            };
-                            let node = self.algebraic_atom(
-                                ty.clone(),
-                                A::Algebraic(crate::kernel::AlgebraicArgument::from_root(
-                                    root.clone(),
-                                )),
-                            );
-                            self.queue_constructor_match(
-                                node,
-                                root.clone(),
-                                super::MatchCarrier::Algebraic,
-                            );
+                            let node = self.intern_binder(root);
                             self.remember_algebraic_root(key, node);
                             values.push(node);
                         }
@@ -2218,13 +2136,6 @@ impl TermClasses {
         self.intern_node(Node::ProvenanceOrigin(Arc::new(AddressKey::native(
             &origin,
         ))))
-    }
-
-    fn algebraic_atom(&mut self, ty: crate::kernel::AlgebraicType, argument: A) -> u64 {
-        self.intern_node(Node::AlgebraicAtom(
-            ty,
-            SharedPureApplication::intern(String::new(), vec![argument]),
-        ))
     }
 
     fn machine_comparison_kind(
@@ -3200,6 +3111,122 @@ mod root_bool_call_tests {
             reverse.root(y),
             "invalid converse for {left:?}"
         );
+    }
+
+    fn integer_variable(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Integer, Variable(id))
+    }
+
+    fn integer_add(a: KernelTerm, b: KernelTerm) -> KernelTerm {
+        KernelTerm::integer_operation(crate::kernel::KernelIntegerOperator::Add, vec![a, b])
+            .unwrap()
+    }
+
+    fn fold(names: [u64; 2], body: KernelTerm) -> KernelTerm {
+        use crate::kernel::{KernelFold, KernelFoldIndex};
+        let literal = |n: u32| KernelTerm::integer_literal(n.into());
+        KernelFold::new(
+            KernelFoldIndex::Integer,
+            Variable(names[0]),
+            Variable(names[1]),
+            [literal(0), literal(4), literal(1), body],
+        )
+        .unwrap()
+        .into_term()
+    }
+
+    #[test]
+    fn folds_capture_free_classes_and_use_lexical_positions_for_bound_occurrences() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [x, y] = [987_710, 987_711].map(integer_variable);
+        let make = |names: [u64; 2], free: &KernelTerm| {
+            fold(
+                names,
+                integer_add(
+                    integer_variable(names[0]),
+                    integer_add(free.clone(), integer_variable(names[1])),
+                ),
+            )
+        };
+        let a = make([1, 2], &x);
+        let renamed = make([3, 4], &x);
+        assert_ne!(a.id(), renamed.id(), "spelling survives abstraction");
+        let mut graph = TermClasses::default();
+        let [p, q] = [&a, &renamed].map(|v| value_node(&mut graph, v).0);
+        assert_eq!(graph.root(p), graph.root(q));
+        check_substitution([&x, &y], [&a, &make([3, 4], &y)]);
+        // A free expression is a single capture. Its equality need not
+        // be decomposable into equations between its children.
+        let sum = integer_add(x.clone(), integer_variable(987_712));
+        check_substitution([&sum, &y], [&make([1, 2], &sum), &make([3, 4], &y)]);
+
+        let [x_node, y_node] = [&x, &y].map(|v| value_node(&mut graph, v).0);
+        let inner = |outer, local, read| {
+            fold(
+                [outer, 6],
+                fold(
+                    [local, 7],
+                    integer_add(integer_variable(read), integer_variable(7)),
+                ),
+            )
+        };
+        let shadow = inner(987_710, 987_710, 987_710);
+        let alpha = inner(8, 9, 9);
+        let outer = inner(8, 9, 8);
+        let free = inner(8, 9, 987_711);
+        let [s, a, o, f] = [&shadow, &alpha, &outer, &free].map(|v| value_node(&mut graph, v).0);
+        graph.join(MergeRule::IntegerEquality, (x_node, y_node));
+        assert_eq!(graph.root(s), graph.root(a));
+        assert_ne!(graph.root(s), graph.root(o));
+        assert_ne!(graph.root(s), graph.root(f));
+        assert_ne!(graph.root(o), graph.root(f));
+    }
+
+    #[test]
+    fn machine_fold_bounds_seed_and_open_body_substitute_independently() {
+        use crate::kernel::{KernelFold, KernelFoldIndex};
+        let _session = crate::kernel::VerificationSession::enter();
+        let var = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(n));
+        let [x, y] = [987_720, 987_721].map(var);
+        for position in 0..4 {
+            let [a, b] = [&x, &y].map(|input| {
+                let mut args = [var(10), var(11), var(12), var(13)];
+                args[position] = input.clone();
+                args[3] = KernelTerm::machine_binary_shared(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    [var(20), args[3].clone()],
+                );
+                KernelFold::new(KernelFoldIndex::Int32, Variable(20), Variable(21), args)
+                    .unwrap()
+                    .into_term()
+            });
+            check_substitution([&x, &y], [&a, &b]);
+        }
+    }
+
+    #[test]
+    fn match_congruence_is_independent_of_taking_an_arm() {
+        use crate::kernel::{AlgebraicValueType, KernelMatch};
+        let _session = crate::kernel::VerificationSession::enter();
+        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+        let first = KernelTermImport::default().algebraic(&scrutinee);
+        let second = KernelTerm::variable(first.ty().clone(), Variable(987_732));
+        let [x, y] = [987_730, 987_731].map(integer_variable);
+        let arm = |target: &KernelTerm, name, free: &KernelTerm| {
+            KernelMatch::test_arm(
+                target.clone(),
+                vec![integer_variable(name)],
+                Default::default(),
+                integer_add(integer_variable(name), free.clone()),
+            )
+            .into_term()
+        };
+        let a = arm(&first, 1, &x);
+        let b = arm(&first, 2, &y);
+        let c = arm(&second, 3, &x);
+        check_substitution([&x, &y], [&a, &b]);
+        check_substitution([&first, &second], [&a, &c]);
     }
 
     #[test]

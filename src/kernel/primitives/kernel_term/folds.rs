@@ -3,7 +3,7 @@
 //! their scope. Construction reads no facts and performs no fold reduction.
 use super::*;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum KernelFoldIndex {
     Int32,
     UInt64,

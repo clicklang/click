@@ -205,12 +205,13 @@ pub(super) enum IntegerOperation {
 enum Node {
     Apply(u64, u64),
     IntegerAtom(crate::kernel::SharedIntegerTerm),
-    IntegerFold(
-        Option<crate::kernel::MachineIntegerType>,
-        Variable,
-        Variable,
-        crate::kernel::SharedIntegerTerm,
+    Binder(congruence::ResultSort, congruence::scopes::Binder, usize),
+    Template(
+        crate::kernel::KernelType,
+        Arc<congruence::scopes::Template>,
+        usize,
     ),
+    EmptyScope,
     MachineUnary(crate::kernel::BitvectorUnaryOp, crate::kernel::CarrierWidth),
     MachineBinary(
         crate::kernel::BitvectorBinaryOp,
@@ -237,10 +238,6 @@ enum Node {
     },
     ProvenanceOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
     BoundsOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
-    AlgebraicAtom(
-        crate::kernel::AlgebraicType,
-        crate::kernel::SharedPureApplication,
-    ),
     OpaqueArgument(
         crate::kernel::ProgramType,
         crate::kernel::SharedPureApplication,
@@ -421,6 +418,9 @@ pub(super) struct TermClasses {
     nested_word_classes: PersistentMap<MachineAtom, u64>,
     shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     shared_float_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    // Only closed binders live here. An open body is memoized locally by
+    // term and lexical scope, never under the name of a free expression.
+    binder_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     /// Classes of algebraic values interned from their roots, by storage
     /// key: equal values reach one class without walking their roots again.
     /// Bucketed by fingerprint; keys compare by equality, which is pointer
@@ -499,6 +499,8 @@ pub(super) struct TermClasses {
     // Propagates once per affected class/application through indexed uses.
     non_affine_classes: PersistentSet<u64>,
     affine_applications: PersistentMap<u64, PersistentSet<u64>>,
+    // Only dependencies of an actual address receive an entry. An empty
+    // entry remembers that these dependencies have already been linked.
     affine_uses: PersistentMap<u64, PersistentSet<u64>>,
     // Only applications with literal-folding rules need revisiting when an
     // existing class first learns a constant. Boolean observations do not.
@@ -1360,6 +1362,70 @@ impl TermClasses {
         !self.non_affine_address_blocks.contains(block)
     }
 
+    /// Install completeness edges backwards from an address on first use.
+    /// Congruence tracks every application, but an alias of a scrutinee
+    /// should not invalidate all its matches just to answer an address
+    /// index question. Each selected edge is visited once. A previously
+    /// dirty child invalidates a newly selected parent immediately.
+    fn watch_affine_applications(&mut self, mut pending: Vec<u64>) {
+        while let Some(id) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let class = self.root(id);
+            if self.non_affine_classes.contains(&class) {
+                continue;
+            }
+            let application = *self.applications.get(&id).expect("registered application");
+            for child in application.operands() {
+                let root = self.root(child);
+                if !self.watch_affine_operand(id, class, root, &mut pending) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Record one demanded edge. Registration already reads the root of
+    /// each operand. Only an older subtree needs a separate traversal.
+    fn watch_affine_operand(
+        &mut self,
+        id: u64,
+        class: u64,
+        root: u64,
+        pending: &mut Vec<u64>,
+    ) -> bool {
+        if self.non_affine_classes.contains(&root) {
+            self.mark_non_affine(class);
+            return false;
+        }
+        let uses = self.affine_uses.get(&root).cloned().unwrap_or_else(|| {
+            if let Some(children) = self.affine_applications.get(&root) {
+                pending.extend(children.iter().copied());
+            }
+            PersistentSet::default()
+        });
+        self.affine_uses.insert(root, uses.with_value(id));
+        true
+    }
+
+    /// A definition can attach a new spelling to an already watched
+    /// class. Activate only the side which has no completeness edges yet.
+    fn watch_affine_definition(&mut self, a: u64, b: u64) {
+        let root = match (
+            self.affine_uses.contains_key(&a),
+            self.affine_uses.contains_key(&b),
+        ) {
+            (true, false) => b,
+            (false, true) => a,
+            _ => return,
+        };
+        if !self.non_affine_classes.contains(&root) {
+            self.affine_uses.insert(root, PersistentSet::default());
+            if let Some(children) = self.affine_applications.get(&root) {
+                self.watch_affine_applications(children.iter().copied().collect());
+            }
+        }
+    }
+
     fn mark_non_affine(&mut self, id: u64) {
         let mut pending = vec![id];
         while let Some(id) = pending.pop() {
@@ -1390,16 +1456,13 @@ impl TermClasses {
                     let operand = self.root(operand);
                     if let Some(uses) = self.affine_uses.get(&operand) {
                         let uses = uses.without_value(id);
-                        if uses.is_empty() {
-                            self.affine_uses.remove(&operand);
-                        } else {
-                            self.affine_uses.insert(operand, uses);
-                        }
+                        self.affine_uses.insert(operand, uses);
                     }
                 }
             }
             if let Some(uses) = self.affine_uses.get(&root) {
                 pending.extend(uses.iter().copied());
+                self.affine_uses.remove(&root);
             }
         }
     }
@@ -1737,9 +1800,6 @@ impl TermClasses {
         }
         self.registering_dependencies = true;
         loop {
-            if self.register_queued_constructor_match() {
-                continue;
-            }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(root) = application.integer_address_root() {
@@ -2150,9 +2210,17 @@ impl TermClasses {
                 .unwrap_or_default();
             self.affine_applications
                 .insert(class, applications.with_value(id));
+            if self.address_nodes.contains(&id) && !self.affine_uses.contains_key(&class) {
+                self.affine_uses.insert(class, PersistentSet::default());
+            }
         }
+        let mut watch = affine && self.affine_uses.contains_key(&class);
+        let mut dependencies = Vec::new();
         for operand in application.operands() {
             let root = self.root(operand);
+            if watch {
+                watch = self.watch_affine_operand(id, class, root, &mut dependencies);
+            }
             if matches!(
                 application,
                 Application::Add(..)
@@ -2168,16 +2236,13 @@ impl TermClasses {
                 let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
                 self.constant_uses.insert(root, uses.with_value(id));
             }
-            if affine {
-                let uses = self.affine_uses.get(&root).cloned().unwrap_or_default();
-                self.affine_uses.insert(root, uses.with_value(id));
-            }
             let uses = self.uses.get(&root).cloned().unwrap_or_default();
             if !uses.contains(&id) {
                 self.uses.insert(root, uses.with_value(id));
                 self.class_links.set_weight(root, self.weight(root) + 1);
             }
         }
+        self.watch_affine_applications(dependencies);
         let mut pending = PendingUnions::default();
         self.reindex_application(id, &mut pending);
         self.close_pending(pending);
@@ -2762,7 +2827,11 @@ impl TermClasses {
                 .nodes
                 .get(&Node::Constant(0))
                 .is_some_and(|zero| self.root(*zero) == moved);
-            let non_affine = (!rule.is_definition() && !self.address_nodes.contains(&kept))
+            let definition = rule.is_definition() || self.address_nodes.contains(&kept);
+            if definition {
+                self.watch_affine_definition(kept, moved);
+            }
+            let non_affine = !definition
                 || self.non_affine_classes.contains(&kept)
                 || self.non_affine_classes.contains(&moved);
             if non_affine {
@@ -3315,6 +3384,26 @@ mod tests {
         graph.add_equality(&base, &alias);
         assert!(!graph.affine_addresses_complete(&alias.base));
         assert!(graph.affine_addresses_complete(&other.base));
+    }
+
+    #[test]
+    fn a_late_address_links_existing_dependencies_and_finds_a_prior_alias() {
+        let base = Address::symbolic(Variable(895_060)).base.clone();
+        let child = var(895_061);
+        let parent = add(child.clone(), var(895_062));
+        let outer = add(parent.clone(), var(895_063));
+        let mut graph = TermClasses::default();
+        graph.intern(&outer);
+        let child_id = graph.intern(&child);
+        assert!(!graph.affine_uses.contains_key(&child_id));
+        let mut early = graph.clone();
+        early.add_equality(&child, &var(895_064));
+        early.address(base.clone(), outer.clone());
+        assert!(!early.affine_addresses_complete(&base));
+        graph.address(base.clone(), outer);
+        assert!(graph.affine_addresses_complete(&base));
+        graph.add_equality(&child, &var(895_064));
+        assert!(!graph.affine_addresses_complete(&base));
     }
 
     #[test]

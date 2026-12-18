@@ -68,7 +68,7 @@ pub use pointers::{Pointer, SubobjectBounds};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, Weak};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum KernelIntegerOperator {
     Negate,
     Add,

@@ -100,6 +100,7 @@ mod audit {
         Program(ProgramType),
         Tagged(ArgumentTag),
         Unobserved,
+        Template,
         Footprint,
     }
 
@@ -155,13 +156,14 @@ mod audit {
                         _ => 2,
                     },
                 ),
-                N::IntegerFold(..) => Sort(Integer, 3),
+                N::Template(_, _, arity) => Sort(Template, *arity),
+                N::EmptyScope => Sort(Template, 0),
                 N::MachineBinary(_, w) => Sort(Bits(*w), 2),
                 N::MachineUnary(crate::kernel::BitvectorUnaryOp::Cast { to, .. }, _) => {
                     Sort(Bits(W::native(*to)), 1)
                 }
                 N::MachineUnary(_, w) => Sort(Bits(*w), 1),
-                N::Choice(result) | N::Function(result, _, _) => {
+                N::Choice(result) | N::Function(result, _, _) | N::Binder(result, _, _) => {
                     use super::super::congruence::ResultSort as R;
                     Sort(
                         match result {
@@ -174,7 +176,7 @@ mod audit {
                             R::PointerAddress => Address,
                             R::PointerIdentity => PointerCall,
                         },
-                        if let N::Function(_, _, n) = node {
+                        if let N::Function(_, _, n) | N::Binder(_, _, n) = node {
                             *n
                         } else {
                             3
@@ -191,9 +193,7 @@ mod audit {
                 N::UInt64(_) | N::UInt64Binary(..) | N::UInt64Address(_) => {
                     Sort(Bits(W::Bits64), 0)
                 }
-                N::AlgebraicVariable(ty, _) | N::AlgebraicAtom(ty, _) => {
-                    Sort(Algebraic(ty.clone()), 0)
-                }
+                N::AlgebraicVariable(ty, _) => Sort(Algebraic(ty.clone()), 0),
                 N::AlgebraicConstructor(ty, _, n) => Sort(Algebraic(ty.clone()), *n),
                 N::Read(_, result) => {
                     use super::super::ReadResult as R;
