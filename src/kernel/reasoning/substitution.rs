@@ -208,18 +208,18 @@ impl<'a> BitvectorSubstitution<'a> {
             body = self.fold_child(&body);
         }
         let [accumulator, item] = binders;
-        let result = KernelFold {
-            index: fold.index,
-            accumulator,
-            item,
-            arguments: [
-                self.fold_child(start),
-                self.fold_child(end),
-                self.fold_child(initial),
-                body,
-            ],
-            names: fold.names.clone(),
-        };
+        let result = fold
+            .rewritten(
+                accumulator,
+                item,
+                [
+                    self.fold_child(start),
+                    self.fold_child(end),
+                    self.fold_child(initial),
+                    body,
+                ],
+            )
+            .expect("type-preserving fold substitution");
         result
             .simplify_machine()
             .unwrap_or_else(|| result.into_term())

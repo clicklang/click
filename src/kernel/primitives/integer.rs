@@ -3190,18 +3190,20 @@ impl IntegerTerm {
                 accumulator,
                 item,
                 body,
-            } => KernelTermNode::Fold(KernelFold {
-                index: KernelFoldIndex::Integer,
-                accumulator: *accumulator,
-                item: *item,
-                arguments: [
-                    start.mathematical_root()?.clone(),
-                    end.mathematical_root()?.clone(),
-                    initial.mathematical_root()?.clone(),
-                    body.mathematical_root()?.clone(),
-                ],
-                names: FoldBinderNames::default(),
-            }),
+            } => KernelTermNode::Fold(
+                KernelFold::new(
+                    KernelFoldIndex::Integer,
+                    *accumulator,
+                    *item,
+                    [
+                        start.mathematical_root()?.clone(),
+                        end.mathematical_root()?.clone(),
+                        initial.mathematical_root()?.clone(),
+                        body.mathematical_root()?.clone(),
+                    ],
+                )
+                .ok()?,
+            ),
             _ => return None,
         };
         Some(KernelTerm::intern_native_integer(root))

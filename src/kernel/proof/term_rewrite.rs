@@ -6567,13 +6567,7 @@ impl<'a> TermRewrite<'a> {
             body
         };
 
-        Some(KernelFold {
-            index: fold.index,
-            accumulator,
-            item,
-            arguments: [start, end, initial, body?],
-            names: fold.names.clone(),
-        })
+        fold.rewritten(accumulator, item, [start, end, initial, body?])
     }
 
     fn retained_fold_endpoint(

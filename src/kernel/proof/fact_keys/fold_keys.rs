@@ -167,14 +167,9 @@ impl RetainedIntegerKey {
         if self.unchanged_in_comparisons
             && !matches!(
                 term.node(),
-                Node::IntegerLiteral(_)
-                    | Node::Variable(_)
-                    | Node::IntegerOperation { .. }
-                    | Node::Fold(KernelFold {
-                        index: KernelFoldIndex::Integer,
-                        ..
-                    })
+                Node::IntegerLiteral(_) | Node::Variable(_) | Node::IntegerOperation { .. }
             )
+            && !matches!(term.node(), Node::Fold(fold) if fold.index==KernelFoldIndex::Integer)
         {
             return None;
         }
@@ -541,8 +536,9 @@ mod tests {
             integer_key(&a).unwrap(),
             integer_fold_alpha_key(&left.into()).unwrap()
         );
-        let mut changed = b.clone();
-        changed.arguments[2] = KernelTerm::variable(KernelType::Integer, Variable(91));
+        let mut arguments = b.arguments.clone();
+        arguments[2] = KernelTerm::variable(KernelType::Integer, Variable(91));
+        let changed = b.with_arguments(arguments).unwrap();
         assert_eq!(alpha_equivalent(&a, &changed), Some(false));
         let machine_bound = |format| machine_variable(format, Variable(80));
         let fold = |kind, format| {

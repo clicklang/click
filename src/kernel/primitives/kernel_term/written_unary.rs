@@ -293,12 +293,9 @@ impl KernelTermImport {
                     if arguments == fold.arguments {
                         node.with_machine_observation_type(result)
                     } else {
-                        KernelFold {
-                            arguments,
-                            ..fold.clone()
-                        }
-                        .into_term()
-                        .with_machine_observation_type(result)
+                        fold.with_arguments(arguments)?
+                            .into_term()
+                            .with_machine_observation_type(result)
                     }
                 }
                 KernelTermNode::Match(matched) if matches!(matched.result_type, KernelType::Program(ty) if MachineIntegerType::from_program_type(ty).is_some()) =>

@@ -23,7 +23,12 @@ impl KernelFoldIndex {
 /// A shallow payload: expression children are common handles, not native
 /// expression trees. Exact binder identities remain distinct from alpha keys.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct KernelFold {
+pub struct KernelFold(FoldParts);
+
+/// The validated parts remain readable for visitors, but replacing a child
+/// or a binder goes through the fold's own formation rules.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct FoldParts {
     pub index: KernelFoldIndex,
     pub accumulator: Variable,
     pub item: Variable,
@@ -32,6 +37,13 @@ pub struct KernelFold {
     /// The accumulator's and item's written names, kept from the fold's
     /// lowering for raising. They take no part in identity or interning.
     pub names: FoldBinderNames,
+}
+
+impl std::ops::Deref for KernelFold {
+    type Target = FoldParts;
+    fn deref(&self) -> &FoldParts {
+        &self.0
+    }
 }
 
 enum Int32FoldBody {
@@ -60,18 +72,41 @@ impl KernelFold {
         {
             return Err("unsupported fold result type");
         }
-        Ok(Self {
+        if accumulator == item && arguments[2].ty() == &index.ty() {
+            return Err("fold accumulator and item must be distinct binders in the same domain");
+        }
+        Ok(Self(FoldParts {
             index,
             accumulator,
             item,
             arguments,
             names: FoldBinderNames::default(),
-        })
+        }))
+    }
+
+    /// A rewrite can rename the two bound variables and rewrite their
+    /// body. It cannot switch between a program fold and an Integer fold.
+    pub(in crate::kernel) fn rewritten(
+        &self,
+        accumulator: Variable,
+        item: Variable,
+        arguments: [KernelTerm; 4],
+    ) -> Option<Self> {
+        if arguments[2].ty() != self.result_type() {
+            return None;
+        }
+        Self::new(self.index, accumulator, item, arguments)
+            .ok()
+            .map(|fold| fold.with_names(self.names.clone()))
+    }
+
+    pub(in crate::kernel) fn with_arguments(&self, arguments: [KernelTerm; 4]) -> Option<Self> {
+        self.rewritten(self.accumulator, self.item, arguments)
     }
 
     /// This fold with the accumulator and item spelled as written.
     pub fn with_names(mut self, names: FoldBinderNames) -> Self {
-        self.names = names;
+        self.0.names = names;
         self
     }
 
@@ -366,8 +401,9 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(common.result_type(), &KernelType::Integer);
             assert!(StoredMachineTerm::from_root(common.clone().into_term()).is_none());
-            let mut changed = common.clone();
-            changed.item = Variable(13);
+            let changed = common
+                .rewritten(common.accumulator, Variable(13), common.arguments.clone())
+                .unwrap();
             assert_ne!(common, changed);
         }
         use crate::kernel::test_terms::{int32_literal, int32_var};
@@ -429,6 +465,44 @@ mod tests {
         assert_eq!(written, renamed);
         assert_eq!(written.clone().into_term().id(), renamed.into_term().id());
         assert_eq!(written.names[0].as_str(), Some("total"));
+    }
+
+    #[test]
+    fn fold_rewriting_preserves_the_index_result_and_binder_scopes() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bound = KernelTerm::int32_literal(0);
+        let word = KernelTerm::int32_literal(1);
+        let integer = KernelTerm::integer_literal(1.into());
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(2),
+            Variable(3),
+            [bound.clone(), bound.clone(), word.clone(), word],
+        )
+        .unwrap();
+        assert!(
+            fold.rewritten(Variable(2), Variable(2), fold.arguments.clone())
+                .is_none()
+        );
+        assert!(
+            fold.with_arguments([
+                bound.clone(),
+                bound.clone(),
+                integer.clone(),
+                integer.clone()
+            ])
+            .is_none()
+        );
+        // Equal identities in separate numeric domains denote distinct binders.
+        assert!(
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                Variable(2),
+                Variable(2),
+                [bound.clone(), bound, integer.clone(), integer]
+            )
+            .is_ok()
+        );
     }
 
     #[test]

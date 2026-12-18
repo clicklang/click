@@ -235,13 +235,9 @@ impl PureFactContext {
                             ))
                         });
                         let arguments = [start, end, initial, body.clone()];
-                        let fold = crate::kernel::KernelFold {
-                            index: fold.index,
-                            accumulator: fold.accumulator,
-                            item: fold.item,
-                            arguments,
-                            names: fold.names.clone(),
-                        };
+                        let fold = fold
+                            .with_arguments(arguments)
+                            .expect("Int32 fold simplification");
                         retain(fold.simplify_machine().unwrap_or_else(|| fold.into_term()))
                     }
                     KernelTermNode::If { arguments } => {

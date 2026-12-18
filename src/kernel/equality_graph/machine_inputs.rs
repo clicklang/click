@@ -108,8 +108,9 @@ pub(super) fn graph_root(
                 arguments: [guard, yes, no],
             } => KernelTerm::machine_if_shared(carrier, [guard.clone(), get(yes), get(no)]),
             Node::Fold(fold) => {
-                let mut fold = fold.clone();
-                fold.arguments = fold.arguments.each_ref().map(get);
+                let fold = fold
+                    .with_arguments(fold.arguments.each_ref().map(get))
+                    .expect("typed fold inputs");
                 fold.into_term().with_machine_observation_type(carrier)
             }
             Node::Match(matched) => {

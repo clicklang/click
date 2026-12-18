@@ -288,13 +288,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                         root.with_machine_observation_type(format)
                     } else { root }
                 }
-                KernelTermNode::Fold(fold) => KernelFold {
-                    index: fold.index,
-                    accumulator: fold.accumulator,
-                    item: fold.item,
-                    arguments: fold.arguments.each_ref().map(&get),
-                    names: fold.names.clone(),
-                }
+                KernelTermNode::Fold(fold) => fold.with_arguments(fold.arguments.each_ref().map(&get)).expect("typed fold observation")
                 .into_term()
                 .with_machine_observation_type(format),
                 KernelTermNode::ApplicationCount(count) => {
