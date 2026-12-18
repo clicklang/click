@@ -2210,19 +2210,10 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
 }
 
 fn walk_sequence<S: VariableSubstitution + ?Sized>(sequence: &SequenceTerm, s: &S) -> SequenceTerm {
-    let node = match sequence.node.as_ref() {
-        SequenceTermNode::Literal(values) => SequenceTermNode::Literal(values.map_values(
-            |value| s.program_value(value),
-            |value| s.stored_program_value(value),
-        )),
-        SequenceTermNode::Concat(left, right) => {
-            SequenceTermNode::Concat(walk_sequence(left, s), walk_sequence(right, s))
-        }
-    };
-    SequenceTerm {
-        element_type: sequence.element_type,
-        node: std::sync::Arc::new(node),
-    }
+    sequence.map_values(
+        |value| s.program_value(value),
+        |value| s.stored_program_value(value),
+    )
 }
 
 fn walk_memory_range<S: VariableSubstitution + ?Sized>(range: &MemoryRange, s: &S) -> MemoryRange {
@@ -3387,7 +3378,7 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
 }
 
 fn collect_sequence_bound_variables(sequence: &SequenceTerm, variables: &mut BTreeSet<Variable>) {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => {
             for index in 0..values.len() {
                 if let Some(value) = values.retained_value_ref(index) {
@@ -5524,7 +5515,7 @@ fn rewrite_integer_memory_loadable_with_walker(
 }
 
 fn integer_atomic_term_supported(term: &Term) -> bool {
-    matches!(term, Term::Sequence(sequence) if sequence.element_type.is_none_or(crate::kernel::spec::retained_sequence_element_type))
+    matches!(term, Term::Sequence(sequence) if sequence.element_type().is_none_or(crate::kernel::spec::retained_sequence_element_type))
         || matches!(
             term,
             Term::Integer(_)

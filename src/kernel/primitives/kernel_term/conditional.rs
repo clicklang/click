@@ -11,10 +11,7 @@ impl KernelTerm {
         if yes.ty() != no.ty() {
             return Err("conditional else arm must have the type of the then arm");
         }
-        if matches!(
-            yes.ty(),
-            KernelType::Program(ProgramType::Void) | KernelType::ArrayRef(_)
-        ) {
+        if !yes.ty().is_term_result() {
             return Err("conditional arms must be values");
         }
         Ok(yes.ty().clone())

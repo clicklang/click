@@ -1353,7 +1353,7 @@ fn collect_sequence_bitvector_variables(
     sequence: &SequenceTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => {
             for index in 0..values.len() {
                 if let Some(value) = values.retained_value_ref(index) {

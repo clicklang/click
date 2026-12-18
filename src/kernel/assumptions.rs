@@ -3096,7 +3096,7 @@ impl<'a> MemoryLoadCollector<'a> {
     }
 
     fn sequence(&mut self, sequence: &SequenceTerm) -> Result<(), String> {
-        match sequence.node.as_ref() {
+        match sequence.node().as_ref() {
             SequenceTermNode::Literal(values) => {
                 for value in values.iter() {
                     self.program_value(value)?;

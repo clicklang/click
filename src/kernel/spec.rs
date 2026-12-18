@@ -2576,7 +2576,7 @@ fn integer_carrier_in_algebraic(value: &AlgebraicTerm, _variable: Variable) -> b
 }
 
 fn sequence_contains_integer_variable(sequence: &SequenceTerm, variable: Variable) -> bool {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => values
             .iter()
             .any(|value| integer_carrier_in_program_value(value, variable)),
@@ -4217,10 +4217,10 @@ fn lower_spec_sequence_membership_at_state_in(
             budget,
             retain && retained_sequence_element_type(element_path.value.program_type()),
         )? {
-            if sequence_path
+            if !sequence_path
                 .value
-                .element_type
-                .is_some_and(|element_type| element_type != element_path.value.program_type())
+                .ty()
+                .accepts(element_path.value.program_type())
             {
                 continue;
             }
@@ -4407,7 +4407,7 @@ impl<'a> SequenceElements<'a> {
                 }
                 self.current = None;
             }
-            let node = self.pending.pop()?.node.as_ref();
+            let node = self.pending.pop()?.node().as_ref();
             crate::instrumentation::record_deterministic_work(1);
             match node {
                 SequenceTermNode::Literal(values) => self.current = Some((values, 0..values.len())),
@@ -4446,10 +4446,7 @@ fn lower_spec_sequence_comparison_at_state_in(
         for right_path in
             evaluate_spec_sequence_at_state_in(scope, right, &right_assumptions, budget, retain)?
         {
-            if !sequence_element_types_compatible(
-                left_path.value.element_type,
-                right_path.value.element_type,
-            ) {
+            if left_path.value.ty().common(right_path.value.ty()).is_none() {
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4482,9 +4479,10 @@ pub(crate) fn retained_sequence_element_type(ty: ProgramType) -> bool {
 }
 
 fn retained_sequence_types(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    [left, right]
-        .iter()
-        .all(|term| term.element_type.is_none_or(retained_sequence_element_type))
+    [left, right].iter().all(|term| {
+        term.element_type()
+            .is_none_or(retained_sequence_element_type)
+    })
 }
 
 /// Scalar consequences of one explicitly selected finite sequence equation.
@@ -4690,20 +4688,11 @@ fn evaluate_spec_sequence_at_state_in(
             Ok(paths
                 .into_iter()
                 .filter_map(|(values, facts, obligations)| {
-                    let element_type = values.first().map(ExecutionValue::program_type);
-                    values
-                        .iter()
-                        .all(|value| Some(value.program_type()) == element_type)
-                        .then(|| SpecSequencePath {
-                            value: SequenceTerm {
-                                element_type,
-                                node: std::sync::Arc::new(SequenceTermNode::Literal(
-                                    SequenceValues::from_values(values),
-                                )),
-                            },
-                            facts,
-                            obligations,
-                        })
+                    Some(SpecSequencePath {
+                        value: SequenceTerm::literal(values)?,
+                        facts,
+                        obligations,
+                    })
                 })
                 .collect())
         }
@@ -4724,12 +4713,15 @@ fn evaluate_spec_sequence_at_state_in(
                     budget,
                     retain_concat,
                 )? {
-                    if !sequence_element_types_compatible(
-                        left_path.value.element_type,
-                        right_path.value.element_type,
-                    ) {
+                    let retain = retain_concat
+                        && retained_sequence_types(&left_path.value, &right_path.value);
+                    let Some(value) = SequenceTerm::concatenate(
+                        left_path.value.clone(),
+                        right_path.value,
+                        retain,
+                    ) else {
                         continue;
-                    }
+                    };
                     let Some((facts, obligations)) =
                         merge_execution_pure_facts_and_obligations_under(
                             &left_path.facts,
@@ -4743,13 +4735,7 @@ fn evaluate_spec_sequence_at_state_in(
                         continue;
                     };
                     paths.push(SpecSequencePath {
-                        value: if retain_concat
-                            && retained_sequence_types(&left_path.value, &right_path.value)
-                        {
-                            sequence_concat_node(left_path.value.clone(), right_path.value)
-                        } else {
-                            concatenate_sequence_terms(left_path.value.clone(), right_path.value)
-                        },
+                        value,
                         facts,
                         obligations,
                     });
@@ -4757,30 +4743,6 @@ fn evaluate_spec_sequence_at_state_in(
             }
             Ok(paths)
         }
-    }
-}
-
-fn sequence_element_types_compatible(
-    left: Option<ProgramType>,
-    right: Option<ProgramType>,
-) -> bool {
-    left.is_none() || right.is_none() || left == right
-}
-
-fn concatenate_sequence_terms(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    if matches!(left.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return right;
-    }
-    if matches!(right.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return left;
-    }
-    sequence_concat_node(left, right)
-}
-
-fn sequence_concat_node(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    SequenceTerm {
-        element_type: left.element_type.or(right.element_type),
-        node: std::sync::Arc::new(SequenceTermNode::Concat(left, right)),
     }
 }
 

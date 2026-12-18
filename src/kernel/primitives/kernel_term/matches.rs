@@ -231,7 +231,7 @@ impl KernelMatch {
         let (_, first) = arms.first().ok_or("match must have at least one arm")?;
         let result = match first.ty() {
             KernelType::Bool => KernelType::Program(ProgramType::Bool),
-            KernelType::Program(ProgramType::Void) | KernelType::ArrayRef(_) => {
+            ty if !ty.is_term_result() => {
                 return Err("match arms must be values");
             }
             ty => ty.clone(),

@@ -11,8 +11,8 @@ pub use super::types::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, ProgramType, PureFunctionSignature, ScalarPointee, SliceElement,
-    Sort, SpecPureCall, TypeApplication, TypeParameterName,
+    Pointee, PointerArrayElement, ProgramType, PureFunctionSignature, ScalarPointee, SequenceType,
+    SliceElement, Sort, SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -421,7 +421,7 @@ pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
 mod sequence_values;
-pub use sequence_values::{SequenceValues, SequenceValuesIter};
+pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
     ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
@@ -5238,46 +5238,6 @@ pub enum SpecProposition {
     /// operand's own domain is an ordinary obligation of the term, not part
     /// of the claim (`kernel::spec::operation_defined`).
     OperationDefined(SpecExpression),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct SequenceTerm {
-    pub element_type: Option<ProgramType>,
-    pub node: std::sync::Arc<SequenceTermNode>,
-}
-
-impl SequenceTerm {
-    pub(crate) fn map_program_values(
-        &self,
-        map: &mut impl FnMut(&ExecutionValue) -> ExecutionValue,
-    ) -> Self {
-        let node = match self.node.as_ref() {
-            SequenceTermNode::Literal(values) => {
-                SequenceTermNode::Literal(SequenceValues::from_values((0..values.len()).map(
-                    |index| match values.retained_value_ref(index) {
-                        Some(value) => map(value),
-                        None => map(&ExecutionValue::Native(
-                            values.get(index).expect("sequence element").clone(),
-                        )),
-                    },
-                )))
-            }
-            SequenceTermNode::Concat(left, right) => SequenceTermNode::Concat(
-                left.map_program_values(map),
-                right.map_program_values(map),
-            ),
-        };
-        Self {
-            element_type: self.element_type,
-            node: std::sync::Arc::new(node),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum SequenceTermNode {
-    Literal(SequenceValues),
-    Concat(SequenceTerm, SequenceTerm),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -15507,6 +15467,23 @@ pub enum Term {
 }
 
 impl Term {
+    /// A proof can mention values and also non-value arguments. A raw
+    /// word has no selected signedness. A read point, an offset and an
+    /// execution state each keep their own proof role.
+    pub fn value_type(&self) -> Option<KernelType> {
+        Some(match self {
+            Self::Condition(_) => KernelType::Bool,
+            Self::Integer(_) => KernelType::Integer,
+            Self::ProgramValue(v) => KernelType::Program(v.program_type()),
+            Self::Algebraic(v) => KernelType::Algebraic(v.algebraic_type().clone()),
+            Self::Sequence(v) => KernelType::Sequence(v.ty()),
+            Self::Bitvector32(_)
+            | Self::ArrayReadPoint(_)
+            | Self::PointerOffset(_)
+            | Self::ExecutionState(_) => return None,
+        })
+    }
+
     #[cfg(test)]
     /// Consume an owned payload without cloning its native expression prefix.
     pub(crate) fn into_program_value_native(self) -> Option<ProgramValue> {

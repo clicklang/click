@@ -40,17 +40,14 @@ impl PureFunctionSignature {
         if name.is_empty() {
             return Err("a pure function needs a name".into());
         }
-        if matches!(
-            result,
-            KernelType::ArrayRef(_) | KernelType::Program(ProgramType::Void)
-        ) {
+        if !result.is_term_result() {
             return Err(format!(
                 "invalid result type {result:?} of pure function `{name}`"
             ));
         }
         for (i, ty) in parameters.iter().enumerate() {
             let valid = match ty {
-                KernelType::Program(ProgramType::Void) => false,
+                KernelType::Program(ProgramType::Void) | KernelType::Sequence(_) => false,
                 KernelType::ArrayRef(element) => element.pointer_to().is_some(),
                 _ => true,
             };

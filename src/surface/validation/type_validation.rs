@@ -3012,10 +3012,7 @@ pub(super) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> 
 }
 
 fn sequence_element_type_supported(interface_type: InterfaceType) -> bool {
-    !matches!(
-        interface_type,
-        InterfaceType::Void | InterfaceType::FunctionPointer(_)
-    ) && !interface_type.is_non_pointer_array()
+    crate::kernel::SequenceType::of(interface_type.to_kernel_type()).is_some()
 }
 
 fn validate_resource_subject_expression_types(

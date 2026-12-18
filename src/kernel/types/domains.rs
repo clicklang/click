@@ -11,9 +11,19 @@ pub enum KernelType {
     Program(ProgramType),
     Algebraic(AlgebraicType),
     ArrayRef(ProgramType),
+    Sequence(SequenceType),
 }
 
 impl KernelType {
+    /// Results stored directly on a KernelTerm. An array reference
+    /// appears only in an argument slot. Sequences own a separate rope.
+    pub(in crate::kernel) fn is_term_result(&self) -> bool {
+        !matches!(
+            self,
+            Self::Program(ProgramType::Void) | Self::ArrayRef(_) | Self::Sequence(_)
+        )
+    }
+
     pub fn machine_integer(format: MachineIntegerType) -> Self {
         Self::Program(format.program_type())
     }
@@ -23,6 +33,41 @@ impl KernelType {
             Self::Program(ty) => MachineIntegerType::from_program_type(*ty),
             _ => None,
         }
+    }
+}
+
+/// The empty literal can be used at any supported sequence element type.
+/// Resolution is local to each use and never mutates an earlier identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct SequenceType(Option<ProgramType>);
+
+impl SequenceType {
+    pub const EMPTY: Self = Self(None);
+
+    pub fn of(element: ProgramType) -> Option<Self> {
+        (!matches!(element, ProgramType::Void | ProgramType::FunctionPointer(_))
+            && !element.is_non_pointer_array())
+        .then_some(Self(Some(element)))
+    }
+
+    pub fn element(self) -> Option<ProgramType> {
+        self.0
+    }
+
+    /// Joining or comparing sequences can select a previously unknown
+    /// element. This compatibility operation does not change equality.
+    pub fn common(self, other: Self) -> Option<Self> {
+        match (self.0, other.0) {
+            (Some(left), Some(right)) if left != right => None,
+            (Some(_), _) => Some(self),
+            _ => Some(other),
+        }
+    }
+
+    pub fn accepts(self, element: ProgramType) -> bool {
+        Self::of(element)
+            .and_then(|other| self.common(other))
+            .is_some()
     }
 }
 

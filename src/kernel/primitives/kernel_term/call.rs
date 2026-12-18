@@ -59,8 +59,8 @@ impl KernelTerm {
                 arguments.into_iter().map(|arg| (arg, None)).collect(),
             )),
             KernelType::Program(ty) => Err(ExecutionLimit::UnsupportedPureFunctionResult(*ty)),
-            KernelType::ArrayRef(_) => {
-                unreachable!("a pure function cannot return an array reference")
+            KernelType::ArrayRef(_) | KernelType::Sequence(_) => {
+                unreachable!("a pure function requires a value result")
             }
         }
     }

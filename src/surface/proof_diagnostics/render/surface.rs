@@ -1538,7 +1538,7 @@ impl Printer<'_> {
             return elided;
         }
         use crate::kernel::SequenceTermNode;
-        match sequence.node.as_ref() {
+        match sequence.node().as_ref() {
             SequenceTermNode::Literal(values) => {
                 let mut elements = Vec::new();
                 for index in 0..values.len() {

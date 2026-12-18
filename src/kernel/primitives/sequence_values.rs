@@ -203,3 +203,187 @@ impl<'a> IntoIterator for &'a SequenceValues {
         self.iter()
     }
 }
+
+/// A sequence is a logical value. Array references keep their read point
+/// and pointer in the application, while a sequence keeps its own elements.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct SequenceTerm {
+    ty: SequenceType,
+    node: Arc<SequenceTermNode>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum SequenceTermNode {
+    Literal(SequenceValues),
+    Concat(SequenceTerm, SequenceTerm),
+}
+
+impl SequenceTerm {
+    pub fn ty(&self) -> SequenceType {
+        self.ty
+    }
+
+    pub fn element_type(&self) -> Option<ProgramType> {
+        self.ty.element()
+    }
+
+    pub fn node(&self) -> &Arc<SequenceTermNode> {
+        &self.node
+    }
+
+    /// Select the literal's domain as each producer enters storage. No
+    /// export or second traversal of the stored elements is needed.
+    pub fn literal(values: impl IntoIterator<Item = ExecutionValue>) -> Option<Self> {
+        let mut ty = SequenceType::EMPTY;
+        let elements = values
+            .into_iter()
+            .map(|value| {
+                crate::instrumentation::record_deterministic_work(1);
+                ty = ty.common(SequenceType::of(value.program_type())?)?;
+                Some(RetainedProgramValue::from(value))
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        let values = SequenceValues(Arc::new(SequenceValuesStorage::Retained(elements)));
+        Some(Self {
+            ty,
+            node: Arc::new(SequenceTermNode::Literal(values)),
+        })
+    }
+
+    /// Match element types before reducing a neutral empty concatenand.
+    /// A retained expression preserves both written children.
+    pub(in crate::kernel) fn concatenate(left: Self, right: Self, retain: bool) -> Option<Self> {
+        crate::instrumentation::record_deterministic_work(1);
+        let ty = left.ty.common(right.ty)?;
+        if !retain {
+            if right.ty == ty
+                && matches!(left.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty())
+            {
+                return Some(right);
+            }
+            if left.ty == ty
+                && matches!(right.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty())
+            {
+                return Some(left);
+            }
+        }
+        Some(Self {
+            ty,
+            node: Arc::new(SequenceTermNode::Concat(left, right)),
+        })
+    }
+
+    pub(in crate::kernel) fn empty_at(ty: SequenceType) -> Self {
+        Self {
+            ty,
+            node: Arc::new(SequenceTermNode::Literal(Vec::<ProgramValue>::new().into())),
+        }
+    }
+
+    /// Concatenation children can be the same immutable suffix. A sequence
+    /// introduces no binders, so each node has one substitution environment
+    /// during this operation. Pointer identity is local to this walk.
+    fn map_literals(
+        &self,
+        mut map: impl FnMut(SequenceType, &SequenceValues) -> Option<SequenceValues>,
+    ) -> Option<Self> {
+        let mut done = std::collections::HashMap::<_, Self>::new();
+        let mut pending = vec![(self, false)];
+        while let Some((term, ready)) = pending.pop() {
+            let id = Arc::as_ptr(&term.node);
+            if done.contains_key(&id) {
+                continue;
+            }
+            let node = match term.node.as_ref() {
+                SequenceTermNode::Literal(values) => {
+                    SequenceTermNode::Literal(map(term.ty, values)?)
+                }
+                SequenceTermNode::Concat(left, right) if !ready => {
+                    pending.push((term, true));
+                    pending.push((right, false));
+                    pending.push((left, false));
+                    continue;
+                }
+                SequenceTermNode::Concat(left, right) => SequenceTermNode::Concat(
+                    done[&Arc::as_ptr(&left.node)].clone(),
+                    done[&Arc::as_ptr(&right.node)].clone(),
+                ),
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            done.insert(
+                id,
+                Self {
+                    ty: term.ty,
+                    node: Arc::new(node),
+                },
+            );
+        }
+        done.remove(&Arc::as_ptr(&self.node))
+    }
+
+    pub(in crate::kernel) fn map_values(
+        &self,
+        mut native: impl FnMut(&ProgramValue) -> ProgramValue,
+        mut retained: impl FnMut(&ExecutionValue) -> ExecutionValue,
+    ) -> Self {
+        self.map_literals(|ty, values| {
+            crate::instrumentation::record_deterministic_work(values.len());
+            Some(values.map_values(
+                |value| {
+                    let replacement = native(value);
+                    assert_eq!(
+                        ty.element(),
+                        Some(replacement.program_type()),
+                        "type-preserving sequence substitution"
+                    );
+                    replacement
+                },
+                |value| {
+                    let replacement = retained(value);
+                    assert_eq!(
+                        ty.element(),
+                        Some(replacement.program_type()),
+                        "type-preserving sequence substitution"
+                    );
+                    replacement
+                },
+            ))
+        })
+        .expect("total sequence substitution")
+    }
+
+    pub(crate) fn map_program_values(
+        &self,
+        mut map: impl FnMut(&ExecutionValue) -> ExecutionValue,
+    ) -> Option<Self> {
+        self.map_literals(|ty, values| {
+            let elements = (0..values.len())
+                .map(|index| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let value = match values.retained_value_ref(index) {
+                        Some(value) => map(value),
+                        None => map(&ExecutionValue::Native(
+                            values.get(index).expect("sequence element").clone(),
+                        )),
+                    };
+                    (ty.element() == Some(value.program_type()))
+                        .then(|| RetainedProgramValue::from(value))
+                })
+                .collect::<Option<Box<[_]>>>()?;
+            Some(SequenceValues(Arc::new(SequenceValuesStorage::Retained(
+                elements,
+            ))))
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture(element: Option<ProgramType>, node: SequenceTermNode) -> Self {
+        let ty = element.map_or(SequenceType::EMPTY, |ty| {
+            SequenceType::of(ty).expect("sequence element")
+        });
+        Self {
+            ty,
+            node: Arc::new(node),
+        }
+    }
+}

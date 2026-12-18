@@ -1511,17 +1511,17 @@ fn sequence_carriers_visit_shared_concatenations_and_numeric_elements_once() {
             );
         }
         let element_type = Some(ProgramType::Int32);
-        let mut sequence = SequenceTerm {
+        let mut sequence = SequenceTerm::fixture(
             element_type,
-            node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-                ExecutionValue::Shared(word.clone()),
-            ]))),
-        };
+            SequenceTermNode::Literal(SequenceValues::from_values([ExecutionValue::Shared(
+                word.clone(),
+            )])),
+        );
         for _ in 0..depth {
-            sequence = SequenceTerm {
+            sequence = SequenceTerm::fixture(
                 element_type,
-                node: std::sync::Arc::new(SequenceTermNode::Concat(sequence.clone(), sequence)),
-            };
+                SequenceTermNode::Concat(sequence.clone(), sequence),
+            );
         }
         let term = Term::Sequence(sequence);
         let fact = Proposition::Predicate {
@@ -1587,12 +1587,10 @@ fn stored_numeric_proposition_fields_collect_shared_arithmetic_in_linear_work() 
             })),
             Proposition::SequenceMembership {
                 element: stored,
-                sequence: SequenceTerm {
-                    element_type: Some(ProgramType::Float64),
-                    node: std::sync::Arc::new(SequenceTermNode::Literal(
-                        SequenceValues::from_values([]),
-                    )),
-                },
+                sequence: SequenceTerm::fixture(
+                    Some(ProgramType::Float64),
+                    SequenceTermNode::Literal(SequenceValues::from_values([])),
+                ),
             },
             Proposition::MemoryLoadable {
                 point: Default::default(),

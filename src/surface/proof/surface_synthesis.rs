@@ -12302,7 +12302,7 @@ fn synthesize_surface_sequence(
     bound: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("sequence")?;
-    Some(match value.node.as_ref() {
+    Some(match value.node().as_ref() {
         crate::kernel::SequenceTermNode::Literal(values) => SyntaxTerm::SequenceLiteral(
             (0..values.len())
                 .map(|index| match values.retained_element(index) {
