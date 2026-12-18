@@ -1,6 +1,6 @@
 use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 use crate::languages::c::thread_runtime::PthreadName;
-use crate::languages::interface::array_shape_element_count;
+use crate::languages::interface::{array_shape_element_count, row_major_index_path};
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
@@ -14243,7 +14243,7 @@ impl Parser {
                 }),
             _ => None,
         };
-        let mut indexed_scalar_field: Option<ProgramType> = None;
+        let mut indexed_scalar_field = false;
         let mut scalar_range_offset = None;
         let mut postfixes = 0;
         while matches!(self.peek(), Some(Token::Arrow | Token::Dot))
@@ -14333,65 +14333,39 @@ impl Parser {
                             SyntaxTerm::Index(Box::new(base), Box::new(index))
                         });
                     struct_array_element_width = None;
-                    indexed_scalar_field = None;
-                } else if let Some(shape) = struct_array_shape.take() {
-                    let mut indexes = vec![index.clone()];
-                    let mut surface_indexes = vec![SyntaxTerm::ProgramExpression(index)];
+                    indexed_scalar_field = false;
+                } else if let Some((shape, access)) = struct_array_shape
+                    .take()
+                    .map(|shape| (shape, ArrayAccess::ScalarField))
+                    .or_else(|| {
+                        scalar_array_shape
+                            .take()
+                            .map(|shape| (shape, ArrayAccess::Global))
+                    })
+                {
+                    let mut indexes = vec![index];
                     while self.peek() == Some(&Token::LBracket) && !self.contract_bracket_is_range()
                     {
                         self.position += 1;
-                        let next_index = self.parse_contract_expression()?;
+                        let next = self.parse_contract_expression()?;
                         self.expect(Token::RBracket)?;
-                        let next_index = contract_expression_as_program_expression(&next_index)
-                            .ok_or_else(|| {
-                                self.error("struct array indices must be current C expressions")
-                            })?;
-                        indexes.push(next_index.clone());
-                        surface_indexes.push(SyntaxTerm::ProgramExpression(next_index));
+                        indexes.push(
+                            contract_expression_as_program_expression(&next)
+                                .ok_or_else(|| self.error(access.index_error()))?,
+                        );
                     }
-                    if indexes.len() != shape.len() {
-                        return Err(self.error(format!(
-                            "multidimensional scalar array field requires {} indices, got {}",
-                            shape.len(),
-                            indexes.len()
-                        )));
-                    }
-                    let offset = flatten_array_indices(indexes, &shape);
-                    surface_base = shaped_index_surface(
-                        surface_base_before_index,
-                        surface_indexes,
-                        &shape,
-                        &base,
-                        &offset,
-                    );
-                    base = ProgramExpression::Add(Box::new(base), Box::new(offset));
-                    struct_name = None;
-                    union_name = None;
-                    struct_array_element_width = None;
-                } else if let Some(shape) = scalar_array_shape.take() {
-                    let mut indexes = vec![index.clone()];
-                    let mut surface_indexes = vec![SyntaxTerm::ProgramExpression(index)];
-                    while self.peek() == Some(&Token::LBracket) && !self.contract_bracket_is_range()
-                    {
-                        self.position += 1;
-                        let next_index = self.parse_contract_expression()?;
-                        self.expect(Token::RBracket)?;
-                        let next_index = contract_expression_as_program_expression(&next_index)
-                            .ok_or_else(|| {
-                                self.error("global array indices must be current C expressions")
-                            })?;
-                        indexes.push(next_index.clone());
-                        surface_indexes.push(SyntaxTerm::ProgramExpression(next_index));
-                    }
-                    let has_following_range =
-                        self.peek() == Some(&Token::LBracket) && self.contract_bracket_is_range();
+                    // Only a global range may start after a partial index.
+                    let has_following_range = access == ArrayAccess::Global
+                        && self.peek() == Some(&Token::LBracket)
+                        && self.contract_bracket_is_range();
                     if indexes.len() != shape.len() && !has_following_range {
-                        return Err(self.error(format!(
-                            "multidimensional global array requires {} indices, got {}",
-                            shape.len(),
-                            indexes.len()
-                        )));
+                        return Err(self.error(access.rank_error(shape.len(), indexes.len())));
                     }
+                    let surface_indexes = indexes
+                        .iter()
+                        .cloned()
+                        .map(SyntaxTerm::ProgramExpression)
+                        .collect();
                     let offset = flatten_array_indices(indexes, &shape);
                     surface_base = shaped_index_surface(
                         surface_base_before_index,
@@ -14400,7 +14374,9 @@ impl Parser {
                         &base,
                         &offset,
                     );
-                    base = if has_following_range {
+                    base = if access == ArrayAccess::ScalarField {
+                        ProgramExpression::Add(Box::new(base), Box::new(offset))
+                    } else if has_following_range {
                         scalar_range_offset = Some(offset);
                         base
                     } else {
@@ -14420,7 +14396,7 @@ impl Parser {
                     union_name = None;
                     struct_array_shape = None;
                     scalar_array_shape = None;
-                    indexed_scalar_field = None;
+                    indexed_scalar_field = false;
                 }
                 continue;
             }
@@ -14516,7 +14492,7 @@ impl Parser {
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field =
                     field_memory_pointer && syntax::is_non_bool_integer_type(field.interface_type);
-                indexed_scalar_field = scalar_array_field_element(&field).map(|(_, ty)| ty);
+                indexed_scalar_field = is_scalar_array_field(&field);
                 (
                     lowered_field_expression(pointer, &field),
                     field.struct_name,
@@ -14527,7 +14503,7 @@ impl Parser {
                     field.offset,
                 )
             } else {
-                indexed_scalar_field = None;
+                indexed_scalar_field = false;
                 (
                     self.resolve_field_load(base, &field_name)?,
                     None,
@@ -14579,18 +14555,11 @@ impl Parser {
             struct_array_element_width = next_array_element_width;
             struct_array_shape = next_array_shape;
         }
-        if let Some(element_type) = indexed_scalar_field {
+        if indexed_scalar_field {
             // The lowered base already addresses the selected scalar element.
             // Retain the complete written place, including every subscript,
             // instead of losing it in the field's byte-address arithmetic.
-            let address = ProgramExpression::AddressOf(Box::new(ProgramExpression::TypedLoad {
-                pointer: Box::new(base.clone()),
-                value_type: element_type,
-                volatile: false,
-                pointee_constant: false,
-                access_class: None,
-                source: Default::default(),
-            }));
+            let op = CUnaryOp::address_of_load(&base, 0);
             return Ok(vec![ContractSegment {
                 element_type: None,
                 uninitialized: false,
@@ -14601,9 +14570,7 @@ impl Parser {
                 surface: ContractSegmentSurface::Range {
                     base: SyntaxTerm::CUnary {
                         operand: Box::new(surface_base),
-                        op: CUnaryOp::split(&address)
-                            .expect("an address is a unary C operation")
-                            .0,
+                        op,
                     },
                     start: SyntaxTerm::ProgramExpression(
                         crate::kernel::program_expression::int32_literal(0),
@@ -15064,9 +15031,7 @@ impl Parser {
                 "unknown embedded struct declaration `{struct_name}`"
             ))
         })?;
-        let mut fields = layout.fields().iter().collect::<Vec<_>>();
-        fields.sort_by_key(|(name, field)| (field.offset_bytes(), (*name).clone()));
-        for (field_name, _field) in fields {
+        for (field_name, _) in layout.fields_in_order() {
             let resolved = self.resolve_struct_field_metadata(struct_name, field_name)?;
             let full_name = format!("{name_prefix}.{field_name}");
             if let Some(nested_name) = resolved
@@ -16600,16 +16565,17 @@ impl Parser {
                 // `&p->f` (`design/pointer-subobject-bounds.md`), so a
                 // contract's `&pair->second` is the program's pointer value
                 // and is not equal to `&pair->first + 1`.
-                if let ProgramExpression::TypedLoad { value_type, .. } = lowered
+                if let ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type,
+                    ..
+                } = lowered
                     && value_type.pointer_to().is_some()
                 {
-                    let address =
-                        ProgramExpression::AddressOf(Box::new(contract_member_lvalue(lowered)));
+                    let op = CUnaryOp::address_of_load(pointer, value_type.byte_width());
                     return Ok(SyntaxTerm::CUnary {
-                        operand: Box::new(expression.clone()),
-                        op: CUnaryOp::split(&address)
-                            .expect("an address is a unary C operation")
-                            .0,
+                        operand: Box::new(expression),
+                        op,
                     });
                 }
                 // An embedded record is already lowered as its address,
@@ -16801,6 +16767,41 @@ impl Parser {
             }
         }
         Ok(expression)
+    }
+
+    // Keep written subscripts for printing and their C forms for the offset.
+    // An unshaped struct pointer consumes only the first subscript.
+    fn parse_array_subscripts(
+        &mut self,
+        first: SyntaxTerm,
+        shape: Option<&[u32]>,
+        access: ArrayAccess,
+    ) -> Result<(Vec<SyntaxTerm>, Vec<ProgramExpression>), ClickError> {
+        let mut written = Vec::new();
+        let mut lowered = Vec::new();
+        let mut index = first;
+        loop {
+            lowered.push(
+                contract_expression_as_program_expression(&index)
+                    .ok_or_else(|| self.error(access.index_error()))?,
+            );
+            written.push(index);
+            if shape.is_none()
+                || self.peek() != Some(&Token::LBracket)
+                || (access != ArrayAccess::StructField && self.contract_bracket_is_range())
+            {
+                break;
+            }
+            self.position += 1;
+            index = self.parse_contract_expression()?;
+            self.expect(Token::RBracket)?;
+        }
+        if let Some(shape) = shape
+            && written.len() != shape.len()
+        {
+            return Err(self.error(access.rank_error(shape.len(), written.len())));
+        }
+        Ok((written, lowered))
     }
 
     // Keep postfix metadata and field-lowering temporaries out of the
@@ -17004,44 +17005,13 @@ impl Parser {
                                     "struct array indexing is only supported on current C fragments",
                                 )
                             })?;
-                        let source_index = index.clone();
-                        let index =
-                            contract_expression_as_program_expression(&index).ok_or_else(|| {
-                                self.error("struct array indices must be current C expressions")
-                            })?;
-                        let mut indexes = vec![source_index];
-                        while struct_array_shape.is_some() && self.peek() == Some(&Token::LBracket)
-                        {
-                            self.position += 1;
-                            let next_index = self.parse_contract_expression()?;
-                            self.expect(Token::RBracket)?;
-                            contract_expression_as_program_expression(&next_index).ok_or_else(
-                                || self.error("struct array indices must be current C expressions"),
-                            )?;
-                            indexes.push(next_index);
-                        }
-                        let dimensions = struct_array_shape.clone().unwrap_or_else(|| vec![1]);
-                        let offset = if let Some(shape) = struct_array_shape.take() {
-                            if indexes.len() != shape.len() {
-                                return Err(self.error(format!(
-                                    "multidimensional struct array field requires {} indices, got {}",
-                                    shape.len(),
-                                    indexes.len()
-                                )));
-                            }
-                            flatten_array_indices(
-                                indexes
-                                    .iter()
-                                    .map(|index| {
-                                        contract_expression_as_program_expression(index)
-                                            .expect("validated C index")
-                                    })
-                                    .collect(),
-                                &shape,
-                            )
-                        } else {
-                            index
-                        };
+                        let (indexes, lowered) = self.parse_array_subscripts(
+                            index,
+                            struct_array_shape.as_deref(),
+                            ArrayAccess::StructField,
+                        )?;
+                        let dimensions = struct_array_shape.take().unwrap_or_else(|| vec![1]);
+                        let offset = flatten_array_indices(lowered, &dimensions);
                         let stride = struct_byte_stride(offset, element_width);
                         // Keep the subscripts as written beside the element
                         // address, so the access prints back as `a[i]`
@@ -17074,38 +17044,11 @@ impl Parser {
                         };
                         struct_array_element_width = None;
                     } else if let Some(shape) = struct_array_shape.take() {
-                        contract_expression_as_program_expression(&index).ok_or_else(|| {
-                            self.error("struct array indices must be current C expressions")
-                        })?;
-                        let mut indexes = vec![index.clone()];
-                        while self.peek() == Some(&Token::LBracket)
-                            && !self.contract_bracket_is_range()
-                        {
-                            self.position += 1;
-                            let next_index = self.parse_contract_expression()?;
-                            self.expect(Token::RBracket)?;
-                            contract_expression_as_program_expression(&next_index).ok_or_else(
-                                || self.error("struct array indices must be current C expressions"),
-                            )?;
-                            indexes.push(next_index);
-                        }
-                        if indexes.len() != shape.len() {
-                            return Err(self.error(format!(
-                                "multidimensional scalar array field requires {} indices, got {}",
-                                shape.len(),
-                                indexes.len()
-                            )));
-                        }
-                        let offset = flatten_array_indices(
-                            indexes
-                                .iter()
-                                .map(|index| {
-                                    contract_expression_as_program_expression(index)
-                                        .expect("validated C index")
-                                })
-                                .collect(),
-                            &shape,
-                        );
+                        let (indexes, lowered) = self.parse_array_subscripts(
+                            index,
+                            Some(&shape),
+                            ArrayAccess::ScalarField,
+                        )?;
                         // Keep the source rank of a multidimensional field
                         // access, as a global array access does: the
                         // flattened index alone prints as one subscript,
@@ -17114,25 +17057,19 @@ impl Parser {
                             Some(lowered_base) if indexes.len() > 1 => SyntaxTerm::ArrayIndex {
                                 base: Box::new(expression),
                                 indexes,
-                                dimensions: shape.clone(),
                                 lowered: ProgramExpression::Index(
                                     Box::new(lowered_base),
-                                    Box::new(offset),
+                                    Box::new(flatten_array_indices(lowered, &shape)),
                                 ),
+                                dimensions: shape,
                             },
                             _ => {
                                 let offset = indexes
                                     .into_iter()
                                     .enumerate()
                                     .map(|(index, expression)| {
-                                        let stride = shape[index + 1..].iter().fold(
-                                            1u32,
-                                            |stride, dimension| {
-                                                stride
-                                                    .checked_mul(*dimension)
-                                                    .expect("validated array stride")
-                                            },
-                                        );
+                                        let stride = array_shape_element_count(&shape[index + 1..])
+                                            .expect("validated array stride");
                                         if stride == 1 {
                                             expression
                                         } else {
@@ -17155,46 +17092,17 @@ impl Parser {
                         union_name = None;
                         struct_array_element_width = None;
                     } else if let Some(shape) = scalar_array_shape.take() {
-                        contract_expression_as_program_expression(&index).ok_or_else(|| {
-                            self.error("global array indices must be current C expressions")
-                        })?;
-                        let mut indexes = vec![index.clone()];
-                        while self.peek() == Some(&Token::LBracket)
-                            && !self.contract_bracket_is_range()
-                        {
-                            self.position += 1;
-                            let next_index = self.parse_contract_expression()?;
-                            self.expect(Token::RBracket)?;
-                            contract_expression_as_program_expression(&next_index).ok_or_else(
-                                || self.error("global array indices must be current C expressions"),
-                            )?;
-                            indexes.push(next_index);
-                        }
-                        if indexes.len() != shape.len() {
-                            return Err(self.error(format!(
-                                "multidimensional global array requires {} indices, got {}",
-                                shape.len(),
-                                indexes.len()
-                            )));
-                        }
+                        let (indexes, lowered) =
+                            self.parse_array_subscripts(index, Some(&shape), ArrayAccess::Global)?;
                         let lowered_base = contract_expression_as_program_expression(&expression)
                             .ok_or_else(|| {
                             self.error("global array base must be a current C expression")
                         })?;
-                        let offset = flatten_array_indices(
-                            indexes
-                                .iter()
-                                .map(|index| {
-                                    contract_expression_as_program_expression(index)
-                                        .expect("validated C index")
-                                })
-                                .collect(),
-                            &shape,
-                        );
+                        let offset = flatten_array_indices(lowered, &shape);
                         expression = SyntaxTerm::ArrayIndex {
                             base: Box::new(expression),
                             indexes,
-                            dimensions: shape.clone(),
+                            dimensions: shape,
                             lowered: ProgramExpression::Index(
                                 Box::new(lowered_base),
                                 Box::new(offset),
@@ -20046,77 +19954,52 @@ fn named_place_base(expression: &ProgramExpression) -> Option<&crate::kernel::Bi
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArrayAccess {
+    StructField,
+    ScalarField,
+    Global,
+}
+
+impl ArrayAccess {
+    fn index_error(self) -> &'static str {
+        match self {
+            Self::Global => "global array indices must be current C expressions",
+            _ => "struct array indices must be current C expressions",
+        }
+    }
+
+    fn rank_error(self, expected: usize, actual: usize) -> String {
+        let name = match self {
+            Self::StructField => "struct array field",
+            Self::ScalarField => "scalar array field",
+            Self::Global => "global array",
+        };
+        format!("multidimensional {name} requires {expected} indices, got {actual}")
+    }
+}
+
 pub(in crate::surface) fn flatten_array_indices(
     indexes: Vec<ProgramExpression>,
     dimensions: &[u32],
 ) -> ProgramExpression {
-    let mut terms = Vec::with_capacity(indexes.len());
-    for (index, expression) in indexes.into_iter().enumerate() {
-        let stride = dimensions[index + 1..]
-            .iter()
-            .copied()
-            .fold(1u32, |stride, dimension| {
-                stride
-                    .checked_mul(dimension)
-                    .expect("validated array shape has a representable stride")
-            });
-        terms.push(if stride == 1 {
-            expression
-        } else {
-            ProgramExpression::Multiply(
-                Box::new(expression),
-                Box::new(crate::kernel::program_expression::int32_literal(stride)),
-            )
-        });
-    }
-    let mut terms = terms.into_iter();
-    let mut offset = terms
-        .next()
-        .expect("a multidimensional access has at least one index");
-    for term in terms {
-        offset = ProgramExpression::Add(Box::new(offset), Box::new(term));
-    }
-    offset
-}
-
-fn row_major_index_path(flat_index: u32, shape: &[u32]) -> String {
-    let mut remaining = flat_index;
-    let mut indexes = vec![0; shape.len()];
-    for (dimension, length) in shape.iter().enumerate().rev() {
-        indexes[dimension] = remaining % *length;
-        remaining /= *length;
-    }
     indexes
         .into_iter()
-        .map(|index| format!("[{index}]"))
-        .collect()
-}
-
-/// A scalar member load whose place is narrowed to the member, for a
-/// contract's `&p->f`: the address keeps the member's bounds as the C
-/// frontend's member address does. The specification lowers the address as
-/// one C fragment, so the kernel evaluates the narrowing.
-fn contract_member_lvalue(load: &ProgramExpression) -> ProgramExpression {
-    let mut load = load.clone();
-    if let ProgramExpression::TypedLoad {
-        pointer,
-        value_type,
-        ..
-    } = &mut load
-    {
-        let width = value_type.byte_width();
-        if width != 0 {
-            let member = std::mem::replace(
-                pointer.as_mut(),
-                ProgramExpression::Variable((String::new()).into()),
-            );
-            **pointer = ProgramExpression::Subobject {
-                pointer: Box::new(member),
-                width,
-            };
-        }
-    }
-    load
+        .enumerate()
+        .map(|(index, expression)| {
+            let stride = array_shape_element_count(&dimensions[index + 1..])
+                .expect("validated array shape has a representable stride");
+            if stride == 1 {
+                expression
+            } else {
+                ProgramExpression::Multiply(
+                    Box::new(expression),
+                    Box::new(crate::kernel::program_expression::int32_literal(stride)),
+                )
+            }
+        })
+        .reduce(|left, right| ProgramExpression::Add(Box::new(left), Box::new(right)))
+        .expect("a multidimensional access has at least one index")
 }
 
 fn lowered_field_expression(
@@ -20177,12 +20060,11 @@ fn shaped_index_surface(
     }
 }
 
-fn scalar_array_field_element(field: &ResolvedField) -> Option<(u32, ProgramType)> {
-    if field.struct_name.is_some() || field.union_name.is_some() || field.array_shape.is_none() {
-        return None;
-    }
-    let element = inline_array_element(field.interface_type)?;
-    Some((element.byte_width(), element))
+fn is_scalar_array_field(field: &ResolvedField) -> bool {
+    field.struct_name.is_none()
+        && field.union_name.is_none()
+        && field.array_shape.is_some()
+        && inline_array_element(field.interface_type).is_some()
 }
 
 fn inline_array_element(ty: InterfaceType) -> Option<ProgramType> {

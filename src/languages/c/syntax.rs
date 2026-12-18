@@ -5,7 +5,9 @@ use crate::kernel::{
     StaticBindingMetadata, StaticBindingOwner,
 };
 use crate::languages::interface::record_value_type;
-use crate::languages::interface::{array_shape_element_count, integer_array_element};
+use crate::languages::interface::{
+    array_shape_element_count, integer_array_element, row_major_index_path,
+};
 
 pub use crate::languages::interface::{
     CallbackInterface, CallbackParameter, ImportedFunction, ImportedParameter, InterfaceType,
@@ -6750,19 +6752,6 @@ fn flatten_aggregate_layout(
     structs: &DeclarationMap<RecordLayout>,
     unions: &DeclarationMap<CUnionLayout>,
 ) -> (Vec<RecordScalarField>, Vec<RecordUnionLayout>) {
-    fn row_major_index_path(flat_index: u32, shape: &[u32]) -> String {
-        let mut remaining = flat_index;
-        let mut indexes = vec![0; shape.len()];
-        for (dimension, length) in shape.iter().enumerate().rev() {
-            indexes[dimension] = remaining % *length;
-            remaining /= *length;
-        }
-        indexes
-            .into_iter()
-            .map(|index| format!("[{index}]"))
-            .collect()
-    }
-
     fn append_nested_fields(
         aggregate_fields: &mut Vec<RecordScalarField>,
         prefix: &str,
@@ -20245,45 +20234,35 @@ fn flatten_array_indices(
     dimensions: &[u32],
     unbounded_outer: bool,
 ) -> CExpression {
-    let mut terms = Vec::with_capacity(indexes.len());
-    for (index, expression) in indexes.into_iter().enumerate() {
-        let length = dimensions[index];
-        let expression = if unbounded_outer && index == 0 {
-            expression
-        } else {
-            match static_integer_value(&expression) {
-                Some(value) if value < length => expression,
-                _ => CExpression::CheckedArrayIndex {
-                    index: Box::new(expression),
-                    length,
-                },
+    indexes
+        .into_iter()
+        .enumerate()
+        .map(|(index, expression)| {
+            let length = dimensions[index];
+            let expression = if unbounded_outer && index == 0 {
+                expression
+            } else {
+                match static_integer_value(&expression) {
+                    Some(value) if value < length => expression,
+                    _ => CExpression::CheckedArrayIndex {
+                        index: Box::new(expression),
+                        length,
+                    },
+                }
+            };
+            let stride = array_shape_element_count(&dimensions[index + 1..])
+                .expect("validated array shape has a representable stride");
+            if stride == 1 {
+                expression
+            } else {
+                CExpression::Multiply(
+                    Box::new(expression),
+                    Box::new(CExpression::Int32Literal(stride)),
+                )
             }
-        };
-        let stride = dimensions[index + 1..]
-            .iter()
-            .copied()
-            .fold(1u32, |stride, dimension| {
-                stride
-                    .checked_mul(dimension)
-                    .expect("validated array shape has a representable stride")
-            });
-        terms.push(if stride == 1 {
-            expression
-        } else {
-            CExpression::Multiply(
-                Box::new(expression),
-                Box::new(CExpression::Int32Literal(stride)),
-            )
-        });
-    }
-    let mut terms = terms.into_iter();
-    let mut offset = terms
-        .next()
-        .expect("a multidimensional access has at least one index");
-    for term in terms {
-        offset = CExpression::Add(Box::new(offset), Box::new(term));
-    }
-    offset
+        })
+        .reduce(|left, right| CExpression::Add(Box::new(left), Box::new(right)))
+        .expect("a multidimensional access has at least one index")
 }
 
 fn parse_integer_literal_magnitude(literal: &str) -> Result<u64, &'static str> {

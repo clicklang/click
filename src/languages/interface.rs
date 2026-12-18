@@ -2576,6 +2576,20 @@ impl InterfaceType {
     }
 }
 
+/// Bracketed subscripts for a flat element in a validated row-major array.
+pub fn row_major_index_path(flat_index: u32, shape: &[u32]) -> String {
+    let mut remaining = flat_index;
+    let mut indexes = vec![0; shape.len()];
+    for (dimension, length) in shape.iter().enumerate().rev() {
+        indexes[dimension] = remaining % *length;
+        remaining /= *length;
+    }
+    indexes
+        .into_iter()
+        .map(|index| format!("[{index}]"))
+        .collect()
+}
+
 pub fn array_shape_element_count(shape: &[u32]) -> Option<u32> {
     shape.iter().copied().try_fold(1u32, u32::checked_mul)
 }
