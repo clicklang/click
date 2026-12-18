@@ -20,7 +20,7 @@ and superseded proposals in Git.
 | [Proof operations and search](proof-operations-and-search.md) | Accepted | Driver, obligations and remaining dependencies on search |
 | [Proof boundary classification](proof-boundary-classification.md) | Historical | Caller inventory at a fixed revision |
 | [Kernel types](kernel-types.md) | Accepted | Canonical type constructors, formation rules and incremental migration |
-| [Kernel terms](kernel-terms.md) | Accepted | Typed terms, substitutive equality, observations and seven migration stages |
+| [Kernel terms](kernel-terms.md) | Accepted | Typed term identity, substitutive equality, scoped congruence and the seven-stage migration record |
 | [Kernel pure functions](kernel-pure-functions.md) | Proposed | Representation of logical functions |
 | [Typed Surface](typed-surface.md) | Proposed | Stages between parsing and kernel terms |
 | [Machine integers](machine-integers.md) | Implemented | Width-independent rules and conversions |
