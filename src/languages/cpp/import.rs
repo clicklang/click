@@ -57,23 +57,6 @@ impl PreparedCppImport {
         &self.inner.identity
     }
 
-    /// This import under the name a sidecar's `verifying` declaration gives
-    /// its logical source; a project unit names it by its path in the unit.
-    pub(crate) fn named(&self, logical_source: &str) -> Self {
-        if self.logical_source() == logical_source {
-            return self.clone();
-        }
-        Self {
-            inner: Arc::new(PreparedInner {
-                logical_source: logical_source.to_string(),
-                identity: self.inner.identity.clone(),
-                export: self.inner.export.clone(),
-                interfaces: self.inner.interfaces.clone(),
-                execution: Default::default(),
-            }),
-        }
-    }
-
     pub(super) fn assumes(&self, path: &[String]) -> bool {
         self.inner.interfaces.contains(&path.join("::"))
     }
@@ -1553,6 +1536,7 @@ pub(crate) fn load_unit(
     unit: &UnitConfig,
     source: &UnitSource,
     lock: &serde_json::Value,
+    spelling: &str,
 ) -> Result<PreparedCppImport, String> {
     let config = unit.config(source)?;
     let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
@@ -1592,7 +1576,7 @@ pub(crate) fn load_unit(
     .map_err(bounded_error)?;
     Ok(PreparedCppImport {
         inner: Arc::new(PreparedInner {
-            logical_source: source.logical_source.clone(),
+            logical_source: spelling.to_owned(),
             identity: entry.checked_identity(LANGUAGE_NAME, &source.logical_source)?,
             export,
             interfaces: unit.interfaces.clone(),
