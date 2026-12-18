@@ -19,6 +19,27 @@ pub(super) struct TryMethod<'a> {
 }
 
 impl Adapter<'_> {
+    pub(super) fn control_flow_arguments<'t>(
+        &self,
+        ty: &'t a::Ty,
+    ) -> Option<(&'t a::Ty, &'t a::Ty)> {
+        let a::TyKind::Adt(r) = ty.kind() else {
+            return None;
+        };
+        let decl = self.krate.type_decls.get(r.id)?;
+        let [residual, output] = r.generics.types.as_raw_slice() else {
+            return None;
+        };
+        (r.builtin.is_none()
+            && !decl.item_meta.is_local
+            && protocol::path(
+                &decl.item_meta.name,
+                &["core", "ops", "control_flow", "ControlFlow"],
+            )
+            && decl.item_meta.diagnostic_item.as_deref() == Some("ControlFlow"))
+        .then_some((residual, output))
+    }
+
     pub(super) fn try_method(
         &self,
         call: &a::Call,
@@ -147,6 +168,24 @@ pub(super) fn branch_flows(
         }
     }
     Ok(flows)
+}
+
+/// Replace `flow = branch(value)` with `flow = value` after `branch_flows`
+/// checked the operand and recorded the destination's type.
+pub(super) fn rewrite_branch(block: &mut u::BlockData, flows: &Flows) {
+    let u::TerminatorKind::Call { call, target, .. } = &block.terminator.kind else {
+        unreachable!()
+    };
+    let mut destination = call.dest.clone();
+    destination.ty = flows[&destination.as_local().unwrap()].clone();
+    block.statements.push(u::Statement::new(
+        block.terminator.span,
+        u::StatementKind::Assign(
+            destination,
+            a::Rvalue::Use(call.args[0].clone(), a::WithRetag::No),
+        ),
+    ));
+    block.terminator.kind = u::TerminatorKind::Goto { target: *target };
 }
 
 pub(super) fn field_of(flows: &Flows, place: &a::Place, variant: usize) -> Option<a::LocalId> {

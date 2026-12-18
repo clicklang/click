@@ -169,19 +169,10 @@ impl BodyAdapter<'_, '_> {
             ) => {
                 let tr = &self.adapter.krate.trait_decls[trait_ref.id];
                 let imp = &self.adapter.krate.trait_impls[impl_ref.id];
-                if tr.item_meta.is_local
-                    || imp.item_meta.is_local
+                if !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee)
                     || elements[..elements.len() - 1] != imp.item_meta.name.name
-                    || imp.is_unsafe
-                    || imp.is_negative
-                    || !matches!(imp.src, a::TraitImplSource::Normal)
-                    || imp.impl_trait.id != trait_ref.id
                     || imp.impl_trait.generics.types.len() != 1
                     || !imp.impl_trait.generics.const_generics.is_empty()
-                    || tr
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|declaration| declaration.skip_binder.name.0 != method)
                     || item_id.index() != 0
                     || tr.item_meta.diagnostic_item.as_deref()
                         != Some(if method == "next" {
@@ -189,10 +180,6 @@ impl BodyAdapter<'_, '_> {
                         } else {
                             "IntoIterator"
                         })
-                    || imp
-                        .methods
-                        .get(*item_id)
-                        .is_none_or(|definition| definition.skip_binder.id != callee.def_id)
                 {
                     return Err(unsupported("chunk trait/implementation identity"));
                 }
