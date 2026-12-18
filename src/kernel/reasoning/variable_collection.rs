@@ -161,18 +161,38 @@ fn visit_machine_operand_carrier_leaves_selected(
 
 /// A conversion leaf that collectors read from its own node: a slice
 /// count's application, an address observation, or a typed machine call.
-pub(in crate::kernel) enum ConversionLeaf<'a> {
+enum ConversionLeaf<'a> {
     Application(&'a [PureFunctionArgument]),
     Address(&'a Address),
-    Call(Vec<PureFunctionArgument>),
+    Call(&'a KernelTerm),
 }
 
 impl ConversionLeaf<'_> {
-    pub(in crate::kernel) fn arguments(&self) -> Option<&[PureFunctionArgument]> {
-        match self {
-            Self::Application(arguments) => Some(arguments),
-            Self::Call(arguments) => Some(arguments),
-            Self::Address(_) => None,
+    fn collect(self, mut read: WordVariables<'_, '_>) {
+        use retained_folds::FoldVariableRead as Mode;
+        let root = match self {
+            Self::Application(arguments) => return read.application(arguments),
+            Self::Address(address) => return read.address(address),
+            Self::Call(root) => root,
+        };
+        // A guarded argument has no single native value. Read the original
+        // call DAG, including both arms and the guard, with each collector's
+        // usual policy for binders, loads and opaque applications.
+        let collect = |mode, out: &mut BTreeSet<Variable>| {
+            let vars = retained_folds::common_variables(root, mode, &mut Default::default());
+            out.extend(vars.iter().copied());
+        };
+        match read {
+            WordVariables::Expression(out) => collect(Mode::ExpressionFree, out),
+            WordVariables::Integer(out, _) => collect(Mode::IntegerFree, out),
+            WordVariables::Capture(out, _) => collect(Mode::MachineCapture, out),
+            WordVariables::Binders(binders) => {
+                collect(Mode::IntegerBinders, binders.integers);
+                collect(Mode::MachineBinders, binders.machines);
+            }
+            WordVariables::Maximum(..) => {
+                unreachable!("scope summaries read the typed call directly")
+            }
         }
     }
 }
@@ -190,7 +210,7 @@ fn is_machine_call(root: &KernelTerm) -> bool {
         if MachineIntegerType::from_program_type(*ty).is_some())
 }
 
-pub(in crate::kernel) fn conversion_leaf(root: &KernelTerm) -> Option<ConversionLeaf<'_>> {
+fn conversion_leaf(root: &KernelTerm) -> Option<ConversionLeaf<'_>> {
     match root.node() {
         KernelTermNode::ApplicationCount(count) => {
             Some(ConversionLeaf::Application(count.application.arguments()))
@@ -206,9 +226,7 @@ pub(in crate::kernel) fn conversion_leaf(root: &KernelTerm) -> Option<Conversion
         {
             Some(ConversionLeaf::Application(application.arguments()))
         }
-        KernelTermNode::Call { arguments, .. } if is_machine_call(root) => Some(
-            ConversionLeaf::Call(KernelTermExport::default().machine_call_arguments(arguments)),
-        ),
+        KernelTermNode::Call { .. } if is_machine_call(root) => Some(ConversionLeaf::Call(root)),
         _ => None,
     }
 }
@@ -300,15 +318,7 @@ fn collect_carrier_leaf_bitvector_variables(
     if let MachineOperandView::Shared(root) = operand
         && let Some(leaf) = conversion_leaf(root)
     {
-        match leaf.arguments() {
-            Some(arguments) => collect_application_connection_variables(arguments, variables),
-            None => {
-                let ConversionLeaf::Address(pointer) = leaf else {
-                    unreachable!()
-                };
-                collect_pointer_bitvector_variables(pointer, variables);
-            }
-        }
+        leaf.collect(WordVariables::Expression(variables));
         return;
     }
     if let Some((point, pointer, _)) = operand.read_point() {
@@ -384,16 +394,7 @@ fn collect_operand_integer_variables_seen(
         if checked_collection_checkpoint() {
             return;
         }
-        match &leaf {
-            ConversionLeaf::Address(pointer) => {
-                collect_pointer_integer_variables(pointer, variables, seen)
-            }
-            _ => collect_application_integer_variables(
-                leaf.arguments().expect("application"),
-                variables,
-                seen,
-            ),
-        }
+        leaf.collect(WordVariables::Integer(variables, seen));
         return;
     }
     if let Some((_, pointer, _)) = operand.read() {
@@ -1028,10 +1029,7 @@ fn collect_comparison_variables(
             KernelTermNode::Call { .. } => {
                 if collecting_connection_variables() && seen.insert(root.id()) {
                     let leaf = conversion_leaf(root).expect("machine call operand");
-                    collect_application_connection_variables(
-                        leaf.arguments().expect("machine call operand"),
-                        variables,
-                    );
+                    leaf.collect(WordVariables::Expression(variables));
                 }
             }
             _ if seen.insert(root.id()) => {
@@ -1751,11 +1749,11 @@ fn collect_shared_integer_bound_identities(
         IntegerNode::Machine(value) => {
             collect_bitvector_integer_variables(value.operand_view(), variables);
         }
-        IntegerNode::Application(application) => {
-            for argument in application.arguments() {
+        IntegerNode::Application { .. } => term.root().with_call_dependencies(|arguments| {
+            for argument in arguments {
                 collect_pure_argument_bound_identities(argument, variables, integer_seen);
             }
-        }
+        }),
         IntegerNode::Negate(value) => {
             collect_shared_integer_bound_identities(&value, variables, integer_seen);
         }
@@ -2718,8 +2716,11 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
     let mut read = |leaf: crate::kernel::BooleanOperandView<'_>| {
         if leaf.call_name().is_some() {
             if collecting_connection_variables() {
-                let call = leaf.written_call().expect("Boolean call");
-                collect_application_connection_variables(call.arguments(), variables);
+                if let Some(call) = leaf.written_call() {
+                    collect_application_connection_variables(call.arguments(), variables);
+                } else {
+                    ConversionLeaf::Call(leaf.root()).collect(WordVariables::Expression(variables));
+                }
             }
         } else if let Some(variable) = leaf.variable() {
             if collecting_connection_variables() {
@@ -3084,11 +3085,11 @@ fn collect_shared_integer_variables_seen(
 }
 
 fn collect_free_integer_arguments(
-    application: &SharedPureApplication,
+    arguments: &[PureFunctionArgument],
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    for argument in application.arguments() {
+    for argument in arguments {
         if crate::instrumentation::checked_collection_exhausted() {
             return;
         }
@@ -3139,7 +3140,7 @@ fn collect_integer_free_variables_seen(
             variables.insert(*variable);
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            collect_free_integer_arguments(application, variables, seen);
+            collect_free_integer_arguments(application.arguments(), variables, seen);
         }
         IntegerTerm::Negate(value) => collect_shared_integer_variables_seen(value, variables, seen),
         crate::kernel::binary_integer_term!(left, right) => {
@@ -3742,11 +3743,9 @@ fn collect_integer_root_variables(
             collect_integer_root_variables(no, variables, seen);
         }
         KernelTermNode::Call { .. } => {
-            if root.integer_application().is_some()
-                && let Some(application) = root.captured_machine_application()
-            {
-                collect_integer_call_argument_variables(application.arguments(), variables, seen);
-            }
+            root.with_call_dependencies(|arguments| {
+                collect_integer_call_argument_variables(arguments, variables, seen);
+            });
         }
         _ => {}
     }
@@ -3773,9 +3772,9 @@ fn collect_shared_integer_variables(
     crate::instrumentation::record_deterministic_work(1);
     match node {
         IntegerNode::Constant(_) => {}
-        IntegerNode::Application(application) => {
-            collect_integer_call_argument_variables(application.arguments(), variables, seen)
-        }
+        IntegerNode::Application { .. } => term.root().with_call_dependencies(|arguments| {
+            collect_integer_call_argument_variables(arguments, variables, seen)
+        }),
         IntegerNode::Machine(value) => collect_machine_term_variables(
             value.operand_view(),
             EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
@@ -4260,13 +4259,13 @@ impl WordVariables<'_, '_> {
                 }
                 Self::Expression(_) => unreachable!("expression variables use the expression walk"),
             },
-            Node::Application(application) => {
+            Node::Application { .. } => term.root().with_call_dependencies(|arguments| {
                 if let Self::Integer(out, seen) = self {
-                    collect_free_integer_arguments(&application, out, seen);
+                    collect_free_integer_arguments(arguments, out, seen);
                 } else {
-                    self.application(application.arguments());
+                    self.application(arguments);
                 }
-            }
+            }),
             Node::Fold(_) | Node::Match(_) => unreachable!("scoped Integer"),
         }
     }
@@ -4610,16 +4609,7 @@ fn collect_machine_operand_capture_variables(
                 if checked_collection_checkpoint() {
                     continue;
                 }
-                match &leaf {
-                    ConversionLeaf::Address(pointer) => {
-                        collect_pointer_capture_variables(pointer, variables, integer_seen)
-                    }
-                    _ => collect_application_capture_variables(
-                        leaf.arguments().expect("application"),
-                        variables,
-                        integer_seen,
-                    ),
-                }
+                leaf.collect(WordVariables::Capture(variables, integer_seen));
             }
         }
     }
@@ -5049,6 +5039,10 @@ impl RetainedIntegerScopeSummaries {
             }
 
             let children = match term.node() {
+                Node::Call { .. } if is_machine_call(term) => Some(term.children()),
+                Node::If { .. } if matches!(term.ty(), KernelType::Program(_)) => {
+                    Some(term.children())
+                }
                 Node::IntegerOperation { .. }
                 | Node::If { .. }
                 | Node::IntegerCompare { .. }
@@ -5275,14 +5269,18 @@ fn conversion_leaf_scope_summary(
             address.written().expect("address observation"),
             summaries,
         ),
-        KernelTermNode::Call { arguments, .. }
-            if matches!(root.ty(), crate::kernel::KernelType::Program(ty)
-                if MachineIntegerType::from_program_type(*ty).is_some()) =>
-        {
-            collect_application_scope_summary(
-                &KernelTermExport::default().machine_call_arguments(arguments),
-                summaries,
-            )
+        KernelTermNode::Call { .. } if is_machine_call(root) => {
+            if let Some(captured) = root.captured_machine_application() {
+                collect_application_scope_summary(captured.arguments(), summaries)
+            } else {
+                let mut calls = RetainedIntegerScopeSummaries {
+                    retained: HashMap::new(),
+                    native: std::mem::take(summaries),
+                };
+                let max = calls.maximum(root);
+                *summaries = calls.native;
+                IntegerScopeSummary { max: max? }
+            }
         }
         KernelTermNode::BoolCast { operand, .. } => collect_condition_scope_summary(
             StoredConditionTerm::from_root(operand.clone())
@@ -5859,9 +5857,7 @@ impl BinderVariables<'_> {
                 return;
             }
             // An address observation is binder-free, as its read is.
-            if let Some(arguments) = leaf.arguments() {
-                self.application(arguments);
-            }
+            leaf.collect(WordVariables::Binders(self));
             return;
         }
         unreachable!("carrier leaf");

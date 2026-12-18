@@ -103,7 +103,9 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
     };
     assert_eq!(name, "mixed_result");
     assert_eq!(machine.declared_result(), application.declared());
-    let actual = KernelTermExport::default().machine_call_arguments(inputs);
+    let actual = KernelTermExport::default()
+        .machine_call_arguments(inputs)
+        .unwrap();
     assert_eq!(format!("{actual:?}"), format!("{arguments:?}"));
     assert!(!machine.has_exported_machine_leaf());
     assert_eq!(

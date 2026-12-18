@@ -2054,6 +2054,17 @@ impl KernelTerm {
                         None,
                     )
                 }
+                // Read a typed application in place. A conditional pointer
+                // slot has no selected value to put in an IntegerTerm.
+                KernelTermNode::Call { .. }
+                    if let Some(call) = root.call_application_identity() =>
+                {
+                    (
+                        IntegerShallowKey::PureFunctionApplication(call.id),
+                        vec![call.fingerprint],
+                        None,
+                    )
+                }
                 _ => {
                     let term = root.integer_native_compat().expect("Integer identity");
                     (term.shallow_key(), term.slot_fingerprints(), None)
@@ -2320,6 +2331,12 @@ impl KernelTerm {
     /// Form a variable when the candidate type comes from a general
     /// descriptor, which may also describe a slot or a non-value.
     pub fn try_variable(ty: KernelType, variable: Variable) -> Option<Self> {
+        if let KernelType::Program(ProgramType::Parameter(name)) = ty {
+            // An abstract program slot carries a logical algebraic value.
+            // Use the same binder namespace as a variable from execution.
+            let value = Self::variable(KernelType::Algebraic(name.algebraic_type()), variable);
+            return Some(Self::program_parameter(value));
+        }
         ty.is_term_result()
             .then(|| Self::intern(ty, KernelTermNode::Variable(variable)))
     }
@@ -4137,7 +4154,7 @@ impl KernelTermExport {
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::from);
         }
-        if let Some(word) = RetainedBool::from_match(term) {
+        if let Some(word) = RetainedBool::from_control_flow(term) {
             return Ok(PureFunctionArgument::from(ProgramValue::Bool(word)));
         }
         if let Some(value) = term.boolean_value() {
@@ -4188,6 +4205,10 @@ impl KernelTermExport {
             | KernelTermNode::Pointer(value) => {
                 PureFunctionArgument::from(ProgramValue::Pointer(value.export()?))
             }
+            KernelTermNode::Variable(_) if term.pointer_payload().is_some() => term
+                .old_pointer_argument()
+                .expect("pointer binding")
+                .clone(),
             KernelTermNode::ArrayReference { .. } => term.old_pointer_argument().unwrap().clone(),
             KernelTermNode::ProgramParameter { operand } => PureFunctionArgument::from(
                 ProgramValue::Parameter(Box::new(self.algebraic(operand)?)),

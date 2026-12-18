@@ -137,12 +137,9 @@ impl KernelTerm {
         }
         let descriptors = arguments
             .iter()
-            .map(|operand| {
-                operand
-                    .boolean_call_argument_descriptor()
-                    .expect("Boolean call argument")
-            })
-            .collect();
+            .map(Self::boolean_call_argument_descriptor)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         Some(SharedPureApplication::intern(name.clone(), descriptors))
     }
 }

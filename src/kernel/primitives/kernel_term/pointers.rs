@@ -480,6 +480,20 @@ impl KernelTerm {
         )
     }
 
+    /// An unresolved pointer has a type and two complete producers, but
+    /// no single address that can be exported to a native argument.
+    pub fn pointer_choice_type(&self) -> Option<ProgramType> {
+        match self.ty() {
+            KernelType::Program(ty)
+                if (ty.is_pointer() || ty.is_slice_pointer())
+                    && matches!(self.node(), KernelTermNode::If { .. }) =>
+            {
+                Some(*ty)
+            }
+            _ => None,
+        }
+    }
+
     pub fn pointer_payload(&self) -> Option<&SharedPointer> {
         match self.node() {
             KernelTermNode::Pointer(value)
@@ -487,6 +501,22 @@ impl KernelTerm {
             | KernelTermNode::PointerArithmetic { value, .. }
             | KernelTermNode::PointerCall { value, .. } => Some(value),
             KernelTermNode::ObservedPointer(value) => value.source().pointer_payload(),
+            // A logical variable carries exactly the symbolic value of its
+            // binder domain. Keep one payload per typed name, including the
+            // count for a slice and the function address for a callback.
+            KernelTermNode::Variable(name)
+                if let KernelType::Program(ty) = self.ty()
+                    && (ty.is_pointer() || ty.is_slice_pointer()) =>
+            {
+                let slot = self.0.argument_leaf.get_or_init(|| {
+                    let value = ty.symbolic_binding(*name).expect("pointer domain");
+                    Box::new(PureFunctionArgument::from(value))
+                });
+                match slot.program_input()? {
+                    ProgramValue::Pointer(p) => Some(p.shared()),
+                    _ => unreachable!("pointer binding"),
+                }
+            }
             _ => None,
         }
     }

@@ -117,7 +117,7 @@ pub type SharedIntegerApplication = SharedPureApplication;
 #[derive(Debug)]
 pub(crate) struct PureApplicationIdentity {
     pub(super) id: u64,
-    fingerprint: u64,
+    pub(super) fingerprint: u64,
     /// Whether an argument names a quantifier, match, fold or algebraic
     /// pattern binder, from each argument key's own construction-time flag.
     mentions_binder: bool,
@@ -413,6 +413,7 @@ impl PureApplicationArgumentKey {
             argument.ty(),
             KernelType::Bool | KernelType::Program(ProgramType::Bool)
         ) || argument.pointer_payload().is_some()
+            || argument.pointer_choice_type().is_some()
             || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
         {
             return Some(Self::Descriptor(ArgumentKey::shared(argument)));
@@ -888,10 +889,11 @@ impl SharedPureApplication {
                 if let Some(identity) = nested_call(arg) {
                     return PureApplicationArgumentKey::BooleanCall(identity);
                 }
-                let descriptor = arg
-                    .boolean_call_argument_descriptor()
-                    .expect("Boolean call argument");
-                PureApplicationArgumentKey::from_descriptor(&descriptor)
+                if let Ok(descriptor) = arg.boolean_call_argument_descriptor() {
+                    PureApplicationArgumentKey::from_descriptor(&descriptor)
+                } else {
+                    PureApplicationArgumentKey::from_root(arg).expect("typed Boolean call argument")
+                }
             })
             .collect();
         Self::intern_identity(name, keys)

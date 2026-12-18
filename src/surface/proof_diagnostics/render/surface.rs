@@ -1764,6 +1764,9 @@ impl Printer<'_> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
+        if argument.pointer_choice_type().is_some() {
+            return self.pointer_term(argument, depth + 1);
+        }
         if let crate::kernel::KernelTermNode::Constructor(constructor) = argument.node() {
             if let Err(elided) = self.enter(depth + 1) {
                 return elided;
@@ -1802,7 +1805,13 @@ impl Printer<'_> {
             }
             return self.machine_cvalue(format, MachineOperandView::Shared(argument), depth + 2);
         }
-        self.pure_argument(&argument.boolean_call_argument_descriptor().ok()?, depth)
+        match argument.boolean_call_argument_descriptor() {
+            Ok(value) => self.pure_argument(&value, depth),
+            Err(_) if let crate::kernel::KernelTermNode::AlgebraicCall(call) = argument.node() => {
+                self.kernel_call(&call.name, &call.arguments, depth)
+            }
+            Err(_) => None,
+        }
     }
 
     fn bitvector_operand(
@@ -3847,8 +3856,12 @@ impl Printer<'_> {
                 Some(name) => Some(atom(name)),
                 None => self.placeholder(|printer| printer.unnamed_variable(variable)),
             },
-            IntegerNode::Application(application) => {
-                self.call(application.name(), application.argument_views(), depth)
+            IntegerNode::Application { name, arguments } => {
+                if let Some(application) = value.written_application() {
+                    self.call(name, application.argument_views(), depth)
+                } else {
+                    self.kernel_call(name, arguments, depth)
+                }
             }
             IntegerNode::Negate(value) => {
                 let value = self.integer(&value, depth)?;

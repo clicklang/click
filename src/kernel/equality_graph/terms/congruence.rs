@@ -140,6 +140,9 @@ pub(super) enum ArgumentTag {
     // The null branch selects address comparison. This is a property of
     // the written comparison, not an inference from numerical aliases.
     PointerCase(ProgramType, bool),
+    /// A whole guarded choice in a typed argument slot. This observation
+    /// does not let field injectivity identify a guard or either arm.
+    PointerChoice(ProgramType),
     PointerRootBounds,
     PointerSubobjectBounds,
     PointerCallProvenance,
@@ -1361,6 +1364,12 @@ impl TermClasses {
                         }
                         continue;
                     }
+                    if let Some(ty) = root.pointer_choice_type() {
+                        let choice = self.condition_tree(root).expect("typed pointer choice");
+                        pending.push(Work::Wrap(ArgumentTag::PointerChoice(ty)));
+                        values.push(choice);
+                        continue;
+                    }
                     let tagged = mode != RootArgumentMode::Field;
                     if matches!(root.ty(), KernelType::Algebraic(_)) {
                         if tagged {
@@ -1383,12 +1392,13 @@ impl TermClasses {
                         root.ty(),
                         KernelType::Bool | KernelType::Program(ProgramType::Bool)
                     ) {
-                        let byte = crate::kernel::RetainedBool::from_match(root).or_else(|| {
-                            let ProgramValue::Bool(byte) = root.boolean_value()? else {
-                                return None;
-                            };
-                            Some(byte)
-                        });
+                        let byte =
+                            crate::kernel::RetainedBool::from_control_flow(root).or_else(|| {
+                                let ProgramValue::Bool(byte) = root.boolean_value()? else {
+                                    return None;
+                                };
+                                Some(byte)
+                            });
                         if let Some(byte) = byte {
                             pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Bool)));
                             values.push(self.intern_shared_machine(byte.operand_root(), W::Bits8));
@@ -2324,93 +2334,104 @@ impl TermClasses {
     }
 
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
-        use crate::kernel::{BooleanOperandView, KernelTermNode as K, KernelType};
+        use crate::kernel::{BooleanOperandView, KernelTermNode as K};
         if let BooleanOperandView::Shared(root) = operand
             && matches!(
                 root.node(),
                 K::If { .. } | K::BoolEqual { .. } | K::PointerTermEqual { .. }
             )
         {
-            // Compare unresolved pointer choices without constructing any
-            // paths. A case has the complete producer and the null rule
-            // that will apply on selection. Its predicate carries truth
-            // only. It can never merge the two pointer values.
-            let graph = std::cell::RefCell::new(self);
-            return root
-                .map_children_cached(
-                    |term| {
-                        graph
-                            .borrow()
-                            .condition_parts
-                            .get(&term.id())
-                            .map(|(_, node)| *node)
-                    },
-                    |term| match term.node() {
-                        K::If { arguments } => Some(arguments.as_slice()),
-                        K::BoolEqual { arguments } | K::PointerTermEqual { arguments } => {
-                            Some(arguments.as_slice())
-                        }
-                        _ => None,
-                    },
-                    |leaf| {
-                        let mut graph = graph.borrow_mut();
-                        if let KernelType::Program(ty) = leaf.ty() {
-                            let pointer = leaf
-                                .pointer_payload()
-                                .and_then(crate::kernel::SharedPointer::written_view)
-                                .or_else(|| match leaf.old_pointer_value()? {
-                                    ProgramValue::Pointer(value) => Some(value),
-                                    _ => None,
-                                })
-                                .ok_or(())?;
-                            let tag = ArgumentTag::PointerCase(*ty, pointer.is_null());
-                            let head = graph.intern_node(Node::ArgumentTag(tag));
-                            let node = graph.intern_pointer_argument(pointer);
-                            Ok(graph.apply(head, node))
-                        } else {
-                            graph
-                                .bool_atom_node(BooleanOperandView::Shared(leaf))
-                                .ok_or(())
-                        }
-                    },
-                    |term, children| {
-                        let mut graph = graph.borrow_mut();
-                        let node = match term.node() {
-                            K::If { .. } => {
-                                let sort = match term.ty() {
-                                    KernelType::Bool => ResultSort::Bool,
-                                    KernelType::Program(ty) => ResultSort::PointerCases(*ty),
-                                    _ => unreachable!("condition or pointer choice"),
-                                };
-                                let mut node = graph.intern_node(Node::Choice(sort));
-                                for child in children {
-                                    node = graph.apply(node, child);
-                                }
-                                node
-                            }
-                            K::BoolEqual { .. } | K::PointerTermEqual { .. } => {
-                                let kind = if matches!(term.node(), K::BoolEqual { .. }) {
-                                    ConditionKind::BoolEq
-                                } else {
-                                    ConditionKind::PointerCasesEq
-                                };
-                                graph.intern_application(Application::Condition(
-                                    kind,
-                                    children[0],
-                                    children[1],
-                                ))
-                            }
-                            _ => unreachable!("condition connective"),
-                        };
-                        graph
-                            .condition_parts
-                            .insert(term.id(), (term.clone(), node));
-                        Ok(node)
-                    },
-                )
-                .ok();
+            return self.condition_tree(root);
         }
         self.bool_atom_node(operand)
+    }
+
+    /// A free pointer choice inside an open predicate has this same
+    /// identity even when the other operand mentions a bound name.
+    fn condition_tree(&mut self, root: &crate::kernel::KernelTerm) -> Option<u64> {
+        use crate::kernel::{BooleanOperandView, KernelTermNode as K, KernelType};
+        // Compare unresolved pointer choices without constructing any
+        // paths. A case has the complete producer and the null rule
+        // that will apply on selection. Its predicate carries truth
+        // only. It can never merge the two pointer values.
+        let graph = std::cell::RefCell::new(self);
+        root.map_children_cached(
+            |term| {
+                graph
+                    .borrow()
+                    .condition_parts
+                    .get(&term.id())
+                    .map(|(_, node)| *node)
+            },
+            |term| match term.node() {
+                K::If { arguments } => Some(arguments.as_slice()),
+                K::BoolEqual { arguments } | K::PointerTermEqual { arguments } => {
+                    Some(arguments.as_slice())
+                }
+                _ => None,
+            },
+            |leaf| {
+                let mut graph = graph.borrow_mut();
+                if let KernelType::Program(ty) = leaf.ty() {
+                    let pointer = leaf
+                        .pointer_payload()
+                        .and_then(crate::kernel::SharedPointer::written_view)
+                        .or_else(|| {
+                            match leaf
+                                .written_program_argument()
+                                .or_else(|| leaf.old_pointer_value())?
+                            {
+                                ProgramValue::Pointer(value) => Some(value),
+                                _ => None,
+                            }
+                        })
+                        .ok_or(())?;
+                    let tag = ArgumentTag::PointerCase(*ty, pointer.is_null());
+                    let head = graph.intern_node(Node::ArgumentTag(tag));
+                    let node = graph.intern_pointer_argument(pointer);
+                    Ok(graph.apply(head, node))
+                } else {
+                    graph
+                        .bool_atom_node(BooleanOperandView::Shared(leaf))
+                        .ok_or(())
+                }
+            },
+            |term, children| {
+                let mut graph = graph.borrow_mut();
+                let node = match term.node() {
+                    K::If { .. } => {
+                        let sort = match term.ty() {
+                            KernelType::Bool => ResultSort::Bool,
+                            KernelType::Program(ty) => ResultSort::PointerCases(*ty),
+                            _ => unreachable!("condition or pointer choice"),
+                        };
+                        let mut node = graph.intern_node(Node::Choice(sort));
+                        for child in children {
+                            node = graph.apply(node, child);
+                        }
+                        node
+                    }
+                    K::BoolEqual { .. } | K::PointerTermEqual { .. } => {
+                        let kind = if matches!(term.node(), K::BoolEqual { .. }) {
+                            ConditionKind::BoolEq
+                        } else {
+                            ConditionKind::PointerCasesEq
+                        };
+                        graph.intern_application(Application::Condition(
+                            kind,
+                            children[0],
+                            children[1],
+                        ))
+                    }
+                    _ => unreachable!("condition connective"),
+                };
+                graph
+                    .condition_parts
+                    .insert(term.id(), (term.clone(), node));
+                Ok(node)
+            },
+        )
+        .ok()
     }
 
     fn bool_atom_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
@@ -2495,15 +2516,6 @@ impl TermClasses {
         if let Some(node) = self.bool_operand_node(condition) {
             self.admit_bool_node(node, Some(kind), value);
         }
-    }
-
-    pub(in crate::kernel::equality_graph) fn admit_bool_call(
-        &mut self,
-        application: &SharedPureApplication,
-        value: bool,
-    ) {
-        let node = self.intern_bool_call(application);
-        self.admit_bool_node(node, Some(ConditionKind::BoolValue), value);
     }
 
     fn admit_bool_node(&mut self, node: u64, kind: Option<ConditionKind>, value: bool) {
@@ -3347,7 +3359,9 @@ mod root_bool_call_tests {
             let machine_application = || {
                 SharedPureApplication::intern(
                     "root_word".into(),
-                    KernelTermExport::default().machine_call_arguments(&arguments),
+                    KernelTermExport::default()
+                        .machine_call_arguments(&arguments)
+                        .unwrap(),
                 )
             };
             let pairs = if root_first {

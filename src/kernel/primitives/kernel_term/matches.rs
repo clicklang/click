@@ -1454,7 +1454,7 @@ impl KernelMatch {
         )
         .unwrap()
         .into_term();
-        let value = ProgramValue::Bool(RetainedBool::from_match(&root).unwrap());
+        let value = ProgramValue::Bool(RetainedBool::from_control_flow(&root).unwrap());
         (root, value)
     }
 

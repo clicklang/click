@@ -211,7 +211,9 @@ fn common_call_root_readings_keep_wide_refusals_and_borrow_arguments() {
         };
         assert_eq!(name, "borrowed_call");
         let identity = root.machine_call_identity().unwrap();
-        let selected = KernelTermExport::default().machine_call_arguments(arguments);
+        let selected = KernelTermExport::default()
+            .machine_call_arguments(arguments)
+            .unwrap();
         let [PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(arg))] =
             selected.as_slice()
         else {

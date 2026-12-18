@@ -228,6 +228,7 @@ mod audit {
                 N::Void => Sort(Program(ProgramType::Void), 0),
                 N::ArgumentTag(tag) => match tag {
                     ArgumentTag::PointerCase(ty, _) => Sort(PointerCases(*ty), 1),
+                    ArgumentTag::PointerChoice(ty) => Sort(Tagged(ArgumentTag::Value(*ty)), 1),
                     ArgumentTag::PointerCallProvenance => Sort(Provenance, 1),
                     ArgumentTag::PointerCallAddress => Sort(Address, 1),
                     ArgumentTag::PointerCallBounds => Sort(Bounds, 1),

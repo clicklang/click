@@ -1442,27 +1442,33 @@ impl KernelTermExport {
     pub(in crate::kernel) fn machine_call_arguments(
         &mut self,
         arguments: &[KernelTerm],
-    ) -> Vec<PureFunctionArgument> {
+    ) -> Result<Vec<PureFunctionArgument>, &'static str> {
         arguments
             .iter()
-            .map(|argument| {
-                if let KernelType::Program(ty) = argument.ty()
-                    && let Some(format) = MachineIntegerType::from_program_type(*ty)
-                    && let Some(value) =
-                        SharedMachineIntegerTerm::from_shared(format, argument.clone())
-                {
-                    PureFunctionArgument::from(value)
-                } else if crate::kernel::AlgebraicArgument::is_root_argument(argument) {
-                    // An algebraic argument keeps its root; its old form is
-                    // exported only for a reader that asks for it.
-                    PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(
-                        argument.clone(),
-                    ))
-                } else {
-                    self.argument(argument).expect("typed call argument")
-                }
-            })
+            .map(|arg| self.retained_call_argument(arg))
             .collect()
+    }
+
+    /// Keep common machine and algebraic operands in their original DAG.
+    /// A guarded pointer has no single descriptor and stays with its caller.
+    pub(in crate::kernel) fn retained_call_argument(
+        &mut self,
+        argument: &KernelTerm,
+    ) -> Result<PureFunctionArgument, &'static str> {
+        if let KernelType::Program(ty) = argument.ty()
+            && let Some(format) = MachineIntegerType::from_program_type(*ty)
+            && let Some(value) = SharedMachineIntegerTerm::from_shared(format, argument.clone())
+        {
+            Ok(PureFunctionArgument::from(value))
+        } else if crate::kernel::AlgebraicArgument::is_root_argument(argument) {
+            // An algebraic argument keeps its root; its old form is
+            // exported only for a reader that asks for it.
+            Ok(PureFunctionArgument::Algebraic(
+                crate::kernel::AlgebraicArgument::from_root(argument.clone()),
+            ))
+        } else {
+            self.argument(argument)
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -1349,8 +1349,8 @@ fn collect_shared_integer_reads(
             collect_shared_integer_reads(&left, reads, seen);
             collect_shared_integer_reads(&right, reads, seen);
         }
-        IntegerNode::Application(application) => {
-            for argument in application.arguments() {
+        IntegerNode::Application { .. } => term.root().with_call_dependencies(|arguments| {
+            for argument in arguments {
                 match argument {
                     PureFunctionArgument::Integer(term) => {
                         collect_shared_integer_reads(term, reads, seen)
@@ -1358,7 +1358,7 @@ fn collect_shared_integer_reads(
                     _ => collect_argument_reads(argument, reads),
                 }
             }
-        }
+        }),
         IntegerNode::Fold(fold) => {
             if let Ok(parts) = fold.integer_parts() {
                 collect_shared_integer_reads(&parts.initial, reads, seen);

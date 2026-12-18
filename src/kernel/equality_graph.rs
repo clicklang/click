@@ -1948,6 +1948,9 @@ impl EqualityGraph {
                     (T::Integer, _) => pending.push(Work::IntegerRoot(root)),
                     (T::ArrayRef(_), N::ArrayReference { pointer, .. }) => roots.push(pointer),
                     (T::Program(_), N::ProgramParameter { operand }) => roots.push(operand),
+                    // Neither pointer arm is an unconditional premise.
+                    // The argument's class retains the guard and both arms.
+                    _ if root.pointer_choice_type().is_some() => {}
                     (T::Program(_), _) if let Some(pointer) = root.pointer_payload() => {
                         pointers.push(pointer.node().address.written().ok()?.clone())
                     }
@@ -2575,17 +2578,6 @@ impl EqualityGraph {
         } else {
             state.terms.admit_bool_connective(condition, value);
         }
-        state.close(Vec::new());
-    }
-
-    pub(in crate::kernel) fn add_bool_call(
-        &mut self,
-        call: &crate::kernel::SharedPureApplication,
-        value: bool,
-    ) {
-        let mut state = self.state.lock().expect("equality graph");
-        self.flush_pending_integer_comparisons(&mut state);
-        state.terms.admit_bool_call(call, value);
         state.close(Vec::new());
     }
 

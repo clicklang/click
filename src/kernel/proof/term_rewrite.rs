@@ -4,7 +4,6 @@
 use crate::kernel::CompareRelation;
 use crate::kernel::execution_value::storage_keys::OffsetKey;
 use crate::kernel::primitives::{ApplicationSlot, WrittenWordSlot};
-use crate::kernel::reasoning::variable_collection::conversion_leaf;
 
 use crate::kernel::IntegerReadForm;
 use crate::kernel::MachineCastSpelling;
@@ -164,14 +163,31 @@ fn collect_machine_operand_carriers(root: &KernelTerm, variables: &mut CarrierVa
                 KernelTermNode::WrittenMachine(_) => {
                     collect_written_machine_carriers(leaf, variables);
                 }
-                _ => {
-                    let leaf =
-                        conversion_leaf(leaf).expect("a typed machine call is a conversion leaf");
-                    let arguments = leaf
-                        .arguments()
-                        .expect("a typed machine call carries its arguments");
-                    collect_argument_list_carriers(arguments, variables);
+                KernelTermNode::Call { arguments, .. } => {
+                    if let Some(call) = leaf.captured_machine_application() {
+                        collect_argument_list_carriers(call.arguments(), variables);
+                    } else {
+                        // A selected call argument contributes each retained
+                        // read once, even when the expression uses it twice.
+                        let mut export = KernelTermExport::default();
+                        let mut seen = BTreeSet::new();
+                        for argument in arguments {
+                            if let Ok(input) = export.retained_call_argument(argument) {
+                                collect_argument_carriers(&input, variables, &mut seen);
+                            } else {
+                                collect_algebraic_operand_carriers_seen(
+                                    std::slice::from_ref(argument),
+                                    variables,
+                                    &mut seen,
+                                );
+                            }
+                            if variables.exhausted() {
+                                return;
+                            }
+                        }
+                    }
                 }
+                _ => unreachable!("typed machine conversion"),
             }
             if variables.exhausted() {
                 return;
@@ -344,9 +360,12 @@ struct CollectedReads {
 
 #[derive(Clone, Default)]
 struct CarrierVariables {
-    // Reserve guard names only when choosing fresh names for machine match
-    // arms. Logical variables are not machine substitution sources.
+    // Guard names matter to fresh names and to scoped registration.
+    // Logical variables are not machine substitution sources.
     reserve_guard_names: bool,
+    // Rewriting an address leaves a member's width alone. Classifying a
+    // native input as a free value must also account for that width.
+    include_bounds_widths: bool,
     program_values: BTreeSet<Variable>,
     integer: BTreeSet<Variable>,
     algebraic: BTreeSet<Variable>,
@@ -364,6 +383,14 @@ struct CarrierVariables {
 }
 
 impl CarrierVariables {
+    fn for_congruence() -> Self {
+        Self {
+            reserve_guard_names: true,
+            include_bounds_widths: true,
+            ..Self::for_rewrite(false)
+        }
+    }
+
     fn disjoint_from(self, bound: impl Fn(Variable, BindingCarrier) -> bool) -> bool {
         [
             (self.program_values, BindingCarrier::Program),
@@ -371,7 +398,13 @@ impl CarrierVariables {
             (self.algebraic, BindingCarrier::Algebraic),
         ]
         .into_iter()
-        .all(|(names, carrier)| names.into_iter().all(|v| !bound(v, carrier)))
+        .all(|(names, carrier)| {
+            names.into_iter().all(|v| {
+                !bound(v, carrier)
+                    && !(matches!(carrier, BindingCarrier::Program)
+                        && v.counted_slice().is_some_and(|slice| bound(slice, carrier)))
+            })
+        })
     }
 
     fn for_rewrite(budgeted: bool) -> Self {
@@ -1400,7 +1433,7 @@ fn collect_integer_shared_carriers(
 
 /// Walk a non-mathematical Integer root by its node, as its compatibility
 /// `IntegerTerm` would be walked, without building that term. Folds, matches
-/// and calls keep the compatibility walk.
+/// and calls with written arguments keep the compatibility walk.
 fn collect_integer_root_carriers(
     term: &SharedIntegerTerm,
     variables: &mut CarrierVariables,
@@ -1448,6 +1481,13 @@ fn collect_integer_root_carriers(
                     return;
                 }
                 collect_integer_shared_carriers(&child(branch), variables, seen);
+            }
+        }
+        KernelTermNode::Call { arguments, .. }
+            if term.root().captured_machine_application().is_none() =>
+        {
+            if variables.visit() {
+                collect_algebraic_operand_carriers_seen(arguments, variables, seen);
             }
         }
         _ => collect_integer_carriers(term, variables, seen),
@@ -1858,6 +1898,11 @@ fn collect_pointer_value_components(
     for component in pointer.pointers() {
         collect_pointer_carriers(component, variables);
     }
+    if variables.include_bounds_widths
+        && let Some(bounds) = pointer.bounds()
+    {
+        collect_machine_operand_carriers(bounds.width(), variables);
+    }
     if let Some(count) = pointer.element_count() {
         collect_machine_operand_carriers(count, variables);
     }
@@ -1902,7 +1947,7 @@ fn collect_algebraic_operand_carriers_seen(
                 collect_numeric_program_carriers(term, variables);
             }
             (_, KernelTermNode::Call { arguments, .. })
-                if term.is_shared_machine_operand()
+                if (term.is_shared_machine_operand() || term.ty() == &KernelType::Integer)
                     && term.captured_machine_application().is_none() =>
             {
                 pending.push(arguments.iter());
@@ -1932,6 +1977,15 @@ fn collect_algebraic_operand_carriers_seen(
                         return;
                     }
                 }
+            }
+            (KernelType::Program(_), KernelTermNode::If { arguments }) => {
+                // An unresolved choice need not have a native value.
+                // Visit its guard and both producers in the same DAG walk.
+                collect_condition_view_carriers(
+                    BooleanOperandView::Shared(&arguments[0]),
+                    variables,
+                );
+                pending.push(arguments[1..].iter());
             }
             (_, KernelTermNode::Pointer(shared))
                 if term.written_argument().is_none()
@@ -2068,28 +2122,14 @@ pub(in crate::kernel) fn independent_of_binders(
     bound: impl Fn(Variable, BindingCarrier) -> bool,
 ) -> bool {
     use KernelTermNode as K;
-    let mut names = CarrierVariables::for_rewrite(false);
-    names.reserve_guard_names = true;
+    let mut names = CarrierVariables::for_congruence();
     match term.node() {
         K::Variable(v) => collect_machine_variable_carriers(*v, &mut names),
         K::ApplicationCount(count) => collect_application_carriers(&count.application, &mut names),
-        K::AlgebraicRead(read) | K::FloatRead(read) => {
-            collect_shared_address_carriers(read.parts().1, &mut names)
-        }
-        K::IntegerAddress { address, .. } | K::MemoryLoad { address, .. } => {
-            collect_shared_address_carriers(address, &mut names)
-        }
-        K::Pointer(pointer)
-        | K::PointerCall { value: pointer, .. }
-        | K::PointerArithmetic { value: pointer, .. } => {
-            collect_complete_pointer_carriers(pointer, &mut names)
-        }
+        K::MemoryLoad { address, .. } => collect_shared_address_carriers(address, &mut names),
         K::PointerRead { value, address, .. } => {
             collect_complete_pointer_carriers(value, &mut names);
             collect_shared_address_carriers(address, &mut names);
-        }
-        K::PointerEqual(_) | K::AddressEqual { .. } | K::AddressOffsetEqual { .. } => {
-            collect_condition_view_carriers(BooleanOperandView::Shared(term), &mut names)
         }
         K::WrittenMachine(_) => collect_written_machine_carriers(term, &mut names),
         K::MachineObservationInput { observation, .. } => {
@@ -2112,8 +2152,7 @@ pub(in crate::kernel) fn independent_address_base(
     base: &AddressBase,
     bound: impl Fn(Variable, BindingCarrier) -> bool,
 ) -> bool {
-    let mut names = CarrierVariables::for_rewrite(false);
-    names.reserve_guard_names = true;
+    let mut names = CarrierVariables::for_congruence();
     collect_address_base_carriers(base, &mut names);
     names.disjoint_from(bound)
 }
@@ -2124,6 +2163,11 @@ fn collect_complete_pointer_carriers(pointer: &SharedPointer, variables: &mut Ca
         if variables.exhausted() {
             return;
         }
+    }
+    if variables.include_bounds_widths
+        && let Some(bounds) = pointer.node().array.bounds()
+    {
+        collect_machine_operand_carriers(bounds.width(), variables);
     }
     if let Some(count) = pointer.element_count_root() {
         collect_numeric_carriers(std::slice::from_ref(count), variables);
@@ -6293,7 +6337,11 @@ impl<'a> TermRewrite<'a> {
         use KernelIntegerOperator as Op;
         match shared.node() {
             IntegerNode::Machine(value) => return Some(self.integer_observation(&value)),
-            IntegerNode::Application(application) => {
+            IntegerNode::Application { .. } => {
+                let Some(application) = shared.written_application() else {
+                    self.unsupported_integer_scope = true;
+                    return Some(Err(IntegerTerm::constant_i64(0)));
+                };
                 return Some(self.integer_application(&application));
             }
             IntegerNode::If {
