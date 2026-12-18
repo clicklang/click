@@ -548,7 +548,57 @@ fn boxed_type_name(pointee: &Type) -> String {
     }
 }
 
+fn external_declaration(
+    name: String,
+    return_type: Type,
+    parameters: Vec<out::Place>,
+    span: out::Span,
+) -> out::Function {
+    out::Function {
+        sites: Vec::new(),
+        name,
+        return_type,
+        parameters,
+        body: vec![],
+        mir: None,
+        external: true,
+        captures: 0,
+        implements: None,
+        instance_of: None,
+        core_method: None,
+        span,
+    }
+}
+
+fn core_declaration<'a>(
+    name: &str,
+    result: Type,
+    parameters: impl IntoIterator<Item = (&'a str, Type)>,
+    specification: String,
+    span: out::Span,
+) -> out::Function {
+    let parameters = parameters
+        .into_iter()
+        .map(|(name, value_type)| out::Place {
+            name: name.into(),
+            value_type,
+            span: span.clone(),
+        })
+        .collect();
+    out::Function {
+        core_method: Some(specification),
+        ..external_declaration(name.into(), result, parameters, span)
+    }
+}
+
 impl Adapter<'_> {
+    fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
+        let previous = self.callable_parameters.replace(types);
+        let result = read();
+        self.callable_parameters.replace(previous);
+        result
+    }
+
     /// A function declared in an `extern` block: its name, its scalar
     /// parameters by position, since Charon keeps no names for a foreign
     /// item, and no body. A sidecar's `extern fn` names the parameters.
@@ -578,20 +628,12 @@ impl Adapter<'_> {
                 })
             })
             .collect::<Result<_, String>>()?;
-        Ok(out::Function {
-            sites: Vec::new(),
-            name: name.to_string(),
+        Ok(external_declaration(
+            name.into(),
             return_type,
             parameters,
-            body: vec![],
-            mir: None,
-            external: true,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: span(f.item_meta.span),
-        })
+            span(f.item_meta.span),
+        ))
     }
 
     /// The types a call gives its callee's abstract type parameters: each
@@ -640,17 +682,15 @@ impl Adapter<'_> {
         callee: &a::FunDecl,
         types: &[Option<Type>],
     ) -> Result<(Vec<Type>, Type), String> {
-        let current =
-            std::mem::replace(&mut *self.callable_parameters.borrow_mut(), types.to_vec());
-        let result = callee
-            .signature
-            .inputs
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|inputs| Ok((inputs, self.ty(&callee.signature.output)?)));
-        *self.callable_parameters.borrow_mut() = current;
-        result
+        self.with_callable_parameters(types.to_vec(), || {
+            let inputs = callee
+                .signature
+                .inputs
+                .iter()
+                .map(|ty| self.ty(ty))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((inputs, self.ty(&callee.signature.output)?))
+        })
     }
 
     /// The name of generic function `id`'s instance at `types`, recorded so
@@ -692,11 +732,10 @@ impl Adapter<'_> {
                     .trait_impls
                     .get(impl_ref.id)
                     .ok_or_else(|| unsupported("missing trait implementation"))?;
-                let current =
-                    std::mem::replace(&mut *self.callable_parameters.borrow_mut(), types.to_vec());
-                let names = self.trait_impl_method_names(callee, imp, trait_ref.id, *item_id);
-                *self.callable_parameters.borrow_mut() = current;
-                names?.0
+                let (name, _) = self.with_callable_parameters(types.to_vec(), || {
+                    self.trait_impl_method_names(callee, imp, trait_ref.id, *item_id)
+                })?;
+                name
             }
             // A generic struct's method is named at the instance's `impl`
             // type, `<impl Cell<i32>>::get`.
@@ -749,26 +788,14 @@ impl Adapter<'_> {
         self.core_methods
             .borrow_mut()
             .entry(function.clone())
-            .or_insert_with(|| out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type,
-                parameters: parameters
-                    .into_iter()
-                    .map(|(name, value_type)| out::Place {
-                        name: name.into(),
-                        value_type,
-                        span: out::Span { line: 0, column: 0 },
-                    })
-                    .collect(),
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(method.to_string()),
-                span: out::Span { line: 0, column: 0 },
+            .or_insert_with(|| {
+                core_declaration(
+                    &function,
+                    return_type,
+                    parameters,
+                    method.into(),
+                    out::Span { line: 0, column: 0 },
+                )
             });
         function
     }
@@ -3898,13 +3925,11 @@ pub(super) fn decode_with_interfaces(
                         }
                         // A generic struct's glue is generic over its parameters,
                         // named at the struct's instance at them.
-                        let parameters = std::mem::replace(
-                            &mut *adapter.callable_parameters.borrow_mut(),
+                        let record = adapter.with_callable_parameters(
                             adapter.callable_type_parameters(&f.generics)?,
-                        );
-                        let record = adapter.ty(record);
-                        *adapter.callable_parameters.borrow_mut() = parameters;
-                        let Type::Record { name } = record? else {
+                            || adapter.ty(record),
+                        )?;
+                        let Type::Record { name } = record else {
                             return Err(unsupported("drop glue of a non-record"));
                         };
                         let target = RustDestructor { record: name };
@@ -4785,27 +4810,16 @@ pub(super) fn decode_with_interfaces(
                 span: parameter.span.clone(),
             })
             .collect();
-        let instance = out::Function {
-            sites: Vec::new(),
-            name,
-            return_type: output,
-            parameters,
-            body: vec![],
-            mir: None,
-            external: true,
-            captures: 0,
-            implements: None,
+        functions.push(out::Function {
             instance_of: Some(generic_name.clone()),
-            core_method: None,
-            span: generic.span.clone(),
-        };
-        functions.push(instance);
+            ..external_declaration(name, output, parameters, generic.span.clone())
+        });
     }
-    for (name, function) in adapter.core_methods.borrow().iter() {
-        if used_names.contains(name) {
+    for (name, function) in adapter.core_methods.take() {
+        if used_names.contains(&name) {
             return Err(unsupported("colliding proof function names"));
         }
-        functions.push(function.clone());
+        functions.push(function);
     }
     for imp in krate.trait_impls.iter() {
         let id = imp.impl_trait.id;
@@ -4833,31 +4847,20 @@ pub(super) fn decode_with_interfaces(
     // further instances, `Option<Box<Node<T>>>`'s `Node<u32>`, which are laid
     // out in turn.
     let mut laid_out = BTreeSet::new();
-    loop {
-        let pending = adapter
-            .record_instances
-            .borrow()
-            .iter()
-            .filter(|(name, _)| !laid_out.contains(*name))
-            .map(|(name, instance)| (name.clone(), instance.clone()))
-            .collect::<Vec<_>>();
-        if pending.is_empty() {
-            break;
-        }
-        for (name, (id, arguments)) in pending {
-            laid_out.insert(name.clone());
-            let instance = arguments.iter().cloned().map(Some).collect::<Vec<_>>();
-            let parameters = std::mem::replace(
-                &mut *adapter.callable_parameters.borrow_mut(),
-                instance.clone(),
-            );
-            let field_types = adapter
-                .fields(id)?
-                .iter()
-                .map(|field| adapter.ty(&field.ty))
-                .collect::<Result<Vec<_>, _>>();
-            *adapter.callable_parameters.borrow_mut() = parameters;
-            let field_types = field_types?;
+    // Translating fields may enqueue another batch, including recursive references.
+    while !adapter.record_instances.borrow().is_empty() {
+        for (name, (id, arguments)) in adapter.record_instances.take() {
+            if !laid_out.insert(name.clone()) {
+                continue;
+            }
+            let declarations = adapter.fields(id)?;
+            let instance = arguments.into_iter().map(Some).collect();
+            let field_types = adapter.with_callable_parameters(instance, || {
+                declarations
+                    .iter()
+                    .map(|field| adapter.ty(&field.ty))
+                    .collect::<Result<Vec<_>, _>>()
+            })?;
             // A field of an abstract type takes `sizeof(T)` bytes, so the
             // instance's size and offsets are terms: it is laid out
             // symbolically, and the importer states no numbers for it.
@@ -4866,7 +4869,7 @@ pub(super) fn decode_with_interfaces(
                 .any(|ty| matches!(ty, out::Type::Parameter { .. }));
             let mut fields = Vec::new();
             let (mut size, mut alignment) = (0u32, 1u32);
-            for (field, ty) in adapter.fields(id)?.iter().zip(field_types) {
+            for (field, ty) in declarations.iter().zip(field_types) {
                 // A field is of one of the struct's parameters, at the
                 // instance's argument, of a scalar type, or a box of a struct.
                 let field_size = model_field_size(&ty).ok_or_else(|| {
@@ -4901,7 +4904,7 @@ pub(super) fn decode_with_interfaces(
     }
     // Each instance of a library enum, with its variants' fields at the
     // instance's arguments.
-    for (name, (generic, arguments)) in adapter.enum_instances.borrow().iter() {
+    for (name, (generic, arguments)) in adapter.enum_instances.into_inner() {
         let variant = |name: &str, fields: Vec<Type>| out::Variant {
             name: name.into(),
             field_names: Vec::new(),
@@ -4919,9 +4922,9 @@ pub(super) fn decode_with_interfaces(
             _ => return Err(unsupported("library enum instance")),
         };
         enums.push(out::Enum {
-            name: name.clone(),
-            generic: Some(generic.clone()),
-            arguments: arguments.clone(),
+            name,
+            generic: Some(generic),
+            arguments,
             variants: exported,
         });
     }

@@ -157,29 +157,40 @@ impl Adapter<'_> {
         self.core_methods
             .borrow_mut()
             .entry(name.clone())
-            .or_insert_with(|| out::Function {
-                sites: Vec::new(),
-                name: name.clone(),
-                return_type: method.result.clone(),
-                parameters: method
-                    .parameters
-                    .iter()
-                    .map(|(parameter, ty)| out::Place {
-                        name: parameter.clone().into(),
-                        value_type: ty.clone(),
-                        span: span(callee.item_meta.span),
-                    })
-                    .collect(),
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(specification),
-                span: span(callee.item_meta.span),
+            .or_insert_with(|| {
+                core_declaration(
+                    name,
+                    method.result.clone(),
+                    method
+                        .parameters
+                        .iter()
+                        .map(|(name, ty)| (name.as_str(), ty.clone())),
+                    specification,
+                    span(callee.item_meta.span),
+                )
             });
         name.clone()
+    }
+
+    pub(super) fn register_core_method<'a>(
+        &self,
+        callee: &a::FunDecl,
+        name: String,
+        result: Type,
+        parameters: impl IntoIterator<Item = (&'a str, Type)>,
+        specification: String,
+    ) -> String {
+        let declaration = core_declaration(
+            &name,
+            result,
+            parameters,
+            specification,
+            span(callee.item_meta.span),
+        );
+        self.core_methods
+            .borrow_mut()
+            .insert(name.clone(), declaration);
+        name
     }
 
     /// Scalar Option and Result share the unwrap family. The library
@@ -262,34 +273,14 @@ impl Adapter<'_> {
                 argument.scalar_name().expect("a scalar"),
             );
         }
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        let receiver = parameter(receiver_name, receiver);
-        let (parameters, specification) = if method == "unwrap_or" {
-            (vec![receiver, parameter("d", payload.clone())], unwrap_or)
+        let (default, specification) = if method == "unwrap_or" {
+            (Some(("d", payload.clone())), unwrap_or)
         } else {
-            (vec![receiver], unwrap)
+            (None, unwrap)
         };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: payload,
-                parameters,
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(specification.into()),
-                span: span(callee.item_meta.span),
-            },
-        );
+        let parameters = std::iter::once((receiver_name, receiver)).chain(default);
+        let function =
+            self.register_core_method(callee, function, payload, parameters, specification.into());
         Ok(Some(function))
     }
 
@@ -342,26 +333,12 @@ impl Adapter<'_> {
         }
         let mut function = super::super::names::qualified_name(["Option", "take"]);
         super::super::names::push_type_argument(&mut function, type_name);
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: option,
-                parameters: vec![out::Place {
-                    name: "o".into(),
-                    value_type: reference,
-                    span: span(callee.item_meta.span),
-                }],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(super::super::standard_library::OPTION_TAKE.into()),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            option,
+            [("o", reference)],
+            super::super::standard_library::OPTION_TAKE.into(),
         );
         Ok(Some(function))
     }
@@ -417,31 +394,12 @@ impl Adapter<'_> {
         let type_name = element.scalar_name().expect("an integer");
         let mut function = super::super::names::qualified_name(["slice", "swap"]);
         super::super::names::push_type_argument(&mut function, type_name);
-        let parameter = |name: &str, value_type: Type| out::Place {
-            name: name.into(),
-            value_type,
-            span: span(callee.item_meta.span),
-        };
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type: Type::Unit,
-                parameters: vec![
-                    parameter("s", slice),
-                    parameter("a", Type::Usize),
-                    parameter("b", Type::Usize),
-                ],
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(super::super::standard_library::SLICE_SWAP.into()),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            Type::Unit,
+            [("s", slice), ("a", Type::Usize), ("b", Type::Usize)],
+            super::super::standard_library::SLICE_SWAP.into(),
         );
         Ok(Some(function))
     }

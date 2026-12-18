@@ -137,30 +137,12 @@ impl Adapter<'_> {
         let element_name = element.scalar_name().ok_or_else(refused)?;
         let mut function = super::super::names::qualified_name(["Vec", method]);
         super::super::names::push_type_argument(&mut function, element_name);
-        let parameters = parameters
-            .into_iter()
-            .map(|(name, value_type)| out::Place {
-                name: name.into(),
-                value_type,
-                span: span(callee.item_meta.span),
-            })
-            .collect();
-        self.core_methods.borrow_mut().insert(
-            function.clone(),
-            out::Function {
-                sites: Vec::new(),
-                name: function.clone(),
-                return_type,
-                parameters,
-                body: vec![],
-                mir: None,
-                external: true,
-                captures: 0,
-                implements: None,
-                instance_of: None,
-                core_method: Some(format!("{}{method}", super::super::standard_library::VEC)),
-                span: span(callee.item_meta.span),
-            },
+        let function = self.register_core_method(
+            callee,
+            function,
+            return_type,
+            parameters,
+            format!("{}{method}", super::super::standard_library::VEC),
         );
         Ok(Some(function))
     }
