@@ -1410,11 +1410,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             };
             if !matches!(
                 sort,
-                Sort::Integer
-                    | Sort::ProgramInteger(_)
-                    | Sort::ProgramPointer(_)
-                    | Sort::ProgramObjectPointer(_, _)
-                    | Sort::Algebraic(_)
+                Sort::Integer | Sort::ProgramInteger(_) | Sort::Pointer(_) | Sort::Algebraic(_)
             ) {
                 return Err(PropositionCloseError::IntegerChoiceWrongSort);
             }
@@ -1436,14 +1432,8 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                         chosen,
                     ),
                 ),
-                Sort::ProgramPointer(program_type)
-                | Sort::ProgramObjectPointer(program_type, _) => {
-                    let pointer =
-                        if matches!(program_type, crate::kernel::ProgramType::FunctionPointer(_)) {
-                            crate::kernel::Address::symbolic_function(chosen)
-                        } else {
-                            crate::kernel::Address::symbolic(chosen)
-                        };
+                Sort::Pointer(domain) => {
+                    let pointer = domain.symbolic_address(chosen);
                     let body =
                         crate::kernel::quantifiers::rename_slice_count(&body, *var, chosen, &sort);
                     crate::kernel::substitute_pointer_variable_in_proposition(&body, *var, &pointer)
@@ -1521,12 +1511,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 var, sort, body, ..
             } => {
                 let (variable, body, pointer, algebraic) = match sort {
-                    Sort::ProgramPointer(program_type)
-                    | Sort::ProgramObjectPointer(program_type, _) => {
+                    Sort::Pointer(domain) => {
                         let (variable, body) = facts
-                            .freshen_pointer_forall_body(**var, *program_type, body)
+                            .opened_forall_body(**var, sort, body)
                             .ok_or(PropositionCloseError::UniversalWitnessFresheningExhausted)?;
-                        (variable, body, Some(*program_type), None)
+                        (variable, body, Some(domain.program_type()), None)
                     }
                     Sort::Integer => {
                         let (variable, body) = facts
@@ -3775,15 +3764,16 @@ mod tests {
             name: "witness_body".into(),
             arguments: vec![Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0))],
         };
+        let sort = Sort::for_pointer(crate::kernel::ProgramType::Int32Pointer, None).unwrap();
         let reserving = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramPointer(crate::kernel::ProgramType::Int32),
+            sort.clone(),
             body.clone(),
         );
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&reserving));
         let (witness, _) = facts
-            .freshen_pointer_forall_body(bound, crate::kernel::ProgramType::Int32, &body)
+            .opened_forall_body(bound, &sort, &body)
             .expect("a witness is left");
         assert!(
             crate::kernel::ExecutionBudget::is_universal_witness_variable(witness),

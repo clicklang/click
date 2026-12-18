@@ -11,8 +11,8 @@ pub use super::types::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, ProgramType, PureFunctionSignature, ScalarPointee, SequenceType,
-    SliceElement, Sort, SpecPureCall, TypeApplication, TypeParameterName,
+    Pointee, PointerArrayElement, PointerDomain, ProgramType, PureFunctionSignature, ScalarPointee,
+    SequenceType, SliceElement, Sort, SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};

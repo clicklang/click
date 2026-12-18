@@ -453,18 +453,16 @@ pub(super) fn apply_witness_tactic(
         }
         return Ok(instantiated);
     }
-    if let Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _) = &sort {
+    if let Sort::Pointer(domain) = &sort {
+        let expected = domain.program_type();
         let Some(pointer) = witness_value.pointer() else {
-            return Err(wrong_type(*expected, witness_value.program_type()));
+            return Err(wrong_type(expected, witness_value.program_type()));
         };
         let value = ProgramValue::Pointer(pointer.clone());
         if !expected.accepts(&value) {
-            return Err(wrong_type(*expected, pointer.program_type()));
+            return Err(wrong_type(expected, pointer.program_type()));
         }
-        if let Sort::ProgramObjectPointer(ty, class) = &sort
-            && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
-                .accepts_program_value(&value)
-        {
+        if domain.object_class().is_some() && !domain.accepts(pointer) {
             return Err(ClickError::new(
                 "pointer witness lacks the required original object class",
             ));

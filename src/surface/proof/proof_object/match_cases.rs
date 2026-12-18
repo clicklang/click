@@ -1896,17 +1896,9 @@ impl<'a> Proof<'a> {
                     ));
                     SyntaxTerm::Binding(name.clone())
                 }
-                Sort::ProgramObjectPointer(interface_type, class) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::symbolic_call_result(interface_type, variable)
-                            .with_pointer_object_class(Some(class)),
-                    ))
-                }
-                Sort::ProgramPointer(interface_type) => {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::symbolic_call_result(interface_type, variable),
-                    ))
-                }
+                Sort::Pointer(domain) => SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    domain.symbolic_value(variable),
+                )),
                 Sort::ProgramInteger(
                     format @ (crate::kernel::MachineIntegerType::Int32
                     | crate::kernel::MachineIntegerType::Int64),

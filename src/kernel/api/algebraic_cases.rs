@@ -188,7 +188,7 @@ mod tests {
             let Proposition::Exists { sort, body, .. } = theorem.proposition() else {
                 panic!("expected a slice witness")
             };
-            assert_eq!(sort, &Sort::ProgramPointer(slice));
+            assert_eq!(sort, &Sort::for_pointer(slice, None).unwrap());
             assert!(matches!(body.as_ref(), Proposition::Equal(_, _)));
         }
     }
@@ -207,7 +207,7 @@ mod tests {
         let mut binders = BTreeSet::new();
         let mut ordered_binders = Vec::new();
         let expected_sorts = [
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
             Sort::INT32,
             Sort::Algebraic(AlgebraicType::parameter("T".into())),
             Sort::Algebraic(value.algebraic_type.clone()),
@@ -550,7 +550,7 @@ mod tests {
                 AlgebraicValueType::Program(ProgramType::Int32) => Sort::INT32,
                 AlgebraicValueType::Program(ProgramType::Int64) => Sort::INT64,
                 AlgebraicValueType::Program(ProgramType::VoidPointer) => {
-                    Sort::ProgramPointer(ProgramType::VoidPointer)
+                    Sort::for_pointer(ProgramType::VoidPointer, None).unwrap()
                 }
                 _ => unreachable!(),
             };

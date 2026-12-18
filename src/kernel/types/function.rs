@@ -212,16 +212,6 @@ impl crate::kernel::SpecExpression {
 }
 
 impl KernelType {
-    /// The source has distinct storage and logical Boolean producers.
-    /// Passing a truth value to a Bool parameter is the one implicit bridge.
-    pub(in crate::kernel) fn accepts_operand(&self, actual: &Self) -> bool {
-        self == actual
-            || matches!(
-                (self, actual),
-                (Self::Program(ProgramType::Bool), Self::Bool)
-            )
-    }
-
     fn accepts_spec_argument(&self, argument: &SpecPureFunctionArgument) -> bool {
         use SpecPureFunctionArgument as A;
         match (self, argument) {

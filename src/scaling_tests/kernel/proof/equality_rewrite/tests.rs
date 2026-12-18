@@ -719,7 +719,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
             goal.clone(),
         );
         assert_eq!(

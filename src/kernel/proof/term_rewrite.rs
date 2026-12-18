@@ -4342,11 +4342,9 @@ impl<'a> TermRewrite<'a> {
         let carrier = match sort {
             Sort::Integer => Some(BindingCarrier::Integer),
             Sort::Algebraic(_) => Some(BindingCarrier::Algebraic),
-            Sort::Bitvector32
-            | Sort::ProgramInteger(_)
-            | Sort::ProgramPointer(_)
-            | Sort::ProgramObjectPointer(_, _)
-            | Sort::Condition => Some(BindingCarrier::Program),
+            Sort::Bitvector32 | Sort::ProgramInteger(_) | Sort::Pointer(_) | Sort::Condition => {
+                Some(BindingCarrier::Program)
+            }
         };
         let Some(carrier) = carrier else {
             return (binder, self.scoped_proposition(body));

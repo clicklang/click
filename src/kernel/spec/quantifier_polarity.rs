@@ -11,7 +11,7 @@ struct Binder {
     data: SpecUniversalBinder,
 }
 
-fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
+fn binder(proposition: &SpecProposition) -> ExecutionResult<Option<(Binder, &SpecProposition)>> {
     use SpecProposition::*;
     let (universal, name, variable, sort, body) = match proposition {
         ForAllInteger {
@@ -99,19 +99,17 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllPointer { .. }),
             name,
             *variable,
-            Sort::ProgramPointer(*program_type),
+            Sort::for_pointer(*program_type, None).ok_or(ExecutionLimit::QuantifierDoesNotClose)?,
             body,
         ),
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some((
+    Ok(Some((
         Binder {
             universal,
             data: SpecUniversalBinder {
                 name: name.clone(),
                 variable,
-                pointer: matches!(&sort, Sort::ProgramPointer(_)),
-                integer: matches!(&sort, Sort::Integer),
                 range: matches!(
                     proposition,
                     ForAllInt32 {
@@ -125,8 +123,8 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
                 sort,
             },
         },
-        body,
-    ))
+        body.as_ref(),
+    )))
 }
 
 /// Collect the entire prefix iteratively. Bound occurrences already name
@@ -148,7 +146,7 @@ pub(super) fn lower_prefix(
             body = inner;
             continue;
         }
-        let Some((mut binder, inner)) = binder(body) else {
+        let Some((mut binder, inner)) = binder(body)? else {
             break;
         };
         binder.universal ^= negative;
@@ -190,7 +188,7 @@ pub(super) fn lower_single(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
-    let (binder, body) = binder(proposition).expect("quantified proposition");
+    let (binder, body) = binder(proposition)?.expect("quantified proposition");
     let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         body,

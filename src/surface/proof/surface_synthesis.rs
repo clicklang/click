@@ -2293,7 +2293,9 @@ fn synthesize_surface_quantified_proposition(
                 _ => {
                     let binder_type = match (sort, slice_element) {
                         (_, Some(element)) => ProgramType::SlicePointer(element),
-                        (Sort::ProgramPointer(pointer_type), None) => *pointer_type,
+                        (Sort::Pointer(domain), None) if domain.object_class().is_none() => {
+                            domain.program_type()
+                        }
                         _ => sort.machine_integer_type()?.program_type(),
                     };
                     (

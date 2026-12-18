@@ -94,12 +94,8 @@ fn rename_unreduced(
         })
     };
     match sort {
-        Sort::ProgramPointer(program_type) | Sort::ProgramObjectPointer(program_type, _) => {
-            let pointer = if matches!(program_type, ProgramType::FunctionPointer(_)) {
-                Address::symbolic_function(to)
-            } else {
-                Address::symbolic(to)
-            };
+        Sort::Pointer(domain) => {
+            let pointer = domain.symbolic_address(to);
             let body = rename_slice_count(body, from, to, sort);
             rename_program_occurrences(&body, pointer)
         }

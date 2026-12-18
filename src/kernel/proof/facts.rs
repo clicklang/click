@@ -1257,7 +1257,7 @@ impl PureFactStore {
     /// The witness `intro` opens a universal over `binder` with, and the body
     /// with `binder` renamed to it. The witness is always fresh: `binder` is a
     /// quantifier's bound variable, which no free occurrence may share.
-    fn opened_forall_body(
+    pub(super) fn opened_forall_body(
         &self,
         binder: Variable,
         sort: &Sort,
@@ -1434,15 +1434,6 @@ impl PureFactStore {
                 }
                 _ => negated,
             }))
-    }
-
-    pub(crate) fn freshen_pointer_forall_body(
-        &self,
-        binder: Variable,
-        program_type: ProgramType,
-        body: &Proposition,
-    ) -> Option<(Variable, Proposition)> {
-        self.opened_forall_body(binder, &Sort::ProgramPointer(program_type), body)
     }
 
     /// Materializes only the separations selected by this explicit goal.

@@ -2551,7 +2551,7 @@ impl KernelTerm {
             ApplicationArgumentView::Scalar(producer) => {
                 KernelType::Program(producer.program_type())
             }
-            ApplicationArgumentView::Descriptor(argument) => Self::native_argument_type(argument),
+            ApplicationArgumentView::Descriptor(argument) => argument.value_type(),
         };
         Self::intern(ty, KernelTermNode::CallArgument(slot))
     }
@@ -2678,28 +2678,12 @@ impl KernelTerm {
 
     fn native_descriptor(descriptor: PureFunctionArgument) -> Self {
         Self::intern(
-            Self::native_argument_type(&descriptor),
+            descriptor.value_type(),
             KernelTermNode::NativeDescriptor(KernelNativeDescriptor(
                 Arc::new(descriptor),
                 crate::kernel::creation_sequence::next(),
             )),
         )
-    }
-
-    fn native_argument_type(argument: &PureFunctionArgument) -> KernelType {
-        match argument {
-            PureFunctionArgument::Integer(_) => KernelType::Integer,
-            crate::kernel::program_argument!(value) => KernelType::Program(value.program_type()),
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
-                KernelType::Program(value.ty().program_type())
-            }
-            PureFunctionArgument::Algebraic(value) => {
-                KernelType::Algebraic(value.algebraic_type.clone())
-            }
-            PureFunctionArgument::ArrayRef { element_type, .. } => {
-                KernelType::ArrayRef(*element_type)
-            }
-        }
     }
 }
 

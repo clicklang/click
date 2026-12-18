@@ -1440,11 +1440,7 @@ impl<'a> Proof<'a> {
         // Every machine-integer witness projects as `int32` does: a C string's
         // `size_t` length is chosen the same way as an `int32` index.
         if let Some((chosen_body, variable, sort)) = first_opened
-            && (sort.machine_integer_type().is_some()
-                || matches!(
-                    sort,
-                    Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
-                ))
+            && (sort.machine_integer_type().is_some() || matches!(sort, Sort::Pointer(_)))
             && let Some(projection) =
                 self.build_existential_projection(binding, &chosen_body, variable, &sort)?
             && let Some(branch) = transition.branch.as_mut()
@@ -1586,10 +1582,7 @@ impl<'a> Proof<'a> {
                     ..
                 } => self.apply_pure_algebraic_witness(witness),
                 Proposition::Exists {
-                    sort:
-                        Sort::ProgramInteger(_)
-                        | Sort::ProgramPointer(_)
-                        | Sort::ProgramObjectPointer(_, _),
+                    sort: Sort::ProgramInteger(_) | Sort::Pointer(_),
                     ..
                 } => self.apply_pure_machine_witness(witness),
                 Proposition::Exists {
@@ -1772,11 +1765,9 @@ impl<'a> Proof<'a> {
                     sort.machine_integer_type().unwrap().program_type()
                 }
                 Proposition::Exists {
-                    sort:
-                        Sort::ProgramPointer(interface_type)
-                        | Sort::ProgramObjectPointer(interface_type, _),
+                    sort: Sort::Pointer(domain),
                     ..
-                } => *interface_type,
+                } => domain.program_type(),
                 _ => unreachable!("pure machine witness dispatch requires a C binder"),
             };
             return Err(self.step_error(format!(
@@ -2098,7 +2089,7 @@ impl<'a> Proof<'a> {
             return Ok(InstanceArgument::Machine(value));
         }
         match binder {
-            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
+            Sort::Pointer(_) => value
                 .pointer()
                 .cloned()
                 .map(InstanceArgument::Pointer)

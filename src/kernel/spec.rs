@@ -1320,8 +1320,6 @@ struct SpecUniversalBinder {
     name: BindingName,
     variable: Variable,
     sort: Sort,
-    pointer: bool,
-    integer: bool,
     range: bool,
 }
 
@@ -1334,8 +1332,8 @@ fn wrap_spec_universal_path(
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
         name: binder.name.clone(),
         variable: binder.variable,
-        pointer: binder.pointer,
-        integer: binder.integer,
+        pointer: matches!(binder.sort, Sort::Pointer(_)),
+        integer: matches!(binder.sort, Sort::Integer),
         range: binder.range,
     }];
     introductions.extend(guards);
@@ -4059,26 +4057,16 @@ fn guard_match_arm_proposition(
         let sort = match binding {
             AlgebraicValue::Integer(_) => Sort::Integer,
             AlgebraicValue::Algebraic(value) => Sort::Algebraic(value.algebraic_type.clone()),
+            AlgebraicValue::Program(ProgramValue::Parameter(value)) => {
+                Sort::Algebraic(value.algebraic_type.clone())
+            }
             AlgebraicValue::Program(value) => {
                 let ty = value.program_type();
-                if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-                    Sort::ProgramInteger(integer)
-                } else if ty == ProgramType::Bool {
-                    Sort::Condition
-                } else if let ProgramValue::Parameter(value) = value {
-                    Sort::Algebraic(value.algebraic_type.clone())
-                } else if ty.is_pointer() {
-                    match arm.binding_types[index].object_class() {
-                        Some(class) => Sort::ProgramObjectPointer(ty, class),
-                        None => Sort::ProgramPointer(ty),
-                    }
-                } else if ty.is_slice_pointer() {
-                    // A slice binder closes with its count
-                    // (`design/rust-slice-values.md`, step 2b-iii-b-i).
-                    Sort::ProgramPointer(ty)
-                } else {
-                    return Err(ExecutionLimit::Paths);
+                match arm.binding_types[index].object_class() {
+                    Some(class) => Sort::for_pointer(ty, Some(class)),
+                    None => Sort::for_program_value(ty),
                 }
+                .ok_or(ExecutionLimit::Paths)?
             }
         };
         let closed = crate::kernel::quantifiers::close_forall(

@@ -8734,7 +8734,7 @@ pub fn prove_program_function_contract_refinement(
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
                 *variable,
-                Sort::ProgramPointer(context.pointer.program_type()),
+                Sort::for_pointer(context.pointer.program_type(), None)?,
                 &Proposition::Implies(Box::new(premise), Box::new(conclusion)),
             )?
         }
@@ -8880,7 +8880,8 @@ pub fn prove_executed_contract_refinement(
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
                 variable,
-                Sort::ProgramPointer(pointer.program_type()),
+                Sort::for_pointer(pointer.program_type(), None)
+                    .ok_or(ExecutedRefinementRefusal::ConclusionShape)?,
                 &implication,
             )
             .ok_or(ExecutedRefinementRefusal::ConclusionShape)?,
