@@ -185,23 +185,6 @@ fn push_deferred_return_interface(
     }
 }
 
-fn defer_return_interface_join<'a>(
-    proof: &Proof<'a>,
-    index: usize,
-    source_index: usize,
-    join: PostExecutionTactic,
-    assertions: &[ProofAssertion],
-    capture: Option<&mut ExpansionCapture>,
-) -> Result<Proof<'a>, ClickError> {
-    let proof = proof.defer_post_execution_source_tactic(index, source_index, join, capture)?;
-    // Only proposition proofs ran in the arms. Every arm has the same
-    // returned resource state, so check its interface once in the successor.
-    if let Some(check) = return_interface_resource_check(assertions) {
-        return proof.defer_post_execution_source_tactic(index, usize::MAX, check, None);
-    }
-    Ok(proof)
-}
-
 // Translate the logical structure into the common proposition runner at
 // the outcome's fixed state. The runner checks each arm and publishes the
 // intersection of its live arms' checked facts. Outcome-state operations
@@ -421,19 +404,6 @@ fn defer_post_execution_case_split<'a>(
     else_branch: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
-    if !disjunction
-        && ensuring.is_none()
-        && let Some(join) = return_if_fact_join(condition, None, then_branch, else_branch)
-    {
-        return Ok(Ok(defer_return_interface_join(
-            &proof,
-            index,
-            source_index,
-            join,
-            &[],
-            expansion_capture,
-        )?));
-    }
     let mut proof = proof;
     let bindings = &proof
         .execution()
@@ -472,29 +442,6 @@ fn defer_post_execution_case_split<'a>(
     let split =
         (!deferred.reads_deferred_binding).then(|| proof.driver().split_outcome_paths(&deferred));
     let mut terminal = false;
-    let needs_join = deferred.reads_deferred_binding
-        || match &split {
-            Some(Ok(result)) => result.evidence.1,
-            Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
-                !disjunction
-            }
-            _ => false,
-        };
-    if !disjunction
-        && needs_join
-        && let Some(assertions) = ensuring
-        && let Some(join) =
-            return_if_fact_join(condition, Some(assertions), then_branch, else_branch)
-    {
-        return Ok(Ok(defer_return_interface_join(
-            &proof,
-            index,
-            source_index,
-            join,
-            assertions,
-            expansion_capture,
-        )?));
-    }
     if let Some(split) = split {
         match split {
             Ok(result) => {

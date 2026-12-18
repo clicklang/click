@@ -460,6 +460,44 @@ fn returned_matches_run_the_shared_suffix_once() {
     }
 }
 
+/// Bare if arms have no proposition goal. Expansion must leave them
+/// bare and emit each successive split once on the returned outcome.
+#[test]
+fn bare_return_ifs_expand_and_replay_in_sequence() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let sources = [("p.c", "int f(int x) { return x; }")];
+    let mut previous = None;
+    for size in [2, 4, 8] {
+        let body = (0..size)
+            .map(|i| format!("if x == {i} {{ have result == x; }} else {{ have result == x; }}\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "p.c";
+            int f(int x) {{
+                ensures result == x;
+            }} by {{
+                step();
+                {body}
+                close();
+            }}"#
+        );
+        let expanded =
+            expand_c_claim_source(&source, &sources, "f", ContractProofClaim::Grouped).unwrap();
+        assert_eq!(expanded.matches("if x").count(), size, "{expanded}");
+        assert!(!expanded.contains("ensuring"), "{expanded}");
+        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
+            without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        });
+        checked.unwrap();
+        if let Some(before) = previous {
+            assert!(work <= 3 * before, "size {size}: {before} -> {work}");
+        }
+        previous = Some(work);
+    }
+}
+
 /// A private sibling makes the outer split a deferred outcome partition.
 /// Inner splits must join before the next written split is interpreted.
 #[test]
