@@ -95,12 +95,7 @@ impl KernelTermImport {
                         })
                         .collect();
                     values.push(
-                        KernelMatch {
-                            result_type: KernelType::Algebraic(ty.clone()),
-                            arguments,
-                            arms,
-                        }
-                        .into_term(),
+                        KernelMatch::imported_algebraic(ty.clone(), arguments, arms).into_term(),
                     );
                 }
                 Task::Argument(PureFunctionArgument::Algebraic(term)) => {
@@ -143,12 +138,7 @@ impl KernelTermImport {
                 Task::Finish(ty, variant, count) => {
                     let fields = values.split_off(values.len() - count);
                     values.push(
-                        KernelConstructor {
-                            algebraic_type: ty.clone(),
-                            variant: variant.into(),
-                            fields,
-                        }
-                        .into_term(),
+                        KernelConstructor::imported(ty.clone(), variant.into(), fields).into_term(),
                     );
                 }
             }
@@ -449,12 +439,8 @@ mod tests {
                 crate::kernel::test_terms::int32_variable(999612),
             ],
         );
-        let root = KernelConstructor {
-            algebraic_type: ty.algebraic_type,
-            variant: "Arm".into(),
-            fields: vec![field],
-        }
-        .into_term();
+        let root =
+            KernelConstructor::fixture(ty.algebraic_type, "Arm".into(), vec![field]).into_term();
         let exported = KernelTermExport::default().algebraic(&root).unwrap();
         let AlgebraicTermNode::Constructor { fields, .. } = exported.node else {
             panic!("expected a constructor");
@@ -503,7 +489,7 @@ mod tests {
                 roots::int32_variable(999622),
                 &Default::default(),
             );
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Program(ProgramType::Int32),
                 scrutinee,
                 vec![arm],

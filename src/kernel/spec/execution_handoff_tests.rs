@@ -375,8 +375,11 @@ fn algebraic_lowering_retains_program_envelopes_and_handoff_roots() {
         let expected = AlgebraicValue::Program(ProgramValue::Parameter(Box::new(native.clone())));
         let exports = KernelTermExport::algebraic_export_count();
         let field = AlgebraicFieldResult::from_program(SpecValue::Shared(root.clone()));
-        assert!(field.has_type(&AlgebraicValueType::Program(program_type)));
-        assert!(!field.has_type(&native.algebraic_type.value_type()));
+        assert_eq!(field.root().ty(), &KernelType::Program(program_type));
+        assert_ne!(
+            field.root().ty(),
+            &KernelType::Algebraic(native.algebraic_type.clone())
+        );
         let envelope = field.clone().into_kernel();
         assert!(
             matches!(envelope.node(), KernelTermNode::ProgramParameter { operand } if operand == &root)

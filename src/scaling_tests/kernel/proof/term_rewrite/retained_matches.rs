@@ -70,7 +70,7 @@ fn common_match_rewrite_shares_arm_bodies_without_machine_exports() {
             })
             .collect();
         let matched =
-            KernelMatch::new(KernelType::Program(ProgramType::Int32), scrutinee, arms).unwrap();
+            KernelMatch::fixture(KernelType::Program(ProgramType::Int32), scrutinee, arms).unwrap();
         let from = int32_var(Variable(991922));
         let to = int32_var(Variable(991923));
         let mut rewrite = TermRewrite::for_bits(&from, &to);
@@ -104,7 +104,7 @@ fn common_match_reduction_retains_shared_machine_body() {
                 [body.clone(), body],
             );
         }
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee)),
             vec![(
@@ -178,7 +178,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             };
             let mut other = arm.clone();
             other.variant = "Other".into();
-            root = KernelMatch::new(
+            root = KernelMatch::fixture(
                 ty.clone(),
                 leaf.clone(),
                 vec![(arm, root.clone()), (other, root)],
@@ -227,12 +227,9 @@ fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
             });
             let datatype =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-            let scrutinee = KernelConstructor {
-                algebraic_type: datatype.algebraic_type,
-                variant: "Arm".into(),
-                fields: vec![first],
-            }
-            .into_term();
+            let scrutinee =
+                KernelConstructor::fixture(datatype.algebraic_type, "Arm".into(), vec![first])
+                    .into_term();
             let binding = Variable(992072);
             for _ in 0..depth {
                 body = KernelTerm::machine_binary_shared(
@@ -241,7 +238,7 @@ fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
                     [body.clone(), body],
                 );
             }
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 ty.clone(),
                 scrutinee,
                 vec![(
@@ -395,7 +392,7 @@ fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
     }
     let mut import = KernelTermImport::default();
     let ty = KernelType::Algebraic(chain);
-    KernelMatch::new(
+    KernelMatch::fixture(
         ty.clone(),
         import.algebraic(&outer),
         vec![(

@@ -193,7 +193,6 @@ fn taken_arm(term: &KernelTerm, witness: &StoredAlgebraicTerm) -> Option<KernelT
     let KernelTermNode::Match(matched) = term.node() else {
         return None;
     };
-    let mut matched = matched.clone();
-    matched.arguments[0] = witness.kernel_operand();
+    let matched = matched.with_scrutinee(witness.kernel_operand())?;
     crate::kernel::proof::term_rewrite::TermRewrite::reduce_constructor_match(&matched)
 }

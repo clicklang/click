@@ -239,7 +239,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
     let selection = |first: Address, second: Address| {
         argument(call("select", vec![argument(first), argument(second)]))
     };
-    let input = KernelMatch::new(
+    let input = KernelMatch::fixture(
         KernelType::Program(ProgramType::Int32),
         scrutinee,
         vec![KernelMatchArm::import(

@@ -2558,9 +2558,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
     let algebraic_type = enum_type.algebraic_type();
-    let declared = algebraic_type
-        .variant(variant)
-        .map(|declared| declared.fields.clone());
+    let declared = crate::kernel::KernelConstructor::select(&algebraic_type, variant, fields.len());
     let mut paths = Vec::new();
     for path in crate::kernel::functions::evaluate_retained_program_arguments_paths(
         state,
@@ -2575,26 +2573,14 @@ pub(super) fn evaluate_program_enum_construct_paths(
             }
             Some(FunctionOutcome::RuntimeError(error)) => ExpressionOutcome::RuntimeError(error),
             Some(_) => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-            None => match &declared {
-                Some(declared)
-                    if !algebraic_type.is_rigid()
-                        && declared.len() == path.values.len()
-                        && let Some(fields) = declared
-                            .iter()
-                            .zip(path.values)
-                            .map(|(declared, value)| retained_enum_field_value(declared, value))
-                            .collect::<Option<Vec<_>>>() =>
-                {
-                    ExpressionOutcome::Value(
-                        crate::kernel::KernelConstructor {
-                            algebraic_type: algebraic_type.clone(),
-                            variant: variant.to_string(),
-                            fields,
-                        }
-                        .into_term()
-                        .into(),
-                    )
+            None => match declared.clone().and_then(|mut constructor| {
+                for value in path.values {
+                    let root = retained_enum_field_value(constructor.next_field()?, value)?;
+                    constructor.push(root, |_, _, _| None)?;
                 }
+                constructor.finish()
+            }) {
+                Some(constructor) => ExpressionOutcome::Value(constructor.into_term().into()),
                 _ => ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                     "`{}::{variant}` is not a variant of these field types",
                     algebraic_type.name()
@@ -2642,41 +2628,20 @@ fn retained_enum_field_value(
             ExecutionValue::Shared(_) => None,
         };
         if let Some(value @ ProgramValue::PointerInteger(_)) = written {
-            return enum_field_value(declared, value.numeric_value().clone())
-                .map(|field| KernelTermImport::default().match_field(&field));
+            return Some(KernelTermImport::default().program_value(value.numeric_value()));
         }
     }
-    if let Some(root) = value.shared() {
-        if matches!(declared, AlgebraicValueType::Application(_))
-            && let KernelType::Algebraic(ty) = root.ty()
-            && ty.value_type() == *declared
-        {
-            return Some(root.clone());
+    match declared {
+        // A C local of a nested enum type holds the logical operand in a
+        // program envelope. A declared program parameter keeps the envelope.
+        AlgebraicValueType::Application(_) => value.algebraic(),
+        AlgebraicValueType::Program(ProgramType::Parameter(_)) => {
+            value.algebraic().map(KernelTerm::program_parameter)
         }
-        if matches!(declared, AlgebraicValueType::Program(ty)
-            if *ty == value.program_type() && !matches!(ty, ProgramType::Parameter(_)))
-        {
-            return Some(root.clone());
+        AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+            Some(value.common_operand())
         }
-    }
-    enum_field_value(declared, value.into_native())
-        .map(|field| KernelTermImport::default().match_field(&field))
-}
-
-/// The field a constructor stores for C value `value` of a field declared
-/// `declared`: the value itself, or, for a field of a nested enum type such
-/// as `Result<u32, ParseError>`'s error, the enum value a C local of that
-/// enum holds.
-fn enum_field_value(declared: &AlgebraicValueType, value: ProgramValue) -> Option<AlgebraicValue> {
-    match (declared, value) {
-        (AlgebraicValueType::Application(_), ProgramValue::Parameter(term))
-            if term.algebraic_type.value_type() == *declared =>
-        {
-            Some(AlgebraicValue::Algebraic(*term))
-        }
-        (declared, value) => declared
-            .accepts_program_value(&value)
-            .then_some(AlgebraicValue::Program(value)),
+        _ => None,
     }
 }
 

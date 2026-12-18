@@ -1733,7 +1733,7 @@ mod tests {
                 t::int32_var(accumulator),
             ],
         );
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::UInt64),
             KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![])),
             vec![(

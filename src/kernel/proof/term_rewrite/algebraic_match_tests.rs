@@ -26,12 +26,8 @@ fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
         KernelTerm::algebraic_read(ty.clone(), point.clone(), address.shared().clone())
     };
     let left = read(&a);
-    let pair = KernelConstructor {
-        algebraic_type: ty.clone(),
-        variant: "Pair".into(),
-        fields: vec![left.clone(), read(&b)],
-    }
-    .into_term();
+    let pair = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![left.clone(), read(&b)])
+        .into_term();
     let equality = KernelTerm::algebraic_equal_raw([pair, left]);
     let fact = Proposition::condition_is(StoredConditionTerm::from_root(equality).unwrap(), true);
     assert_eq!(

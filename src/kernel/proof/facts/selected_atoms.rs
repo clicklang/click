@@ -851,7 +851,7 @@ mod tests {
             body,
             &Default::default(),
         );
-        let root = crate::kernel::KernelMatch::new(
+        let root = crate::kernel::KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             scrutinee,
             vec![arm],

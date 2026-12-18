@@ -1739,7 +1739,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     };
     let scrutinee = crate::kernel::KernelTermImport::default()
         .argument(&crate::kernel::PureFunctionArgument::algebraic(scrutinee));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         crate::kernel::KernelType::Program(ProgramType::Int32),
         scrutinee,
         vec![(

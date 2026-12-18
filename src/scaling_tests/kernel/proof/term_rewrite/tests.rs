@@ -1637,12 +1637,8 @@ fn algebraic_equalities_visit_shared_constructor_fields_once_for_variable_querie
         let variable = Variable(982825);
         let mut tree = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
         for _ in 0..depth {
-            tree = KernelConstructor {
-                algebraic_type: ty.clone(),
-                variant: "Pair".into(),
-                fields: vec![tree.clone(), tree],
-            }
-            .into_term();
+            tree = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![tree.clone(), tree])
+                .into_term();
         }
         let equality = KernelTerm::algebraic_equal_raw([tree.clone(), tree]);
         let exports = KernelTermExport::algebraic_export_count();
@@ -1665,12 +1661,8 @@ fn root_formed_algebraic_call_arguments_visit_shared_fields_once_without_export(
         let variable = Variable(982826);
         let mut tree = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
         for _ in 0..depth {
-            tree = KernelConstructor {
-                algebraic_type: ty.clone(),
-                variant: "Pair".into(),
-                fields: vec![tree.clone(), tree],
-            }
-            .into_term();
+            tree = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![tree.clone(), tree])
+                .into_term();
         }
         let argument =
             PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(tree));

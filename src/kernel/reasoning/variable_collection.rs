@@ -8198,7 +8198,7 @@ mod float_scope_summary_tests {
             ),
             (
                 "match",
-                KernelMatch::new(ty, scrutinee, vec![arm])
+                KernelMatch::fixture(ty, scrutinee, vec![arm])
                     .unwrap()
                     .into_term(),
                 997_321,

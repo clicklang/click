@@ -108,7 +108,7 @@ fn switch_match_reaches_case_comparison_without_export() {
             for _ in 0..depth {
                 body = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, body);
             }
-            let selector = KernelMatch::new(
+            let selector = KernelMatch::fixture(
                 ty,
                 scrutinee,
                 vec![(
@@ -337,7 +337,7 @@ fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
     };
     for (state, scrutinee) in [(state, scrutinee), (ExecutionState::new(), stored)] {
         let binding = KernelTerm::variable(ty.clone(), Variable(996_038));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty.clone(),
             KernelTermImport::default().algebraic(&scrutinee),
             vec![(
@@ -436,7 +436,7 @@ fn assert_unresolved_switch_match_at_format(
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&scrutinee());
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

@@ -30,7 +30,7 @@ fn loop_guard_reads_symbolic_machine_match_without_legacy_output() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

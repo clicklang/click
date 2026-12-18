@@ -5200,7 +5200,7 @@ mod retained_match_root_tests {
             int32_literal(0),
             &Default::default(),
         );
-        let native = crate::kernel::KernelMatch::new(
+        let native = crate::kernel::KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             scrutinee,
             vec![arm],

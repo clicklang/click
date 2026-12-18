@@ -4714,7 +4714,7 @@ mod ranking_member_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let scrutinee = crate::kernel::KernelTermImport::default()
             .algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let root = KernelMatch::new(
+        let root = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             scrutinee,
             vec![(

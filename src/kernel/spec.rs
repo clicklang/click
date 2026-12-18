@@ -315,7 +315,7 @@ impl<'a> SpecEvaluation<'a> {
     ) -> ExecutionResult<T> {
         if variables.len() != fields.len()
             || variables.iter().zip(fields).any(|(variable, field)| {
-                variable.is_some() && !field.has_type(&AlgebraicValueType::Integer)
+                variable.is_some() && field.root().ty() != &KernelType::Integer
             })
         {
             return Err(ExecutionLimit::Paths);
@@ -2970,12 +2970,9 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
         budget.restore_match_binder_level(binder_level);
         // A constructor scrutinee keeps the match as written; checking
         // selects its arm.
-        let matched = KernelMatch::new(
-            KernelType::Integer,
-            scrutinee_path.value.clone().into_kernel(),
-            lowered_arms,
-        )
-        .map_err(|_| ExecutionLimit::Paths)?;
+        let matched =
+            KernelMatch::from_selected_arms(scrutinee_path.value.into_kernel(), lowered_arms)
+                .map_err(|_| ExecutionLimit::Paths)?;
         let value = IntegerResult::from_kernel(matched.into_term());
         result.push(SpecIntegerPath {
             value,
@@ -3516,8 +3513,12 @@ fn evaluate_spec_algebraic_non_call_in(
             false,
         ),
         SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {
-            let selected = select_algebraic_match_arms(&scrutinee.algebraic_type, arms)
-                .ok_or(ExecutionLimit::Paths)?;
+            let selected = select_algebraic_match_arms(
+                &scrutinee.algebraic_type,
+                &expression.algebraic_type,
+                arms,
+            )
+            .ok_or(ExecutionLimit::Paths)?;
             let mut result = Vec::new();
             let mut pure_match = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -3598,12 +3599,11 @@ fn evaluate_spec_algebraic_non_call_in(
                     budget.restore_match_binder_level(binder_level);
                     result.push(SpecAlgebraicPath {
                         value: AlgebraicResult::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(expression.algebraic_type.clone()),
+                            KernelMatch::from_selected_arms(
                                 scrutinee_path.value.into_kernel(),
                                 lowered_arms,
                             )
-                            .expect("algebraic match producer")
+                            .map_err(|_| ExecutionLimit::Paths)?
                             .into_term(),
                         ),
                         facts,
@@ -3673,75 +3673,78 @@ fn evaluate_spec_algebraic_non_call_in(
             Ok(result)
         }
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
-            let Some(schema) = expression.algebraic_type.variant(variant) else {
-                return Err(ExecutionLimit::Paths);
-            };
-            if schema.fields.len() != fields.len() {
-                return Err(ExecutionLimit::Paths);
-            }
-            let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-            for (field, expected) in fields.iter().zip(&schema.fields) {
+            let constructor = crate::kernel::KernelConstructor::select(
+                &expression.algebraic_type,
+                variant,
+                fields.len(),
+            )
+            .ok_or(ExecutionLimit::Paths)?;
+            let mut paths = vec![(constructor, ExecutionFacts::new(), Vec::new())];
+            for field in fields {
                 let mut next = Vec::new();
                 for (values, facts, obligations) in paths {
                     let path_assumptions =
                         assumptions_with_path_context(assumptions, &facts, &obligations);
-                    for mut field_path in evaluate_spec_algebraic_value_at_state_in(
+                    let mut choices = evaluate_spec_algebraic_value_at_state_in(
                         scope,
                         field,
                         &path_assumptions,
                         budget,
-                    )? {
-                        if !field_path.value.has_type(expected) {
-                            // The same original-class check governs model
-                            // fields and calls. It also handles known null
-                            // aliases and a declared object's block class.
-                            let (AlgebraicValueType::ObjectPointer(ty, class), Some(mut value)) =
-                                (expected, field_path.value.program_compat())
-                            else {
-                                continue;
-                            };
-                            if value.program_type() != *ty {
-                                continue;
-                            }
-                            let context = assumptions_with_path_context(
-                                &path_assumptions,
-                                &field_path.facts,
-                                &field_path.obligations,
-                            );
-                            if !refine_object_pointer_argument(
-                                &mut value,
-                                class,
-                                scope.state.memory(),
-                                &context,
-                            ) {
-                                if !matches!(&value, ProgramValue::Pointer(pointer)
-                                    if pointer.object_type_evidence().is_none())
-                                {
-                                    budget.record_dropped_object_pointer_class(class);
-                                    continue;
+                    )?
+                    .into_iter()
+                    .peekable();
+                    let mut prefix = Some(values);
+                    while let Some(mut field_path) = choices.next() {
+                        let mut next_values = if choices.peek().is_none() {
+                            prefix
+                                .take()
+                                .expect("last constructor path owns its prefix")
+                        } else {
+                            prefix.as_ref().unwrap().clone()
+                        };
+                        let attached = next_values.push(
+                            field_path.value.into_kernel(),
+                            |original, class, refined| {
+                                if budget.recover_resource_call_types {
+                                    field_path.facts.push(ExecutionPureFact::certified(
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &ProgramValue::Pointer(refined.clone()),
+                                            class,
+                                        ),
+                                    ));
+                                    return Some(());
                                 }
-                                // Require the input's domain before attaching
-                                // the checked type to the constructor field.
-                                if !budget.recover_resource_call_types {
+                                let context = assumptions_with_path_context(
+                                    &path_assumptions,
+                                    &field_path.facts,
+                                    &field_path.obligations,
+                                );
+                                if !object_class_at_point(
+                                    original,
+                                    class,
+                                    scope.state.memory(),
+                                    &context,
+                                    proves_null_argument,
+                                ) {
                                     let domain =
                                         crate::kernel::object_types::checked_call_type_fact(
-                                            &value, class,
+                                            &ProgramValue::Pointer(original.clone()),
+                                            class,
                                         );
                                     field_path
                                         .obligations
                                         .push(ProofObligation::evaluation_domain(domain));
                                 }
-                                value =
-                                    value.clone().with_pointer_object_class(Some(class.clone()));
+                                Some(())
+                            },
+                        );
+                        if attached.is_none() {
+                            if let Some(AlgebraicValueType::ObjectPointer(_, class)) =
+                                next_values.next_field()
+                            {
+                                budget.record_dropped_object_pointer_class(class);
                             }
-                            if budget.recover_resource_call_types {
-                                field_path.facts.push(ExecutionPureFact::certified(
-                                    crate::kernel::object_types::checked_call_type_fact(
-                                        &value, class,
-                                    ),
-                                ));
-                            }
-                            field_path.value = field_path.value.with_checked_program(value);
+                            continue;
                         }
                         let Some((merged_facts, merged_obligations)) =
                             merge_execution_pure_facts_and_obligations_under(
@@ -3755,12 +3758,6 @@ fn evaluate_spec_algebraic_non_call_in(
                         else {
                             continue;
                         };
-                        let mut next_values = values.clone();
-                        // A field's type is a pointer type with no qualifier,
-                        // so the stored pointer carries none: a `const`
-                        // parameter and a plain one build the same value,
-                        // whichever route evaluated the field.
-                        next_values.push(field_path.value);
                         next.push((next_values, merged_facts, merged_obligations));
                     }
                 }
@@ -3768,33 +3765,22 @@ fn evaluate_spec_algebraic_non_call_in(
             }
             let paths = paths
                 .into_iter()
-                .map(|(fields, facts, obligations)| SpecAlgebraicPath {
-                    value: if budget.machine_result_production_disabled {
-                        AlgebraicResult::from(AlgebraicTerm {
-                            algebraic_type: expression.algebraic_type.clone(),
-                            node: AlgebraicTermNode::Constructor {
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_native)
-                                    .collect(),
-                            },
-                        })
-                    } else {
-                        AlgebraicResult::Shared(
-                            crate::kernel::KernelConstructor {
-                                algebraic_type: expression.algebraic_type.clone(),
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_kernel)
-                                    .collect(),
-                            }
-                            .into_term(),
-                        )
-                    },
-                    facts,
-                    obligations,
+                .map(|(builder, facts, obligations)| {
+                    let root = builder
+                        .finish()
+                        .expect("one operand per constructor field")
+                        .into_term();
+                    // The origin still selects the existing equality policy.
+                    // Each field already retained its own exact producer.
+                    SpecAlgebraicPath {
+                        value: if budget.machine_result_production_disabled {
+                            AlgebraicResult::Imported(root)
+                        } else {
+                            AlgebraicResult::Shared(root)
+                        },
+                        facts,
+                        obligations,
+                    }
                 })
                 .collect::<Vec<_>>();
             budget.check_path_width(paths.len())?;
@@ -3990,12 +3976,17 @@ fn evaluate_spec_algebraic_value_at_state_in(
 
 fn select_algebraic_match_arms<'d, 'a>(
     algebraic_type: &'d AlgebraicType,
+    result: &AlgebraicType,
     arms: &'a [SpecAlgebraicResultMatchArm],
 ) -> Option<Vec<(&'a SpecAlgebraicResultMatchArm, &'d AlgebraicVariantType)>> {
     algebraic_type.match_variants(
         arms,
         |arm| &arm.variant,
-        |arm, variant| arm.binding_types == variant.fields && arm.bindings_are_well_formed(),
+        |arm, variant| {
+            arm.body.algebraic_type == *result
+                && arm.binding_types == variant.fields
+                && arm.bindings_are_well_formed()
+        },
     )
 }
 
@@ -7270,18 +7261,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         return Err(ExecutionLimit::Paths);
                     };
                     let value = if let ProgramType::Parameter(name) = result_type
-                        && !budget.machine_result_production_disabled
+                        && budget.machine_result_production_disabled
                     {
-                        SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(name.algebraic_type()),
-                                scrutinee_path.value.into_kernel(),
-                                lowered_arms,
-                            )
-                            .expect("algebraic program match producer")
-                            .into_term(),
-                        )
-                    } else if let ProgramType::Parameter(name) = result_type {
                         SpecValue::from(ProgramValue::Parameter(Box::new(AlgebraicTerm {
                             algebraic_type: name.algebraic_type(),
                             node: AlgebraicTermNode::Match {
@@ -7292,13 +7273,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     } else {
                         let scrutinee = scrutinee_path.value.into_kernel();
                         SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Program(result_type),
-                                scrutinee,
-                                lowered_arms,
-                            )
-                            .expect("scalar match producer")
-                            .into_term(),
+                            KernelMatch::from_selected_arms(scrutinee, lowered_arms)
+                                .map_err(|_| ExecutionLimit::Paths)?
+                                .into_term(),
                         )
                     };
                     paths.push(SpecExpressionPath {
@@ -8474,9 +8451,14 @@ pub(super) fn pure_pointer_result_class_from<'a>(
     (all_null, class)
 }
 
+fn proves_null_argument(facts: &PureFactContext, pointer: &Address) -> bool {
+    facts.decide_boolean_operand(
+        StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
+    ) == Some(true)
+}
+
 /// Retain original-class evidence, recover it at an exact declared block
-/// base, or prove null. Incompatible evidence is replaced only for null;
-/// a destination cast supplies no class.
+/// base, or prove null. A destination cast supplies no class.
 pub(crate) fn refine_object_pointer_argument(
     value: &mut ProgramValue,
     object_class: &crate::kernel::effective_type::CAccessClass,
@@ -8488,11 +8470,7 @@ pub(crate) fn refine_object_pointer_argument(
         object_class,
         memory,
         assumptions,
-        |facts, pointer| {
-            facts.decide_boolean_operand(
-                StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
-            ) == Some(true)
-        },
+        proves_null_argument,
     )
 }
 
@@ -8535,6 +8513,26 @@ fn refine_object_pointer_argument_with_null(
     {
         return true;
     }
+    if pointer.object_type_evidence().is_some()
+        || !object_class_at_point(pointer, object_class, memory, assumptions, proves_null)
+    {
+        return false;
+    }
+    *pointer = pointer
+        .clone()
+        .with_object_class(Some(object_class.clone()));
+    true
+}
+
+/// Discharge a missing domain from its selected memory and path facts.
+/// Callers retain the original address and supply the applicable null rule.
+fn object_class_at_point(
+    pointer: &Pointer,
+    object_class: &crate::kernel::effective_type::CAccessClass,
+    memory: &SymbolicMemory,
+    assumptions: &PureFactContext,
+    proves_null: impl FnOnce(&PureFactContext, &Address) -> bool,
+) -> bool {
     let names_declared_object = |value: &Pointer| {
         [value.address(), value.provenance()]
             .into_iter()
@@ -8543,40 +8541,31 @@ fn refine_object_pointer_argument_with_null(
                     && memory.declared_class(object).as_ref() == Some(object_class)
             })
     };
-    if pointer.object_type_evidence().is_none()
-        && (assumptions
-            .equality_graph
-            .has_object_type(pointer.address(), object_class)
-            || names_declared_object(pointer)
-            || {
-                // Complete-value equality can identify the declared object
-                // even when strict replay carries a symbolic result. Use
-                // the retained witness only for this class check.
-                let witness = assumptions
-                    .equality_graph
-                    .admitted
-                    .pointer_value_classes
-                    .representative(pointer);
-                witness != *pointer && names_declared_object(&witness)
-            }
-            // A proved `is_a<T>(p)` names its pointer without evidence of its
-            // own, so it is found as that exact fact, in its pointer's class.
-            || assumptions.equality_graph.knows_pointer_predicate(
-                &crate::kernel::object_types::checked_call_type_fact(
-                    &ProgramValue::Pointer(pointer.clone()),
-                    object_class,
-                ),
-            )
-            // A pointer the facts prove null meets the requirement too. It
-            // keeps its written address rather than being respelled as null.
-            || proves_null(assumptions, pointer.address()))
+    if assumptions
+        .equality_graph
+        .has_object_type(pointer.address(), object_class)
+        || names_declared_object(pointer)
     {
-        *pointer = pointer
-            .clone()
-            .with_object_class(Some(object_class.clone()));
         return true;
     }
-    false
+    // Complete-value equality can identify the declared object even when
+    // strict replay carries a symbolic result. Only this class query uses it.
+    let witness = assumptions
+        .equality_graph
+        .admitted
+        .pointer_value_classes
+        .representative(pointer);
+    if witness != *pointer && names_declared_object(&witness) {
+        return true;
+    }
+    // A proved `is_a<T>(p)` names its pointer without evidence of its own.
+    // A proved null keeps its written address.
+    assumptions.equality_graph.knows_pointer_predicate(
+        &crate::kernel::object_types::checked_call_type_fact(
+            &ProgramValue::Pointer(pointer.clone()),
+            object_class,
+        ),
+    ) || proves_null(assumptions, pointer.address())
 }
 
 fn evaluate_spec_algebraic_argument_paths_in(

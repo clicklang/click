@@ -2496,11 +2496,11 @@ fn deep_algebraic_storage_keys_use_a_small_stack() {
             let native = KernelMatch::test_scrutinee(vec![]);
             let mut root = KernelTermImport::default().algebraic(&native);
             for _ in 0..4096 {
-                root = KernelConstructor {
-                    algebraic_type: native.algebraic_type.clone(),
-                    variant: "Deep".into(),
-                    fields: vec![root],
-                }
+                root = KernelConstructor::fixture(
+                    native.algebraic_type.clone(),
+                    "Deep".into(),
+                    vec![root],
+                )
                 .into_term();
             }
             let stored = StoredExecutionValue::from(ExecutionValue::Shared(root));

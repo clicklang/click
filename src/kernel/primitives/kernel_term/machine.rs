@@ -589,12 +589,10 @@ impl KernelTerm {
                         pending.extend(matched.arguments[1..].iter().map(|arm| (arm, false)));
                         continue;
                     }
-                    let mut matched = matched.clone();
-                    matched.result_type = KernelType::Program(format.program_type());
-                    for body in &mut matched.arguments[1..] {
-                        *body = cache[&(body.id(), format)].clone();
-                    }
-                    matched.into_term()
+                    matched
+                        .observe_bodies(format, |body| cache[&(body.id(), format)].clone())
+                        .expect("match observation format")
+                        .into_term()
                 } else {
                     term.reread_at(format)
                 };

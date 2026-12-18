@@ -1,6 +1,6 @@
 //! Prepared typed match and constructor payloads. Arm bindings scope only the
-//! corresponding body; the scrutinee is outside every arm. No constructor
-//! selection or schema checking happens at this representation boundary.
+//! corresponding body. Select the field declarations before introducing
+//! binders. Derive the match result from the bodies before any reduction.
 use super::*;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -16,7 +16,19 @@ pub struct KernelMatchArm {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct KernelMatch {
+pub struct KernelMatch(MatchParts);
+
+/// Visitors borrow the full layout. Only match formation and scoped
+/// updates can install that layout on a term.
+impl std::ops::Deref for KernelMatch {
+    type Target = MatchParts;
+    fn deref(&self) -> &MatchParts {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct MatchParts {
     pub result_type: KernelType,
     /// Scrutinee followed by arm bodies, in arm order. Declarations live
     /// in their arm scopes and are not ordinary expression children.
@@ -25,7 +37,17 @@ pub struct KernelMatch {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct KernelConstructor {
+pub struct KernelConstructor(ConstructorParts);
+
+impl std::ops::Deref for KernelConstructor {
+    type Target = ConstructorParts;
+    fn deref(&self) -> &ConstructorParts {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct ConstructorParts {
     pub algebraic_type: AlgebraicType,
     pub variant: String,
     pub fields: Vec<KernelTerm>,
@@ -85,8 +107,7 @@ impl KernelTerm {
                     let KernelTermNode::Match(matched) = term.node() else {
                         unreachable!()
                     };
-                    Ok(KernelMatch::new(
-                        KernelType::Program(byte.program_type()),
+                    Ok(KernelMatch::from_selected_arms(
                         matched.arguments[0].clone(),
                         matched.arms.iter().cloned().zip(bodies).collect(),
                     )?
@@ -199,7 +220,26 @@ impl KernelMatch {
         KernelTerm::intern(self.result_type.clone(), KernelTermNode::Match(self))
     }
 
-    pub fn new(
+    /// The source evaluator selects variants and constructs the binders in
+    /// their declarations' field types. Derive the result from the resulting
+    /// expression children. A match over C bools retains its storage role
+    /// even when the first arm is a logical Boolean.
+    pub(in crate::kernel) fn from_selected_arms(
+        scrutinee: KernelTerm,
+        arms: Vec<(KernelMatchArm, KernelTerm)>,
+    ) -> Result<Self, &'static str> {
+        let (_, first) = arms.first().ok_or("match must have at least one arm")?;
+        let result = match first.ty() {
+            KernelType::Bool => KernelType::Program(ProgramType::Bool),
+            KernelType::Program(ProgramType::Void) | KernelType::ArrayRef(_) => {
+                return Err("match arms must be values");
+            }
+            ty => ty.clone(),
+        };
+        Self::assemble(result, scrutinee, arms)
+    }
+
+    fn assemble(
         result_type: KernelType,
         scrutinee: KernelTerm,
         arms: Vec<(KernelMatchArm, KernelTerm)>,
@@ -208,29 +248,138 @@ impl KernelMatch {
         if !matches!(scrutinee.ty(), KernelType::Algebraic(_)) {
             return Err("match scrutinee is not algebraic");
         }
-        // A C bool arm can carry either a raw program word or a logical Bool.
-        if arms.iter().any(|(_, body)| {
-            body.ty() != &result_type
-                && !(result_type == KernelType::Program(ProgramType::Bool)
-                    && body.ty() == &KernelType::Bool)
-        }) {
-            return Err("match arm result type differs");
-        }
         let mut arguments = Vec::with_capacity(arms.len() + 1);
+        let mut declarations = Vec::with_capacity(arms.len());
         arguments.push(scrutinee);
-        let arms = arms
-            .into_iter()
+        for (arm, body) in arms {
+            if !result_type.accepts_operand(body.ty()) {
+                return Err("match arm result type differs");
+            }
+            arguments.push(body);
+            declarations.push(arm);
+        }
+        Ok(Self(MatchParts {
+            result_type,
+            arguments,
+            arms: declarations,
+        }))
+    }
+
+    /// A selected equivalent witness can replace the scrutinee, with its
+    /// own arm scopes left intact.
+    pub(in crate::kernel) fn with_scrutinee(&self, value: KernelTerm) -> Option<Self> {
+        if value.ty() != self.arguments[0].ty() {
+            return None;
+        }
+        let mut result = self.clone();
+        result.0.arguments[0] = value;
+        Some(result)
+    }
+
+    /// Machine observations change the carrier of every body together.
+    /// Bindings are declarations and do not participate in the observation.
+    pub(in crate::kernel) fn observe_bodies(
+        &self,
+        format: MachineIntegerType,
+        observe: impl FnMut(&KernelTerm) -> KernelTerm,
+    ) -> Option<Self> {
+        self.map_bodies(KernelType::machine_integer(format), observe)
+    }
+
+    pub(super) fn map_bodies(
+        &self,
+        ty: KernelType,
+        mut observe: impl FnMut(&KernelTerm) -> KernelTerm,
+    ) -> Option<Self> {
+        crate::instrumentation::record_deterministic_work(self.arms.len());
+        let mut arguments = Vec::with_capacity(self.arguments.len());
+        arguments.push(self.arguments[0].clone());
+        for body in &self.arguments[1..] {
+            let value = observe(body);
+            if value.ty() != &ty {
+                return None;
+            }
+            arguments.push(value);
+        }
+        Some(Self(MatchParts {
+            result_type: ty,
+            arguments,
+            arms: self.arms.clone(),
+        }))
+    }
+
+    /// Scoped substitution can rename an arm's variables but cannot add
+    /// or remove a binder, change its type, or select another constructor.
+    pub(in crate::kernel) fn rewritten(
+        &self,
+        scrutinee: KernelTerm,
+        arms: Vec<(KernelMatchArm, KernelTerm)>,
+    ) -> Option<Self> {
+        if self.arguments[0].ty() != scrutinee.ty() || arms.len() != self.arms.len() {
+            return None;
+        }
+        for (original, (replacement, _)) in self.arms.iter().zip(&arms) {
+            crate::instrumentation::record_deterministic_work(original.bindings.len() + 1);
+            if original.variant != replacement.variant
+                || original.bindings.len() != replacement.bindings.len()
+                || original
+                    .bindings
+                    .iter()
+                    .zip(&replacement.bindings)
+                    .any(|(a, b)| a.ty() != b.ty())
+            {
+                return None;
+            }
+        }
+        Self::assemble(self.result_type.clone(), scrutinee, arms).ok()
+    }
+
+    /// A machine observation's identity omits the written binder names.
+    pub(in crate::kernel::primitives) fn observation_identity(
+        &self,
+        get: impl Fn(&KernelTerm) -> KernelTerm,
+    ) -> Self {
+        let arms = self
+            .arms
+            .iter()
+            .zip(&self.arguments[1..])
             .map(|(arm, body)| {
-                arguments.push(body);
-                arm
+                let declaration = KernelMatchArm {
+                    variant: arm.variant.clone(),
+                    bindings: arm.bindings.iter().map(&get).collect(),
+                    binding_names: BindingNames::default(),
+                };
+                (declaration, get(body))
             })
             .collect();
-        Ok(Self {
-            result_type,
+        self.rewritten(get(&self.arguments[0]), arms)
+            .expect("type-preserving match observation")
+    }
+
+    /// Native algebraic import already holds a flat sequence of children.
+    pub(super) fn imported_algebraic(
+        ty: AlgebraicType,
+        arguments: Vec<KernelTerm>,
+        arms: Vec<KernelMatchArm>,
+    ) -> Self {
+        Self(MatchParts {
+            result_type: KernelType::Algebraic(ty),
             arguments,
             arms,
         })
     }
+
+    /// Internal reader fixtures can exercise incomplete or malformed
+    /// declarations that are unavailable through specification formation.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture(
+        result_type: KernelType,
+        scrutinee: KernelTerm,
+        arms: Vec<(KernelMatchArm, KernelTerm)>,
+    ) -> Result<Self, &'static str> {
+        Self::assemble(result_type, scrutinee, arms)
+    }
+
     pub(crate) fn import_integer(
         import: &mut KernelTermImport,
         value: &IntegerTerm,
@@ -252,7 +401,10 @@ impl KernelMatch {
                 )
             })
             .collect();
-        Some(Self::new(KernelType::Integer, scrutinee, arms).expect("native Integer match types"))
+        Some(
+            Self::assemble(KernelType::Integer, scrutinee, arms)
+                .expect("native Integer match types"),
+        )
     }
 
     pub fn import_algebraic(import: &mut KernelTermImport, value: &AlgebraicTerm) -> Option<Self> {
@@ -274,7 +426,7 @@ impl KernelMatch {
             })
             .collect();
         Some(
-            Self::new(
+            Self::assemble(
                 KernelType::Algebraic(value.algebraic_type.clone()),
                 scrutinee,
                 arms,
@@ -322,7 +474,150 @@ impl KernelMatch {
     }
 }
 
+/// A constructor in progress. Select the variant once, then consume
+/// exactly its own field list in declaration order. The prefix moves
+/// along a single evaluation path and splits only at a real branch.
+pub(in crate::kernel) struct ConstructorBuilder<'d> {
+    ty: &'d AlgebraicType,
+    variant: &'d AlgebraicVariantType,
+    fields: Vec<KernelTerm>,
+}
+
+impl Clone for ConstructorBuilder<'_> {
+    fn clone(&self) -> Self {
+        crate::instrumentation::record_deterministic_work(self.fields.len());
+        Self {
+            ty: self.ty,
+            variant: self.variant,
+            fields: self.fields.clone(),
+        }
+    }
+}
+
+impl<'d> ConstructorBuilder<'d> {
+    pub(in crate::kernel) fn next_field(&self) -> Option<&'d AlgebraicValueType> {
+        self.variant.fields.get(self.fields.len())
+    }
+
+    pub(in crate::kernel) fn push(
+        &mut self,
+        mut value: KernelTerm,
+        require_class: impl FnOnce(
+            &Pointer,
+            &crate::kernel::effective_type::CAccessClass,
+            &Pointer,
+        ) -> Option<()>,
+    ) -> Option<()> {
+        crate::instrumentation::record_deterministic_work(1);
+        let expected = self.next_field()?;
+        match (expected, value.ty()) {
+            (AlgebraicValueType::Integer, KernelType::Integer) => {}
+            (AlgebraicValueType::Program(ty), actual)
+                if KernelType::Program(*ty).accepts_operand(actual) => {}
+            (AlgebraicValueType::ObjectPointer(ty, class), KernelType::Program(actual))
+                if ty == actual =>
+            {
+                // The caller can require the domain of the original pointer
+                // or register a recovery fact. It cannot replace the field.
+                let pointer = value.pointer_payload()?;
+                if !pointer.supports_object_class(class) {
+                    let original = pointer.export().ok()?;
+                    if original.object_type_evidence().is_some() {
+                        return None;
+                    }
+                    let refined = original.clone().with_object_class(Some(class.clone()));
+                    require_class(&original, class, &refined)?;
+                    value = value.refined_pointer_argument(&refined);
+                }
+            }
+            (
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_),
+                KernelType::Algebraic(actual),
+            ) if self.ty.resolve_nested_type(expected).as_ref() == Some(actual) => {}
+            _ => return None,
+        }
+        self.fields.push(value);
+        Some(())
+    }
+
+    pub(in crate::kernel) fn finish(self) -> Option<KernelConstructor> {
+        (self.fields.len() == self.variant.fields.len()).then(|| {
+            KernelConstructor(ConstructorParts {
+                algebraic_type: self.ty.clone(),
+                variant: self.variant.name.clone(),
+                fields: self.fields,
+            })
+        })
+    }
+}
+
 impl KernelConstructor {
+    pub(in crate::kernel) fn select<'d>(
+        ty: &'d AlgebraicType,
+        name: &str,
+        arity: usize,
+    ) -> Option<ConstructorBuilder<'d>> {
+        let variant = ty.variant(name)?;
+        if variant.fields.len() != arity {
+            return None;
+        }
+        Some(ConstructorBuilder {
+            ty,
+            variant,
+            fields: Vec::with_capacity(arity),
+        })
+    }
+
+    /// Import is also used to read deliberately malformed external payloads.
+    /// This does not authorize a reduction of such a payload.
+    pub(super) fn imported(
+        algebraic_type: AlgebraicType,
+        variant: String,
+        fields: Vec<KernelTerm>,
+    ) -> Self {
+        Self(ConstructorParts {
+            algebraic_type,
+            variant,
+            fields,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(
+        algebraic_type: AlgebraicType,
+        variant: String,
+        fields: Vec<KernelTerm>,
+    ) -> Self {
+        Self::imported(algebraic_type, variant, fields)
+    }
+
+    pub(in crate::kernel) fn with_fields(&self, fields: Vec<KernelTerm>) -> Option<Self> {
+        if fields.len() != self.fields.len() {
+            return None;
+        }
+        let schema = std::cell::OnceCell::new();
+        for (i, (original, value)) in self.fields.iter().zip(&fields).enumerate() {
+            if original.ty() != value.ty() {
+                return None;
+            }
+            if matches!(value.ty(), KernelType::Program(ty) if ty.is_object_pointer()) {
+                let declaration = schema.get_or_init(|| self.checked_schema()).as_ref()?;
+                if let AlgebraicValueType::ObjectPointer(_, class) = &declaration.fields[i]
+                    && !value
+                        .pointer_payload()
+                        .is_some_and(|ptr| ptr.supports_object_class(class))
+                {
+                    return None;
+                }
+            }
+        }
+        Some(Self(ConstructorParts {
+            algebraic_type: self.algebraic_type.clone(),
+            variant: self.variant.clone(),
+            fields,
+        }))
+    }
+
     /// Select a written field without materializing its siblings or prefix.
     pub(crate) fn field(&self, variant: &str, index: usize) -> Option<&KernelTerm> {
         crate::instrumentation::record_deterministic_work(1);
@@ -373,6 +668,135 @@ impl KernelConstructor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_constructor_consumes_only_fields_of_its_selected_definition() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let wrap = datatype();
+        assert!(KernelConstructor::select(&wrap, "Missing", 1).is_none());
+        assert!(KernelConstructor::select(&wrap, "Box", 0).is_none());
+        let integer = KernelTerm::integer_literal(3.into());
+        let word = KernelTerm::int32_literal(3);
+        let mut builder = KernelConstructor::select(&wrap, "Box", 1).unwrap();
+        assert!(builder.clone().finish().is_none());
+        assert!(builder.push(word.clone(), |_, _, _| None).is_none());
+        builder.push(integer.clone(), |_, _, _| None).unwrap();
+        assert!(builder.push(integer.clone(), |_, _, _| None).is_none());
+        let constructor = builder.finish().unwrap();
+        assert!(constructor.with_fields(vec![word]).is_none());
+        assert!(constructor.with_fields(vec![]).is_none());
+        assert!(constructor.with_fields(vec![integer]).is_some());
+
+        let parent = AlgebraicType::with_imports(
+            "Outer".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Outer".into(),
+                fields: vec![wrap.value_type()],
+            }]
+            .into(),
+            [wrap.clone()],
+        )
+        .unwrap();
+        let impostor = AlgebraicType::single(
+            "Box".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Empty".into(),
+                fields: vec![],
+            }]
+            .into(),
+        )
+        .unwrap();
+        assert_eq!(impostor.value_type(), wrap.value_type());
+        let mut outer = KernelConstructor::select(&parent, "Outer", 1).unwrap();
+        let forged = KernelTerm::variable(KernelType::Algebraic(impostor), Variable(129));
+        assert!(outer.push(forged, |_, _, _| None).is_none());
+        outer.push(constructor.into_term(), |_, _, _| None).unwrap();
+        assert!(outer.finish().is_some());
+    }
+
+    #[test]
+    fn supplying_or_rewriting_a_pointer_field_preserves_its_original_class() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        let _session = crate::kernel::VerificationSession::enter();
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let ty = ProgramType::Int32Pointer;
+        let wrapper = AlgebraicType::single(
+            "Ref".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Ref".into(),
+                fields: vec![AlgebraicValueType::ObjectPointer(ty, class.clone())],
+            }]
+            .into(),
+        )
+        .unwrap();
+        let mut builder = KernelConstructor::select(&wrapper, "Ref", 1).unwrap();
+        let raw = ProgramValue::typed_pointer(Address::symbolic(Variable(128)), ty);
+        let mut import = KernelTermImport::default();
+        let plain = import.program_value(&raw);
+        let typed =
+            import.program_value(&raw.clone().with_pointer_object_class(Some(class.clone())));
+        let other = CAccessClass::Scalar(CScalarClass::Long);
+        let conflict = import.program_value(&raw.clone().with_pointer_object_class(Some(other)));
+        assert!(
+            builder
+                .push(conflict, |_, _, _| panic!(
+                    "cannot replace a different class"
+                ))
+                .is_none()
+        );
+        assert!(builder.push(plain.clone(), |_, _, _| None).is_none());
+        builder
+            .push(plain.clone(), |original, required, refined| {
+                assert_eq!(&ProgramValue::Pointer(original.clone()), &raw);
+                assert_eq!(required, &class);
+                assert_eq!(refined.address(), original.address());
+                assert!(refined.supports_object_class(required));
+                Some(())
+            })
+            .unwrap();
+        let checked = builder.finish().unwrap();
+        assert_eq!(checked.fields, vec![typed.clone()]);
+        assert!(checked.with_fields(vec![plain]).is_none());
+        assert!(checked.with_fields(vec![typed]).is_some());
+    }
+
+    #[test]
+    fn match_formation_and_scoped_rewriting_preserve_arm_types() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let input = KernelTermImport::default().algebraic(&scrutinee());
+        let arm = KernelMatchArm {
+            variant: "Box".into(),
+            bindings: vec![KernelTerm::variable(KernelType::Integer, Variable(70))],
+            binding_names: names(),
+        };
+        let integer = KernelTerm::integer_literal(5.into());
+        assert!(KernelMatch::from_selected_arms(input.clone(), vec![]).is_err());
+        let matched =
+            KernelMatch::from_selected_arms(input.clone(), vec![(arm.clone(), integer.clone())])
+                .unwrap();
+        assert_eq!(matched.result_type, KernelType::Integer);
+        let word = KernelTerm::int32_literal(3);
+        assert!(matched.with_scrutinee(word.clone()).is_none());
+        assert!(matched.rewritten(input.clone(), vec![]).is_none());
+        assert!(
+            matched
+                .rewritten(input.clone(), vec![(arm.clone(), word.clone())])
+                .is_none()
+        );
+        let mut wrong = arm.clone();
+        wrong.bindings[0] = word;
+        assert!(
+            matched
+                .rewritten(input.clone(), vec![(wrong, integer.clone())])
+                .is_none()
+        );
+        let mut fresh = arm;
+        fresh.bindings[0] = KernelTerm::variable(KernelType::Integer, Variable(71));
+        assert!(matched.rewritten(input, vec![(fresh, integer)]).is_some());
+    }
+
     fn datatype() -> AlgebraicType {
         let key = AlgebraicValueType::application("Box".into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
@@ -464,7 +888,7 @@ mod tests {
         let mut import = KernelTermImport::default();
         let body = crate::kernel::test_terms::machine_variable(MachineIntegerType::Int32, variable);
         let arm = KernelMatchArm::import(&mut import, "Arm", &bindings, body, &names());
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             import.algebraic(&scrutinee),
             vec![arm],
@@ -563,7 +987,7 @@ mod tests {
             body.with_machine_observation_type(format),
             &names(),
         );
-        KernelMatch::new(
+        KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             scrutinee,
             vec![arm],
@@ -876,7 +1300,7 @@ mod tests {
             arm("second", KernelType::Integer),
             arm("first", KernelType::Integer),
         ];
-        let common = KernelMatch::new(KernelType::Integer, scrutinee.clone(), arms).unwrap();
+        let common = KernelMatch::fixture(KernelType::Integer, scrutinee.clone(), arms).unwrap();
         assert_eq!(
             common
                 .arms
@@ -895,7 +1319,7 @@ mod tests {
             KernelTerm::variable(KernelType::Integer, Variable(5))
         );
         assert!(
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Integer,
                 scrutinee,
                 vec![arm("Box", KernelType::Program(ProgramType::Int32))]
@@ -903,7 +1327,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Integer,
                 KernelTerm::integer_literal(0.into()),
                 vec![]
@@ -966,7 +1390,7 @@ impl KernelMatch {
             bindings,
             binding_names,
         };
-        Self::new(body.ty().clone(), scrutinee, vec![(arm, body)]).unwrap()
+        Self::assemble(body.ty().clone(), scrutinee, vec![(arm, body)]).unwrap()
     }
 
     /// A program Boolean match can contain either a logical condition or a raw byte.
@@ -979,7 +1403,7 @@ impl KernelMatch {
             bindings: Vec::new(),
             binding_names: Default::default(),
         };
-        let root = Self::new(
+        let root = Self::assemble(
             KernelType::Program(ProgramType::Bool),
             scrutinee,
             vec![(arm, body)],

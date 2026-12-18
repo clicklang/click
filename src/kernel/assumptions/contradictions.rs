@@ -538,7 +538,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let scrutinee = crate::kernel::KernelTermImport::default()
             .algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             crate::kernel::KernelType::Program(format.program_type()),
             scrutinee,
             vec![(

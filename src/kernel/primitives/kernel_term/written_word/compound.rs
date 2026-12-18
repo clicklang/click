@@ -24,7 +24,7 @@ impl WrittenWordSlot {
         {
             let ty = body.ty().clone();
             let arm = KernelMatchArm::import(&mut import, variant, &fields, body, &names);
-            body = KernelMatch::new(ty, import.algebraic(&scrutinee), vec![arm])
+            body = KernelMatch::fixture(ty, import.algebraic(&scrutinee), vec![arm])
                 .expect("machine match")
                 .into_term();
         }
@@ -212,7 +212,7 @@ mod tests {
         let scrutinee = KernelMatch::test_scrutinee(vec![]);
         let mut import = KernelTermImport::for_exact_field_inputs();
         let arm = KernelMatchArm::import(&mut import, "Arm", &[], value, &BindingNames::default());
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(source),
             import.algebraic(&scrutinee),
             vec![arm],
@@ -421,7 +421,7 @@ mod tests {
             item,
             body,
         );
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             KernelTermImport::for_exact_field_inputs().algebraic(&scrutinee),
             vec![(declaration, fold)],

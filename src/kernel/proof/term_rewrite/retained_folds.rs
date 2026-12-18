@@ -251,7 +251,7 @@ mod tests {
         let renamings = BTreeMap::new();
         let mut rewrite = TermRewrite::for_integer_variables(from, &replacement, false, &renamings);
         let rewritten = rewrite.retained_fold(&fold).unwrap();
-        let [start, end, initial, body] = rewritten.arguments;
+        let [start, end, initial, body] = rewritten.arguments.clone();
         assert_eq!(
             [start, end, initial],
             [var(accumulator), var(accumulator), var(accumulator)]

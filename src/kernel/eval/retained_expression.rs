@@ -3145,7 +3145,7 @@ mod tests {
             let ty = KernelType::Program(format.program_type());
             let scrutinee =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-            let root = KernelMatch::new(
+            let root = KernelMatch::fixture(
                 ty.clone(),
                 scrutinee,
                 vec![(
@@ -3272,7 +3272,7 @@ mod tests {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(program_type)]);
             let scrutinee = KernelTermImport::default().algebraic(&schema);
             let binder = KernelTerm::variable(ty.clone(), Variable(996_028));
-            let field = KernelMatch::new(
+            let field = KernelMatch::fixture(
                 ty,
                 scrutinee,
                 vec![(
@@ -3348,7 +3348,7 @@ mod tests {
         let format = MachineIntegerType::UInt32;
         let ty = KernelType::Program(format.program_type());
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty.clone(),
             scrutinee,
             vec![(
@@ -3406,7 +3406,7 @@ mod tests {
             let ty = KernelType::Program(format.program_type());
             let scrutinee =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 ty.clone(),
                 scrutinee,
                 vec![(
@@ -3580,7 +3580,7 @@ mod tests {
             }
             let scrutinee = KernelTermImport::default().algebraic(&source);
             let binding = KernelTerm::variable(ty.clone(), Variable(996_037));
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 ty,
                 scrutinee,
                 vec![(
@@ -3846,7 +3846,7 @@ mod tests {
             AlgebraicValueType::Program(ProgramType::Int32),
         ]));
         let payload = KernelTerm::variable(ty.clone(), Variable(1_023_003));
-        let root = KernelMatch::new(
+        let root = KernelMatch::fixture(
             ty,
             scrutinee,
             vec![(
@@ -5748,7 +5748,7 @@ mod tests {
             SharedMachineIntegerTerm::from_shared(format, captured).unwrap(),
         );
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ty),
             scrutinee,
             vec![(

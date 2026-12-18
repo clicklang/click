@@ -10,7 +10,7 @@ fn symbolic_heap_argument(format: MachineIntegerType, depth: usize) -> KernelTer
         body =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [body.clone(), body]);
     }
-    KernelMatch::new(
+    KernelMatch::fixture(
         ty,
         scrutinee,
         vec![(
@@ -218,7 +218,7 @@ fn heap_size_keeps_its_written_match_when_an_exact_fact_is_available() {
     let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
     let body = KernelTerm::variable(ty.clone(), Variable(996_018));
-    let size = KernelMatch::new(
+    let size = KernelMatch::fixture(
         ty,
         scrutinee,
         vec![(

@@ -232,7 +232,7 @@ mod tests {
             binary_root!(Int32, Add, int32_var(Variable(2)), int32_var(Variable(3))),
             &Default::default(),
         );
-        let common = KernelMatch::new(
+        let common = KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             scrutinee,
             vec![arm],

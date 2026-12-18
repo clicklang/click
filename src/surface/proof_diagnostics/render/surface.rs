@@ -4396,7 +4396,7 @@ mod tests {
         };
         let scrutinee = KernelTermImport::default().algebraic(&tuple);
         let matched = |body| {
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Program(ProgramType::Int32),
                 scrutinee.clone(),
                 vec![(

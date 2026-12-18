@@ -9571,7 +9571,7 @@ fn retained_pure_call_read_candidates_keep_the_written_order() {
     let cell = Address::symbolic(Variable(989_795));
     let read = |point| crate::kernel::test_terms::read_word(point, cell.clone(), LoadKind::Int32);
     let body = read(second.clone());
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         body.ty().clone(),
         KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![])),
         vec![(
@@ -9642,7 +9642,7 @@ fn retained_float_match_and_conversion_keep_the_written_read_points() {
     );
     let scrutinee = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
     let matched = |body: KernelTerm| {
-        KernelMatch::new(
+        KernelMatch::fixture(
             body.ty().clone(),
             scrutinee.clone(),
             vec![(

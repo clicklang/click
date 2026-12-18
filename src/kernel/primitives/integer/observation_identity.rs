@@ -277,13 +277,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             }
             let normalized = match term.node() {
                 KernelTermNode::Match(matched) => {
-                    let mut matched = matched.clone();
-                    matched.arguments = matched.arguments.iter().map(&get).collect();
-                    for arm in &mut matched.arms {
-                        arm.bindings = arm.bindings.iter().map(&get).collect();
-                        arm.binding_names = BindingNames::default();
-                    }
-                    let root = matched.into_term();
+                    let root = matched.observation_identity(&get).into_term();
                     if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) {
                         root.with_machine_observation_type(format)
                     } else { root }
@@ -324,10 +318,8 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     call.into_term()
                 }
                 KernelTermNode::Constructor(constructor) => {
-                    let mut constructor = constructor.clone();
-                    constructor.fields =
-                        constructor.fields.iter().map(&get).collect();
-                    constructor.into_term()
+                    constructor.with_fields(constructor.fields.iter().map(&get).collect())
+                        .expect("typed constructor observation").into_term()
                 }
                 KernelTermNode::BoolCast {
                     destination,

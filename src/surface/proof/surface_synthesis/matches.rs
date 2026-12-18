@@ -334,7 +334,7 @@ mod tests {
                 }
                 _ => declaration.clone(),
             };
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 if body.ty() == &KernelType::Bool {
                     KernelType::Program(ProgramType::Bool)
                 } else {
@@ -430,7 +430,7 @@ mod tests {
             IntegerTerm::Variable(Variable(991961)).into(),
         );
         let body = import.integer(&body.into());
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Integer,
             scrutinee,
             vec![(

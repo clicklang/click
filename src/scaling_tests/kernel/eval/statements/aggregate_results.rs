@@ -220,7 +220,7 @@ fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
     let (state, pointer, layout) = fixture(2);
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

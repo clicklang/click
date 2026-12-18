@@ -9926,11 +9926,11 @@ mod tests {
         ]);
         let mut import = KernelTermImport::default();
         let counted = import.match_field(&counted);
-        let scrutinee = KernelConstructor {
-            algebraic_type: schema.algebraic_type,
-            variant: "Arm".into(),
-            fields: vec![import.match_field(&pointer(&a)), counted.clone()],
-        }
+        let scrutinee = KernelConstructor::fixture(
+            schema.algebraic_type,
+            "Arm".into(),
+            vec![import.match_field(&pointer(&a)), counted.clone()],
+        )
         .into_term();
         let root = KernelMatch::test_arm(
             scrutinee,
@@ -11084,7 +11084,7 @@ mod tests {
             },
         };
         let binding = int32_var(bound);
-        let goal = KernelMatch::new(
+        let goal = KernelMatch::fixture(
             binding.ty().clone(),
             KernelTermImport::default().algebraic(&scrutinee),
             vec![(
@@ -15676,7 +15676,7 @@ mod comparison_read_batch_tests {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
         let scrutinee = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let original = KernelMatch::new(
+        let original = KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             scrutinee,
             vec![(

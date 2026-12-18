@@ -1708,7 +1708,7 @@ fn symbolic_condition_theorems_keep_the_written_match() {
     let format = MachineIntegerType::Int32;
     let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(
@@ -2426,7 +2426,7 @@ fn dereferences_refuse_a_scalar_match_without_exporting_its_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

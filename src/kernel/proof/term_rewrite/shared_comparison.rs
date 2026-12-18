@@ -3328,7 +3328,7 @@ mod call_tests {
         let format = MachineIntegerType::Int32;
         use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
         let variable = int32_variable(996_097);
-        let word = KernelMatch::new(
+        let word = KernelMatch::fixture(
             variable.ty().clone(),
             KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![])),
             vec![(

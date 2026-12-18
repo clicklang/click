@@ -8567,7 +8567,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let ty = format.program_type();
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ty),
             scrutinee,
             vec![(

@@ -179,7 +179,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     }
     // Missing IDs, mismatched carriers, and duplicate field names cannot
     // authorize an ambiguous payload substitution.
-    assert!(select_algebraic_match_arms(&ty, std::slice::from_ref(&arm)).is_some());
+    assert!(select_algebraic_match_arms(&ty, &ty, std::slice::from_ref(&arm)).is_some());
     for metadata in [
         vec![],
         vec![None],
@@ -187,7 +187,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     ] {
         let mut bad = arm.clone();
         bad.binding_variables = metadata;
-        assert!(select_algebraic_match_arms(&ty, &[bad]).is_none());
+        assert!(select_algebraic_match_arms(&ty, &ty, &[bad]).is_none());
     }
     let pair_ty = AlgebraicType::single(
         "Pair".into(),
@@ -199,19 +199,20 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
         .into(),
     )
     .unwrap();
+    assert!(select_algebraic_match_arms(&ty, &pair_ty, std::slice::from_ref(&arm)).is_none());
     let mut pair_arm = arm.clone();
     pair_arm.bindings = vec!["a".into(), "b".into()];
     pair_arm.binding_types = vec![AlgebraicValueType::Integer; 2];
     pair_arm.binding_variables = vec![Some(Variable(1)), Some(Variable(2))];
-    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm.clone()]).is_some());
+    assert!(select_algebraic_match_arms(&pair_ty, &ty, &[pair_arm.clone()]).is_some());
     pair_arm.binding_variables = vec![Some(Variable(1)); 2];
-    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm.clone()]).is_none());
+    assert!(select_algebraic_match_arms(&pair_ty, &ty, &[pair_arm.clone()]).is_none());
     pair_arm.binding_variables = vec![Some(Variable(1)), Some(Variable(2))];
     pair_arm.bindings = vec!["a".into(), "a".into()];
-    assert!(select_algebraic_match_arms(&pair_ty, &[pair_arm]).is_none());
+    assert!(select_algebraic_match_arms(&pair_ty, &ty, &[pair_arm]).is_none());
     let mut bad = arm;
     bad.binding_types = vec![AlgebraicValueType::Program(ProgramType::Int32)];
-    assert!(select_algebraic_match_arms(&ty, &[bad]).is_none());
+    assert!(select_algebraic_match_arms(&ty, &ty, &[bad]).is_none());
 }
 
 fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
@@ -1548,11 +1549,11 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let word = KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read.clone());
     let witnessed = maybe_constructor(Some(crate::kernel::int32(word.clone())));
     let construct = |field| {
-        crate::kernel::KernelConstructor {
-            algebraic_type: witnessed.algebraic_type.clone(),
-            variant: "Some".into(),
-            fields: vec![field],
-        }
+        crate::kernel::KernelConstructor::fixture(
+            witnessed.algebraic_type.clone(),
+            "Some".into(),
+            vec![field],
+        )
         .into_term()
     };
     let direct_field = KernelTerm::owned_imported_scalar(

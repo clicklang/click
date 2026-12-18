@@ -4961,7 +4961,7 @@ mod tests {
             let _session = crate::kernel::VerificationSession::enter();
             let scrutinee =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 KernelType::Program(ProgramType::Int32),
                 scrutinee,
                 ["Arm", "Later"]

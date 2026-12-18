@@ -281,7 +281,7 @@ mod tests {
             variant: "Arm".into(),
             fields: vec![AlgebraicValue::Program(ProgramValue::Pointer(pointer))],
         };
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Algebraic(ty.clone()),
             scrutinee.clone(),
             vec![(

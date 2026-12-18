@@ -250,7 +250,7 @@ fn check_binder_bodies(scalar: bool) {
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
     let binding = AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(51));
-    let machine_match = KernelMatch::new(
+    let machine_match = KernelMatch::fixture(
         KernelType::Program(ProgramType::Int32),
         KernelTermImport::default().algebraic(&scrutinee),
         vec![(

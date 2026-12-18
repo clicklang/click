@@ -108,32 +108,6 @@ impl AlgebraicFieldResult {
             AlgebraicResult::Shared(root) => Self::Shared(root),
         }
     }
-    pub(super) fn has_type(&self, expected: &AlgebraicValueType) -> bool {
-        match self.root().ty() {
-            KernelType::Algebraic(ty) => ty.value_type() == *expected,
-            KernelType::Integer => *expected == AlgebraicValueType::Integer,
-            KernelType::Bool => *expected == AlgebraicValueType::Program(ProgramType::Bool),
-            KernelType::Program(ty) => match expected {
-                AlgebraicValueType::Program(expected) => ty == expected,
-                AlgebraicValueType::ObjectPointer(pointer_type, class) => {
-                    self.root().pointer_payload().is_some_and(|pointer| {
-                        pointer.node().program_type == *pointer_type
-                            && pointer.supports_object_class(class)
-                    })
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-    pub(super) fn program_compat(&self) -> Option<ProgramValue> {
-        matches!(self.root().ty(), KernelType::Program(ty) if ty.is_pointer())
-            .then(|| SpecValue::Shared(self.root().clone()).into_native())
-    }
-    pub(super) fn with_checked_program(self, value: ProgramValue) -> Self {
-        let value = SpecValue::Shared(self.into_kernel()).retain_checked_pointer(value);
-        Self::Imported(value.common_operand())
-    }
     pub(super) fn into_kernel(self) -> KernelTerm {
         match self {
             Self::Imported(root) | Self::Shared(root) => root,

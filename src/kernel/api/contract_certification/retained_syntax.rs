@@ -2249,7 +2249,7 @@ mod tests {
                     bindings: vec![declaration.clone()],
                     binding_names: BindingNames::written(&["field".into()]),
                 };
-                let matched = KernelMatch::new(
+                let matched = KernelMatch::fixture(
                     declaration.ty().clone(),
                     scrutinee.clone(),
                     vec![(arm, declaration)],

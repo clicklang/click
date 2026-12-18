@@ -653,7 +653,7 @@ fn common_match_surface_work_tracks_selected_body_without_exports() {
                 [body, bound.clone()],
             );
         }
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             scrutinee,
             vec![(
@@ -713,7 +713,7 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
             let declaration = KernelTerm::variable(ty.clone(), Variable(992003));
             let mut root = KernelTerm::variable(ty.clone(), Variable(992001));
             for _ in 0..depth {
-                let matched = KernelMatch::new(
+                let matched = KernelMatch::fixture(
                     ty.clone(),
                     scrutinee.clone(),
                     vec![(
