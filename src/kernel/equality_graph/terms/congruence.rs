@@ -2,6 +2,7 @@
 //! Curried application nodes have shallow keys and indexed parent uses. A late
 //! operand merge therefore updates precisely the applications depending on it.
 use super::*;
+mod floats;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
@@ -15,15 +16,9 @@ use crate::kernel::{
     SharedPureApplication, StoredConditionTerm as C,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{FloatOperandView, KernelFloatType};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
-
-/// The Integer an expression interns: a native term, or a shared root read
-/// without its native reading where the root allows.
-#[derive(Clone, Copy)]
-enum IntegerInput<'a> {
-    Native(&'a crate::kernel::IntegerTerm),
-    Root(&'a crate::kernel::KernelTerm),
-}
+pub(super) use floats::FloatHead;
 
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
@@ -31,13 +26,24 @@ enum CallInput<'a> {
     /// its kind ([`RootArgumentMode`]).
     Root(&'a str, &'a [crate::kernel::KernelTerm]),
     WrittenMachine(&'a str, &'a [ApplicationSlot]),
+    Words(&'a str, &'a [WrittenWordSlot]),
+    WordRoots(&'a str, &'a [crate::kernel::KernelTerm]),
+    Retained(
+        &'a str,
+        &'a [crate::kernel::KernelTerm],
+        &'a [Option<crate::kernel::SharedMachineIntegerTerm>],
+    ),
 }
 
 impl<'a> CallInput<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Captured(application) => application.name(),
-            Self::WrittenMachine(name, _) | Self::Root(name, _) => name,
+            Self::Retained(name, _, _)
+            | Self::WrittenMachine(name, _)
+            | Self::Words(name, _)
+            | Self::WordRoots(name, _)
+            | Self::Root(name, _) => name,
         }
     }
 
@@ -45,6 +51,8 @@ impl<'a> CallInput<'a> {
         match self {
             Self::Captured(application) => application.arity(),
             Self::WrittenMachine(_, slots) => slots.len(),
+            Self::Words(_, slots) => slots.len(),
+            Self::Retained(_, roots, _) | Self::WordRoots(_, roots) => roots.len(),
             Self::Root(_, arguments) => arguments.len(),
         }
     }
@@ -124,6 +132,7 @@ fn unrouted_argument_kind(root: &crate::kernel::KernelTerm) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
     Value(ProgramType),
+    Word(Option<MachineIntegerType>),
     /// The array's read state, none for an array read at no state.
     Array(Option<crate::kernel::program_point::ReadKey>, ProgramType),
     Algebraic,
@@ -154,7 +163,13 @@ pub(super) enum ResultSort {
     PointerIdentity,
     Bool,
     Integer,
+    Float(KernelFloatType),
     Machine(W),
+    /// A word call has no declared result width. Its observation is
+    /// selected independently of each retained argument.
+    Word(W),
+    UnobservedWord,
+    UnobservedMixed,
     Algebraic(crate::kernel::AlgebraicType),
 }
 
@@ -191,12 +206,81 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     UInt32Ge,
     /// The logical equality of two `Bool` values (rule L-Eq).
     BoolEq,
+    FloatIdentity(KernelFloatType),
+    FloatCompare(KernelFloatType, crate::kernel::ComparisonOperator),
     /// A fact about a `Bool` value that is not a comparison: an
     /// application, a conditional or a read. Its truth is the annotation of
     /// the value's class, which can also arrive through an L-Eq merge.
     BoolValue,
 }
 
+enum Work<'a> {
+    Application(CallInput<'a>, ResultSort),
+    Algebraic(&'a crate::kernel::AlgebraicTerm),
+    Integer(&'a crate::kernel::IntegerTerm),
+    /// An Integer read from its root. Mathematical literals,
+    /// variables and operations are interned from the root; other
+    /// roots take their native reading as `Integer` does.
+    IntegerRoot(&'a crate::kernel::KernelTerm),
+    RememberInteger(crate::kernel::SharedIntegerTerm),
+    Field(&'a crate::kernel::AlgebraicValue),
+    Float(&'a crate::kernel::KernelTerm),
+    RememberFloat(&'a crate::kernel::KernelTerm),
+    CommonMachine(&'a crate::kernel::KernelTerm, W),
+    RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
+    Argument(&'a A),
+    CallArgument(ApplicationArgumentView<'a>),
+    Word(&'a WrittenWordSlot),
+    RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
+    /// An algebraic value read from its root, memoized by storage key.
+    AlgebraicRoot(&'a crate::kernel::KernelTerm),
+    RememberAlgebraicRoot(crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
+    Value(&'a ProgramValue),
+    Pointer(&'a crate::kernel::Pointer),
+    Wrap(ArgumentTag),
+    Call(u64, usize),
+}
+// Read an Integer node from its root: literals, variables,
+// operations, conditionals and matches; an observation of an exact
+// written input or of a shared machine word, whose word the root
+// holds; and an application whose arguments the root has captured.
+// A root's identity is its content's, as its native reading's is. A
+// fold, or an observation of an unshared word, still takes its
+// native reading: its parts are walked borrowed from that reading.
+// Choosing here keeps one work item, and one work unit, per node.
+fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
+    use crate::kernel::KernelTermNode as K;
+    let from_root = match root.node() {
+        K::IntegerLiteral(_)
+        | K::Variable(_)
+        | K::IntegerOperation { .. }
+        | K::If { .. }
+        | K::Match(_) => true,
+        K::MachineObservation { operand, .. } => {
+            matches!(
+                operand.node(),
+                K::MachineObservationInput { exact: true, .. }
+            ) || operand.is_shared_machine_operand()
+        }
+        K::Call { .. } => {
+            root.integer_application().is_some() && root.captured_machine_application().is_some()
+        }
+        _ => false,
+    };
+    if from_root {
+        Work::IntegerRoot(root)
+    } else {
+        Work::Integer(root.integer_native_compat().expect("Integer root"))
+    }
+}
+// An algebraic argument formed from a root is read from that root;
+// one formed from its old form is interned from it.
+fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<'_> {
+    match argument.root() {
+        Some(root) => Work::AlgebraicRoot(root),
+        None => Work::Algebraic(argument),
+    }
+}
 impl TermClasses {
     // This interner runs under the graph mutex. Select memory versions
     // before locking, since a cell-version walk can re-enter the graph.
@@ -207,17 +291,20 @@ impl TermClasses {
 
     /// Intern an algebraic operand; a root is read from its root.
     pub(super) fn intern_algebraic_operand(&mut self, operand: AlgebraicOperand<'_>) -> u64 {
-        self.intern_expression(Some(operand), None, None, None)
+        self.intern_expression(match operand {
+            AlgebraicOperand::Written(term) => Work::Algebraic(term),
+            AlgebraicOperand::Root(root) => Work::AlgebraicRoot(root),
+        })
     }
 
     pub(super) fn intern_integer(&mut self, term: &crate::kernel::IntegerTerm) -> u64 {
-        self.intern_expression(None, Some(IntegerInput::Native(term)), None, None)
+        self.intern_expression(Work::Integer(term))
     }
 
     /// Intern an Integer from its shared root, without building the native
     /// reading of a mathematical root or of its mathematical children.
     pub(super) fn intern_shared_integer(&mut self, term: &SharedIntegerTerm) -> u64 {
-        self.intern_expression(None, Some(IntegerInput::Root(term.root())), None, None)
+        self.intern_expression(integer_work(term.root()))
     }
 
     pub(in crate::kernel::equality_graph) fn add_integer_equality(
@@ -555,27 +642,20 @@ impl TermClasses {
     }
 
     pub(super) fn intern_pointer_call(&mut self, application: &SharedPureApplication) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((CallInput::Captured(application), ResultSort::PointerAddress)),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Captured(application),
+            ResultSort::PointerAddress,
+        ))
     }
 
     pub(super) fn intern_pointer_call_identity(
         &mut self,
         application: &SharedPureApplication,
     ) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((
-                CallInput::Captured(application),
-                ResultSort::PointerIdentity,
-            )),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Captured(application),
+            ResultSort::PointerIdentity,
+        ))
     }
 
     pub(super) fn intern_captured_machine_call(
@@ -583,12 +663,33 @@ impl TermClasses {
         application: &SharedPureApplication,
         width: W,
     ) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((CallInput::Captured(application), ResultSort::Machine(width))),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Captured(application),
+            ResultSort::Machine(width),
+        ))
+    }
+
+    pub(super) fn intern_word_roots(
+        &mut self,
+        name: &str,
+        roots: &[crate::kernel::KernelTerm],
+        width: W,
+    ) -> u64 {
+        self.intern_expression(Work::Application(
+            CallInput::WordRoots(name, roots),
+            ResultSort::Word(width),
+        ))
+    }
+    pub(super) fn intern_word_call(
+        &mut self,
+        name: &str,
+        slots: &[WrittenWordSlot],
+        width: W,
+    ) -> u64 {
+        self.intern_expression(Work::Application(
+            CallInput::Words(name, slots),
+            ResultSort::Word(width),
+        ))
     }
 
     pub(super) fn intern_written_machine_call(
@@ -597,15 +698,10 @@ impl TermClasses {
         slots: &[ApplicationSlot],
         width: W,
     ) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((
-                CallInput::WrittenMachine(name, slots),
-                ResultSort::Machine(width),
-            )),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::WrittenMachine(name, slots),
+            ResultSort::Machine(width),
+        ))
     }
 
     pub(super) fn intern_retained_machine_call(
@@ -614,12 +710,10 @@ impl TermClasses {
         arguments: &[crate::kernel::KernelTerm],
         width: W,
     ) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((CallInput::Root(name, arguments), ResultSort::Machine(width))),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Root(name, arguments),
+            ResultSort::Machine(width),
+        ))
     }
 
     /// A complete pointer is determined by its allocation origin, bounds,
@@ -684,21 +778,17 @@ impl TermClasses {
         name: &str,
         arguments: &[crate::kernel::KernelTerm],
     ) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((CallInput::Root(name, arguments), ResultSort::Bool)),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Root(name, arguments),
+            ResultSort::Bool,
+        ))
     }
 
     pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
-        self.intern_expression(
-            None,
-            None,
-            None,
-            Some((CallInput::Captured(application), ResultSort::Bool)),
-        )
+        self.intern_expression(Work::Application(
+            CallInput::Captured(application),
+            ResultSort::Bool,
+        ))
     }
 
     pub(super) fn intern_observation_round_trip(
@@ -737,95 +827,8 @@ impl TermClasses {
         self.intern_node(Node::Function(result, Arc::from(name), arity))
     }
 
-    fn intern_expression(
-        &mut self,
-        algebraic: Option<AlgebraicOperand<'_>>,
-        integer: Option<IntegerInput<'_>>,
-        value: Option<&ProgramValue>,
-        application: Option<(CallInput<'_>, ResultSort)>,
-    ) -> u64 {
-        enum Work<'a> {
-            Application(CallInput<'a>, ResultSort),
-            Algebraic(&'a crate::kernel::AlgebraicTerm),
-            Integer(&'a crate::kernel::IntegerTerm),
-            /// An Integer read from its root. Mathematical literals,
-            /// variables and operations are interned from the root; other
-            /// roots take their native reading as `Integer` does.
-            IntegerRoot(&'a crate::kernel::KernelTerm),
-            RememberInteger(crate::kernel::SharedIntegerTerm),
-            Field(&'a crate::kernel::AlgebraicValue),
-            CommonMachine(&'a crate::kernel::KernelTerm, W),
-            RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
-            Argument(&'a A),
-            CallArgument(ApplicationArgumentView<'a>),
-            RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
-            /// An algebraic value read from its root, memoized by storage key.
-            AlgebraicRoot(&'a crate::kernel::KernelTerm),
-            RememberAlgebraicRoot(
-                crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
-            ),
-            Value(&'a ProgramValue),
-            Pointer(&'a crate::kernel::Pointer),
-            Wrap(ArgumentTag),
-            Call(u64, usize),
-        }
-        // Read an Integer node from its root: literals, variables,
-        // operations, conditionals and matches; an observation of an exact
-        // written input or of a shared machine word, whose word the root
-        // holds; and an application whose arguments the root has captured.
-        // A root's identity is its content's, as its native reading's is. A
-        // fold, or an observation of an unshared word, still takes its
-        // native reading: its parts are walked borrowed from that reading.
-        // Choosing here keeps one work item, and one work unit, per node.
-        fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
-            use crate::kernel::KernelTermNode as K;
-            let from_root = match root.node() {
-                K::IntegerLiteral(_)
-                | K::Variable(_)
-                | K::IntegerOperation { .. }
-                | K::If { .. }
-                | K::Match(_) => true,
-                K::MachineObservation { operand, .. } => {
-                    matches!(
-                        operand.node(),
-                        K::MachineObservationInput { exact: true, .. }
-                    ) || operand.is_shared_machine_operand()
-                }
-                K::Call { .. } => {
-                    root.integer_application().is_some()
-                        && root.captured_machine_application().is_some()
-                }
-                _ => false,
-            };
-            if from_root {
-                Work::IntegerRoot(root)
-            } else {
-                Work::Integer(root.integer_native_compat().expect("Integer root"))
-            }
-        }
-        // An algebraic argument formed from a root is read from that root;
-        // one formed from its old form is interned from it.
-        fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<'_> {
-            match argument.root() {
-                Some(root) => Work::AlgebraicRoot(root),
-                None => Work::Algebraic(argument),
-            }
-        }
-        let mut pending = if let Some(value) = value {
-            vec![Work::Value(value)]
-        } else if let Some(term) = integer {
-            vec![match term {
-                IntegerInput::Native(term) => Work::Integer(term),
-                IntegerInput::Root(root) => integer_work(root),
-            }]
-        } else if let Some((call, head)) = application {
-            vec![Work::Application(call, head)]
-        } else {
-            vec![match algebraic.expect("expression") {
-                AlgebraicOperand::Written(term) => Work::Algebraic(term),
-                AlgebraicOperand::Root(root) => Work::AlgebraicRoot(root),
-            }]
-        };
+    fn intern_expression(&mut self, first: Work<'_>) -> u64 {
+        let mut pending = vec![first];
         // Shared Integer children form a DAG: process each selected node once,
         // including when a source uses the same large child twice.
         let mut integer_values = std::collections::BTreeMap::new();
@@ -853,6 +856,39 @@ impl TermClasses {
                         ),
                         CallInput::Captured(call) => {
                             pending.extend(call.argument_views().rev().map(Work::CallArgument))
+                        }
+                        CallInput::Retained(_, roots, carriers) => {
+                            for (argument, carrier) in roots.iter().zip(carriers).rev() {
+                                match carrier {
+                                    Some(value) => {
+                                        pending.push(Work::Wrap(ArgumentTag::Value(
+                                            value.ty().program_type(),
+                                        )));
+                                        pending.push(Work::CommonMachine(
+                                            value.arithmetic_root(),
+                                            W::native(value.ty()),
+                                        ));
+                                    }
+                                    None => pending.push(Work::RootArgument(
+                                        argument,
+                                        RootArgumentMode::Argument,
+                                    )),
+                                }
+                            }
+                        }
+                        CallInput::WordRoots(_, roots) => {
+                            for root in roots.iter().rev() {
+                                let crate::kernel::KernelType::Program(ty) = root.ty() else {
+                                    unreachable!("word argument")
+                                };
+                                let format = MachineIntegerType::from_program_type(*ty)
+                                    .expect("machine word");
+                                pending.push(Work::Wrap(ArgumentTag::Word(Some(format))));
+                                pending.push(Work::CommonMachine(root, W::native(format)));
+                            }
+                        }
+                        CallInput::Words(_, slots) => {
+                            pending.extend(slots.iter().rev().map(Work::Word))
                         }
                         CallInput::WrittenMachine(_, slots) => {
                             pending.extend(slots.iter().rev().map(|slot| {
@@ -1254,6 +1290,17 @@ impl TermClasses {
                     }
                     continue;
                 }
+                Work::Float(root) => {
+                    self.register_float(root, &mut pending, &mut values);
+                    continue;
+                }
+                Work::RememberFloat(root) => {
+                    self.shared_float_classes.insert(
+                        root.id(),
+                        (root.clone(), *values.last().expect("float value")),
+                    );
+                    continue;
+                }
                 Work::CommonMachine(root, width) => {
                     if let Some((_, class)) = self.shared_machine_classes.get(&(root.id(), width)) {
                         values.push(*class);
@@ -1261,6 +1308,24 @@ impl TermClasses {
                     }
                     // Retain the shared class memo while keeping mixed calls
                     // and their typed arguments on the same worklist.
+                    if let crate::kernel::KernelTermNode::MachineWordCall { name, arguments } =
+                        root.node()
+                    {
+                        pending.push(Work::RememberCommonMachine(root, width));
+                        pending.push(Work::Application(
+                            CallInput::WordRoots(name, arguments),
+                            ResultSort::Word(width),
+                        ));
+                        continue;
+                    }
+                    if let Some((name, slots)) = root.node().written_word_slots() {
+                        pending.push(Work::RememberCommonMachine(root, width));
+                        pending.push(Work::Application(
+                            CallInput::Words(name, slots),
+                            ResultSort::Word(width),
+                        ));
+                        continue;
+                    }
                     let call = match root.node().written_word_slot() {
                         Some(WrittenWordSlot::MixedCall(call)) => {
                             let (name, slots) = call.parts();
@@ -1286,8 +1351,57 @@ impl TermClasses {
                 }
                 Work::RememberCommonMachine(root, width) => {
                     let class = *values.last().expect("registered machine call");
-                    self.shared_machine_classes
-                        .insert((root.id(), width), (root.clone(), class));
+                    self.remember_shared_machine(root, width, class);
+                    continue;
+                }
+                Work::Word(slot) => {
+                    match slot {
+                        WrittenWordSlot::Read(read, _) => {
+                            // A selected read already has a version and a
+                            // decoding. Do not materialize its output slot.
+                            pending.push(Work::Wrap(ArgumentTag::Word(None)));
+                            values.push(self.intern_selected_read(read));
+                            continue;
+                        }
+                        WrittenWordSlot::Float(root) => {
+                            pending.push(Work::Wrap(ArgumentTag::Value(
+                                FloatOperandView::Shared(root).format().program_type(),
+                            )));
+                            pending.push(Work::Float(root));
+                            continue;
+                        }
+                        WrittenWordSlot::Call(call) => {
+                            let (name, slots) = call.parts();
+                            pending.push(Work::Application(
+                                CallInput::Words(name, slots),
+                                ResultSort::UnobservedWord,
+                            ));
+                            continue;
+                        }
+                        WrittenWordSlot::MixedCall(call) => {
+                            let (name, slots) = call.parts();
+                            pending.push(Work::Application(
+                                CallInput::WrittenMachine(name, slots),
+                                ResultSort::UnobservedMixed,
+                            ));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let (format, view) = slot.argument();
+                    let crate::kernel::MachineOperandView::Shared(root) = view;
+                    let width = format
+                        .map(W::native)
+                        .or_else(|| view.root_width())
+                        .or_else(|| {
+                            let crate::kernel::KernelType::Program(ty) = root.ty() else {
+                                return None;
+                            };
+                            MachineIntegerType::from_program_type(*ty).map(W::native)
+                        })
+                        .expect("retained machine argument");
+                    pending.push(Work::Wrap(ArgumentTag::Word(format)));
+                    pending.push(Work::CommonMachine(root, width));
                     continue;
                 }
                 Work::CallArgument(argument) => {
@@ -1401,6 +1515,13 @@ impl TermClasses {
                         pending.push(integer_work(root));
                         continue;
                     }
+                    if let Some(value) = FloatOperandView::from_shared(root) {
+                        pending.push(Work::Wrap(ArgumentTag::Value(
+                            value.format().program_type(),
+                        )));
+                        pending.push(Work::Float(root));
+                        continue;
+                    }
                     match root_call_argument(root) {
                         Some(RootCallArgument::Machine(ty, format, root)) => {
                             pending.push(Work::Wrap(ArgumentTag::Value(ty)));
@@ -1425,8 +1546,9 @@ impl TermClasses {
                                     .expect("root call argument")
                             };
                             match argument {
-                                crate::kernel::program_argument!(value) => values
-                                    .push(self.intern_expression(None, None, Some(&value), None)),
+                                crate::kernel::program_argument!(value) => {
+                                    values.push(self.intern_expression(Work::Value(&value)))
+                                }
                                 A::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
                                     pending.push(Work::Wrap(ArgumentTag::Value(
                                         value.ty().program_type(),
@@ -1455,12 +1577,7 @@ impl TermClasses {
                                         point.as_ref().map(ProgramPoint::congruence_read_key),
                                         element_type,
                                     )));
-                                    values.push(self.intern_expression(
-                                        None,
-                                        None,
-                                        Some(&pointer),
-                                        None,
-                                    ));
+                                    values.push(self.intern_expression(Work::Value(&pointer)));
                                 }
                             }
                         }
@@ -1532,34 +1649,15 @@ impl TermClasses {
                             values.push(node);
                         }
                         K::AlgebraicCall(call) => {
-                            let ty = call.algebraic_type.clone();
-                            let arity = call.arguments.len();
-                            let head =
-                                self.function_head(ResultSort::Algebraic(ty), &call.name, arity);
                             pending.push(Work::RememberAlgebraicRoot(key));
-                            pending.push(Work::Call(head, arity));
-                            for (argument, carrier) in call
-                                .arguments
-                                .iter()
-                                .zip(&call.shared_machine_arguments)
-                                .rev()
-                            {
-                                match carrier {
-                                    Some(value) => {
-                                        pending.push(Work::Wrap(ArgumentTag::Value(
-                                            value.ty().program_type(),
-                                        )));
-                                        pending.push(Work::CommonMachine(
-                                            value.arithmetic_root(),
-                                            W::of_machine_type(value.ty()),
-                                        ));
-                                    }
-                                    None => pending.push(Work::RootArgument(
-                                        argument,
-                                        RootArgumentMode::Argument,
-                                    )),
-                                }
-                            }
+                            pending.push(Work::Application(
+                                CallInput::Retained(
+                                    &call.name,
+                                    &call.arguments,
+                                    &call.shared_machine_arguments,
+                                ),
+                                ResultSort::Algebraic(call.algebraic_type.clone()),
+                            ));
                         }
                         // TODO(M5): a numeric address class read from the
                         // shared address; this exports the address alone.
@@ -1595,6 +1693,13 @@ impl TermClasses {
                 }
                 Work::Value(value) => {
                     let value = value.numeric_value();
+                    if let Some(FloatOperandView::Shared(root)) =
+                        FloatOperandView::from_value(value)
+                    {
+                        pending.push(Work::Wrap(ArgumentTag::Value(value.program_type())));
+                        pending.push(Work::Float(root));
+                        continue;
+                    }
                     if let ProgramValue::Int64(word) = value {
                         pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Int64)));
                         pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
@@ -1895,8 +2000,8 @@ impl TermClasses {
         );
         let bounds = (self.bounds_node(a), self.bounds_node(b));
         let counts = self.count_nodes(a, b);
-        let a = self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None);
-        let b = self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None);
+        let a = self.intern_pointer_argument(a);
+        let b = self.intern_pointer_argument(b);
         self.register_pending_loads();
         let mut pending = PendingUnions::default();
         pending.push(MergeRule::PointerProjection, roots);
@@ -1988,8 +2093,8 @@ impl TermClasses {
         a: &crate::kernel::Pointer,
         b: &crate::kernel::Pointer,
     ) -> bool {
-        let a = self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None);
-        let b = self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None);
+        let a = self.intern_pointer_argument(a);
+        let b = self.intern_pointer_argument(b);
         self.register_pending_loads();
         self.root(a) == self.root(b)
     }
@@ -2040,12 +2145,7 @@ impl TermClasses {
         &mut self,
         value: &crate::kernel::Pointer,
     ) -> crate::kernel::Pointer {
-        let node = self.intern_expression(
-            None,
-            None,
-            Some(&ProgramValue::Pointer(value.clone())),
-            None,
-        );
+        let node = self.intern_pointer_argument(value);
         self.register_pending_loads();
         // Return an actual retained value from the class. Bounds learned
         // through a separate bounds class are checker knowledge, exposed by
@@ -2420,8 +2520,8 @@ impl TermClasses {
         let (kind, left, right) = match pair {
             WrittenPointerEquality::Pointer([a, b]) => (
                 PointerEq,
-                self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None),
-                self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None),
+                self.intern_pointer_argument(a),
+                self.intern_pointer_argument(b),
             ),
             WrittenPointerEquality::Address([a, b]) => (
                 AddressEq,
@@ -2576,7 +2676,7 @@ impl TermClasses {
             return self.algebraic_condition_node(operands.map(AlgebraicOperand::Root));
         }
         if operand.float_predicate().is_some() {
-            return None;
+            return Some(self.float_predicate_node(operand.root()));
         }
         Some(
             operand
@@ -2681,9 +2781,11 @@ impl TermClasses {
             return true;
         }
         if value
-            && condition.equality().is_some()
-            && let Some(Application::Condition(_, left, right)) =
-                self.applications.get(&node).copied()
+            && let Some(Application::Condition(
+                ConditionKind::BoolEq | ConditionKind::FloatIdentity(_),
+                left,
+                right,
+            )) = self.applications.get(&node).copied()
         {
             return self.root(left) == self.root(right);
         }
@@ -2962,7 +3064,9 @@ impl TermClasses {
         self.existing_nested_int32_predicate(ConditionKind::Int32AddOverflow, operands, value)
     }
 
-    /// Use graph-local evidence for already interned opaque numeric atoms.
+    /// The exact producer index serves read-only probes across selected
+    /// spellings. An alias learned inside a call can also prove a new
+    /// application. In that case allow ordinary registration on a miss.
     /// Unknown operand shapes keep the ordinary registration path.
     fn existing_nested_int32_predicate(
         &self,
@@ -2985,7 +3089,12 @@ impl TermClasses {
         let existing_atom = |atom| self.nodes.get(&Node::Int32(MachineAtom(atom))).copied();
         let existing_class = |call: Option<Option<M>>, operand| -> Option<Option<u64>> {
             if let Some(call) = call {
-                return Some(call.and_then(existing_atom));
+                let found =
+                    call.and_then(|call| self.nested_word_classes.get(&MachineAtom(call)).copied());
+                if found.is_none() && self.has_equivalences() {
+                    return None;
+                }
+                return Some(found);
             }
             let V::Shared(root) = operand;
             Some(M::existing_int32_literal(root)?.and_then(existing_atom))
@@ -3196,6 +3305,9 @@ mod root_bool_call_tests {
                 graph.intern_algebraic_operand(AlgebraicOperand::Root(root)),
                 MergeRule::AlgebraicEquality,
             ),
+            KernelType::Program(ty) if KernelFloatType::from_program_type(*ty).is_some() => {
+                (graph.intern_float(root), MergeRule::FloatIdentity)
+            }
             other => panic!("missing test domain {other:?}"),
         }
     }
@@ -3236,6 +3348,88 @@ mod root_bool_call_tests {
     }
 
     #[test]
+    fn float_identity_substitutes_but_ieee_comparison_is_only_a_predicate() {
+        use crate::kernel::{
+            ComparisonOperator as Op, FloatBinaryOperator as B, FloatClassification as Class,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, carrier, sign, nan) in [
+            (
+                KernelFloatType::Float32,
+                MachineIntegerType::UInt32,
+                1u128 << 31,
+                0x7fc00001,
+            ),
+            (
+                KernelFloatType::Float64,
+                MachineIntegerType::UInt64,
+                1u128 << 63,
+                0x7ff8000000000001,
+            ),
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let [x, y, z] = [987_410, 987_411, 987_412]
+                .map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
+            for op in [B::Add, B::Subtract, B::Multiply, B::Divide] {
+                for i in 0..2 {
+                    let [a, b] = [&x, &y].map(|v| {
+                        KernelTerm::float_binary(
+                            format,
+                            op,
+                            if i == 0 {
+                                [v.clone(), z.clone()]
+                            } else {
+                                [z.clone(), v.clone()]
+                            },
+                        )
+                        .unwrap()
+                    });
+                    check_substitution([&x, &y], [&a, &b]);
+                }
+            }
+            let [a, b] = [&x, &y]
+                .map(|v| KernelTerm::float_classify(format, Class::Finite, v.clone()).unwrap());
+            check_substitution([&x, &y], [&a, &b]);
+            let [a, b] = [&x, &y].map(|v| {
+                KernelTerm::numeric_float_convert(
+                    ProgramType::Int32,
+                    format.program_type(),
+                    v.clone(),
+                )
+                .unwrap()
+            });
+            check_substitution([&x, &y], [&a, &b]);
+
+            let mut graph = TermClasses::default();
+            let ieee = |a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::float_compare(format, Op::Equal, [a.clone(), b.clone()]).unwrap()
+            };
+            let identity = |a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::float_identity(format, [a.clone(), b.clone()]).unwrap()
+            };
+            let [zero, negative_zero, nan] =
+                [0, sign, nan].map(|bits| format.written_literal(carrier, bits));
+            graph.admit_float_predicate(&ieee(&zero, &negative_zero), true);
+            assert!(!graph.knows_bool_condition(
+                BooleanOperandView::Shared(&identity(&zero, &negative_zero)),
+                true
+            ));
+            assert!(
+                graph.knows_bool_condition(BooleanOperandView::Shared(&identity(&nan, &nan)), true)
+            );
+            assert!(
+                !graph.knows_bool_condition(BooleanOperandView::Shared(&ieee(&nan, &nan)), true)
+            );
+            graph.admit_float_predicate(&ieee(&x, &z), true);
+            graph.admit_float_predicate(&identity(&x, &y), true);
+            assert!(graph.knows_bool_condition(BooleanOperandView::Shared(&ieee(&y, &z)), true));
+            assert!(
+                !graph.knows_bool_condition(BooleanOperandView::Shared(&identity(&y, &z)), true)
+            );
+        }
+    }
+
+    #[test]
     fn fresh_declaration_substitutes_at_each_mixed_parameter() {
         use crate::kernel::PureFunctionSignature;
         let _session = crate::kernel::VerificationSession::enter();
@@ -3245,6 +3439,7 @@ mod root_bool_call_tests {
             KernelType::Algebraic(mix_type()),
             KernelType::Bool,
             KernelType::Program(ProgramType::UInt64),
+            KernelType::Program(ProgramType::Float32),
         ];
         let arguments: Vec<_> = parameters
             .iter()
@@ -3274,6 +3469,7 @@ mod root_bool_call_tests {
             KernelType::Algebraic(mix_type()),
             KernelType::Program(ProgramType::Int32),
             KernelType::Program(ProgramType::UInt64),
+            KernelType::Program(ProgramType::Float32),
         ] {
             let inputs = [
                 KernelTerm::variable(KernelType::Bool, Variable(987_101)),
@@ -3348,7 +3544,7 @@ mod root_bool_call_tests {
             unreachable!()
         };
         let exports = KernelTermExport::machine_export_count();
-        let id = classes.intern_expression(None, None, Some(&value), None);
+        let id = classes.intern_expression(Work::Value(&value));
         let carrier = classes.intern_shared_machine(byte.operand_root(), W::Bits8);
         let mut tagged = |ty| {
             let tag = classes.intern_node(Node::ArgumentTag(ArgumentTag::Value(ty)));

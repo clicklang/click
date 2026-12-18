@@ -17,6 +17,7 @@ pub(super) enum MergeRule {
     MachineEquality,
     IntegerEquality,
     BoolEquality,
+    FloatIdentity,
     PointerEquality,
     Provenance,
     ReadDomain,
@@ -88,6 +89,7 @@ mod audit {
     #[derive(Clone, Debug, PartialEq, Eq)]
     enum Domain {
         Bits(W),
+        Float(crate::kernel::KernelFloatType),
         Bool,
         Integer,
         Algebraic(AlgebraicType),
@@ -99,6 +101,7 @@ mod audit {
         Provenance,
         Program(ProgramType),
         Tagged(ArgumentTag),
+        Unobserved,
         Footprint,
     }
 
@@ -122,6 +125,30 @@ mod audit {
                 N::BoolConstant(_) | N::BoolVariable(_) | N::Condition(..) => Sort(Bool, 0),
                 N::Guard(_) => Sort(Bool, 0),
                 N::BoolCast(ty) | N::IntegerToMachine(ty) => Sort(Bits(W::native(*ty)), 1),
+                N::Float(head) => {
+                    use super::super::congruence::FloatHead as F;
+                    match head {
+                        F::Bits(format, _) | F::Variable(format, _) | F::Input(format, _) => {
+                            Sort(Float(*format), 0)
+                        }
+                        F::Binary(format, _) => Sort(Float(*format), 2),
+                        F::Negate(format) | F::Read(format, _) => Sort(Float(*format), 1),
+                        F::Classify(_, _) => Sort(Bool, 1),
+                        F::Convert(_, to) => Sort(
+                            if let Some(format) =
+                                crate::kernel::KernelFloatType::from_program_type(*to)
+                            {
+                                Float(format)
+                            } else {
+                                Bits(W::native(
+                                    crate::kernel::MachineIntegerType::from_program_type(*to)
+                                        .expect("numeric target"),
+                                ))
+                            },
+                            1,
+                        ),
+                    }
+                }
                 N::IntegerAtom(_) => Sort(Integer, 0),
                 N::IntegerOperation(op) => Sort(
                     Integer,
@@ -140,8 +167,10 @@ mod audit {
                     use super::super::congruence::ResultSort as R;
                     Sort(
                         match result {
-                            R::Machine(w) => Bits(*w),
+                            R::Machine(w) | R::Word(w) => Bits(*w),
+                            R::UnobservedWord | R::UnobservedMixed => Unobserved,
                             R::Bool => Bool,
+                            R::Float(format) => Float(*format),
                             R::Integer => Integer,
                             R::Algebraic(ty) => Algebraic(ty.clone()),
                             R::PointerAddress => Address,
@@ -222,6 +251,7 @@ mod audit {
                 R::ReadDomain => matches!(a.0, Bounds | Provenance),
                 R::PointerProjection => matches!(a.0, Bounds | Provenance | Bits(W::Bits64)),
                 R::AlgebraicEquality => matches!(a.0, Algebraic(_)),
+                R::FloatIdentity => matches!(a.0, Float(_)),
                 R::IntegerEquality | R::IntegerIdentity => matches!(a.0, Integer),
                 R::SameBasePredicate | R::BoolEquality => matches!(a.0, Bool),
                 R::BoolCast => matches!(a.0, Bool | Bits(_)),

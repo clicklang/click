@@ -2636,7 +2636,10 @@ impl EqualityGraph {
         }
         let view = condition.producer_view();
         if view.float_predicate().is_some() {
-            return false;
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.admit_float_predicate(view.root(), value);
+            state.close(Vec::new());
+            return true;
         }
         if let Some(operands) = view.algebraic_equality_operands() {
             if value {

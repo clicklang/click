@@ -678,6 +678,7 @@ struct NodeKeyData {
     machine_reads: bool,
     conditional_machine_rewrites: bool,
     machine_conditionals: bool,
+    contains_bool_cast: bool,
     machine_folds: bool,
     machine_matches: bool,
     plain_machine_without_binders: bool,
@@ -1236,6 +1237,8 @@ impl NodeKey {
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
             _ => OnceLock::from(machine::constant_reading(&node)),
         };
+        let contains_bool_cast = matches!(&node, KernelTermNode::BoolCast { .. })
+            || node.operands().iter().any(KernelTerm::contains_bool_cast);
         let mentions_binder = matches!(&node, KernelTermNode::Variable(variable) if variable.is_binder())
             || payload_mentions_binder(&node)
             || node.operands().iter().any(KernelTerm::mentions_binder);
@@ -1281,6 +1284,7 @@ impl NodeKey {
             machine_reads,
             conditional_machine_rewrites,
             machine_conditionals,
+            contains_bool_cast,
             machine_folds,
             machine_matches,
             plain_machine_without_binders,
@@ -1874,6 +1878,12 @@ impl KernelTerm {
 
     pub(crate) fn has_conditional_machine_rewrites(&self) -> bool {
         self.0.key.0.conditional_machine_rewrites
+    }
+
+    /// A Boolean-to-word conversion can import predicate truth into a
+    /// scalar equation. Cited rewriting must select its evidence accordingly.
+    pub(in crate::kernel) fn contains_bool_cast(&self) -> bool {
+        self.0.key.0.contains_bool_cast
     }
 
     pub(crate) fn has_machine_conditionals(&self) -> bool {

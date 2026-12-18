@@ -222,6 +222,7 @@ enum Node {
     // The callee has one identity at its result sort and arity. The
     // argument applications retain the individual parameter domains.
     Function(congruence::ResultSort, Arc<str>, usize),
+    Float(congruence::FloatHead),
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
@@ -443,7 +444,11 @@ pub(super) struct TermClasses {
     // after union; callers use root(), and persistent clones isolate branches.
     shared_machine_classes:
         PersistentMap<(u64, crate::kernel::CarrierWidth), (crate::kernel::KernelTerm, u64)>,
+    // Exact word identities let cold queries share an admitted application
+    // across written read points without registering a second producer.
+    nested_word_classes: PersistentMap<MachineAtom, u64>,
     shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    shared_float_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     /// Classes of algebraic values interned from their roots, by storage
     /// key: equal values reach one class without walking their roots again.
     /// Bucketed by fingerprint; keys compare by equality, which is pointer

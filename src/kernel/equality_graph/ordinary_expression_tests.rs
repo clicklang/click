@@ -110,20 +110,19 @@ fn unary_operations() -> Vec<(U, bool, bool)> {
     }
     ops
 }
-/// The width of two sides when either is an 8- or 16-bit value, which is
-/// equated at its own width.
-fn narrow_width(a: &KernelTerm, b: &KernelTerm) -> Option<W> {
+/// Carriers outside the public 32-bit and 64-bit query helpers.
+fn explicit_width(a: &KernelTerm, b: &KernelTerm) -> Option<W> {
     let width = |term: &KernelTerm| {
         let crate::kernel::KernelType::Program(program) = term.ty() else {
             return None;
         };
         let format = M::from_program_type(*program)?;
-        matches!(format.bits(), 8 | 16).then(|| W::native(format))
+        matches!(format.bits(), 8 | 16 | 128).then(|| W::native(format))
     };
     width(a).or_else(|| width(b))
 }
 fn equal(graph: &EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) -> bool {
-    if let Some(width) = narrow_width(a, b) {
+    if let Some(width) = explicit_width(a, b) {
         let mut state = graph.state.lock().expect("equality graph");
         let [a, b] = state
             .terms
@@ -137,7 +136,7 @@ fn equal(graph: &EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) -> b
     }
 }
 fn merge(graph: &mut EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) {
-    if let Some(width) = narrow_width(a, b) {
+    if let Some(width) = explicit_width(a, b) {
         let mut state = graph.state.lock().expect("equality graph");
         state
             .terms
@@ -164,6 +163,8 @@ fn every_integer_operator_propagates_early_and_late_aliases() {
             M::UInt32,
             M::Int64,
             M::UInt64,
+            M::Int128,
+            M::UInt128,
         ] {
             for op in [
                 Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight, BitwiseAnd,
@@ -175,6 +176,7 @@ fn every_integer_operator_propagates_early_and_late_aliases() {
                 let right_formats: &[M] = match (op.is_shift(), f.bits()) {
                     (true, 8 | 16) => &[M::Int32],
                     (true, 64) => &[M::Int32, M::UInt32, M::Int64, M::UInt64],
+                    (true, 128) => &[M::UInt32, M::UInt128],
                     _ => std::slice::from_ref(&f),
                 };
                 for &right in right_formats {
@@ -492,5 +494,50 @@ fn equal_low_bits_do_not_identify_shift_counts_or_results() {
     assert!(!equal(&graph, &x, &y, true));
     assert!(!equal(&graph, &a, &b, true));
     merge(&mut graph, &x, &y, true);
+    assert!(equal(&graph, &a, &b, true));
+}
+
+#[test]
+fn bit_operations_share_signedness_only_when_the_result_is_sign_free() {
+    use MachineBinaryOp::*;
+    let _session = crate::kernel::VerificationSession::enter();
+    for [signed, unsigned] in [
+        [M::Int32, M::UInt32],
+        [M::Int64, M::UInt64],
+        [M::Int128, M::UInt128],
+    ] {
+        let graph = EqualityGraph::default();
+        for op in [
+            Add, Subtract, Multiply, BitwiseAnd, BitwiseOr, BitwiseXor, ShiftLeft, Divide,
+            Remainder, ShiftRight,
+        ] {
+            let [a, b] = [signed, unsigned]
+                .map(|format| binary(format, op, word(format, 941_010), word(format, 941_011)));
+            assert_eq!(
+                equal(&graph, &a, &b, signed.bits() == 64),
+                !matches!(op, Divide | Remainder | ShiftRight),
+                "{signed:?} {op:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsized_calls_use_the_arguments_own_width_even_under_wider_observation() {
+    use crate::kernel::WrittenWordSlot;
+    let _session = crate::kernel::VerificationSession::enter();
+    let [x, y] = [942_110, 942_111].map(|v| word(M::Int32, v));
+    let [a, b] = [&x, &y].map(|v| {
+        KernelTerm::written_word_call(
+            M::UInt64,
+            "witness".into(),
+            [WrittenWordSlot::rewritten_argument(v.clone()).unwrap()],
+        )
+    });
+    let mut graph = EqualityGraph::default();
+    assert!(!equal(&graph, &a, &b, true));
+    merge(&mut graph, &x, &y, true);
+    assert!(!equal(&graph, &a, &b, true));
+    merge(&mut graph, &x, &y, false);
     assert!(equal(&graph, &a, &b, true));
 }

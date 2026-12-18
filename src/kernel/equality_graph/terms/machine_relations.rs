@@ -132,12 +132,11 @@ impl CastSource {
     /// Whether an operator of `format` computes the bits this conversion
     /// reads.
     fn reads_operator(self, format: OperatorFormat) -> bool {
-        match (self, format) {
-            (Self::Format(source), OperatorFormat::Word32) => source.bits() == 32,
-            (Self::Format(source), OperatorFormat::Format(format)) => source == format,
-            (Self::Word64, OperatorFormat::Format(format)) => format.bits() == 64,
-            (Self::Word64, OperatorFormat::Word32) => false,
-        }
+        self.bits()
+            == match format {
+                OperatorFormat::Word32 => 32,
+                OperatorFormat::Format(format) => format.bits(),
+            }
     }
 
     /// Whether this conversion reads a value of `format` as that value,
@@ -746,6 +745,24 @@ impl TermClasses {
         self.fired_machine_relations = self
             .fired_machine_relations
             .with_value((operator, operator));
+        self.promote_at(operator, format, op, left, right, pending);
+        // Both signed and unsigned narrow left shifts compute the same
+        // bits, but their promoted operands use different extensions. A
+        // symbolic count cannot use R-dist to recover the second spelling.
+        if op == SignFree::ShiftLeft && !format.is_signed() {
+            self.promote_at(operator, format.signed_of_width(), op, left, right, pending);
+        }
+    }
+
+    fn promote_at(
+        &mut self,
+        operator: u64,
+        format: MachineIntegerType,
+        op: SignFree,
+        left: u64,
+        right: Option<u64>,
+        pending: &mut PendingUnions,
+    ) {
         crate::instrumentation::record_deterministic_work(1);
         let widen = |classes: &mut Self, value: u64| {
             let value = classes.root(value);
@@ -898,54 +915,29 @@ impl TermClasses {
         right: Option<u64>,
     ) -> Option<u64> {
         use crate::kernel::CarrierWidth as W;
-        let node = match (format, op, right) {
-            (OperatorFormat::Word32, SignFree::Not, None) => {
-                Node::Int32Unary(Int32Unary::Not, left)
+        let format = match format {
+            OperatorFormat::Word32 => MachineIntegerType::Int32,
+            OperatorFormat::Format(format) => format,
+        };
+        let width = W::native(format);
+        if let Some(right) = right {
+            if op == SignFree::ShiftLeft && format.bits() > 32 {
+                // A promoted 32-bit count cannot be silently widened.
+                return None;
             }
-            (OperatorFormat::Word32, SignFree::Add, Some(right)) => Node::Int32Add(left, right),
-            (OperatorFormat::Word32, SignFree::Xor, Some(right)) => {
-                Node::Int32Binary(Int32Binary::BitwiseXor, left, right)
-            }
-            (OperatorFormat::Word32, op, Some(right)) => Node::Int32Binary(
-                Int32Binary::Other(MachineIntegerType::Int32, op.binary()?),
-                left,
-                right,
-            ),
-            (OperatorFormat::Format(format), SignFree::Not, None) => {
-                let width = W::of_machine_type(format);
-                let head = self.intern_node(Node::MachineUnary(
-                    U::Machine(format, MachineUnaryOp::BitwiseNot),
-                    width,
-                ));
-                Node::Apply(head, left)
-            }
-            (OperatorFormat::Format(MachineIntegerType::UInt64), op, Some(right))
-                if op != SignFree::ShiftLeft =>
-            {
-                let op = match op {
-                    SignFree::Add => UInt64Binary::Add,
-                    SignFree::Subtract => UInt64Binary::Subtract,
-                    SignFree::Multiply => UInt64Binary::Multiply,
-                    SignFree::And => UInt64Binary::And,
-                    SignFree::Or => UInt64Binary::Or,
-                    SignFree::Xor => UInt64Binary::Xor,
-                    SignFree::ShiftLeft | SignFree::Not => return None,
-                };
-                Node::UInt64Binary(op, left, right)
-            }
-            (OperatorFormat::Format(format), op, Some(right)) => {
-                // Do not invent a count conversion for a wider shift.
-                if op == SignFree::ShiftLeft && format.bits() > 32 {
-                    return None;
-                }
-                let head = self.intern_node(Node::MachineBinary(
-                    B::Machine(format, op.binary()?),
-                    W::of_machine_type(format),
-                ));
-                let partial = self.intern_node(Node::Apply(head, left));
-                Node::Apply(partial, right)
-            }
-            _ => return None,
+            return Some(self.intern_binary_operation(format, op.binary()?, width, left, right));
+        }
+        if op != SignFree::Not {
+            return None;
+        }
+        let node = if width == W::Bits32 {
+            Node::Int32Unary(Int32Unary::Not, left)
+        } else {
+            let head = self.intern_node(Node::MachineUnary(
+                U::Machine(format, MachineUnaryOp::BitwiseNot),
+                width,
+            ));
+            Node::Apply(head, left)
         };
         Some(self.intern_node(node))
     }

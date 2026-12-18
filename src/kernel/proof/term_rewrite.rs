@@ -8665,7 +8665,18 @@ impl<'a> TermRewrite<'a> {
         if relation != CompareRelation::Equal {
             return None;
         }
-        let graph = self.equality_graph?;
+        // C1 can give an unresolved cast its numeric constant from guard
+        // truth. Under explicit citations that truth must come from the
+        // selected premises, including for a cast nested under arithmetic.
+        let graph = if let Some(selected) = self.cited_conditions
+            && operands
+                .iter()
+                .any(|operand| operand.root().contains_bool_cast())
+        {
+            selected
+        } else {
+            self.equality_graph?
+        };
         let known = match format {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                 graph.are_int32_equal(operands[0], operands[1])
