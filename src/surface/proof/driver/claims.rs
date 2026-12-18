@@ -467,7 +467,7 @@ struct ReturnCursor<'r> {
 #[derive(Clone, Default)]
 pub(in crate::surface::proof) struct ReturnPrefix<'a> {
     pub(in crate::surface::proof) opened:
-        crate::persistent::PersistentMap<usize, OpenResourceRestoration>,
+        crate::persistent::PersistentMap<usize, ReturnScopeEvidence>,
     pub(in crate::surface::proof) joins:
         crate::persistent::PersistentMap<usize, SurfacePathSelector>,
     pub(in crate::surface::proof) end: Option<Proof<'a>>,
@@ -484,8 +484,11 @@ thread_local! {
 #[derive(Default)]
 pub(in crate::surface::proof) struct ReturnCoverage {
     pub(in crate::surface::proof) haves: BTreeMap<usize, super::proof_object::PreparedReturnHave>,
-    pub(in crate::surface::proof) bindings:
-        BTreeMap<usize, Arc<super::proof_object::PreparedReturnBinding>>,
+    pub(in crate::surface::proof) steps:
+        BTreeMap<usize, Arc<super::proof_object::PreparedReturnStep>>,
+    // A scope's entry and restoration have the same source occurrence.
+    pub(in crate::surface::proof) restorations:
+        BTreeMap<usize, Arc<super::proof_object::PreparedReturnStep>>,
     pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
@@ -571,7 +574,7 @@ fn interpret_return_arm<'a>(
             if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                 binds_locals |= deferred_value_binders(tactic).next().is_some();
             }
-            if coverage.bindings.contains_key(&child.source_index)
+            if coverage.steps.contains_key(&child.source_index)
                 || coverage.haves.contains_key(&child.source_index)
             {
                 return Ok(false);
@@ -617,7 +620,13 @@ fn interpret_return_arm<'a>(
                 ..
             } = &child.tactic
             {
-                let (opened, restoration) = state.open_outcome_resource_scope(resource)?;
+                let (opened, restoration) = match coverage.steps.get(&child.source_index) {
+                    Some(checked) => (
+                        checked.resume(state.clone(), child)?.0,
+                        checked.restoration(),
+                    ),
+                    None => state.open_outcome_resource_scope(resource)?,
+                };
                 let mut slots = Vec::with_capacity(paths.len());
                 for path in paths.iter_mut() {
                     slots.push(path.choices.len());
@@ -630,7 +639,13 @@ fn interpret_return_arm<'a>(
                     });
                 }
                 scopes.push((state.surface_local_scope(), restoration.clone(), slots));
-                prefix.opened.insert(child.source_index, restoration);
+                prefix.opened.insert(
+                    child.source_index,
+                    ReturnScopeEvidence {
+                        restoration,
+                        closed: None,
+                    },
+                );
                 return Ok(ArmResult::continuing((opened, prefix), ()));
             }
             if let PostExecutionTactic::CloseOpen {
@@ -640,7 +655,22 @@ fn interpret_return_arm<'a>(
             } = &child.tactic
             {
                 let (locals, restoration, slots) = scopes.pop().expect("entered return scope");
-                let (closed, tail) = state.close_return_scope(resource, &restoration)?;
+                let (closed, tail) = match coverage.restorations.get(&child.source_index) {
+                    Some(checked) => {
+                        let (closed, tail) = checked.resume(state, child)?;
+                        (closed, Some(tail))
+                    }
+                    None => state.close_return_scope(resource, &restoration)?,
+                };
+                prefix.opened.insert(
+                    child.source_index,
+                    ReturnScopeEvidence {
+                        restoration,
+                        closed: Some(Arc::new(tail.clone().unwrap_or_else(|| {
+                            ProofCertificate::from_validated_steps(Vec::new())
+                        }))),
+                    },
+                );
                 for (path, slot) in paths.iter_mut().zip(slots) {
                     if let Some(tail) = &tail {
                         path.body.extend_from_slice(tail.steps());
@@ -648,7 +678,7 @@ fn interpret_return_arm<'a>(
                     path.choices[slot].scope_end = Some(SurfaceScopeEnd {
                         step_offset: path.body.len(),
                         nested_choices: path.choices.len() - slot - 1,
-                        binds_locals: false,
+                        keep_scope: false,
                         finishes: false,
                     });
                 }
@@ -681,7 +711,7 @@ fn interpret_return_arm<'a>(
                 return interpret_return_split(state, child, paths, &prefix, coverage, prefixes)?
                     .try_map_state(|next| Ok((next, prefix)));
             }
-            let (next, certificate) = match coverage.bindings.get(&child.source_index) {
+            let (next, certificate) = match coverage.steps.get(&child.source_index) {
                 Some(binding) => binding.resume(state, child)?,
                 None => {
                     check_return_operation(state, child, coverage.haves.get(&child.source_index))?
@@ -807,6 +837,10 @@ fn interpret_return_split<'a>(
         _ => return Err(root.step_error("missing logical split at return")),
     };
     let width = written.len();
+    // A joined split's continuation belongs outside the arms even if
+    // neither arm binds names. Moving a fold into each arm can change
+    // the resource state at the join.
+    let shared = cursors.len() > 1;
     let mut groups: Vec<Vec<_>> = (0..width).map(|_| Vec::new()).collect();
     for cursor in cursors {
         let mut node = step;
@@ -903,7 +937,7 @@ fn interpret_return_split<'a>(
                     path.choices[slot].scope_end = Some(SurfaceScopeEnd {
                         step_offset: path.body.len(),
                         nested_choices: path.choices.len() - slot - 1,
-                        binds_locals,
+                        keep_scope: binds_locals || shared,
                         finishes: false,
                     });
                 }
@@ -1143,7 +1177,7 @@ fn next_checked_post_execution_tactic<'a>(
                 let arm_end = SurfaceScopeEnd {
                     step_offset: surface_tactics.len(),
                     nested_choices: choices.len() - choice - 1,
-                    binds_locals: locals.checked_bindings != bindings_before_arm,
+                    keep_scope: locals.checked_bindings != bindings_before_arm,
                     finishes,
                 };
                 choices[choice].scope_end = Some(arm_end);
@@ -1175,7 +1209,7 @@ fn next_checked_post_execution_tactic<'a>(
                 choices[choice].scope_end = Some(SurfaceScopeEnd {
                     step_offset: surface_tactics.len(),
                     nested_choices: choices.len() - choice - 1,
-                    binds_locals: true,
+                    keep_scope: true,
                     finishes,
                 });
                 continue;
@@ -1594,7 +1628,7 @@ fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
             SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
         ) || choice
             .scope_end
-            .is_some_and(|end| end.binds_locals || end.finishes)
+            .is_some_and(|end| end.keep_scope || end.finishes)
     })
 }
 
@@ -6000,12 +6034,22 @@ pub(super) fn finish_ordered_proof<'a>(
                             }
                             PostExecutionTactic::Open { resource, .. } => {
                                 let evolving = required_outcome(&outcome_proof)?;
-                                let (opened, restoration) =
+                                let (opened, scope) =
                                     match evolving.checked_return_open(*source_index) {
-                                        Some(template) => (evolving.clone(), template),
-                                        None => evolving.open_outcome_resource_scope(resource)?,
+                                        Some(scope) => (evolving.clone(), scope),
+                                        None => {
+                                            let (opened, restoration) =
+                                                evolving.open_outcome_resource_scope(resource)?;
+                                            (
+                                                opened,
+                                                ReturnScopeEvidence {
+                                                    restoration,
+                                                    closed: None,
+                                                },
+                                            )
+                                        }
                                     };
-                                outcome_open_scopes.push((restoration, surface_post_choices.len()));
+                                outcome_open_scopes.push((scope, surface_post_choices.len()));
                                 surface_post_choices.push(SurfacePathChoice {
                                     occurrence: *source_index,
                                     selector: SurfacePathSelector::Open(Arc::clone(resource)),
@@ -6029,7 +6073,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 emit_fold,
                             } => {
                                 let outcome_scope;
-                                let (restoration, scope_choice) =
+                                let (restoration, scope_choice, checked_tail) =
                                     if let Some(restoration) = restoration {
                                         if let OpenTarget::Composite(ResourceClause::Named {
                                             binding,
@@ -6038,31 +6082,37 @@ pub(super) fn finish_ordered_proof<'a>(
                                         {
                                             named_open_templates.remove(&binding.instance()?);
                                         }
-                                        (restoration, None)
+                                        (restoration, None, None)
                                     } else {
                                         let (template, choice) = outcome_open_scopes.pop().expect(
                                             "a deferred outcome scope closes after it opens",
                                         );
-                                        outcome_scope = template;
-                                        (&outcome_scope, Some(choice))
+                                        outcome_scope = template.restoration;
+                                        (&outcome_scope, Some(choice), template.closed)
                                     };
                                 let evolving = outcome_proof.take().ok_or_else(|| ClickError::new(
                                     format!("`{proof_label}` path {path_index}: resource scope has no outcome Proof")
                                 ))?;
                                 let named =
                                     matches!(restoration, OpenResourceRestoration::Named(_));
-                                let already_restored =
-                                    if let OpenResourceRestoration::Named(instance) = restoration {
-                                        evolving.holds_open_instance(instance)?
-                                    } else {
-                                        false
-                                    };
+                                let already_restored = if checked_tail.is_some() {
+                                    true
+                                } else if let OpenResourceRestoration::Named(instance) = restoration
+                                {
+                                    evolving.holds_open_instance(instance)?
+                                } else {
+                                    false
+                                };
+                                let finishes = scope_choice.is_some_and(|choice| {
+                                    choice < deferred_locals.choices_at_finish
+                                });
                                 let (closed, tail) = if already_restored {
-                                    (evolving, None)
+                                    (evolving, checked_tail.map(Arc::unwrap_or_clone))
                                 } else {
                                     evolving.driver().close_scope_with_body_fact_proof(
                                         resource,
                                         restoration,
+                                        finishes,
                                         &|proof| {
                                             proof.close_outcome_resource_scope(
                                                 resource,
@@ -6084,16 +6134,12 @@ pub(super) fn finish_ordered_proof<'a>(
                                 if let Some(choice) = scope_choice {
                                     if let Some(tail) = tail {
                                         path_surface_post_tactics.extend(tail.to_proof_tactics());
-                                    }
-                                    let finishes = choice < deferred_locals.choices_at_finish;
-                                    // A private contract proof is printed inside the arm,
-                                    // before the lexical end of `with`. Show the checked
-                                    // restoration there so its resource claims can replay.
-                                    if finishes
+                                    } else if finishes
                                         && named
                                         && !already_restored
                                         && let OpenTarget::Composite(resource) = resource
                                     {
+                                        // A fold without obligations has no attached proof.
                                         path_surface_post_tactics
                                             .push(ProofTactic::FoldResource(resource.clone()));
                                     }
@@ -6101,7 +6147,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                         step_offset: path_surface_post_tactics.len(),
                                         nested_choices: surface_post_choices.len() - choice - 1,
                                         finishes,
-                                        binds_locals: false,
+                                        keep_scope: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);
                                 } else if *emit_fold {

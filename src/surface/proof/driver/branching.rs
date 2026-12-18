@@ -718,11 +718,11 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                 SequenceEvent::End((), false) => {
                     return Ok(ArmResult::continuing(Some(cursor), last));
                 }
-                _ => unreachable!("partitions have no interface or restoration steps"),
+                SequenceEvent::Restore(step, scope) => (step, scope),
+                SequenceEvent::Interface(..) => unreachable!("partitions have no interface"),
             };
-            if let Some((body, _)) = scope_body(step) {
-                cursor.enter(body, scope, None, None);
-                return Ok(ArmResult::continuing(Some(cursor), last));
+            if let Some((body, close)) = scope_body(step) {
+                cursor.open(Some(body), scope.clone(), close);
             }
             match classify(domain, step, &scope, !prefix.is_empty())? {
                 PartitionStep::Skip => {}

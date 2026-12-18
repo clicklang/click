@@ -1197,9 +1197,13 @@ struct PreparedOpening {
     opening: crate::kernel::proof::CheckedOpening,
 }
 
-enum BindingEvidence {
+enum ReturnStepKind {
     Obtain(PreparedOpening),
-    Unfold(Arc<OutcomeProofData>),
+    Resource,
+    Open {
+        restoration: OpenResourceRestoration,
+        outer: PersistentBinderMap<SyntaxTerm>,
+    },
 }
 
 #[derive(Clone)]
@@ -1207,19 +1211,23 @@ struct PartitionBinding {
     scope: Option<usize>,
     // The saved state already contains the path facts up to this offset.
     next_fact: usize,
-    checked: Arc<PreparedReturnBinding>,
+    checked: Arc<PreparedReturnStep>,
 }
 
 /// The partitioner needs the binding to lower the fork. The arm consumes
 /// the same checked evidence in its own lexical and resource scope.
-pub(in crate::surface::proof) struct PreparedReturnBinding {
+pub(in crate::surface::proof) struct PreparedReturnStep {
     state: KernelProofHandle,
     delta: Vec<Proposition>,
     certificate: ProofCertificate,
-    evidence: BindingEvidence,
+    evidence: ReturnStepKind,
 }
-impl PreparedReturnBinding {
-    fn check(entry: Proof<'_>, step: &DeferredPostExecutionTactic) -> Result<Self, ClickError> {
+impl PreparedReturnStep {
+    fn check(
+        entry: Proof<'_>,
+        step: &DeferredPostExecutionTactic,
+        opening: Option<&Self>,
+    ) -> Result<Self, ClickError> {
         let (checked, certificate, evidence) =
             if let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic {
                 let prepared = entry.prepare_opening(binding)?;
@@ -1232,20 +1240,38 @@ impl PreparedReturnBinding {
                 (
                     entry.with_kernel_state(state),
                     certificate,
-                    BindingEvidence::Obtain(prepared),
+                    ReturnStepKind::Obtain(prepared),
+                )
+            } else if let PostExecutionTactic::Open { resource, .. } = &step.tactic {
+                let (opened, restoration) = entry.open_outcome_resource_scope(resource)?;
+                (
+                    opened,
+                    ProofCertificate::from_validated_steps(Vec::new()),
+                    ReturnStepKind::Open {
+                        restoration,
+                        outer: entry.surface_local_scope(),
+                    },
+                )
+            } else if let PostExecutionTactic::CloseOpen { resource, .. } = &step.tactic {
+                let Some(ReturnStepKind::Open { restoration, outer }) =
+                    opening.map(|open| &open.evidence)
+                else {
+                    return Err(entry.step_error("return scope lost its opening"));
+                };
+                let (closed, tail) = entry.close_return_scope(resource, restoration)?;
+                (
+                    closed.with_surface_local_scope(outer),
+                    tail.unwrap_or_else(|| ProofCertificate::from_validated_steps(Vec::new())),
+                    ReturnStepKind::Resource,
                 )
             } else {
-                let before = entry
-                    .focused_outcome_data()
-                    .ok_or_else(|| entry.step_error("unfold requires a focused outcome"))?
-                    .clone();
                 let (checked, certificate) =
                     crate::surface::proof::claim_proofs::check_return_operation(
                         entry.clone(),
                         step,
                         None,
                     )?;
-                (checked, certificate, BindingEvidence::Unfold(before))
+                (checked, certificate, ReturnStepKind::Resource)
             };
         let delta = checked
             .facts()
@@ -1259,13 +1285,20 @@ impl PreparedReturnBinding {
         })
     }
 
+    pub(in crate::surface::proof) fn restoration(&self) -> OpenResourceRestoration {
+        let ReturnStepKind::Open { restoration, .. } = &self.evidence else {
+            unreachable!("scope entry has an opening")
+        };
+        restoration.clone()
+    }
+
     pub(in crate::surface::proof) fn resume<'a>(
         &self,
         arm: Proof<'a>,
         step: &DeferredPostExecutionTactic,
     ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
         match &self.evidence {
-            BindingEvidence::Obtain(prepared) => {
+            ReturnStepKind::Obtain(prepared) => {
                 let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic
                 else {
                     unreachable!("opening belongs to its source occurrence")
@@ -1274,17 +1307,7 @@ impl PreparedReturnBinding {
                     arm.publish_checked_transition(arm.attach_opening(binding, prepared)?)?;
                 return Ok((arm.with_kernel_state(state), self.certificate.clone()));
             }
-            BindingEvidence::Unfold(before) => {
-                if !arm.focused_outcome_data().is_some_and(|data| {
-                    data.core
-                        .state
-                        .resources()
-                        .shares_storage_with(before.core.state.resources())
-                }) {
-                    return Err(arm
-                        .step_error("the resources available to unfold changed before the split"));
-                }
-            }
+            ReturnStepKind::Open { .. } | ReturnStepKind::Resource => {}
         }
         let end = arm.with_kernel_state(self.state.clone());
         let facts = self.delta.iter().fold(arm.facts().clone(), |facts, fact| {
@@ -1327,7 +1350,7 @@ struct ExecutionBranchDecisions {
     /// Binary splits use 0 for then and 1 for else. Matches use written order.
     return_sites: PersistentSequence<(usize, usize)>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
-    opened_scopes: PersistentMap<usize, OpenResourceRestoration>,
+    opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
     // Only lives during descent. Cleared before a leaf is published.

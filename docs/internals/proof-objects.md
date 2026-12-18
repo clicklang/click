@@ -487,17 +487,25 @@ the outcome checker at its own source position. The next goal-directed
 step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
 
-A returned `with` is a lexical scope. During partitioning, the sequence
-stack enters its body without introducing a new goal. A nested `finish()`
-therefore leaves the same join it would outside the scope. During checking,
-the stack runs the restoration when the scope ends. A departing path inherits
-the checked prefix and the restoration for each open resource, then unwinds
-those scopes from innermost to outermost. Only continuing arms contribute
-facts to the join.
+A returned `with` is a lexical scope. Both partitioning and arm checking
+use the sequence stack to enter the body and register its restoration.
+The scope introduces no goal, so a nested `finish()` leaves the same join
+it would outside the scope.
+
+When a fork needs a prefix, the partitioner checks resource operations in
+source order. Inside `with(r)`, a binding from `unfold(s)` therefore sees
+`r` open. A later fork outside the scope sees the restored resources and
+enclosing names. The ordered arm checker uses the retained transitions
+at their source occurrences. Entry and restoration share an occurrence
+but have separate records. Trailing operations stay with the arm checker.
+
+A departing path inherits the checked prefix and the restoration for each
+open resource, then unwinds those scopes from innermost to outermost.
+Only continuing arms contribute facts to the join.
 
 A `have` between two splits can depend on facts established at the first
-join. When the second split already has coverage, leave that proof for the
-ordered checker, which sees those facts.
+join. Leave it for the ordered checker unless the partitioner needs it
+for coverage or to advance through a binding or resource scope.
 
 If a split reads a local witness, the partitioner advances the pending
 prefix through its binding before lowering the split. The ordered arm

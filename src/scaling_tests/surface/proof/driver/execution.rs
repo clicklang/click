@@ -854,3 +854,58 @@ fn each_enclosing_scope_runs_its_continuation_once() {
     }).count();
     assert_eq!(visits, 3);
 }
+
+/// Successive scopes must release their witness names and restore both
+/// resources before the next fork. Each written opening occurs once.
+#[test]
+fn returned_scope_partitions_reuse_each_opening() {
+    use crate::surface::{
+        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+    };
+    let sources = [("pick.c", "int pick(int *p, int *q, int z) { return 5; }")];
+    let mut previous = None;
+    for size in [2, 4, 8] {
+        let body = (0..size)
+            .map(|i| {
+                format!(
+                    r#"
+                with(r) {{
+                    let {{ x: k }} = unfold(s);
+                    if k == {i} {{}} else {{}}
+                    fold(s);
+                }}"#
+                )
+            })
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "pick.c";
+            resource slot(p: int32*) {{
+                field x: int32;
+                owns p[0..1];
+                fact p[0] == x;
+            }}
+            int32 pick(int32* p, int32* q, int32 z) {{
+                owns r: slot(p);
+                owns s: slot(q);
+                ensures result == 5;
+            }} by {{
+                step();
+                if z == 0 {{ {body} }} else {{}}
+                close();
+            }}"#
+        );
+        let expanded =
+            expand_c_claim_source(&source, &sources, "pick", ContractProofClaim::Grouped)
+                .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(expanded.matches("with(r)").count(), size, "{expanded}");
+        assert_eq!(expanded.matches("unfold(s)").count(), size, "{expanded}");
+        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
+            without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        });
+        checked.unwrap_or_else(|error| panic!("{}", error.report()));
+        if let Some(before) = previous {
+            assert!(work <= 3 * before, "size {size}: {before} -> {work}");
+        }
+        previous = Some(work);
+    }
+}
