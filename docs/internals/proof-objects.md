@@ -487,8 +487,11 @@ the outcome checker at its own source position. The next goal-directed
 step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
 
-A split checked locally inside a returned `with` block uses the same arm
-interpreter. Its operations contribute one inline certificate, including
+Inside a returned `with` block, `if`, `cases` and `match` use the same arm
+interpreter even when every step is propositional. The sequence frame
+identifies an embedded scope. Its splits see the resources exposed by
+opening the scope. This also works when the block starts during execution
+and a step inside it returns. A local split contributes one inline certificate, including
 any proof of an `ensuring` fact before or after a resource operation.
 Only continuing arms check resource restoration and contribute facts to
 the join. The enclosing scope still checks its own restoration on exit.

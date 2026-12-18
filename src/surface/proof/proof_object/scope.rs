@@ -29,33 +29,8 @@ fn spell_resource_clause(resource: &ResourceClause, message: &str) -> String {
     }
 }
 
-/// Give the internal binary pieces of a wide `cases` the same interface,
-/// so certificate printing flattens them back to the written arm list.
-fn retain_return_join_interface(step: &mut ProofStep, assertions: &[ProofAssertion]) -> bool {
-    match step {
-        ProofStep::Cases {
-            ensuring,
-            left_proof,
-            ..
-        } => {
-            *ensuring = Some(assertions.to_vec());
-            if let [inner @ ProofStep::Cases { .. }] = left_proof.steps_mut().as_mut_slice() {
-                retain_return_join_interface(inner, assertions);
-            }
-        }
-        ProofStep::If { ensuring, .. } | ProofStep::Match { ensuring, .. } => {
-            *ensuring = Some(assertions.to_vec());
-        }
-        _ => return false,
-    }
-    true
-}
-
-struct JoinFacts<'a> {
+struct JoinFacts {
     common: Vec<(Proposition, SyntaxProposition)>,
-    // A complete return-state partition retains the interface on its split.
-    // An arm of an open split retains just the checked interface proof body.
-    return_interface: Option<&'a [ProofAssertion]>,
 }
 
 impl<'a> Proof<'a> {
@@ -674,21 +649,6 @@ impl<'a> ProofScope<'a> {
         self.join_inner(None)
     }
 
-    /// Finish the proposition proof that checked a return join. It retains
-    /// the written split and its checked arm certificates for replay.
-    pub(in crate::surface::proof) fn join_return_interface(
-        mut self,
-        body: Proof<'a>,
-        assertions: &[ProofAssertion],
-        common: Vec<(Proposition, SyntaxProposition)>,
-    ) -> Result<Proof<'a>, ClickError> {
-        self.body = body;
-        self.join_inner(Some(JoinFacts {
-            common,
-            return_interface: Some(assertions),
-        }))
-    }
-
     pub(in crate::surface::proof) fn join_proposition_interface_arm(
         mut self,
         body: Proof<'a>,
@@ -696,10 +656,7 @@ impl<'a> ProofScope<'a> {
     ) -> Result<Proof<'a>, ClickError> {
         body.certificate_since(&self.body.checkpoint())?;
         self.body = body;
-        self.join_inner(Some(JoinFacts {
-            common,
-            return_interface: None,
-        }))
+        self.join_inner(Some(JoinFacts { common }))
     }
 
     /// Leave the interface goal at `finish()`. The arm keeps its checked
@@ -809,7 +766,7 @@ impl<'a> ProofScope<'a> {
         Ok(())
     }
 
-    fn join_inner(self, returned: Option<JoinFacts<'_>>) -> Result<Proof<'a>, ClickError> {
+    fn join_inner(self, returned: Option<JoinFacts>) -> Result<Proof<'a>, ClickError> {
         // A loop entry goal joins only the body its scope proved. The guards
         // `begin_loop_entry_goal` removed were already facts, and the entry
         // judgment for declaration i lists every earlier declaration as a
@@ -827,7 +784,7 @@ impl<'a> ProofScope<'a> {
                         .root
                         .step_error("cannot close `have`: nested proof is incomplete"));
                 }
-                let mut body = self.body.certificate();
+                let body = self.body.certificate();
                 let mut facts = self.root.facts().clone();
                 facts = facts.with_kernel_checked_have(kernel.clone());
                 let mut checked_facts = vec![kernel.clone()];
@@ -855,34 +812,7 @@ impl<'a> ProofScope<'a> {
                     }
                 }
                 let mut node = self.root.node.clone();
-                if let Some(join) = &returned
-                    && (join.return_interface.is_none()
-                        || !shared_spellings.is_empty()
-                        || (join
-                            .return_interface
-                            .is_some_and(|assertions| !assertions.is_empty())
-                            && matches!(body.steps().last(), Some(ProofStep::Match { .. }))))
-                {
-                    if let Some(assertions) = join.return_interface {
-                        let Some(split) = body.steps_mut().last_mut() else {
-                            return Err(self.root.step_error("return join lost its checked split"));
-                        };
-                        // A bare join was checked as a proof of true. Its
-                        // successful arms close that goal. Retain the checked
-                        // proposition so their closers still have a goal.
-                        let goal;
-                        let assertions = if assertions.is_empty() {
-                            goal = [ProofAssertion::Fact(proposition.clone())];
-                            &goal[..]
-                        } else {
-                            assertions
-                        };
-                        if !retain_return_join_interface(split, assertions) {
-                            return Err(self
-                                .root
-                                .step_error("return join expected a checked split"));
-                        }
-                    }
+                if returned.is_some() {
                     for step in body.into_steps() {
                         node = ProofNode::step_child(
                             &node,

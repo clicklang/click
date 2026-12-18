@@ -129,7 +129,7 @@ struct OutcomePartitioner<'a> {
         &PureFactStore,
         &OutcomeEvidence,
         OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
+    ) -> Result<(Proposition, ProofCertificate), ClickError>,
     emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence, OutcomeVisit),
 }
 
@@ -345,9 +345,7 @@ impl OutcomeBlock<'_, '_> {
         Ok(match &step.tactic {
             PostExecutionTactic::Leaf(ProofTactic::Finish) => PartitionStep::Finish,
             _ if step.reads_deferred_binding => PartitionStep::Skip,
-            PostExecutionTactic::Have(_) | PostExecutionTactic::ReturnJoin { .. } => {
-                PartitionStep::Defer
-            }
+            PostExecutionTactic::Have(_) => PartitionStep::Defer,
             PostExecutionTactic::If { .. }
             | PostExecutionTactic::Match {
                 exclusions: None, ..
@@ -408,19 +406,18 @@ impl OutcomeBlock<'_, '_> {
             if evidence.checked_haves.contains_key(&occurrence) {
                 continue;
             }
-            let (have, _) = source.tactic.have().expect("deferred fact");
+            let have = source.tactic.have().expect("deferred fact");
             let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
-            let (kernel, checked, common) =
+            let (kernel, checked) =
                 (partitioner.prove)(&have.proposition, Some(source), query, evidence, bindings)?;
             evidence
                 .surface_propositions
                 .record_lowering(&have.proposition, &kernel)?;
             evidence.checked_haves.insert(occurrence, Arc::new(checked));
-            for fact in std::iter::once(kernel).chain(common) {
-                facts.push(fact.clone());
-                *authority = authority.with_kernel_checked_fact(fact.clone());
-                *query = query.with_kernel_checked_fact(fact);
-            }
+            let fact = kernel;
+            facts.push(fact.clone());
+            *authority = authority.with_kernel_checked_fact(fact.clone());
+            *query = query.with_kernel_checked_fact(fact);
         }
         Ok(())
     }
@@ -781,7 +778,7 @@ fn prepare_outcome_coverage(
     let mut proved_query = None;
     let authority = if node.disjunction && existing_partition.is_none() {
         let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-        let (kernel, have, _) =
+        let (kernel, have) =
             (partitioner.prove)(node.condition, None, query, outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
@@ -3302,7 +3299,6 @@ mod outcome_case_tests {
                     condition: condition.clone(),
                     disjunction: false,
                     execution_route: None,
-                    local_join: false,
                     ensuring: None,
                     then_tactics,
                     else_tactics,

@@ -5,6 +5,7 @@ The surviving arm can unfold and refold the child and check its interface.
 
 ```c filename=with_decided_match.c
 int32 read_tag(void) { return 7; }
+int32 nested(int32 x) { return 7; }
 ```
 
 ```click
@@ -33,6 +34,31 @@ int32 read_tag() {
             },
         }
         have r.child.model == Model::Here(7) by close();
+    }
+    close();
+}
+
+int32 nested(int32 x) {
+    owns r: outer();
+    ensures result == 7;
+} by {
+    step();
+    if x == 0 {
+        with(r) {
+            observe(r.child);
+            match r.child.model ensuring { fact result == 7; } {
+                Model::Missing => { close(); },
+                Model::Here(value) => {
+                    unfold(r.child);
+                    fold(r.child);
+                    have value == 7 by close();
+                },
+            }
+            have r.child.model == Model::Here(7) by close();
+        }
+    } else {
+        finish();
+        close();
     }
     close();
 }
