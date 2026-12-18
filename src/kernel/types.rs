@@ -8,13 +8,12 @@ mod datatype;
 pub use datatype::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
 };
+mod names;
+pub use names::TypeParameterName;
 mod domains;
 pub use domains::{KernelType, Sort};
 
-use super::{
-    CallbackSignature, KernelFloatType, MachineIntegerType, ProgramType, SliceElement,
-    TypeParameterName,
-};
+use super::{CallbackSignature, KernelFloatType, MachineIntegerType, ProgramType, SliceElement};
 
 /// A structural view, never a replacement for the original identity.
 /// In particular the source spelling of plain char lives on PointerArray.
