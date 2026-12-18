@@ -158,14 +158,27 @@ datatype and variant. Conditional applications put their guard first,
 then the two arms. Captured applications, roots and written word slots
 supply inputs to the same worklist.
 
-For example, take a fresh function `f` with a pointer parameter. A
-term `f(if c then p else q)` has one argument even when neither branch
+For example, take a fresh function `f` with a pointer parameter. The
+term `f(if c { p } else { q })` has one argument even when neither branch
 has been selected. The argument key retains the guard and both typed
 producers. Knowing `p == r` justifies replacing `p` by `r` in this call.
 The guard remains undecided. A reader that requires one live pointer
 still needs a selection. The graph admits Boolean call facts through the
-same operand reader used on replay. An Integer call's exact identity can
-be read from its arguments without materializing a native application.
+same operand reader used on replay. The [Integer view](../src/kernel/primitives/integer_node.rs)
+borrows the callee and its typed arguments. A compatibility reader can
+request a written application when every slot has a native descriptor.
+If that conversion fails, the graph still has the complete application.
+Dependency collectors can visit the guard and both branches. Splitting
+those dependencies never changes the call’s arity or identity.
+
+The [rewrite matcher](../src/kernel/proof/machine_source_match.rs) compares
+two direct machine calls by observation type, declared result and exact
+application identity. It uses the same key when a call is nested in an
+expression. A call declared at `int32` can also be read at `uint32`.
+That reading keeps its original declaration. For a direct call and an
+arithmetic expression the heads alone settle the comparison. Written
+slots and observation wrappers can hide a call, so the matcher opens
+those representations before deciding.
 
 ### 3. Machine values and observations
 
@@ -321,7 +334,12 @@ milestones. Keep the existing gate budget.
 ### Measured work
 
 The [shared fold](../src/scaling_tests/kernel/equality_graph/terms/congruence/substitution_tests.rs)
-uses the previous body twice at every level. Only one free input changes.
+uses the previous body twice at every level. In one test the free input
+appears inside the shared expression. In the other it is the displacement
+of a pointer whose width is the shared expression. Merging the offsets
+leaves that width unchanged. The
+[rewrite test](../src/scaling_tests/kernel/proof/machine_source_match/tests.rs)
+compares a call with a sum of increasing depth, in both orders.
 The [shift and read tests](../src/scaling_tests/kernel/equality_graph/terms/shared_machine/tests.rs)
 vary the number of parent applications and intervening writes separately.
 These are deterministic work counts in the test configuration. The tests
@@ -332,6 +350,10 @@ bound growth so that small changes to instrumentation remain possible.
 | Register two shared folds | 295 | 967 | 3,655 |
 | Merge their free inputs | 490 | 1,834 | 7,210 |
 | Look up a registered fold | 2 | 2 | 2 |
+| Register two folds with a shared pointer width | 306 | 786 | 2,706 |
+| Merge their free offsets | 103 | 103 | 103 |
+| Look up a registered fold with that width | 1 | 1 | 1 |
+| Distinguish a call from an arithmetic expression | 1 | 1 | 1 |
 | Merge the counts of paired shifts | 215 | 839 | 3,335 |
 | Merge two unrelated variables in the same graph | 11 | 11 | 11 |
 | Look up a registered shift pair | 2 | 2 | 2 |
