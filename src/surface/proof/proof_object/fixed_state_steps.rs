@@ -684,9 +684,7 @@ fn partition_outcome_if(
             value: true,
         },
     };
-    let decided = |fact: &Proposition| {
-        crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(query.assumptions(), fact)
-    };
+    let mut decided = crate::kernel::proof::fact_reasoning::branch_fact_lookup(query.assumptions());
     // A case the path's facts already decide selects its arm. For `cases`
     // that is a disjunct the facts establish.
     let known = if decided(&cases[0]) {
@@ -3024,16 +3022,10 @@ impl<'a> Proof<'a> {
         let negative =
             self.lower_surface_proposition(&negative_surface, "post-execution `if` negation")?;
         let assumptions = self.facts().assumptions();
-        let positive_holds = self.facts().contains(&positive)
-            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                assumptions,
-                &positive,
-            );
+        let mut decided = crate::kernel::proof::fact_reasoning::branch_fact_lookup(assumptions);
+        let positive_holds = self.facts().contains(&positive) || decided(&positive);
         let negative_holds = self.facts().contains(&negative)
-            || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                assumptions,
-                &negative,
-            )
+            || decided(&negative)
             || fact_conflicts_with_assumptions(&positive, assumptions);
         match (positive_holds, negative_holds) {
             (true, false) => Ok(true),
