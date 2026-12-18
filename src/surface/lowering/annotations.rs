@@ -5083,13 +5083,13 @@ fn spec_integer_to_term(
 ) -> Option<crate::kernel::SharedIntegerTerm> {
     match expression {
         crate::kernel::SpecIntegerExpression::Term(term) => Some(term.shared().clone()),
-        crate::kernel::SpecIntegerExpression::PureFunctionApplication { name, arguments } => Some(
+        crate::kernel::SpecIntegerExpression::PureFunctionApplication { call } => Some(
             crate::kernel::IntegerTerm::PureFunctionApplication(
                 // An Integer application is one of a function declared at
                 // `Integer`, as the expression's variant records.
                 crate::kernel::SharedPureApplication::intern_declared(
-                    name.clone(),
-                    arguments
+                    call.name().to_owned(),
+                    call.arguments()
                         .iter()
                         .map(spec_argument_to_pure_term)
                         .collect::<Option<Vec<_>>>()?,
@@ -7110,20 +7110,50 @@ impl AnnotationLowerer<'_> {
         Ok(algebraic_type)
     }
 
-    /// Lower the arguments of an application elaboration typed: an Integer
-    /// argument from its Surface, any other as its parameter's type reads
-    /// its Syntax.
-    pub(super) fn lower_click_function_surface_arguments(
+    /// Select the monomorphized declaration before lowering its operands.
+    /// An array parameter has an element type and a separate point of read.
+    /// A scalar pointer argument keeps the declaration's object class.
+    pub(super) fn lower_click_function_call(
         &mut self,
         definition: &ClickFunctionDefinition,
         arguments: &[crate::surface::SurfaceArgument],
         environment: &SpecElaborationContext,
-    ) -> Result<Vec<crate::kernel::SpecPureFunctionArgument>, String> {
-        definition
+    ) -> Result<crate::kernel::SpecPureCall, String> {
+        use crate::kernel::{KernelType as K, PureFunctionSignature};
+        let value_type = |lowerer: &mut Self, ty: &ClickType| -> Result<K, String> {
+            match ty {
+                ClickType::Integer => Ok(K::Integer),
+                ClickType::Algebraic(app) => {
+                    Ok(K::Algebraic(lowerer.cached_algebraic_kernel_type(app)?))
+                }
+                _ => ty
+                    .interface_type()
+                    .map(|t| K::Program(t.to_kernel_type()))
+                    .ok_or_else(|| {
+                        format!(
+                            "unresolved value type in pure function `{}`",
+                            definition.name()
+                        )
+                    }),
+            }
+        };
+        let parameters = definition
             .parameters()
             .iter()
-            .zip(arguments)
-            .map(|(parameter, argument)| match argument {
+            .map(|p| {
+                let ty = p.click_type();
+                if let Some(element) = ty.interface_type().and_then(click_array_element_type) {
+                    return Ok(K::ArrayRef(element));
+                }
+                value_type(self, ty)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let result = value_type(self, definition.return_type())?;
+        let function =
+            PureFunctionSignature::new(definition.name().to_owned(), parameters, result)?;
+        function.bind_arguments(arguments.iter().enumerate().map(|(index, argument)| {
+            let parameter = &definition.parameters()[index];
+            match argument {
                 crate::surface::SurfaceArgument::Integer(argument) => Ok(object_pointer_argument(
                     parameter,
                     crate::kernel::SpecPureFunctionArgument::Integer(
@@ -7175,8 +7205,8 @@ impl AnnotationLowerer<'_> {
                         native_parameter_argument(parameter, value),
                     ))
                 }
-            })
-            .collect()
+            }
+        }))
     }
 
     /// Lower one argument at its parameter's type.
@@ -8416,18 +8446,14 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    /// The C-valued application of the pure function `definition`, at its
-    /// `result_type`, to lowered arguments.
+    /// Add the selected declaration's pointer evidence to a program call.
     pub(super) fn native_function_application(
         &self,
         definition: &ClickFunctionDefinition,
-        result_type: InterfaceType,
-        arguments: Vec<crate::kernel::SpecPureFunctionArgument>,
+        call: crate::kernel::SpecPureCall,
     ) -> SpecExpression {
         SpecExpression::PureFunctionApplication {
-            name: definition.name().to_string(),
-            arguments,
-            result_type: result_type.to_kernel_type(),
+            call,
             pointer_result: self
                 .spec_definitions
                 .functions
@@ -8791,29 +8817,22 @@ fn bound_value_pointee_type(value: &SpecExpression) -> Option<ProgramType> {
 
 fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> {
     let program_type = match expression {
-        SpecExpression::ResourceField { program_type, .. } => *program_type,
         SpecExpression::Value(value) => {
             return Some(generics::click_type_from_stored_value(value.retained()));
         }
         SpecExpression::PureFunctionApplication {
-            result_type,
-            result_object_class: Some(class),
+            result_object_class,
             ..
         } => {
-            return Some(ClickType::from_object_pointer_class(
-                generics::interface_type_from_program_type(*result_type),
-                class,
-            ));
+            let ty = expression.declared_program_type()?;
+            if let Some(class) = result_object_class {
+                return Some(ClickType::from_object_pointer_class(
+                    generics::interface_type_from_program_type(ty),
+                    class,
+                ));
+            }
+            ty
         }
-        SpecExpression::PureFunctionApplication { result_type, .. }
-        | SpecExpression::AggregateFieldValue {
-            value_type: result_type,
-            ..
-        }
-        | SpecExpression::MemoryLoad {
-            value_type: result_type,
-            ..
-        } => *result_type,
         SpecExpression::LoopEntryState(inner) => {
             return spec_expression_click_type(inner);
         }
@@ -8824,8 +8843,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
             return spec_expression_click_type(body);
         }
         SpecExpression::PointerOffset { .. } => ProgramType::VoidPointer,
-        SpecExpression::Cast(_, ty) | SpecExpression::PointerCoercion(_, ty) => *ty,
-        _ => return None,
+        _ => expression.declared_program_type()?,
     };
     Some(ClickType::Program(
         generics::interface_type_from_program_type(program_type),
@@ -8915,14 +8933,17 @@ mod integer_source_quantifier_tests {
                 )),
             );
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
-            name: "captured_array_value".to_string(),
-            arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                point: Some(SpecPoint::At(crate::kernel::ProgramPoint::of_memory(
-                    &memory,
-                ))),
-                pointer: SpecExpression::value(ProgramValue::pointer(Address::null())),
-                element_type: ProgramType::Int32,
-            }],
+            call: crate::kernel::SpecPureCall::fixture(
+                "captured_array_value".to_string(),
+                crate::kernel::KernelType::Integer,
+                vec![SpecPureFunctionArgument::ArrayRef {
+                    point: Some(SpecPoint::At(crate::kernel::ProgramPoint::of_memory(
+                        &memory,
+                    ))),
+                    pointer: SpecExpression::value(ProgramValue::pointer(Address::null())),
+                    element_type: ProgramType::Int32,
+                }],
+            ),
         };
         let captured_from_machine_load =
             SpecIntegerExpression::FromMachine(Box::new(SpecExpression::MemoryLoad {
@@ -9310,32 +9331,17 @@ fn object_pointer_argument(
     }
 }
 
-/// The Integer application of the pure function `name` to lowered
-/// arguments: a shared term when every argument is one.
+/// A call with immediate Integer arguments can use its value producer
+/// directly. Other arguments keep their selected signature until evaluation.
 pub(super) fn integer_function_application(
-    name: &str,
-    arguments: Vec<crate::kernel::SpecPureFunctionArgument>,
+    call: crate::kernel::SpecPureCall,
 ) -> crate::kernel::SpecIntegerExpression {
     use crate::kernel::SpecIntegerExpression;
-    if let Some(arguments) = arguments
-        .iter()
-        .map(spec_argument_to_pure_term)
-        .collect::<Option<Vec<_>>>()
-    {
-        return SpecIntegerExpression::Term(
-            crate::kernel::IntegerTerm::PureFunctionApplication(
-                crate::kernel::SharedPureApplication::intern_declared(
-                    name.to_string(),
-                    arguments,
-                    crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
-                ),
-            )
-            .into(),
-        );
-    }
-    SpecIntegerExpression::PureFunctionApplication {
-        name: name.to_string(),
-        arguments,
+    let expression = SpecIntegerExpression::PureFunctionApplication { call };
+    if let Some(term) = spec_integer_to_term(&expression) {
+        SpecIntegerExpression::Term(term.into())
+    } else {
+        expression
     }
 }
 

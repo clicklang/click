@@ -4,7 +4,7 @@ use super::*;
 fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let calls = ["guard", "first", "second"]
-        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+        .map(|name| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]));
     let [guard, first, second] = calls
         .each_ref()
         .map(|call| StoredConditionTerm::from_root(call.clone()).unwrap());

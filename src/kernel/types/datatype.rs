@@ -686,6 +686,18 @@ mod tests {
         let a = new(CScalarClass::Long);
         let b = new(CScalarClass::LongLong);
         assert_eq!(a, b);
+        let signature = |ty| {
+            crate::kernel::PureFunctionSignature::new(
+                "select".into(),
+                vec![],
+                crate::kernel::KernelType::Algebraic(ty),
+            )
+            .unwrap()
+        };
+        let first = signature(a.clone());
+        let second = signature(b.clone());
+        assert_ne!(first, second);
+        assert_eq!(first, signature(a.clone()));
         let left = TypeParameterName::of(&a);
         let right = TypeParameterName::of(&b);
         assert_ne!(left, right);

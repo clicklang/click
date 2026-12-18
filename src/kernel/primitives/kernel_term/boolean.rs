@@ -763,9 +763,9 @@ impl KernelTerm {
     ) -> Result<Self, E> {
         self.map_boolean_call_tree(leaf, |original, children| {
             Ok(match original.node() {
-                KernelTermNode::Call { name, .. } => {
-                    Self::checked_call(KernelType::Bool, name.clone(), children)
-                }
+                KernelTermNode::Call { .. } => original
+                    .with_call_arguments(children)
+                    .expect("type-preserving Boolean substitution"),
                 KernelTermNode::If { .. } => Self::boolean_if_raw([
                     children[0].clone(),
                     children[1].clone(),

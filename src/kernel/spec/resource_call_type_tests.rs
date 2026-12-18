@@ -14,16 +14,19 @@ fn value(index: u64) -> ProgramValue {
 fn clause(value: ProgramValue) -> SpecProposition {
     SpecProposition::Comparison {
         left: SpecExpression::PureFunctionApplication {
-            name: "typed".into(),
-            result_type: ProgramType::Int32,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "typed".into(),
+                crate::kernel::KernelType::Program(ProgramType::Int32),
+                vec![SpecPureFunctionArgument::ObjectPointer {
+                    argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::value(
+                        value,
+                    ))),
+                    object_class: class(),
+                }],
+                crate::kernel::ProgramType::Int32Pointer,
+            ),
             pointer_result: None,
             result_object_class: None,
-            arguments: vec![SpecPureFunctionArgument::ObjectPointer {
-                argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::value(
-                    value,
-                ))),
-                object_class: class(),
-            }],
         },
         operator: ComparisonOperator::Equal,
         right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(1)),

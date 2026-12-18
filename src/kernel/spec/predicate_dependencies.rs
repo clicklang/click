@@ -140,9 +140,11 @@ mod tests {
     fn opaque_pure_calls_observe_only_explicit_resource_arguments() {
         for (argument, expected) in [(literal(), false), (count(), true)] {
             let body = SpecProposition::Defined(SpecExpression::PureFunctionApplication {
-                name: "identity".into(),
-                arguments: vec![SpecPureFunctionArgument::Value(argument)],
-                result_type: ProgramType::Int32,
+                call: crate::kernel::SpecPureCall::fixture(
+                    "identity".into(),
+                    crate::kernel::KernelType::Program(ProgramType::Int32),
+                    vec![SpecPureFunctionArgument::Value(argument)],
+                ),
                 pointer_result: None,
                 result_object_class: None,
             });

@@ -2926,7 +2926,7 @@ mod shared_atomic_premise_tests {
         for condition in [
             written.clone(),
             written,
-            StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
+            StoredConditionTerm::from_root(crate::kernel::KernelTerm::fixture_call(
                 crate::kernel::KernelType::Bool,
                 "selected_call".into(),
                 vec![],

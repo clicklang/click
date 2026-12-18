@@ -61,7 +61,7 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = crate::kernel::eval::ConditionValueScope::enter();
     let calls = ["left_guard", "right_guard"]
-        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+        .map(|name| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]));
     let [left, right] = calls.each_ref().map(|call| {
         let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
         Box::new(ProgramExpression::value(ProgramValue::of_stored_bool(

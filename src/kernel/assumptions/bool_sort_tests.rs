@@ -34,7 +34,7 @@ pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
 fn unfolding_equation(name: &str, id: u64, body: impl Into<StoredConditionTerm>) -> Proposition {
     use crate::kernel::{KernelTerm, KernelType};
     let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
-    let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![argument]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![argument]);
     let equality = KernelTerm::boolean_equal_raw([call, body.into().kernel_operand()]);
     Proposition::condition_is(StoredConditionTerm::from_root(equality).unwrap(), true)
 }
@@ -241,7 +241,7 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
     use crate::kernel::{BooleanOperandView, KernelTerm, KernelType};
     let _session = VerificationSession::enter();
     let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(39));
-    let call = KernelTerm::checked_call(KernelType::Bool, "indexed".into(), vec![argument]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "indexed".into(), vec![argument]);
     let literal = KernelTerm::boolean_literal(true);
     let written_call = applied("indexed", 39);
     for polarity in [true, false] {
@@ -304,7 +304,7 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
     let argument = import.boolean_call_operand(PureFunctionArgument::from(crate::kernel::float32(
         read(&hidden),
     )));
-    let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "contains_read".into(), vec![argument]);
     let comparison =
         KernelTerm::float_classify(format, FloatClassification::Finite, read(&visible)).unwrap();
     let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
@@ -330,7 +330,7 @@ fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() 
     use super::observation_comparisons::PropositionKey;
     use crate::kernel::{KernelTerm, KernelType};
     let _session = VerificationSession::enter();
-    let call = KernelTerm::checked_call(KernelType::Bool, "exact_call".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "exact_call".into(), vec![]);
     let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
     let fact = Proposition::condition_is(stored, true);
     let mut context = PureFactContext::new();
@@ -354,7 +354,7 @@ fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
     for truth in [false, true] {
         let name = if truth { "admit_yes" } else { "admit_no" };
         let arg = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(597));
-        let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![arg]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![arg]);
         let condition = StoredConditionTerm::from_root(call.clone()).unwrap();
         let source = Proposition::condition_is(condition.clone(), truth);
         let mut context = PureFactContext::new().assume_proposition(source.clone());

@@ -3359,11 +3359,13 @@ fn assert_statement_reserves_application_integer_argument(
 fn statement_reservations_cover_integer_arguments_of_machine_applications() {
     let held = Variable(ExecutionBudget::KERNEL_VARIABLE_BASE);
     let call = SpecExpression::PureFunctionApplication {
-        name: "f".into(),
-        arguments: vec![SpecPureFunctionArgument::Integer(
-            SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
-        )],
-        result_type: ProgramType::Int32,
+        call: crate::kernel::SpecPureCall::fixture(
+            "f".into(),
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            vec![SpecPureFunctionArgument::Integer(
+                SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
+            )],
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -3386,10 +3388,13 @@ fn statement_reservations_cover_integer_arguments_of_algebraic_applications() {
     let call = SpecAlgebraicExpression {
         algebraic_type: ty.clone(),
         node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-            name: "g".into(),
-            arguments: vec![SpecPureFunctionArgument::Integer(
-                SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
-            )],
+            call: crate::kernel::SpecPureCall::fixture(
+                "g".into(),
+                crate::kernel::KernelType::Algebraic(ty.clone()),
+                vec![SpecPureFunctionArgument::Integer(
+                    SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
+                )],
+            ),
         },
     };
     assert_statement_reserves_application_integer_argument(

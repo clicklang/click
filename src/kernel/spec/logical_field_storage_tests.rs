@@ -121,7 +121,7 @@ fn stored_boolean_calls_keep_integer_scope_without_materializing_the_guard() {
 
     let _session = VerificationSession::enter();
     let variable = Variable(10993509);
-    let call = KernelTerm::checked_call(KernelType::Bool, "integer_scope_guard".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "integer_scope_guard".into(), vec![]);
     let literal = KernelTerm::boolean_literal(true);
     let guard = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
     let field = StoredConditionTerm::from_root(guard.clone()).unwrap();

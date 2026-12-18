@@ -25,13 +25,15 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     let later = ExecutionState::new().begin_function_entry_memory();
     let observe = |state: &ExecutionState, pointer, element_type| {
         let call = SpecExpression::PureFunctionApplication {
-            name: "width".into(),
-            arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                point: Some(SpecPoint::Current),
-                pointer,
-                element_type,
-            }],
-            result_type: ProgramType::UInt64,
+            call: crate::kernel::SpecPureCall::fixture(
+                "width".into(),
+                crate::kernel::KernelType::Program(ProgramType::UInt64),
+                vec![SpecPureFunctionArgument::ArrayRef {
+                    point: Some(SpecPoint::Current),
+                    pointer,
+                    element_type,
+                }],
+            ),
             pointer_result: None,
             result_object_class: None,
         };

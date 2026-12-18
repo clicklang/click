@@ -11,8 +11,8 @@ pub use super::types::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, ProgramType, ScalarPointee, SliceElement, Sort, TypeApplication,
-    TypeParameterName,
+    Pointee, PointerArrayElement, ProgramType, PureFunctionSignature, ScalarPointee, SliceElement,
+    Sort, SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -3729,9 +3729,7 @@ pub enum SpecExpression {
         body: Box<SpecExpression>,
     },
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
-        result_type: ProgramType,
+        call: SpecPureCall,
         pointer_result: Option<Arc<PurePointerResult>>,
         /// The class of the object a pointer result designates, from the
         /// function's declared return type (`design/effective-types.md`).
@@ -3946,8 +3944,7 @@ pub enum SpecIntegerExpression {
     /// are evaluated for facts and definedness, while the call remains a
     /// symbolic application until an explicit unfold step.
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
+        call: SpecPureCall,
     },
     AlgebraicMatch {
         scrutinee: Box<SpecAlgebraicExpression>,
@@ -4016,8 +4013,7 @@ pub enum SpecAlgebraicExpressionNode {
         arms: Vec<SpecAlgebraicResultMatchArm>,
     },
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
+        call: SpecPureCall,
     },
     If {
         condition: Box<SpecProposition>,
@@ -8286,6 +8282,11 @@ pub enum ExecutionLimit {
     /// phase binds it.
     LoopIterationsUnbound,
     UnsupportedPureFunctionResult(ProgramType),
+    PureFunctionArity {
+        expected: usize,
+        actual: usize,
+    },
+    PureFunctionArgumentType(usize),
     /// Stage 5 (`design/machine-integers.md`, decision D2): a `Bool`
     /// compared with an integer. `Bool` has no integer value.
     BoolComparedWithInteger,
@@ -8399,6 +8400,10 @@ impl ExecutionLimit {
             Self::Paths => "no single evaluation path".to_string(),
             Self::LoopIterationsUnbound => {
                 "`iterations` outside a loop phase that binds its pass count".to_string()
+            }
+            Self::PureFunctionArity {expected,actual} => format!("pure function expects {expected} arguments, got {actual}"),
+            Self::PureFunctionArgumentType(position) => {
+                format!("pure function argument {position} has the wrong type")
             }
             Self::UnsupportedPureFunctionResult(result_type) => {
                 format!("unsupported pure-function result type {result_type:?}")

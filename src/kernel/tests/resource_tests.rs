@@ -1826,8 +1826,11 @@ fn resource_instance_projections_use_owned_current_or_explicit_entry_state() {
     let application = |at_entry| SpecAlgebraicExpression {
         algebraic_type: ty.clone(),
         node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-            name: "symbolic_model_function".into(),
-            arguments: vec![SpecPureFunctionArgument::Algebraic(projection(at_entry))],
+            call: crate::kernel::SpecPureCall::fixture(
+                "symbolic_model_function".into(),
+                crate::kernel::KernelType::Algebraic(ty.clone()),
+                vec![SpecPureFunctionArgument::Algebraic(projection(at_entry))],
+            ),
         },
     };
     let application_claim = SpecProposition::AlgebraicComparison {

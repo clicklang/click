@@ -392,7 +392,7 @@ fn boolean_match_casts_and_conditionals_keep_typed_operands() {
 fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(7031);
-    let bool_call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+    let bool_call = KernelTerm::fixture_call(KernelType::Bool, "guard".into(), vec![]);
     for bodies in [
         [
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x8000_0000)),
@@ -587,10 +587,13 @@ fn resource_initializer_capture_keeps_unknowns_and_calls_symbolic() {
         .unwrap();
         assert_eq!(captured.node, AlgebraicTermNode::Variable(Variable(41)));
         let call = SpecAlgebraicExpression {
-            algebraic_type: ty,
+            algebraic_type: ty.clone(),
             node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                name: "identity".into(),
-                arguments: vec![SpecPureFunctionArgument::Algebraic(variable)],
+                call: crate::kernel::SpecPureCall::fixture(
+                    "identity".into(),
+                    crate::kernel::KernelType::Algebraic(ty.clone()),
+                    vec![SpecPureFunctionArgument::Algebraic(variable)],
+                ),
             },
         };
         let captured = capture_spec_algebraic_value(
@@ -897,15 +900,24 @@ fn match_on_known_constructor_keeps_the_written_match() {
 
 #[test]
 fn pure_pointer_result_preserves_type_and_unsupported_results_are_explicit() {
-    for result_type in [
-        ProgramType::Int32Pointer,
-        ProgramType::VoidPointer,
-        ProgramType::Void,
-    ] {
+    // A missing result is refused at the declaration, before application.
+    let error = crate::kernel::PureFunctionSignature::new(
+        "select".into(),
+        vec![],
+        crate::kernel::KernelType::Program(ProgramType::Void),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("invalid result type") && error.contains("Void"),
+        "{error}"
+    );
+    for result_type in [ProgramType::Int32Pointer, ProgramType::VoidPointer] {
         let expression = SpecExpression::PureFunctionApplication {
-            name: "select".into(),
-            arguments: vec![],
-            result_type,
+            call: crate::kernel::SpecPureCall::fixture(
+                "select".into(),
+                crate::kernel::KernelType::Program(result_type),
+                vec![],
+            ),
             pointer_result: None,
             result_object_class: Some(crate::kernel::effective_type::CAccessClass::Struct(
                 crate::kernel::effective_type::CStructClass::opaque("node"),
@@ -918,48 +930,40 @@ fn pure_pointer_result_preserves_type_and_unsupported_results_are_explicit() {
             &PureFactContext::new(),
             &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
         );
-        if result_type == ProgramType::Void {
-            assert!(matches!(
-                result,
-                Err(ExecutionLimit::UnsupportedPureFunctionResult(
-                    ProgramType::Void
-                ))
-            ));
-        } else {
-            let paths = result.expect("a pointer-valued pure call has one opaque result");
-            assert_eq!(paths.len(), 1);
-            assert_eq!(paths[0].value.program_type(), result_type);
-            // The declared return type's class reaches the pointer result.
-            let crate::kernel::ProgramValue::Pointer(pointer) =
-                &paths[0].value.clone().into_native()
-            else {
-                panic!("a pointer result");
-            };
-            assert_eq!(
-                pointer.object_class().map(|class| class.spelling()),
-                Some("struct node".to_string())
-            );
-            let ProgramValue::Pointer(pointer) = &paths[0].value.clone().into_native() else {
-                panic!("lost pointer sort")
-            };
-            assert!(matches!(
-                pointer.base,
-                AddressBase::PureFunctionApplication(_)
-            ));
-            assert!(paths[0].facts.is_empty());
-            assert!(paths[0].obligations.is_empty());
-        }
+        let paths = result.expect("a pointer-valued pure call has one opaque result");
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].value.program_type(), result_type);
+        // The declared return type's class reaches the pointer result.
+        let crate::kernel::ProgramValue::Pointer(pointer) = &paths[0].value.clone().into_native()
+        else {
+            panic!("a pointer result");
+        };
+        assert_eq!(
+            pointer.object_class().map(|class| class.spelling()),
+            Some("struct node".to_string())
+        );
+        let ProgramValue::Pointer(pointer) = &paths[0].value.clone().into_native() else {
+            panic!("lost pointer sort")
+        };
+        assert!(matches!(
+            pointer.base,
+            AddressBase::PureFunctionApplication(_)
+        ));
+        assert!(paths[0].facts.is_empty());
+        assert!(paths[0].obligations.is_empty());
     }
 }
 
 #[test]
 fn pure_function_application_is_not_eagerly_evaluated() {
     let expression = SpecExpression::PureFunctionApplication {
-        name: "increment".to_string(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            int32(41),
-        ))],
-        result_type: ProgramType::Int32,
+        call: crate::kernel::SpecPureCall::fixture(
+            "increment".to_string(),
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            vec![SpecPureFunctionArgument::Value(SpecExpression::value(
+                int32(41),
+            ))],
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -992,14 +996,16 @@ fn pure_function_application_is_not_eagerly_evaluated() {
 fn pure_function_application_retains_symbolic_algebraic_argument() {
     let algebraic_type = maybe_type();
     let expression = SpecExpression::PureFunctionApplication {
-        name: "tag".to_string(),
-        arguments: vec![SpecPureFunctionArgument::Algebraic(
-            SpecAlgebraicExpression {
-                algebraic_type: algebraic_type.clone(),
-                node: SpecAlgebraicExpressionNode::Variable(Variable(61)),
-            },
-        )],
-        result_type: ProgramType::Int32,
+        call: crate::kernel::SpecPureCall::fixture(
+            "tag".to_string(),
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            vec![SpecPureFunctionArgument::Algebraic(
+                SpecAlgebraicExpression {
+                    algebraic_type: algebraic_type.clone(),
+                    node: SpecAlgebraicExpressionNode::Variable(Variable(61)),
+                },
+            )],
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -1243,13 +1249,16 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
         algebraic_argument_evaluation_guards(&state, &guarded, None, &assumptions).unwrap();
     assert!(!expected.is_empty());
     let application = SpecAlgebraicExpression {
-        algebraic_type: ty,
+        algebraic_type: ty.clone(),
         node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-            name: "choose_model".into(),
-            arguments: vec![
-                SpecPureFunctionArgument::Algebraic(stored),
-                SpecPureFunctionArgument::Algebraic(guarded),
-            ],
+            call: crate::kernel::SpecPureCall::fixture(
+                "choose_model".into(),
+                crate::kernel::KernelType::Algebraic(ty.clone()),
+                vec![
+                    SpecPureFunctionArgument::Algebraic(stored),
+                    SpecPureFunctionArgument::Algebraic(guarded),
+                ],
+            ),
         },
     };
     assert_eq!(
@@ -1699,14 +1708,16 @@ fn algebraic_program_call_results_retain_shared_arguments() {
     let mut values = crate::persistent::PersistentMap::default();
     values.insert("seed".into(), root.clone());
     let expression = SpecExpression::PureFunctionApplication {
-        name: "algebraic_program_result".into(),
-        arguments: vec![SpecPureFunctionArgument::Algebraic(
-            SpecAlgebraicExpression {
-                algebraic_type: ty.clone(),
-                node: SpecAlgebraicExpressionNode::Binding("seed".into()),
-            },
-        )],
-        result_type: ProgramType::Parameter(TypeParameterName::of(&ty)),
+        call: crate::kernel::SpecPureCall::fixture(
+            "algebraic_program_result".into(),
+            crate::kernel::KernelType::Program(ProgramType::Parameter(TypeParameterName::of(&ty))),
+            vec![SpecPureFunctionArgument::Algebraic(
+                SpecAlgebraicExpression {
+                    algebraic_type: ty.clone(),
+                    node: SpecAlgebraicExpressionNode::Binding("seed".into()),
+                },
+            )],
+        ),
         pointer_result: None,
         result_object_class: None,
     };

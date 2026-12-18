@@ -4,7 +4,7 @@ use crate::kernel::{AlgebraicType, MachineIntegerType, ProgramType, ProgramValue
 
 /// The type of an expression. A Boolean condition and a stored program
 /// Boolean retain different producers. Neither represents a proposition.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum KernelType {
     Bool,
     Integer,

@@ -8130,15 +8130,11 @@ fn substitute_pointer_variable_in_spec_algebraic_expression(
                     .collect(),
             }
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call } => {
             SpecAlgebraicExpressionNode::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                    })
-                    .collect(),
+                call: call.map(|argument| {
+                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+                }),
             }
         }
         SpecAlgebraicExpressionNode::If {
@@ -8307,20 +8303,13 @@ fn substitute_pointer_variable_in_spec_expression(
             body: boxed_expression(body),
         },
         SpecExpression::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => SpecExpression::PureFunctionApplication {
-            name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| {
-                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                })
-                .collect(),
-            result_type: *result_type,
+            call: call.map(|argument| {
+                substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+            }),
             pointer_result: pointer_result.clone(),
             result_object_class: result_object_class.clone(),
         },
@@ -8433,15 +8422,11 @@ fn substitute_pointer_variable_in_spec_integer(
                     .collect(),
             }
         }
-        SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+        SpecIntegerExpression::PureFunctionApplication { call } => {
             SpecIntegerExpression::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                    })
-                    .collect(),
+                call: call.map(|argument| {
+                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+                }),
             }
         }
         SpecIntegerExpression::Term(term) => {

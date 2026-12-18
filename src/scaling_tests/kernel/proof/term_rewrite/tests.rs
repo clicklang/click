@@ -1698,7 +1698,7 @@ fn boolean_calls_collect_shared_arithmetic_without_building_a_native_call() {
             sum =
                 KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [sum.clone(), sum]);
         }
-        let call = KernelTerm::checked_call(KernelType::Bool, "has_sum".into(), vec![sum]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "has_sum".into(), vec![sum]);
         let nested = KernelTerm::boolean_equal_raw([call.clone(), call.clone()]);
         let exports = KernelTermExport::machine_export_count();
         for condition in [call.clone(), nested] {

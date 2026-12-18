@@ -15,7 +15,7 @@ fn root_bool_call_interning_scales_with_arity_not_the_graph() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut graph = TermClasses::default();
             for i in 0..unrelated {
-                let other = KernelTerm::checked_call(
+                let other = KernelTerm::fixture_call(
                     KernelType::Bool,
                     "unrelated_guard".into(),
                     root_call_arguments(900_000 + 8 * i),
@@ -26,7 +26,7 @@ fn root_bool_call_interning_scales_with_arity_not_the_graph() {
                 .flat_map(|i| root_call_arguments(994_000 + 8 * i))
                 .take(arity as usize)
                 .collect::<Vec<_>>();
-            let call = KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), arguments);
+            let call = KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), arguments);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 graph.bool_atom_node(BooleanOperandView::Shared(&call))
             });
@@ -56,14 +56,14 @@ fn root_algebraic_interning_scales_with_depth_not_the_graph() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut graph = TermClasses::default();
             for i in 0..unrelated {
-                let other = KernelTerm::checked_call(
+                let other = KernelTerm::fixture_call(
                     KernelType::Bool,
                     "unrelated_guard".into(),
                     mixed_call_arguments(2_000_000 + 1_000 * i, 2),
                 );
                 graph.bool_atom_node(BooleanOperandView::Shared(&other));
             }
-            let call = KernelTerm::checked_call(
+            let call = KernelTerm::fixture_call(
                 KernelType::Bool,
                 "root_guard".into(),
                 mixed_call_arguments(996_000, depth),
@@ -98,7 +98,7 @@ fn shared_algebraic_roots_are_walked_once() {
             let mut graph = TermClasses::default();
             let value = KernelTermImport::default().algebraic(&mix_value(997_000, depth));
             let call =
-                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), vec![value; uses]);
+                KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), vec![value; uses]);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 graph.bool_atom_node(BooleanOperandView::Shared(&call))
             });

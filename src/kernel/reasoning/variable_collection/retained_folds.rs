@@ -1305,7 +1305,7 @@ mod tests {
             )],
         );
         let common =
-            KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
+            KernelTerm::fixture_call(KernelType::Bool, application.name().into(), vec![argument]);
         let written = &application.arguments()[0];
         let checked_variables = |view| {
             let mut capture = BTreeSet::new();

@@ -71,7 +71,8 @@ fn old_collect_spec_algebraiprogram_expression_program_variables(
             }
             Ok(())
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_pure_function_arguments(arguments, reads)
         }
     }
@@ -97,7 +98,8 @@ fn old_collect_spec_integer_expression_program_variables(
             old_collect_spec_integer_expression_program_variables(left, reads)?;
             old_collect_spec_integer_expression_program_variables(right, reads)
         }
-        SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+        SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_pure_function_arguments(arguments, reads)
         }
         SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
@@ -153,7 +155,8 @@ fn old_collect_speprogram_expression_program_variables(
             reads.memory = true;
             old_collect_speprogram_expression_program_variables(pointer, reads)
         }
-        SpecExpression::PureFunctionApplication { arguments, .. } => {
+        SpecExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_pure_function_arguments(arguments, reads)
         }
         SpecExpression::IntegerToMachine { value, .. } => {

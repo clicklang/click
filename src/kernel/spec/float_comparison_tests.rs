@@ -260,9 +260,12 @@ fn float_call_results_retain_both_calls_and_the_typed_argument() {
     let _session = VerificationSession::enter();
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let call = |argument| SpecExpression::PureFunctionApplication {
-            name: "float_step".into(),
-            arguments: vec![SpecPureFunctionArgument::Value(argument)],
-            result_type: format.program_type(),
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "float_step".into(),
+                crate::kernel::KernelType::Program(format.program_type()),
+                vec![SpecPureFunctionArgument::Value(argument)],
+                format.program_type(),
+            ),
             pointer_result: None,
             result_object_class: None,
         };

@@ -4409,7 +4409,7 @@ mod tests {
     fn rendering_stored_boolean_calls_preserves_spelling_and_leaves_outputs_cold() {
         use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "guard".into(), vec![]);
         let negated = KernelTerm::boolean_if_raw([
             call.clone(),
             KernelTerm::boolean_literal(false),

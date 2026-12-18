@@ -46,7 +46,7 @@ fn watched_boolean_call_fires_without_materializing_its_condition() {
     use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
     for truth in [false, true] {
-        let root = KernelTerm::checked_call(KernelType::Bool, "watched_call".into(), vec![]);
+        let root = KernelTerm::fixture_call(KernelType::Bool, "watched_call".into(), vec![]);
         let fact =
             Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), truth);
         let consequence = atom("consequence");
@@ -547,7 +547,7 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
 fn conditional_truth_follows_only_the_selected_arm_in_either_order() {
     use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
-    let atom = |name: &str| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]);
+    let atom = |name: &str| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]);
     let claim = |root: &KernelTerm, value| {
         Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), value)
     };

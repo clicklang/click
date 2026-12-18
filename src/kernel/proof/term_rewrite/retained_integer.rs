@@ -443,7 +443,7 @@ impl TermRewrite<'_> {
                         }
                     }
                 }
-                KernelTermNode::Call { name, arguments } if retained_integer_call => {
+                KernelTermNode::Call { arguments, .. } if retained_integer_call => {
                     if !finish && !arguments.is_empty() {
                         pending.push((term.clone(), true));
                         pending.extend(arguments.iter().rev().cloned().map(|child| (child, false)));
@@ -456,7 +456,8 @@ impl TermRewrite<'_> {
                     if rewritten == *arguments {
                         term.clone()
                     } else {
-                        KernelTerm::checked_call(KernelType::Integer, name.clone(), rewritten)
+                        term.with_call_arguments(rewritten)
+                            .expect("type-preserving Integer substitution")
                     }
                 }
                 KernelTermNode::IntegerOperation {
@@ -678,7 +679,7 @@ mod tests {
         assert!(exact.shared_integer_operand(&root).is_none());
         assert!(exact.refusal_status().is_none());
         assert!(!root.has_cached_native_argument());
-        let guard = KernelTerm::checked_call(
+        let guard = KernelTerm::fixture_call(
             KernelType::Bool,
             "unsupported_integer_rewrite_guard".into(),
             vec![],

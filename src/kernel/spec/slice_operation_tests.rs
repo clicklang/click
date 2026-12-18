@@ -269,11 +269,13 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
 fn a_slice_application_has_its_components() {
     let _session = VerificationSession::enter();
     let call = SpecExpression::PureFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            int32_variable_value(968_030),
-        ))],
-        result_type: bytes(),
+        call: crate::kernel::SpecPureCall::fixture(
+            "bytes_of".into(),
+            crate::kernel::KernelType::Program(bytes()),
+            vec![SpecPureFunctionArgument::Value(SpecExpression::value(
+                int32_variable_value(968_030),
+            ))],
+        ),
         pointer_result: None,
         result_object_class: None,
     };

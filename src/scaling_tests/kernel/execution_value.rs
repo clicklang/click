@@ -105,7 +105,7 @@ fn pointer_branch_handoffs_retain_selected_dags_without_export() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "selected".into(),
                     vec![argument],
@@ -166,7 +166,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "local_source".into(),
                     vec![argument],
@@ -231,7 +231,7 @@ fn retained_pointer_cells_do_not_export_prepared_dags_or_scan_sibling_cells() {
                 ProgramType::Int32Pointer,
             );
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "stored".into(),
                     vec![argument],

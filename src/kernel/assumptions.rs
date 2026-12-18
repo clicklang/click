@@ -12156,7 +12156,7 @@ mod dynamic_current_load_tests {
     fn opaque_boolean_call_refuses_current_loads_in_guard_and_cast() {
         use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
         let _session = VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "hidden_read".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "hidden_read".into(), vec![]);
         let root =
             KernelTerm::boolean_equal_raw([KernelTerm::boolean_literal(false), call.clone()]);
         let stored = StoredConditionTerm::from_root(root.clone()).unwrap();

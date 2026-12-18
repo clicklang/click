@@ -538,7 +538,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
         ProgramType::Int32Pointer,
     );
     let root = KernelTerm::shared_pointer_call(
-        KernelTerm::checked_call(
+        KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32Pointer),
             "copied".into(),
             vec![],

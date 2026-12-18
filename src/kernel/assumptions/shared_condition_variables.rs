@@ -282,7 +282,7 @@ mod tests {
         let native = signed_less_equal(int32_variable(994700), int32_literal(10));
         let parent = PureFactContext::new().assume_condition_field(first.clone(), true);
         let call =
-            KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
+            KernelTerm::fixture_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
         let query = StoredConditionTerm::from_root(call.clone()).unwrap();
         assert!(!parent.shared_condition_variables.contains(&query));
 

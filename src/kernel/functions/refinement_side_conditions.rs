@@ -555,8 +555,8 @@ pub(super) fn obligation_free_node(node: SpecNode<'_>) -> Visit<()> {
             SpecAlgebraicExpressionNode::Variable(_) | SpecAlgebraicExpressionNode::Binding(_) => {
                 Visit::Skip
             }
-            SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                if name == "to_nat" =>
+            SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                if call.name() == "to_nat" =>
             {
                 Visit::Stop(())
             }

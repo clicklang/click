@@ -164,7 +164,7 @@ mod tests {
         let no = KernelTerm::boolean_literal(false);
         let yes = KernelTerm::boolean_literal(true);
         let variable = KernelTerm::variable(KernelType::Bool, Variable(999420));
-        let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "bool_composed".into(), vec![]);
         let roots = [no.clone(), yes.clone(), variable, call.clone()];
         for guard in &roots {
             for left in &roots {

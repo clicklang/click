@@ -1003,7 +1003,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
             }
             let exports = KernelTermExport::machine_export_count();
             let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let call = KernelTerm::checked_call(
+                let call = KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "pointer_select".into(),
                     vec![argument.clone()],

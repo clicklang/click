@@ -308,8 +308,11 @@ fn nested_algebraic_calls_retain_shared_arguments_with_linear_work() {
             expression = SpecAlgebraicExpression {
                 algebraic_type: ty.clone(),
                 node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: "nested_algebraic_call".into(),
-                    arguments: vec![SpecPureFunctionArgument::Algebraic(expression)],
+                    call: crate::kernel::SpecPureCall::fixture(
+                        "nested_algebraic_call".into(),
+                        crate::kernel::KernelType::Algebraic(ty.clone()),
+                        vec![SpecPureFunctionArgument::Algebraic(expression)],
+                    ),
                 },
             };
         }

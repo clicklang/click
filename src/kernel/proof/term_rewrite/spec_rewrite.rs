@@ -173,7 +173,8 @@ fn collect_spec_integer_carriers(
         SpecIntegerExpression::Term(term) => {
             collect_integer_carriers(term, variables, integer_seen)
         }
-        SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+        SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 if variables.exhausted() {
                     return;
@@ -410,7 +411,8 @@ fn collect_spec_expression_carriers(
             }
             collect_spec_expression_carriers(body, variables, integer_seen);
         }
-        SpecExpression::PureFunctionApplication { arguments, .. } => {
+        SpecExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 if variables.exhausted() {
                     return;
@@ -506,7 +508,8 @@ fn collect_spec_algebraic_carriers(
                 }
             }
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             for argument in arguments {
                 if variables.exhausted() {
                     return;
@@ -1275,18 +1278,11 @@ impl<'a> TermRewrite<'a> {
                 body: Box::new(self.rewrite_spec_expression(body)?),
             },
             SpecExpression::PureFunctionApplication {
-                name,
-                arguments,
-                result_type,
+                call,
                 pointer_result,
                 result_object_class,
             } => SpecExpression::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| self.rewrite_spec_argument(argument))
-                    .collect::<Result<Vec<_>, _>>()?,
-                result_type: *result_type,
+                call: call.try_map(|argument| self.rewrite_spec_argument(argument))?,
                 pointer_result: pointer_result.clone(),
                 result_object_class: result_object_class.clone(),
             },
@@ -1343,13 +1339,9 @@ impl<'a> TermRewrite<'a> {
             SpecIntegerExpression::Term(term) => {
                 SpecIntegerExpression::Term(self.integer(term).into())
             }
-            SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+            SpecIntegerExpression::PureFunctionApplication { call } => {
                 SpecIntegerExpression::PureFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments
-                        .iter()
-                        .map(|argument| self.rewrite_spec_argument(argument))
-                        .collect::<Result<Vec<_>, _>>()?,
+                    call: call.try_map(|argument| self.rewrite_spec_argument(argument))?,
                 }
             }
             SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
@@ -1599,13 +1591,9 @@ impl<'a> TermRewrite<'a> {
                         .collect::<Result<Vec<_>, SpecRewriteError>>()?,
                 }
             }
-            SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } => {
+            SpecAlgebraicExpressionNode::PureFunctionApplication { call } => {
                 SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments
-                        .iter()
-                        .map(|argument| self.rewrite_spec_argument(argument))
-                        .collect::<Result<Vec<_>, _>>()?,
+                    call: call.try_map(|argument| self.rewrite_spec_argument(argument))?,
                 }
             }
             SpecAlgebraicExpressionNode::If {

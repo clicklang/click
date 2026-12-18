@@ -335,7 +335,7 @@ fn retained_pointer_step_receipts_do_not_walk_dags_or_sibling_results() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "step".into(),
                     vec![argument],

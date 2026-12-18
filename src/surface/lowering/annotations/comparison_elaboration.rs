@@ -1287,16 +1287,9 @@ impl AnnotationLowerer<'_> {
                 definition,
                 arguments,
             } => {
-                let result_type = definition
-                    .return_type()
-                    .interface_type()
-                    .expect("elaborated as returning a C value");
-                let arguments = self.lower_click_function_surface_arguments(
-                    definition,
-                    arguments,
-                    environment,
-                )?;
-                Ok(self.native_function_application(definition, result_type, arguments))
+                let arguments =
+                    self.lower_click_function_call(definition, arguments, environment)?;
+                Ok(self.native_function_application(definition, arguments))
             }
             // Converts an Integer to a machine
             // integer.
@@ -1675,15 +1668,9 @@ impl AnnotationLowerer<'_> {
                 arguments,
             } => {
                 check_integer_lowering_work(1)?;
-                let arguments = self.lower_click_function_surface_arguments(
-                    definition,
-                    arguments,
-                    environment,
-                )?;
-                Ok(super::integer_function_application(
-                    definition.name(),
-                    arguments,
-                ))
+                let arguments =
+                    self.lower_click_function_call(definition, arguments, environment)?;
+                Ok(super::integer_function_application(arguments))
             }
             // Reaches an Integer `let`: one unit of
             // integer work, then the body with the name bound to the value.
@@ -1814,10 +1801,17 @@ impl AnnotationLowerer<'_> {
                         "`to_integer` of an algebraic value needs a natural number".to_string()
                     );
                 }
-                Ok(SpecIntegerExpression::PureFunctionApplication {
-                    name: "to_integer".to_string(),
-                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Algebraic(nat)],
-                })
+                let call = crate::kernel::PureFunctionSignature::new(
+                    "to_integer".into(),
+                    vec![crate::kernel::KernelType::Algebraic(
+                        nat.algebraic_type.clone(),
+                    )],
+                    crate::kernel::KernelType::Integer,
+                )?
+                .bind(vec![
+                    crate::kernel::SpecPureFunctionArgument::Algebraic(nat),
+                ])?;
+                Ok(SpecIntegerExpression::PureFunctionApplication { call })
             }
             SurfaceTerm::Old { operand } => {
                 check_integer_lowering_work(1)?;
@@ -2103,12 +2097,17 @@ impl AnnotationLowerer<'_> {
             let value = self.lower_surface_integer(operand, environment)?;
             let algebraic_type =
                 self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+            let call = crate::kernel::PureFunctionSignature::new(
+                "to_nat".into(),
+                vec![crate::kernel::KernelType::Integer],
+                crate::kernel::KernelType::Algebraic(algebraic_type.clone()),
+            )?
+            .bind(vec![crate::kernel::SpecPureFunctionArgument::Integer(
+                value,
+            )])?;
             return Ok(SpecAlgebraicExpression {
                 algebraic_type,
-                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: "to_nat".to_string(),
-                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Integer(value)],
-                },
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication { call },
             });
         }
         // Reaches an algebraic `let`: the value
@@ -2152,18 +2151,13 @@ impl AnnotationLowerer<'_> {
             arguments,
         } = term
         {
-            let ClickType::Algebraic(result_type) = definition.return_type() else {
+            let call = self.lower_click_function_call(definition, arguments, environment)?;
+            let crate::kernel::KernelType::Algebraic(ty) = call.function().result() else {
                 unreachable!("elaborated as returning an algebraic value");
             };
-            let algebraic_type = self.cached_algebraic_kernel_type(result_type)?;
-            let arguments =
-                self.lower_click_function_surface_arguments(definition, arguments, environment)?;
             return Ok(SpecAlgebraicExpression {
-                algebraic_type,
-                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                    name: definition.name().to_string(),
-                    arguments,
-                },
+                algebraic_type: ty.clone(),
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication { call },
             });
         }
         // Reaches an algebraic `match`: the

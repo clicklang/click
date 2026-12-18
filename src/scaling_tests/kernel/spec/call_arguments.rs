@@ -49,9 +49,14 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
         let (calls, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_spec_pure_function_application_paths_in(
                 scope,
-                "retained_argument",
-                std::slice::from_ref(&argument),
-                ProgramType::UInt32,
+                &crate::kernel::PureFunctionSignature::new(
+                    "retained_argument".into(),
+                    vec![KernelType::Program(ProgramType::UInt32)],
+                    KernelType::Program(ProgramType::UInt32),
+                )
+                .unwrap()
+                .bind(vec![argument.clone()])
+                .unwrap(),
                 None,
                 None,
                 &PureFactContext::new(),
@@ -82,9 +87,17 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
         let (results, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_spec_pure_function_application_paths_in(
                 scope,
-                "selected_origin",
-                &arguments,
-                ProgramType::Int32Pointer,
+                &crate::kernel::PureFunctionSignature::new(
+                    "selected_origin".into(),
+                    vec![
+                        KernelType::Program(ProgramType::UInt32),
+                        KernelType::Program(ProgramType::Int32Pointer),
+                    ],
+                    KernelType::Program(ProgramType::Int32Pointer),
+                )
+                .unwrap()
+                .bind(arguments.to_vec())
+                .unwrap(),
                 Some(&origins),
                 None,
                 &PureFactContext::new(),
@@ -120,9 +133,14 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let mut execution = ExecutionBudget::new();
     let calls = evaluate_spec_pure_function_application_paths_in(
         scope,
-        "retained_steps",
-        &[argument],
-        ProgramType::Int32,
+        &crate::kernel::PureFunctionSignature::new(
+            "retained_steps".into(),
+            vec![KernelType::Program(ProgramType::Int32)],
+            KernelType::Program(ProgramType::Int32),
+        )
+        .unwrap()
+        .bind(vec![argument])
+        .unwrap(),
         None,
         None,
         &PureFactContext::new(),

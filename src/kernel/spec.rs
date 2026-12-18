@@ -703,8 +703,8 @@ pub fn algebraic_argument_evaluation_guards(
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => return Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => return Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     return Visit::Descend;
                 }
@@ -1968,11 +1968,10 @@ fn evaluate_spec_integer_expression_paths_in(
                 obligations: Vec::new(),
             }])
         }
-        SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+        SpecIntegerExpression::PureFunctionApplication { call } => {
             evaluate_spec_integer_pure_function_application_paths_in(
                 scope,
-                name,
-                arguments,
+                call,
                 assumptions,
                 budget,
             )
@@ -3278,14 +3277,11 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
     budget.consume_expression_step()?;
     // Keep recursive pure calls outside the larger constructor/match evaluator's
     // stack frame. The same expression step and path rules apply to both routes.
-    if let SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } =
-        &expression.node
-    {
+    if let SpecAlgebraicExpressionNode::PureFunctionApplication { call } = &expression.node {
         evaluate_spec_algebraic_call_in(
             scope,
             &expression.algebraic_type,
-            name,
-            arguments,
+            call,
             assumptions,
             budget,
         )
@@ -3297,13 +3293,16 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
 fn evaluate_spec_algebraic_call_in(
     scope: SpecScope<'_>,
     algebraic_type: &AlgebraicType,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecAlgebraicPath>> {
+    let name = call.name();
+    if !matches!(call.function().result(), KernelType::Algebraic(ty) if ty == algebraic_type) {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -3325,6 +3324,12 @@ fn evaluate_spec_algebraic_call_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -5504,13 +5509,16 @@ fn lower_spec_memory_loadable_at_state_in(
 
 fn evaluate_spec_integer_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let name = call.name();
+    if call.function().result() != &KernelType::Integer {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -5547,7 +5555,13 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                 .collect::<Vec<_>>();
             let single_path = argument_paths.len() == 1;
             let mut prefix = Some(values);
-            for (index, argument_path) in argument_paths.into_iter().enumerate() {
+            for (path_index, argument_path) in argument_paths.into_iter().enumerate() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations(
                         &facts,
@@ -5557,7 +5571,7 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                         assumptions,
                     )
                 {
-                    let mut merged_values = if single_path && index == 0 {
+                    let mut merged_values = if single_path && path_index == 0 {
                         prefix.take().expect("single argument path owns its prefix")
                     } else {
                         prefix
@@ -7917,16 +7931,12 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             bindings::evaluate(scope, expression, assumptions, budget, comparison_operand)?
         }
         SpecExpression::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => evaluate_spec_pure_function_application_paths_in(
             SpecScope { state, ..scope },
-            name,
-            arguments,
-            *result_type,
+            call,
             pointer_result.as_deref(),
             result_object_class.as_ref(),
             assumptions,
@@ -8197,16 +8207,23 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
 
 fn evaluate_spec_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
-    result_type: ProgramType,
+    call: &crate::kernel::SpecPureCall,
     pointer_result: Option<&PurePointerResult>,
     result_object_class: Option<&crate::kernel::effective_type::CAccessClass>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    let name = call.name();
+    let KernelType::Program(result_type) = *call.function().result() else {
+        return Err(ExecutionLimit::Paths);
+    };
+    // Common scalar operands are typed as they enter KernelTerm::call.
+    // Native and evidence-bearing applications select the descriptor here.
+    let scalar_call = !budget.machine_result_production_disabled
+        && (result_type == ProgramType::Bool
+            || MachineIntegerType::from_program_type(result_type).is_some());
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -8219,6 +8236,13 @@ fn evaluate_spec_pure_function_application_paths_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !scalar_call
+                    && !argument_path
+                        .value
+                        .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -8243,21 +8267,21 @@ fn evaluate_spec_pure_function_application_paths_in(
     }
     let mut results = Vec::new();
     for (arguments, facts, obligations) in paths {
+        if scalar_call {
+            let value =
+                KernelTerm::call(call.function(), SpecCallArgument::call_operands(arguments))?;
+            results.push(SpecExpressionPath {
+                value: value.into(),
+                facts,
+                obligations,
+            });
+            continue;
+        }
         if let Some(format) = MachineIntegerType::from_program_type(result_type) {
-            let value = if budget.machine_result_production_disabled {
-                SpecValue::Native(
-                    ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
-                        .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
-                )
-            } else {
-                KernelTerm::declared_call(
-                    KernelType::Program(result_type),
-                    name.to_owned(),
-                    SpecCallArgument::call_operands(arguments),
-                    KernelType::Program(result_type),
-                )
-                .into()
-            };
+            let value = SpecValue::Native(
+                ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
+                    .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
+            );
             results.push(SpecExpressionPath {
                 value,
                 facts,
@@ -8287,23 +8311,14 @@ fn evaluate_spec_pure_function_application_paths_in(
             continue;
         }
         if result_type == ProgramType::Bool {
-            let value = if budget.machine_result_production_disabled {
-                // Keep the native byte result while retaining the Boolean call and its written arguments.
-                let application = SharedPureApplication::intern_declared(
-                    name.to_owned(),
-                    call_arguments(arguments),
-                    crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
-                );
+            let application = SharedPureApplication::intern_declared(
+                name.to_owned(),
+                call_arguments(arguments),
+                crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+            );
+            let value =
                 ProgramValue::of_stored_bool(StoredConditionTerm::from_written_call(&application))
-                    .into()
-            } else {
-                KernelTerm::checked_call(
-                    KernelType::Bool,
-                    name.to_owned(),
-                    SpecCallArgument::call_operands(arguments),
-                )
-                .into()
-            };
+                    .into();
             results.push(SpecExpressionPath {
                 value,
                 facts,
@@ -10100,8 +10115,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
                 SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_) => Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     Visit::Descend
                 }

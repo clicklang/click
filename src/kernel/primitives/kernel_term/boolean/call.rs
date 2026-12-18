@@ -30,7 +30,7 @@ impl KernelTermImport {
                 KernelTerm::written_call_argument(application, index)
             })
             .collect();
-        KernelTerm::checked_call(KernelType::Bool, application.name().into(), arguments)
+        KernelTerm::logical_call(KernelType::Bool, application.name().into(), arguments)
     }
 }
 impl KernelTermExport {
@@ -155,8 +155,8 @@ mod tests {
     #[test]
     fn nested_boolean_call_keys_match_native_order_and_preserve_word_width() {
         let _session = crate::kernel::VerificationSession::enter();
-        let inner = KernelTerm::checked_call(KernelType::Bool, "key_inner".into(), vec![]);
-        let outer = KernelTerm::checked_call(
+        let inner = KernelTerm::fixture_call(KernelType::Bool, "key_inner".into(), vec![]);
+        let outer = KernelTerm::fixture_call(
             KernelType::Bool,
             "key_outer".into(),
             vec![inner.clone(), inner.clone()],
@@ -199,12 +199,12 @@ mod tests {
     #[test]
     fn exporting_a_call_argument_retains_its_boolean_connective() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "nested_guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "nested_guard".into(), vec![]);
         let variable = KernelTerm::variable(KernelType::Bool, Variable(994021));
         let equal = KernelTerm::boolean_equal_raw([call.clone(), variable.clone()]);
         let conditional = KernelTerm::boolean_if_raw([call, equal.clone(), variable]);
         for guard in [equal, conditional] {
-            let outer = KernelTerm::checked_call(
+            let outer = KernelTerm::fixture_call(
                 KernelType::Bool,
                 "outer_guard".into(),
                 vec![guard.clone()],
@@ -260,10 +260,10 @@ mod tests {
             variable,
             read,
             sum,
-            KernelTerm::checked_call(KernelType::Bool, "nested_key".into(), vec![]),
+            KernelTerm::fixture_call(KernelType::Bool, "nested_key".into(), vec![]),
         ];
         let roots = arguments.map(|argument| {
-            KernelTerm::checked_call(KernelType::Bool, "written_key".into(), vec![argument])
+            KernelTerm::fixture_call(KernelType::Bool, "written_key".into(), vec![argument])
         });
         let written = roots
             .each_ref()
@@ -290,7 +290,7 @@ mod tests {
             CompareRelation::Equal,
             [one.clone(), one],
         );
-        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![comparison]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "guard".into(), vec![comparison]);
         let result = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
             &call,
             Variable(999972),
@@ -519,7 +519,7 @@ mod tests {
             BooleanOperandView::Shared(&roots[0])
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
-        let renamed = KernelTerm::checked_call(
+        let renamed = KernelTerm::fixture_call(
             KernelType::Bool,
             "other_boolean_call".into(),
             exact_roots[0].children().to_vec(),

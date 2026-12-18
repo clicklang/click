@@ -439,7 +439,8 @@ fn operands(expression: &SpecExpression) -> Vec<Operand<'_>> {
             projection_indexes(pointer, &mut indexes);
             indexes
         }
-        E::PureFunctionApplication { arguments, .. } => {
+        E::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             arguments.iter().filter_map(argument_operand).collect()
         }
         E::ProgramExpression(fragment) => fragment_operands(fragment),
@@ -807,18 +808,11 @@ fn replace_operands(
             value_type: *value_type,
         },
         E::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => E::PureFunctionApplication {
-            name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| replace_argument(argument, replacements))
-                .collect(),
-            result_type: *result_type,
+            call: call.map(|argument| replace_argument(argument, replacements)),
             pointer_result: pointer_result.clone(),
             result_object_class: result_object_class.clone(),
         },

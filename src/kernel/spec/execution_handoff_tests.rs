@@ -832,9 +832,12 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     ];
     for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
         let expression = SpecExpression::PureFunctionApplication {
-            name: "mixed_roots".into(),
-            arguments: arguments.clone(),
-            result_type,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "mixed_roots".into(),
+                crate::kernel::KernelType::Program(result_type),
+                arguments.clone(),
+                ProgramType::UInt32,
+            ),
             pointer_result: None,
             result_object_class: None,
         };
@@ -962,9 +965,12 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();
     let call = |name: &str, arguments| SpecExpression::PureFunctionApplication {
-        name: name.into(),
-        arguments,
-        result_type: ProgramType::Bool,
+        call: crate::kernel::SpecPureCall::fixture_with_local(
+            name.into(),
+            crate::kernel::KernelType::Program(ProgramType::Bool),
+            arguments,
+            ProgramType::UInt32,
+        ),
         pointer_result: None,
         result_object_class: None,
     };

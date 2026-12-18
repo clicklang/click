@@ -165,7 +165,8 @@ impl<'a> SpecNode<'a> {
                     visit(N::Expression(value));
                     visit(N::Expression(body));
                 }
-                SpecExpression::PureFunctionApplication { arguments, .. } => {
+                SpecExpression::PureFunctionApplication { call, .. } => {
+                    let arguments = call.arguments();
                     arguments
                         .iter()
                         .for_each(|argument| visit(N::Argument(argument)));
@@ -184,7 +185,8 @@ impl<'a> SpecNode<'a> {
             },
             N::Integer(integer) => match integer {
                 SpecIntegerExpression::ResourceField(_) | SpecIntegerExpression::Term(_) => {}
-                SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+                SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+                    let arguments = call.arguments();
                     arguments
                         .iter()
                         .for_each(|argument| visit(N::Argument(argument)));
@@ -243,7 +245,8 @@ impl<'a> SpecNode<'a> {
                     visit(N::Algebraic(scrutinee));
                     arms.iter().for_each(|arm| visit(N::Algebraic(&arm.body)));
                 }
-                SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+                    let arguments = call.arguments();
                     arguments
                         .iter()
                         .for_each(|argument| visit(N::Argument(argument)));

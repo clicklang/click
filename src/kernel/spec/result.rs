@@ -909,6 +909,13 @@ pub(super) enum SpecCallArgument {
 }
 
 impl SpecCallArgument {
+    pub(super) fn has_parameter_type(&self, expected: &KernelType) -> bool {
+        match self {
+            Self::Shared(root) => expected.accepts_operand(root.ty()),
+            Self::Native(argument) => expected.accepts_operand(&argument.value_type()),
+        }
+    }
+
     pub(super) fn from_value(value: SpecValue) -> Self {
         match value {
             SpecValue::Native(value @ crate::kernel::integer_c_value!(_)) => {

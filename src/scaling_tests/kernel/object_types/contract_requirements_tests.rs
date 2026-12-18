@@ -7,17 +7,20 @@ fn nested_typed_uses_share_pointer_origin_analysis() {
         let mut expression = variable("p");
         for _ in 0..count {
             expression = SpecExpression::PureFunctionApplication {
-                name: "pointer_identity".to_string(),
-                result_type: ProgramType::Int32Pointer,
-                result_object_class: None,
+                call: crate::kernel::SpecPureCall::fixture_with_local(
+                    "pointer_identity".to_string(),
+                    crate::kernel::KernelType::Program(ProgramType::Int32Pointer),
+                    vec![SpecPureFunctionArgument::ObjectPointer {
+                        argument: Box::new(SpecPureFunctionArgument::Value(expression)),
+                        object_class: class(),
+                    }],
+                    crate::kernel::ProgramType::Int32Pointer,
+                ),
                 pointer_result: Some(Arc::new(PurePointerResult {
                     classes: Default::default(),
                     arguments: BTreeSet::from([0]),
                 })),
-                arguments: vec![SpecPureFunctionArgument::ObjectPointer {
-                    argument: Box::new(SpecPureFunctionArgument::Value(expression)),
-                    object_class: class(),
-                }],
+                result_object_class: None,
             };
         }
         let interface = interface(SpecProposition::Defined(typed(expression)));

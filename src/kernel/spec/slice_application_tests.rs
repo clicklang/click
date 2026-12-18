@@ -19,11 +19,13 @@ fn application(id: u64) -> SharedPureApplication {
 
 fn call(result_type: ProgramType, id: u64) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            roots::int32_variable_value(id),
-        ))],
-        result_type,
+        call: crate::kernel::SpecPureCall::fixture(
+            "bytes_of".into(),
+            crate::kernel::KernelType::Program(result_type),
+            vec![SpecPureFunctionArgument::Value(SpecExpression::value(
+                roots::int32_variable_value(id),
+            ))],
+        ),
         pointer_result: None,
         result_object_class: None,
     }
