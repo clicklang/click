@@ -290,13 +290,7 @@ impl Adapter<'_> {
         &self,
         predicate: &a::DynPredicate,
     ) -> Result<Option<a::TraitDeclId>, String> {
-        let clauses = predicate
-            .binder
-            .params
-            .trait_clauses
-            .iter()
-            .collect::<Vec<_>>();
-        let [clause] = clauses.as_slice() else {
+        let Some(clause) = exactly_one(predicate.binder.params.trait_clauses.iter()) else {
             return Ok(None);
         };
         let id = clause.trait_.skip_binder.id;

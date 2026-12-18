@@ -326,6 +326,11 @@ pub(super) fn extract_crate(
     .map_err(|e| e.to_string())
 }
 
+fn exactly_one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
+}
+
 fn unsupported(what: &str) -> String {
     format!("Rust frontend does not support {what}")
 }
@@ -683,12 +688,7 @@ impl Adapter<'_> {
         types: &[Option<Type>],
     ) -> Result<(Vec<Type>, Type), String> {
         self.with_callable_parameters(types.to_vec(), || {
-            let inputs = callee
-                .signature
-                .inputs
-                .iter()
-                .map(|ty| self.ty(ty))
-                .collect::<Result<Vec<_>, _>>()?;
+            let inputs = self.parameter_types(callee.signature.inputs.iter())?;
             Ok((inputs, self.ty(&callee.signature.output)?))
         })
     }
@@ -1050,6 +1050,13 @@ impl Adapter<'_> {
         } else {
             self.ty(ty)
         }
+    }
+
+    fn parameter_types<'a>(
+        &self,
+        inputs: impl Iterator<Item = &'a a::Ty>,
+    ) -> Result<Vec<Type>, String> {
+        inputs.map(|ty| self.ty(ty)).collect()
     }
 
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
@@ -1962,20 +1969,16 @@ impl BodyAdapter<'_, '_> {
                 }
             }));
         }
-        if let Some(statement) = self.enumerate_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.range_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.shared_array_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.chunk_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.user_iterator_into_iter(t)? {
-            return Ok(Some(statement));
+        for recognize in [
+            Self::enumerate_call,
+            Self::range_call,
+            Self::shared_array_call,
+            Self::chunk_call,
+            Self::user_iterator_into_iter,
+        ] {
+            if let Some(statement) = recognize(self, t)? {
+                return Ok(Some(statement));
+            }
         }
         let u::TerminatorKind::Call { call, .. } = &t.kind else {
             return Ok(None);

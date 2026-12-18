@@ -641,14 +641,10 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Reference { pointee, .. } => match pointee.as_ref() {
             // A reference to a value of unknown type is opaque as a struct
             // reference is: nothing is read through it without its fields.
-            Type::I32 | Type::Record { .. } | Type::TraitObject => Ok(InterfaceType::Int32Pointer),
-            Type::U8 => Ok(InterfaceType::UInt8Pointer),
-            Type::U16 => Ok(InterfaceType::UInt16Pointer),
-            Type::U32 => Ok(InterfaceType::UInt32Pointer),
-            Type::I8 => Ok(InterfaceType::Int8Pointer),
-            Type::I16 => Ok(InterfaceType::Int16Pointer),
-            Type::I64 | Type::Isize => Ok(InterfaceType::Int64Pointer(LongRank::Long)),
-            Type::U64 | Type::Usize => Ok(InterfaceType::UInt64Pointer(LongRank::Long)),
+            Type::Record { .. } | Type::TraitObject => Ok(InterfaceType::Int32Pointer),
+            integer if integer.is_integer() => scalar_type(integer)?
+                .pointer_type()
+                .ok_or_else(|| "an integer with no pointer type".into()),
             Type::Parameter { name } => Ok(InterfaceType::ParameterPointer(
                 crate::kernel::TypeParameterName::intern(name),
             )),
@@ -2289,16 +2285,17 @@ impl Context<'_> {
                     ));
                 }
                 let (right_prefix, right_value) = self.prepared_expr(right)?;
+                let right_is_pure = no_effect(&right_prefix);
                 // The left operand is read before the right one's own work,
                 // so it is used where it is read only when that work has no
                 // effect that could change it.
                 let (left_capture, left_operand, left_read) = self.read_operand(
                     left_value,
                     left_type,
-                    no_effect(&left_prefix) && no_effect(&right_prefix),
+                    no_effect(&left_prefix) && right_is_pure,
                 )?;
                 let (right_capture, right_operand, right_read) =
-                    self.read_operand(right_value, right_type, no_effect(&right_prefix))?;
+                    self.read_operand(right_value, right_type, right_is_pure)?;
                 let prefix = program_seq(
                     program_seq(left_prefix, left_capture),
                     program_seq(right_prefix, right_capture),
@@ -2524,8 +2521,7 @@ impl Context<'_> {
             // A tuple's slice component of another integer element, a half
             // of `split_at` of a `&[u32]`, is read in place at its element,
             // as a byte slice component is.
-            E::TupleField { .. } if tuples::scalar_slice_component(e).is_some() => {
-                let element = tuples::scalar_slice_component(e).expect("a scalar slice");
+            E::TupleField { .. } if let Some(element) = tuples::scalar_slice_component(e) => {
                 let element = scalar_type(element)?.to_kernel_type();
                 let (pointer, length) = slice_components(self.expr(e)?);
                 Ok((pointer, length, element))
@@ -2883,11 +2879,11 @@ impl Context<'_> {
                 scalar_type(value_type)?.to_kernel_type(),
             )),
             E::Deref { .. } | E::Field { .. } => {
-                if array_field_parts(self.place_type(e)?).is_some() {
+                let value_type = self.place_type(e)?;
+                if array_field_parts(value_type).is_some() {
                     return Err("array fields must be borrowed or indexed; owned field copies are unsupported".into());
                 }
                 let pointer = self.address(e)?;
-                let value_type = self.place_type(e)?;
                 let access = self.reference_source(e, ReferenceAccessKind::Read);
                 self.load_with_source(pointer, |_| Ok(value_type), access)
             }
@@ -2940,4 +2936,32 @@ impl Context<'_> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/languages/rust/lowering/tests.rs");
+}
+
+#[cfg(test)]
+fn check_iterator_field_collisions<const N: usize>(
+    mut export: RustExport,
+    function: &str,
+    is_iterator: impl Fn(&Type) -> bool,
+    fields: [&str; N],
+    value_type: Type,
+) {
+    let function = export
+        .functions
+        .iter_mut()
+        .find(|f| f.name == function)
+        .unwrap();
+    let mir = function.mir.as_mut().unwrap();
+    let iterator = mir
+        .locals
+        .iter()
+        .find(|local| is_iterator(&local.value_type))
+        .unwrap();
+    let colliding = fields.map(|field| super::schema::Place {
+        name: format!("{}_{field}", iterator.name).into(),
+        value_type: value_type.clone(),
+        span: iterator.span.clone(),
+    });
+    mir.locals.extend(colliding);
+    lower(&export).unwrap();
 }

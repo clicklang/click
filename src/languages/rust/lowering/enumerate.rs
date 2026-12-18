@@ -134,11 +134,10 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::Place;
 
     #[test]
     fn enumerate_count_and_a_source_local_have_distinct_bindings() {
-        let mut export = crate::languages::rust::charon::decode(
+        let export = crate::languages::rust::charon::decode(
             include_bytes!(
                 "../../../../design/charon-trial/enumerate/.click/captures/enumerate/enumerate.rs.ullbc"
             ),
@@ -146,24 +145,12 @@ mod tests {
             include_bytes!("../../../../design/charon-trial/enumerate/enumerate.rs"),
         )
         .unwrap();
-        let function = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name == "last_index")
-            .unwrap();
-        let mir = function.mir.as_mut().unwrap();
-        let iterator = mir
-            .locals
-            .iter()
-            .find(|local| matches!(local.value_type, Type::EnumerateIterator { .. }))
-            .unwrap();
-        mir.locals.push(Place {
-            name: format!("{}_count", iterator.name).into(),
-            value_type: Type::Usize,
-            span: iterator.span.clone(),
-        });
-
-        // The source local used to hit the generated count's collision check.
-        super::super::lower(&export).unwrap();
+        super::super::check_iterator_field_collisions(
+            export,
+            "last_index",
+            |ty| matches!(ty, Type::EnumerateIterator { .. }),
+            ["count"],
+            Type::Usize,
+        );
     }
 }

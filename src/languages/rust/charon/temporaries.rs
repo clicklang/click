@@ -443,12 +443,9 @@ pub(super) fn substitute_pure_values(
                 // A copy out of a short-lived local (e.g. the payload
                 // bound by `?`) must read it before its storage ends.
                 S::EndStorage { local } => {
-                    for (name, value) in pending.extract_if(.., |_, value| {
-                        let mut reads = BTreeMap::new();
-                        let mut named = BTreeSet::new();
-                        expression_uses(value, &mut reads, &mut named);
-                        reads.contains_key(local) || named.contains(local)
-                    }) {
+                    for (name, value) in
+                        pending.extract_if(.., |_, value| mentioned_in_expression(value, local))
+                    {
                         rooted.remove(&name);
                         removed.remove(&name);
                         kept.push(S::Assign {

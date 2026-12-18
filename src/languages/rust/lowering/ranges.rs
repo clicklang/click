@@ -186,11 +186,10 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::Place;
 
     #[test]
     fn range_bounds_are_distinct_from_source_locals() {
-        let mut export = crate::languages::rust::charon::decode(
+        let export = crate::languages::rust::charon::decode(
             include_bytes!(
                 "../../../../design/charon-trial/ranges/.click/captures/ranges/ranges.rs.ullbc"
             ),
@@ -198,23 +197,12 @@ mod tests {
             include_bytes!("../../../../design/charon-trial/ranges/ranges.rs"),
         )
         .unwrap();
-        let function = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name == "count_to")
-            .unwrap();
-        let mir = function.mir.as_mut().unwrap();
-        let range = mir
-            .locals
-            .iter()
-            .find(|local| matches!(local.value_type, Type::Range { .. }))
-            .unwrap();
-        let colliding = ["start", "end"].map(|field| Place {
-            name: format!("{}_{field}", range.name).into(),
-            value_type: Type::U32,
-            span: range.span.clone(),
-        });
-        mir.locals.extend(colliding);
-        super::super::lower(&export).unwrap();
+        super::super::check_iterator_field_collisions(
+            export,
+            "count_to",
+            |ty| matches!(ty, Type::Range { .. }),
+            ["start", "end"],
+            Type::U32,
+        );
     }
 }

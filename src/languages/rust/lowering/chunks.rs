@@ -281,11 +281,10 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::Place;
 
     #[test]
     fn chunk_iterator_fields_are_distinct_from_source_locals() {
-        let mut export = crate::languages::rust::charon::decode(
+        let export = crate::languages::rust::charon::decode(
             include_bytes!(
                 "../../../../design/charon-trial/chunks/.click/captures/chunks/chunks.rs.ullbc"
             ),
@@ -293,23 +292,12 @@ mod tests {
             include_bytes!("../../../../design/charon-trial/chunks/chunks.rs"),
         )
         .unwrap();
-        let function = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name == "walk")
-            .unwrap();
-        let mir = function.mir.as_mut().unwrap();
-        let iterator = mir
-            .locals
-            .iter()
-            .find(|local| local.value_type == Type::ChunkIterator)
-            .unwrap();
-        let colliding = ["v", "rem", "chunk_size"].map(|field| Place {
-            name: format!("{}_{field}", iterator.name).into(),
-            value_type: Type::Usize,
-            span: iterator.span.clone(),
-        });
-        mir.locals.extend(colliding);
-        super::super::lower(&export).unwrap();
+        super::super::check_iterator_field_collisions(
+            export,
+            "walk",
+            |ty| matches!(ty, Type::ChunkIterator),
+            ["v", "rem", "chunk_size"],
+            Type::Usize,
+        );
     }
 }

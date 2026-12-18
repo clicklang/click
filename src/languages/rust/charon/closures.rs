@@ -102,7 +102,7 @@ impl<'a> Adapter<'a> {
 
 /// A variable a closure captures, as the closure's creation names it: by
 /// shared reference (`|y| y + k` borrows `k`) or by value (`move`).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Capture {
     pub(super) name: String,
     /// The captured variable's own type.
@@ -445,8 +445,7 @@ impl Adapter<'_> {
         predicate: &a::DynPredicate,
     ) -> Result<(Vec<Type>, Type), String> {
         let params = &predicate.binder.params;
-        let clauses = params.trait_clauses.iter().collect::<Vec<_>>();
-        let [clause] = clauses.as_slice() else {
+        let Some(clause) = exactly_one(params.trait_clauses.iter()) else {
             return Err(unsupported("dyn trait other than one Fn"));
         };
         let trait_ref = &clause.trait_.skip_binder;
@@ -467,14 +466,8 @@ impl Adapter<'_> {
         if tuple.builtin != Some(a::BuiltinAdt::Tuple) {
             return Err(unsupported("dyn Fn arguments other than a tuple"));
         }
-        let parameters = tuple
-            .generics
-            .types
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
-        let constraints = params.trait_type_constraints.iter().collect::<Vec<_>>();
-        let [output] = constraints.as_slice() else {
+        let parameters = self.parameter_types(tuple.generics.types.iter())?;
+        let Some(output) = exactly_one(params.trait_type_constraints.iter()) else {
             return Err(unsupported("dyn Fn without one output type"));
         };
         let result = self.ty(&output.skip_binder.ty)?;
@@ -618,12 +611,7 @@ impl Adapter<'_> {
     pub(super) fn callee_signature_types(&self, callee: &a::FunDecl) -> Result<Vec<Type>, String> {
         let callable = self.callable_type_parameters(&callee.generics)?;
         self.with_callable_parameters(callable, || {
-            callee
-                .signature
-                .inputs
-                .iter()
-                .map(|ty| self.ty(ty))
-                .collect()
+            self.parameter_types(callee.signature.inputs.iter())
         })
     }
 
@@ -637,12 +625,7 @@ impl Adapter<'_> {
             .fun_decls
             .get(self.resolve(pointer)?)
             .ok_or_else(|| unsupported("missing function item"))?;
-        let parameters = item
-            .signature
-            .inputs
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
+        let parameters = self.parameter_types(item.signature.inputs.iter())?;
         let result = self.ty(&item.signature.output)?;
         callable_type(
             parameters,
@@ -673,12 +656,7 @@ impl Adapter<'_> {
         let a::TyKind::Adt(tuple) = tuple.kind() else {
             return Err(unsupported("closure arguments other than a tuple"));
         };
-        let parameters = tuple
-            .generics
-            .types
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
+        let parameters = self.parameter_types(tuple.generics.types.iter())?;
         let result = self.ty(&call.signature.output)?;
         callable_type(
             parameters,
@@ -726,20 +704,12 @@ impl Adapter<'_> {
                     else {
                         return Err(unsupported("Fn bound arguments other than a tuple"));
                     };
-                    let parameters = tuple
-                        .generics
-                        .types
-                        .iter()
-                        .map(|ty| self.ty(ty))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let outputs = generics
-                        .trait_type_constraints
-                        .iter()
-                        .filter(|constraint| {
+                    let parameters = self.parameter_types(tuple.generics.types.iter())?;
+                    let Some(output) =
+                        exactly_one(generics.trait_type_constraints.iter().filter(|constraint| {
                             root_clause(&constraint.skip_binder.trait_ref) == Some(clause.clause_id)
-                        })
-                        .collect::<Vec<_>>();
-                    let [output] = outputs.as_slice() else {
+                        }))
+                    else {
                         return Err(unsupported("Fn bound without one output type"));
                     };
                     let result = self.ty(&output.skip_binder.ty)?;
@@ -970,14 +940,13 @@ impl Adapter<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                if let Some(previous) = found.insert(*state, captures.clone())
-                    && previous
-                        .iter()
-                        .map(|c| (&c.name, &c.ty, c.by_reference))
-                        .ne(captures.iter().map(|c| (&c.name, &c.ty, c.by_reference)))
+                if found
+                    .get(state)
+                    .is_some_and(|previous| previous != &captures)
                 {
                     return Err(unsupported("closure created with different captures"));
                 }
+                found.insert(*state, captures);
             }
         }
         self.closure_captures = found;
