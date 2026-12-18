@@ -746,7 +746,8 @@ impl KernelTerm {
     }
 
     pub fn boolean_if_raw(arguments: [Self; 3]) -> Self {
-        Self::conditional_raw(KernelType::Bool, arguments)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::written_conditional(arguments).expect("Boolean conditional operands")
     }
 
     pub fn boolean_equal_raw(arguments: [Self; 2]) -> Self {

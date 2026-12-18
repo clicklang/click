@@ -159,10 +159,12 @@ impl KernelTermImport {
                     match node.node() {
                         KernelTermNode::If {
                             arguments: [guard, yes, no],
-                        } => KernelTerm::conditional_raw(
-                            node.ty().clone(),
-                            [guard.clone(), body(yes).clone(), body(no).clone()],
-                        ),
+                        } => KernelTerm::written_conditional([
+                            guard.clone(),
+                            body(yes).clone(),
+                            body(no).clone(),
+                        ])
+                        .expect("type-preserving conditional"),
                         KernelTermNode::Match(matched) => {
                             let mut updated = matched.clone();
                             for root in &mut updated.arguments[1..] {
@@ -845,14 +847,12 @@ mod tests {
             spelling.clone(),
         )
         .unwrap();
-        let branch = KernelTerm::conditional_raw(
-            lift.ty().clone(),
-            [
-                KernelTerm::boolean_literal(true),
-                lift.clone(),
-                lift.clone(),
-            ],
-        );
+        let branch = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            lift.clone(),
+            lift.clone(),
+        ])
+        .expect("type-preserving conditional");
         let round_trip =
             KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float64, branch)
                 .unwrap();

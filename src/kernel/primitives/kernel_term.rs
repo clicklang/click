@@ -6,6 +6,7 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarStorageKey};
 mod boolean;
+mod conditional;
 pub use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
 pub use boolean::RetainedBool;
@@ -2276,50 +2277,6 @@ impl KernelTerm {
     pub fn variable(ty: KernelType, variable: Variable) -> Self {
         Self::intern(ty, KernelTermNode::Variable(variable))
     }
-    /// Select a decided branch and collapse redundant choices using the
-    /// result sort's own notion of syntax. Callers retaining an exact rewrite
-    /// can keep equal arms. A pointer choice may collapse only if the complete
-    /// producers agree, including their provenance and access metadata.
-    pub(in crate::kernel) fn conditional(
-        ty: KernelType,
-        [guard, yes, no]: [Self; 3],
-        preserve_equal_arms: bool,
-    ) -> Self {
-        if let KernelTermNode::BoolLiteral(value) = guard.node() {
-            return if *value { yes } else { no };
-        }
-        if !preserve_equal_arms {
-            let same = match &ty {
-                KernelType::Bool => {
-                    BooleanOperandView::Shared(&yes).syntax_equal(BooleanOperandView::Shared(&no))
-                }
-                KernelType::Integer => yes.integer_native_syntax_equal(&no),
-                KernelType::Algebraic(_) => yes.algebraic_syntax_equal(&no),
-                KernelType::Program(program)
-                    if MachineIntegerType::from_program_type(*program).is_some() =>
-                {
-                    crate::kernel::shared_machine_syntax_equal(&yes, &no)
-                }
-                _ => yes == no,
-            };
-            if same {
-                return yes;
-            }
-        }
-        if ty == KernelType::Bool {
-            return Self::boolean_choice([guard, yes, no]);
-        }
-        Self::conditional_raw(ty, [guard, yes, no])
-    }
-
-    /// Raw imports and exact rewrites preserve all three children.
-    pub fn conditional_raw(ty: KernelType, arguments: [Self; 3]) -> Self {
-        debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
-        Self::intern(ty, KernelTermNode::If { arguments })
-    }
-    pub(crate) fn integer_if_raw(arguments: [Self; 3]) -> Self {
-        Self::conditional_raw(KernelType::Integer, arguments)
-    }
     pub fn integer_operation(
         operator: KernelIntegerOperator,
         arguments: Vec<Self>,
@@ -3918,7 +3875,8 @@ mod tests {
         assert_eq!(import.argument(&output), machine);
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let arm = |id| KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(id));
-        let algebraic = KernelTerm::algebraic_if_raw(ty.clone(), [call.clone(), arm(7), arm(8)]);
+        let algebraic = KernelTerm::written_conditional([call.clone(), arm(7), arm(8)])
+            .expect("typed algebraic arms");
         let output = KernelTermExport::default().algebraic(&algebraic).unwrap();
         let AlgebraicTermNode::If { condition, .. } = &output.node else {
             panic!("algebraic conditional")

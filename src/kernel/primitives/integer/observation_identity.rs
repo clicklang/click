@@ -317,7 +317,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 | KernelTermNode::ArrayReference { .. } => {
                     KernelTerm::observe_pointer_argument(&term)
                 }
-                KernelTermNode::If { arguments } => KernelTerm::conditional_raw(term.ty().clone(), arguments.each_ref().map(&get)),
+                KernelTermNode::If { arguments } => KernelTerm::written_conditional(arguments.each_ref().map(&get)).expect("type-preserving conditional"),
                 KernelTermNode::AlgebraicCall(call) => {
                     let mut call = call.clone();
                     call.arguments = call.arguments.iter().map(&get).collect();

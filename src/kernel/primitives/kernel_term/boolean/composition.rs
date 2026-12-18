@@ -48,11 +48,13 @@ impl KernelTerm {
     }
 
     pub fn boolean_if(arguments: [Self; 3]) -> Self {
-        Self::conditional(KernelType::Bool, arguments, false)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, false).expect("Boolean conditional operands")
     }
 
     pub(in crate::kernel) fn boolean_if_preserving_equal_arms(arguments: [Self; 3]) -> Self {
-        Self::conditional(KernelType::Bool, arguments, true)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, true).expect("Boolean conditional operands")
     }
 
     pub(in crate::kernel::primitives::kernel_term) fn boolean_choice(
@@ -77,7 +79,12 @@ impl KernelTerm {
                 Self::float_compare(*format, opposite, arguments.clone())
                     .expect("existing floating-point operands")
             }
-            _ => Self::boolean_if_raw([guard, yes, no]),
+            _ => Self::intern(
+                KernelType::Bool,
+                KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                },
+            ),
         }
     }
     pub fn boolean_equal([left, right]: [Self; 2]) -> Self {

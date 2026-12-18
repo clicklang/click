@@ -740,10 +740,12 @@ mod tests {
                 CompareRelation::LessThan,
                 [&int32_var(flag), &int32_literal(8)],
             );
-            let value = KernelTerm::conditional_raw(
-                KernelType::Program(ty),
-                [guard.kernel_operand(), sum.clone(), call.clone()],
-            );
+            let value = KernelTerm::written_conditional([
+                guard.kernel_operand(),
+                sum.clone(),
+                call.clone(),
+            ])
+            .expect("type-preserving conditional");
             let predicate =
                 KernelTerm::float_classify(format, FloatClassification::Finite, value.clone())
                     .unwrap();

@@ -1964,7 +1964,8 @@ fn float_rewrite_visits_shared_conditional_arms_once() {
         let build = |mut value: KernelTerm| {
             for _ in 0..depth {
                 let other = KernelTerm::float_negate(format, value.clone()).unwrap();
-                value = KernelTerm::conditional_raw(ty.clone(), [guard.clone(), value, other]);
+                value = KernelTerm::written_conditional([guard.clone(), value, other])
+                    .expect("type-preserving conditional");
             }
             value
         };

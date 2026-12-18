@@ -447,10 +447,12 @@ fn float_selections_skip_unselected_shared_arithmetic() {
                 KernelTerm::float_binary(format, FloatBinaryOperator::Add, [other.clone(), other])
                     .unwrap();
         }
-        let selected = KernelTerm::conditional_raw(
-            KernelType::Program(format.program_type()),
-            [KernelTerm::boolean_literal(true), negative_zero, other],
-        );
+        let selected = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            negative_zero,
+            other,
+        ])
+        .expect("type-preserving conditional");
         let exports = KernelTermExport::float_export_count();
         let (bits, work) = crate::instrumentation::measure_deterministic_work(|| {
             FloatOperandView::Shared(&selected).constant_bits()

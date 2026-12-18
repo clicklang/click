@@ -14,7 +14,7 @@ impl KernelTermImport {
         enum Task<'a> {
             Term(&'a AlgebraicTerm),
             ProgramParameter,
-            If(&'a AlgebraicType, &'a StoredConditionTerm),
+            If(&'a StoredConditionTerm),
             Field(&'a AlgebraicValue),
             Argument(&'a PureFunctionArgument),
             Call(&'a AlgebraicType, &'a str, &'a [PureFunctionArgument]),
@@ -40,7 +40,7 @@ impl KernelTermImport {
                         then_term,
                         else_term,
                     } => {
-                        pending.push(Task::If(&term.algebraic_type, condition));
+                        pending.push(Task::If(condition));
                         pending.push(Task::Term(else_term));
                         pending.push(Task::Term(then_term));
                     }
@@ -69,13 +69,17 @@ impl KernelTermImport {
                         pointer.shared().clone(),
                     )),
                 },
-                Task::If(ty, condition) => {
+                Task::If(condition) => {
                     let else_term = values.pop().expect("else branch");
                     let then_term = values.pop().expect("then branch");
-                    values.push(KernelTerm::algebraic_if_raw(
-                        ty.clone(),
-                        [self.stored_condition(condition), then_term, else_term],
-                    ));
+                    values.push(
+                        KernelTerm::written_conditional([
+                            self.stored_condition(condition),
+                            then_term,
+                            else_term,
+                        ])
+                        .expect("typed algebraic arms"),
+                    );
                 }
                 Task::Match(ty, arms) => {
                     let count =

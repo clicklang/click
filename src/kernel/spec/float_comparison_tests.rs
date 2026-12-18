@@ -21,10 +21,12 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
     ] {
         let zero = format.written_literal(carrier, zero);
         let nan = format.written_literal(carrier, nan);
-        let selected_zero = KernelTerm::conditional_raw(
-            KernelType::Program(format.program_type()),
-            [KernelTerm::boolean_literal(true), zero.clone(), nan.clone()],
-        );
+        let selected_zero = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            zero.clone(),
+            nan.clone(),
+        ])
+        .expect("type-preserving conditional");
         for (guard, expected) in [(zero, 9), (nan, 7), (selected_zero, 9)] {
             let expression = ProgramExpression::Ternary {
                 condition: Box::new(ProgramExpression::value(format.retain(guard))),
@@ -85,14 +87,12 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             KernelFloatType::Float64 => format.literal_from_bits(0x8000000000000000),
         };
         let ty = KernelType::Program(format.program_type());
-        let selection = KernelTerm::conditional_raw(
-            ty.clone(),
-            [
-                KernelTerm::boolean_literal(true),
-                zero,
-                KernelTerm::variable(ty, Variable(10993749)),
-            ],
-        );
+        let selection = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            zero,
+            KernelTerm::variable(ty, Variable(10993749)),
+        ])
+        .expect("type-preserving conditional");
         assert_eq!(
             lower(selection.clone(), true),
             KernelTerm::boolean_literal(true)

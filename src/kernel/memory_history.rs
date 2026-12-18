@@ -994,10 +994,14 @@ fn canonicalize_retained_tree(
                     arguments: [guard, yes, no],
                 } if FloatOperandView::from_shared(term).is_some() => {
                     let guard = results.get(&(guard.id(), stage)).unwrap_or(guard);
-                    Some(KernelTerm::conditional_raw(
-                        term.ty().clone(),
-                        [guard.clone(), result(yes).clone(), result(no).clone()],
-                    ))
+                    Some(
+                        KernelTerm::written_conditional([
+                            guard.clone(),
+                            result(yes).clone(),
+                            result(no).clone(),
+                        ])
+                        .expect("type-preserving conditional"),
+                    )
                 }
                 KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::CallArgument(_)
@@ -8393,10 +8397,8 @@ mod canonical_numeric_run_tests {
                 let guard =
                     KernelTerm::float_classify(format, FloatClassification::Finite, value.clone())
                         .unwrap();
-                KernelTerm::conditional_raw(
-                    KernelType::Program(format.program_type()),
-                    [guard, value.clone(), selected.clone()],
-                )
+                KernelTerm::written_conditional([guard, value.clone(), selected.clone()])
+                    .expect("type-preserving conditional")
             };
             let root = branch(&converted);
             let mut memory = SymbolicMemory::new()

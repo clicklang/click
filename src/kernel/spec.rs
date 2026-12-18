@@ -10167,7 +10167,7 @@ fn evaluate_spec_algebraic_if_paths_in(
                         else_value.into_kernel(),
                     ];
                     AlgebraicResult::Shared(if retain_closed {
-                        KernelTerm::algebraic_if_raw(algebraic_type.clone(), arguments)
+                        KernelTerm::written_conditional(arguments).expect("typed algebraic arms")
                     } else {
                         KernelTerm::algebraic_if(arguments)
                     })

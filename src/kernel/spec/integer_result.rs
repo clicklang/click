@@ -30,11 +30,10 @@ impl IntegerResult {
     }
     pub(super) fn conditional(condition: KernelTerm, then_value: Self, else_value: Self) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        Self(KernelTerm::conditional(
-            KernelType::Integer,
-            [condition, then_value.0, else_value.0],
-            false,
-        ))
+        Self(
+            KernelTerm::conditional([condition, then_value.0, else_value.0])
+                .expect("typed conditional operands"),
+        )
     }
 
     fn same_native_syntax(&self, other: &Self) -> bool {

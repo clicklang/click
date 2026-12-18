@@ -15576,8 +15576,7 @@ mod shared_read_memory_collection_tests {
     #[test]
     fn a_machine_conditional_collects_the_guard_and_both_possible_reads() {
         use crate::kernel::{
-            ExecutionValue, KernelTermExport, KernelType, MachineIntegerType as Ty,
-            test_terms as roots,
+            ExecutionValue, KernelTermExport, MachineIntegerType as Ty, test_terms as roots,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new().with_block("choice", 16);
@@ -15593,11 +15592,8 @@ mod shared_read_memory_collection_tests {
         );
         let yes = roots::int32_read(point.clone(), pointer.clone());
         let no = roots::int32_read(point, left.clone());
-        let choice = KernelTerm::conditional(
-            KernelType::Program(ProgramType::Int32),
-            [guard, yes.clone(), no.clone()],
-            true,
-        );
+        let choice = KernelTerm::conditional_preserving([guard, yes.clone(), no.clone()], true)
+            .expect("typed conditional operands");
         let term = Term::ProgramValue(ExecutionValue::Shared(choice).into());
         let exports = KernelTermExport::machine_export_count();
         let mut expected = vec![(pointer, 4), (left, 4), (right, 8)];

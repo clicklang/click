@@ -92,15 +92,12 @@ impl PureFactContext {
                 }
                 Step::Argument(child) if &mapped[&child.id()] == child => term.clone(),
                 Step::Argument(child) | Step::Selected(child) => mapped[&child.id()].clone(),
-                Step::Conditional([guard, yes, no]) => KernelTerm::conditional(
-                    term.ty().clone(),
-                    [
-                        guard.clone(),
-                        mapped[&yes.id()].clone(),
-                        mapped[&no.id()].clone(),
-                    ],
-                    false,
-                ),
+                Step::Conditional([guard, yes, no]) => KernelTerm::conditional([
+                    guard.clone(),
+                    mapped[&yes.id()].clone(),
+                    mapped[&no.id()].clone(),
+                ])
+                .expect("typed conditional operands"),
             };
             mapped.insert(term.id(), result);
         }
@@ -417,7 +414,8 @@ mod tests {
         let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
         let zero = format.written_literal(T::UInt64, 0);
         let negative = KernelTerm::float_negate(format, zero.clone()).unwrap();
-        let choice = KernelTerm::conditional(zero.ty().clone(), [guard, zero, negative], false);
+        let choice =
+            KernelTerm::conditional([guard, zero, negative]).expect("typed conditional operands");
         let simplify = |facts: &PureFactContext| {
             facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&choice))
         };

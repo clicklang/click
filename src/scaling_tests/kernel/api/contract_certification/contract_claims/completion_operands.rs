@@ -39,10 +39,7 @@ fn completion_compares_shared_conditional_words_without_export() {
         }
         let left =
             KernelTerm::machine_if_shared(format, [guard.clone(), word.clone(), word.clone()]);
-        let right = KernelTerm::machine_if_shared(
-            MachineIntegerType::UInt32,
-            [guard.clone(), word.clone(), word.clone()],
-        );
+        let right = left.with_machine_observation_type(MachineIntegerType::UInt32);
         assert_ne!(left, right);
         let different = KernelTerm::machine_if_shared(format, [guard, word, leaf]);
         for (right, expected) in [(right, true), (different, false)] {

@@ -106,11 +106,9 @@ impl SpecValue {
         let no = operand(no)?;
         let (condition, expected) = conditional_guard(proposition)?;
         let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-        Some(Self::Shared(KernelTerm::conditional(
-            KernelType::Program(ty),
-            [condition.kernel_operand(), yes, no],
-            false,
-        )))
+        Some(Self::Shared(
+            KernelTerm::conditional([condition.kernel_operand(), yes, no]).ok()?,
+        ))
     }
 
     pub(super) fn pointer_arms(&self) -> Option<&[KernelTerm; 3]> {
@@ -220,11 +218,9 @@ impl SpecValue {
                 (right, left)
             };
             let condition = condition.kernel_operand();
-            let result = KernelTerm::conditional(
-                KernelType::Program(format.program_type()),
-                [condition, left, right],
-                preserve_equal_arms,
-            );
+            let result =
+                KernelTerm::conditional_preserving([condition, left, right], preserve_equal_arms)
+                    .expect("typed conditional operands");
             return Ok(Some(Self::Shared(result)));
         }
         if !retain {

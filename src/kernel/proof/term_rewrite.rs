@@ -9078,10 +9078,8 @@ impl<'a> TermRewrite<'a> {
                     if !preserve && left == right {
                         left.clone()
                     } else {
-                        KernelTerm::conditional_raw(
-                            term.ty().clone(),
-                            [guard, left.clone(), right.clone()],
-                        )
+                        KernelTerm::written_conditional([guard, left.clone(), right.clone()])
+                            .expect("type-preserving conditional")
                     }
                 }
                 Step::Arithmetic(children) => {
@@ -12881,10 +12879,8 @@ mod tests {
             let [x, y] =
                 [1_007_652, 1_007_653].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
             let choose = |guard: &StoredConditionTerm, a: &KernelTerm, b: &KernelTerm| {
-                KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [guard.kernel_operand(), a.clone(), b.clone()],
-                )
+                KernelTerm::written_conditional([guard.kernel_operand(), a.clone(), b.clone()])
+                    .expect("type-preserving conditional")
             };
             let nested = choose(&inner, &x, &y);
             let root = choose(&guard, &x, &nested);

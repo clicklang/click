@@ -8090,14 +8090,12 @@ mod float_scope_summary_tests {
                 // A Boolean declaration is a capture, but expression
                 // variables include it only in connection mode.
                 "Boolean guard",
-                KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [
-                        KernelTerm::variable(KernelType::Bool, Variable(997_329)),
-                        float(997_327),
-                        float(997_328),
-                    ],
-                ),
+                KernelTerm::written_conditional([
+                    KernelTerm::variable(KernelType::Bool, Variable(997_329)),
+                    float(997_327),
+                    float(997_328),
+                ])
+                .expect("type-preserving conditional"),
                 997_329,
                 [
                     vec![],
@@ -8107,18 +8105,16 @@ mod float_scope_summary_tests {
             ),
             (
                 "comparison guard",
-                KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [
-                        KernelTerm::boolean_comparison_raw(
-                            MachineIntegerType::Int32,
-                            crate::kernel::CompareRelation::Equal,
-                            [terms::int32_var(Variable(997_329)), terms::int32_literal(7)],
-                        ),
-                        float(997_327),
-                        float(997_328),
-                    ],
-                ),
+                KernelTerm::written_conditional([
+                    KernelTerm::boolean_comparison_raw(
+                        MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        [terms::int32_var(Variable(997_329)), terms::int32_literal(7)],
+                    ),
+                    float(997_327),
+                    float(997_328),
+                ])
+                .expect("type-preserving conditional"),
                 997_329,
                 [
                     vec![],
@@ -8187,14 +8183,12 @@ mod float_scope_summary_tests {
             ),
             (
                 "selection",
-                KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [
-                        KernelTerm::variable(KernelType::Bool, Variable(997_317)),
-                        float(997_318),
-                        float(997_319),
-                    ],
-                ),
+                KernelTerm::written_conditional([
+                    KernelTerm::variable(KernelType::Bool, Variable(997_317)),
+                    float(997_318),
+                    float(997_319),
+                ])
+                .expect("type-preserving conditional"),
                 997_319,
                 [
                     vec![],

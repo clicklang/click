@@ -483,8 +483,8 @@ fn algebraic_proposition_handoffs_keep_growing_scrutinees_without_export() {
         let guard = KernelTerm::variable(KernelType::Bool, Variable(998_311));
         let mut shared = plain.clone();
         for _ in 0..size {
-            shared =
-                KernelTerm::algebraic_if_raw(ty.clone(), [guard.clone(), shared.clone(), shared]);
+            shared = KernelTerm::written_conditional([guard.clone(), shared.clone(), shared])
+                .expect("typed algebraic arms");
         }
         let state = ExecutionState::new();
         let mut values = crate::persistent::PersistentMap::default();

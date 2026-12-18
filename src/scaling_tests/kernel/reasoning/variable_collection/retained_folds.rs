@@ -492,17 +492,16 @@ fn float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_pa
             for i in 0..size {
                 // The unselected branch refers to the same prefix and an
                 // additional variable. Only scope collection needs both.
-                let alternate = KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [guard.clone(), root.clone(), other.clone()],
-                );
+                let alternate =
+                    KernelTerm::written_conditional([guard.clone(), root.clone(), other.clone()])
+                        .expect("type-preserving conditional");
                 let choose = KernelTerm::boolean_literal(i % 2 == 0);
                 let arms = if i % 2 == 0 {
                     [choose, root, alternate]
                 } else {
                     [choose, alternate, root]
                 };
-                root = KernelTerm::conditional_raw(ty.clone(), arms);
+                root = KernelTerm::written_conditional(arms).expect("type-preserving conditional");
             }
             let exports = KernelTermExport::float_export_count();
             let (scope, scope_work) = crate::instrumentation::measure_deterministic_work(|| {

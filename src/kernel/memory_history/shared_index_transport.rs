@@ -388,15 +388,12 @@ fn walk_machine_root(
                     arguments: [guard, yes, no],
                 } = node.node()
                 {
-                    KernelTerm::conditional(
-                        node.ty().clone(),
-                        [
-                            map_guard(guard)?,
-                            results[&yes.id()].clone(),
-                            results[&no.id()].clone(),
-                        ],
-                        false,
-                    )
+                    KernelTerm::conditional([
+                        map_guard(guard)?,
+                        results[&yes.id()].clone(),
+                        results[&no.id()].clone(),
+                    ])
+                    .ok()?
                 } else {
                     node.rebuild_float_operation(|child| results[&child.id()].clone())
                 };

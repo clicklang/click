@@ -210,14 +210,14 @@ fn float_storage_keys_keep_the_selected_conditional_read() {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                format.retain(KernelTerm::conditional_raw(
-                    KernelType::Program(format.program_type()),
-                    [
+                format.retain(
+                    KernelTerm::written_conditional([
                         guard.kernel_operand(),
                         KernelTerm::float_read(format, point, source.shared().clone()),
                         literal.clone(),
-                    ],
-                ))
+                    ])
+                    .expect("type-preserving conditional"),
+                )
             });
             let cells = words.each_ref().map(|word| {
                 let cell = StoredMemoryValue::from(word.clone());
@@ -2319,14 +2319,14 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
         assert!(!handle.has_cached_machine_leaf());
         roots.push(opaque);
         let literal = |bits| float_literal(format, MachineIntegerType::Int32, bits);
-        roots.push(KernelTerm::conditional_raw(
-            KernelType::Program(format.program_type()),
-            [
+        roots.push(
+            KernelTerm::written_conditional([
                 StoredConditionTerm::variable(Variable(998692)).kernel_operand(),
                 literal(1),
                 literal(2),
-            ],
-        ));
+            ])
+            .expect("type-preserving conditional"),
+        );
     }
     let values = roots
         .iter()
