@@ -63,6 +63,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let records = view.fixed_state.recorded_states;
+        // A slice data pointer can outlive the argument markers of a
+        // call. A retained result can name its storage only as a Surface
+        // term. Both need the writing region instead of the last marker.
+        let retained_base = match &base {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) => {
+                matches!(expression.as_ref(), ProgramExpression::SliceData(_))
+            }
+            SyntaxTerm::ProgramExpression(pointer) => {
+                matches!(pointer, ProgramExpression::SliceData(_))
+            }
+            _ => true,
+        };
         let kept = ResourceSubject::SavedMemory {
             base,
             start,
@@ -86,7 +98,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 search_input,
                 records,
             )
-        } else {
+        } else if retained_base {
             // A call can be followed by several write-free operand
             // markers. Use the index of the write that produced this
             // memory version even when it is outside the recent points.
@@ -94,6 +106,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 records,
                 &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
             )
+        } else {
+            None
         }
         .map(|region| {
             ProgramPointSelector::ProgramPoint(ProgramPointRef {

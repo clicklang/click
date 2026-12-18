@@ -8199,7 +8199,13 @@ fn cpp_reference_cell_preservation_expands_and_replays() {
             .unwrap_or_else(|error| panic!("{fixture_name}: {}", error.report()))
             .source;
         assert!(
-            !expanded.contains("memory(&") && !expanded.contains("memory((&"),
+            // Record storage such as &first is a distinct object. Check
+            // the reference carriers and the positive place spelling.
+            expanded.contains("memory(second_cell)")
+                && !expanded.contains("&second_cell as (int32 *)")
+                && !expanded.contains("&first_cell as (int32 *)")
+                && !expanded.contains("memory(&second_cell")
+                && !expanded.contains("memory(&first_cell"),
             "{fixture_name}: {expanded}"
         );
         let project = crate::surface::ClickProject::new(

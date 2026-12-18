@@ -4,6 +4,20 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+// A retained load has a domain at its own observation point. Keep
+// those bounds in the structural proof instead of asking the signed
+// theorem to read the operands again at the current point.
+fn scalar_arithmetic_guard(goal: &Proposition) -> bool {
+    crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal).is_some_and(
+        |guard| {
+            guard.operands.iter().all(|operand| {
+                let MachineOperandView::Shared(root) = operand.operand_view();
+                crate::surface::proof::surface_synthesis::bitvector_term_is_load_free(root)
+            })
+        },
+    )
+}
+
 thread_local! {
     static PREDICATE_SEARCH_PATH: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
@@ -6039,10 +6053,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
             // A machine guard can raise as two comparisons. Prefer its
             // indexed domain theorem before splitting the conjunction.
-            && !search_input.goal().is_some_and(|goal| {
-                crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
-                    .is_some()
-            })
+            && !search_input.goal().is_some_and(scalar_arithmetic_guard)
             && surface_logical_children(surface_goal, true).is_some()
         {
             if let Some(structural) = crate::instrumentation::measure_operation(
@@ -14687,10 +14698,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         // An overflow guard can raise as a conjunction of exact bounds.
         // Keep it intact for the selected domain theorem in either spelling.
-        let arithmetic_guard = search_input.goal().is_some_and(|goal| {
-            crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
-                .is_some()
-        });
+        let arithmetic_guard = search_input.goal().is_some_and(scalar_arithmetic_guard);
         let goal_spelling = search_input.goal_spelling();
         if search_input.has_conjunctive_goal()
             && !matches!(goal_spelling.as_ref(), Some(SyntaxProposition::And(..)))

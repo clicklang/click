@@ -10316,20 +10316,6 @@ pub(super) fn synthesize_surface_resource_subject(
             end: Some(surface_end),
         });
     };
-    // An aggregate local already names its storage in a range base.
-    // Preserve the address in the semantic base for checking.
-    let mut surface_base = surface_base;
-    if let SyntaxTerm::CUnary {
-        op: CUnaryOp::Cast(_),
-        operand,
-    } = &mut surface_base
-        && let SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object)) =
-            operand.as_ref()
-        && let ProgramExpression::Variable(name) = object.as_ref()
-        && state.locals().aggregate_layout(name).is_some()
-    {
-        **operand = program_operand((**object).clone());
-    }
     let width = range.element_width();
     // A record range with no scalar of its stride needs the layout that
     // parsing its written range would retain.
@@ -12892,7 +12878,6 @@ fn synthesize_local_aggregate_field(
     }
 }
 
-#[cfg(test)]
 pub(super) fn bitvector_term_is_load_free(term: &crate::kernel::KernelTerm) -> bool {
     pointer_indices::load_free(crate::kernel::MachineOperandView::Shared(term))
 }
