@@ -1,13 +1,6 @@
 //! Scalar constants execute their checked initializer CFG, never a value summary.
 use super::*;
 
-fn scalar(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Bool | Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Usize
-    )
-}
-
 // The first constant subset has no calls, references, or dependencies. Its
 // ordinary scalar arithmetic keeps the same overflow/definedness obligations
 // as function bodies. Restrict reads too, so a corrupted initializer cannot
@@ -59,7 +52,7 @@ impl Adapter<'_> {
             || !matches!(global.global_kind, a::GlobalKind::NamedConst)
             || !matches!(global.src, a::GlobalSource::Normal)
             || !global.generics.is_empty()
-            || !scalar(&self.ty(&global.ty)?)
+            || !restricted_scalar(&self.ty(&global.ty)?)
             || global.value.ty() != &global.ty
             || !matches!(pointer.kind.as_ref(), a::FnPtrKind::Fun(actual) if *actual == id)
             || !pointer.generics.is_empty()
@@ -84,7 +77,7 @@ impl Adapter<'_> {
             return Err(unsupported("constant initializer parameters"));
         }
         for local in &body.locals.locals {
-            if !scalar(&self.ty(&local.ty)?) {
+            if !restricted_scalar(&self.ty(&local.ty)?) {
                 return Err(unsupported("nonscalar constant initializer local"));
             }
         }

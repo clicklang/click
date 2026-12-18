@@ -415,12 +415,16 @@ fn root_clause(trait_ref: &a::TraitRef) -> Option<a::TraitClauseId> {
     }
 }
 
-/// Whether a callable value may take or return `ty`.
-pub(super) fn callable_scalar(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Usize | Type::Bool
-    )
+fn callable_type(parameters: Vec<Type>, result: Type, refusal: &str) -> Result<Type, String> {
+    if !parameters.iter().all(restricted_scalar)
+        || !(restricted_scalar(&result) || result == Type::Unit)
+    {
+        return Err(unsupported(refusal));
+    }
+    Ok(Type::FnPointer {
+        parameters,
+        result: Box::new(result),
+    })
 }
 
 /// The local a place dereferences, `*l`.
@@ -640,17 +644,11 @@ impl Adapter<'_> {
             .map(|ty| self.ty(ty))
             .collect::<Result<Vec<_>, _>>()?;
         let result = self.ty(&item.signature.output)?;
-        if !parameters.iter().all(callable_scalar)
-            || !(callable_scalar(&result) || result == Type::Unit)
-        {
-            return Err(unsupported(
-                "function item of non-scalar parameters or result",
-            ));
-        }
-        Ok(Type::FnPointer {
+        callable_type(
             parameters,
-            result: Box::new(result),
-        })
+            result,
+            "function item of non-scalar parameters or result",
+        )
     }
 
     /// Whether `id` is a closure's state type.
@@ -682,15 +680,11 @@ impl Adapter<'_> {
             .map(|ty| self.ty(ty))
             .collect::<Result<Vec<_>, _>>()?;
         let result = self.ty(&call.signature.output)?;
-        if !parameters.iter().all(callable_scalar)
-            || !(callable_scalar(&result) || result == Type::Unit)
-        {
-            return Err(unsupported("closure of non-scalar parameters or result"));
-        }
-        Ok(Type::FnPointer {
+        callable_type(
             parameters,
-            result: Box::new(result),
-        })
+            result,
+            "closure of non-scalar parameters or result",
+        )
     }
 
     /// The callable type of each type parameter of `generics`: one bound by
@@ -749,18 +743,12 @@ impl Adapter<'_> {
                         return Err(unsupported("Fn bound without one output type"));
                     };
                     let result = self.ty(&output.skip_binder.ty)?;
-                    if !parameters.iter().all(callable_scalar)
-                        || !(callable_scalar(&result) || result == Type::Unit)
-                    {
-                        return Err(unsupported("Fn bound of non-scalar parameters or result"));
-                    }
-                    if callable[id.index()]
-                        .replace(Type::FnPointer {
-                            parameters,
-                            result: Box::new(result),
-                        })
-                        .is_some()
-                    {
+                    let ty = callable_type(
+                        parameters,
+                        result,
+                        "Fn bound of non-scalar parameters or result",
+                    )?;
+                    if callable[id.index()].replace(ty).is_some() {
                         return Err(unsupported("type parameter with two Fn bounds"));
                     }
                 }

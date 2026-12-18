@@ -285,7 +285,7 @@ impl Context<'_> {
                 pointee,
             } if scalar_type(pointee)?.to_kernel_type() == element => Ok(pointer),
             ty if ty.is_integer() && scalar_type(ty)?.to_kernel_type() == element => {
-                self.load_with_source(pointer, element, None)
+                self.load_with_source(pointer, |_| Ok(element), None)
             }
             _ => Err("Rust slice iterator payload type mismatch".into()),
         }

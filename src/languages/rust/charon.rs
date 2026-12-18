@@ -912,6 +912,14 @@ struct EnumVariant {
     fields: Vec<Option<a::Ty>>,
 }
 
+/// The scalar subset supported by constants, callables and trait dispatch.
+fn restricted_scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Usize | Type::Bool
+    )
+}
+
 /// How a generic struct's instance name spells type argument `ty`: a type
 /// parameter by its name, a scalar by its Rust name.
 fn record_argument_spelling(ty: &Type) -> Option<String> {
@@ -2580,16 +2588,26 @@ impl BodyAdapter<'_, '_> {
                     value_type: destination,
                 }
             }
-            a::Rvalue::UnaryOp(a::UnOp::Not, op) if self.adapter.ty(op.ty())? == Type::Bool => {
-                E::Not {
+            a::Rvalue::UnaryOp(a::UnOp::Not, op) => match self.adapter.ty(op.ty())? {
+                Type::Bool => E::Not {
                     value: Box::new(self.operand(op)?),
+                },
+                value_type
+                    if value_type.is_integer() && !matches!(value_type, Type::I8 | Type::I16) =>
+                {
+                    E::BitwiseNot {
+                        value: Box::new(self.operand(op)?),
+                        value_type,
+                    }
                 }
-            }
+                _ => return Err(unsupported("rvalue")),
+            },
             // `-x` is `0 - x`, whose panic check is the subtraction's.
-            a::Rvalue::UnaryOp(a::UnOp::Neg(a::OverflowMode::Panic), op)
-                if self.adapter.ty(op.ty())?.is_signed_integer() =>
-            {
+            a::Rvalue::UnaryOp(a::UnOp::Neg(a::OverflowMode::Panic), op) => {
                 let value_type = self.adapter.ty(op.ty())?;
+                if !value_type.is_signed_integer() {
+                    return Err(unsupported("rvalue"));
+                }
                 let zero = match value_type {
                     Type::I32 => E::Integer { value: 0 },
                     _ => E::SignedInteger {
@@ -2603,15 +2621,6 @@ impl BodyAdapter<'_, '_> {
                     right_type: value_type,
                     left: Box::new(zero),
                     right: Box::new(self.operand(op)?),
-                }
-            }
-            a::Rvalue::UnaryOp(a::UnOp::Not, op)
-                if self.adapter.ty(op.ty())?.is_integer()
-                    && !matches!(self.adapter.ty(op.ty())?, Type::I8 | Type::I16) =>
-            {
-                E::BitwiseNot {
-                    value: Box::new(self.operand(op)?),
-                    value_type: self.adapter.ty(op.ty())?,
                 }
             }
             a::Rvalue::UnaryOp(
@@ -2632,26 +2641,28 @@ impl BodyAdapter<'_, '_> {
                     return Err(unsupported("symbolic array unsize"));
                 };
                 let mutable = matches!(destination.kind(), a::TyKind::Ref(_, _, a::RefKind::Mut));
-                if self.adapter.ty(source)? != self.adapter.ty(op.ty())?
-                    || self.adapter.ty(destination)? != self.adapter.ty(ty)?
-                    || !matches!(self.adapter.ty(element)?, Type::I32 | Type::U8 | Type::U32)
-                    || !(self.adapter.ty(destination)? == (Type::ByteSlice { mutable })
-                        || (!mutable
-                            && self.adapter.ty(destination)?
-                                == (Type::ScalarSlice {
-                                    element: Box::new(self.adapter.ty(element)?),
-                                    mutable: false,
-                                })))
+                let mismatch = || unsupported("array unsize pointer/length/type mismatch");
+                if self.adapter.ty(source)? != self.adapter.ty(op.ty())? {
+                    return Err(mismatch());
+                }
+                let destination = self.adapter.ty(destination)?;
+                if destination != self.adapter.ty(ty)? {
+                    return Err(mismatch());
+                }
+                let element = self.adapter.ty(element)?;
+                let size = match element {
+                    Type::U8 => 1,
+                    Type::I32 | Type::U32 => 4,
+                    _ => return Err(mismatch()),
+                };
+                if !(destination == (Type::ByteSlice { mutable })
+                    || (!mutable
+                        && matches!(destination, Type::ScalarSlice { element: ref item, mutable: false } if **item == element)))
                     || (mutable && *source_kind != a::RefKind::Mut)
                     || length.as_usize_literal() != Some(array_length)
-                    || array_length
-                        > i32::MAX as u128
-                            / match self.adapter.ty(element)? {
-                                Type::U8 => 1,
-                                _ => 4,
-                            }
+                    || array_length > i32::MAX as u128 / size
                 {
-                    return Err(unsupported("array unsize pointer/length/type mismatch"));
+                    return Err(mismatch());
                 }
                 E::ArrayToSlice {
                     array: Box::new(self.operand(op)?),
