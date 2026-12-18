@@ -14379,6 +14379,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     arguments: vec![value.clone()],
                 };
                 let point = match contract_expression_as_program_expression(target_base) {
+                    // A raised single-cell view uses (q + i)[0..1].
+                    // Propose the same element theorem as for &q[i].
+                    Some(ProgramExpression::Cast { expression, .. })
+                        if target_segment.start == ProgramExpression::value(int32(0))
+                            && target_segment.end == ProgramExpression::value(int32(1)) =>
+                    {
+                        match *expression {
+                            ProgramExpression::Add(pointer, index) => Some((
+                                SyntaxTerm::ProgramExpression(*pointer),
+                                SyntaxTerm::ProgramExpression(*index),
+                            )),
+                            _ => None,
+                        }
+                    }
                     Some(ProgramExpression::AddressOf(element))
                         if target_segment.start == ProgramExpression::value(int32(0))
                             && target_segment.end == ProgramExpression::value(int32(1)) =>
@@ -14671,13 +14685,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some(proof) = Self::try_selected_viewability_containment(search_input, surfaces) {
             return Some(proof);
         }
+        // An overflow guard can raise as a conjunction of exact bounds.
+        // Keep it intact for the selected domain theorem in either spelling.
+        let arithmetic_guard = search_input.goal().is_some_and(|goal| {
+            crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
+                .is_some()
+        });
         let goal_spelling = search_input.goal_spelling();
         if search_input.has_conjunctive_goal()
             && !matches!(goal_spelling.as_ref(), Some(SyntaxProposition::And(..)))
-            && !search_input.goal().is_some_and(|goal| {
-                crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
-                    .is_some()
-            })
+            && !arithmetic_guard
         {
             let split = (|| {
                 let (proof, split, ids) = search_input.split_focused_both().ok()?;
@@ -14702,6 +14719,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let goal_spelling = search_input.goal_spelling();
         if let (Some(Proposition::And(_, _)), Some(SyntaxProposition::And(left, right))) =
             (search_input.goal(), goal_spelling.as_ref())
+            && !arithmetic_guard
         {
             let mut proof = search_input.clone();
             for conjunct in [left, right] {
@@ -14852,6 +14870,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
+        // An exact domain theorem already supplies a checked certificate.
+        // Avoid reconstructing its two bounds with general interval proofs.
+        if arithmetic_domain && let Some(closed) = try_typed_derivation() {
+            return Some(closed);
+        }
         // Try interval proofs early for scalar word observations. Retained
         // reads and history use their own checked proofs.
         let goal_spelling = proof.goal_spelling();
@@ -14902,7 +14925,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
-        if typed_first && let Some(closed) = try_typed_derivation() {
+        if typed_first && !arithmetic_domain && let Some(closed) = try_typed_derivation() {
             return Some(closed);
         }
         if crate::kernel::proof::arithmetic_special::checks_selected_float_bounds(goal, &restricted)

@@ -4990,7 +4990,14 @@ fn synthesize_surface_atomic_proposition(
                 let value = literal.constant_at(format)?.to_i128()?;
                 return Some(SyntaxTerm::signed_literal(value));
             }
-            raise_written_word(term, parameter_binding, state, bound_variables)
+            let expression = raise_written_word(term, parameter_binding, state, bound_variables)?;
+            // A bare arithmetic spine is promoted when parsed. Preserve
+            // the native width of a narrow operation after substitution.
+            if crate::surface::parser::has_arithmetic_spine(&expression) {
+                Some(typed_narrow_operation(expression, format))
+            } else {
+                Some(expression)
+            }
         };
         let comparison = SyntaxProposition::Comparison {
             left: operand(left)?,
@@ -8094,21 +8101,8 @@ fn raise_kernel_term_dispatch(
             }
             // A narrow arithmetic expression reparses with C's integer
             // promotions unless a typed binding supplies its result type.
-            let expression = if let Node::MachineBinary { .. } = operand.node()
-                && let Some(ty) = match format {
-                    MachineIntegerType::Int8 => Some(InterfaceType::Int8),
-                    MachineIntegerType::UInt8 => Some(InterfaceType::UInt8),
-                    MachineIntegerType::Int16 => Some(InterfaceType::Int16),
-                    MachineIntegerType::UInt16 => Some(InterfaceType::UInt16),
-                    _ => None,
-                } {
-                let name = "word";
-                SyntaxTerm::Let {
-                    name: name.into(),
-                    click_type: Some(ClickType::Program(ty)),
-                    value: Box::new(expression),
-                    body: Box::new(SyntaxTerm::Binding(name.into())),
-                }
+            let expression = if matches!(operand.node(), Node::MachineBinary { .. }) {
+                typed_narrow_operation(expression, *format)
             } else {
                 expression
             };
@@ -9175,6 +9169,24 @@ fn versioned_read_type(pointer: &Address, kind: crate::kernel::LoadKind) -> Opti
     kind.scalar_read_type()
 }
 
+/// Preserve a narrow operation at its own width. A cast of a promoted
+/// operation would instead narrow the result of the wider operation.
+fn typed_narrow_operation(expression: SyntaxTerm, format: MachineIntegerType) -> SyntaxTerm {
+    let ty = match format {
+        MachineIntegerType::Int8 => InterfaceType::Int8,
+        MachineIntegerType::UInt8 => InterfaceType::UInt8,
+        MachineIntegerType::Int16 => InterfaceType::Int16,
+        MachineIntegerType::UInt16 => InterfaceType::UInt16,
+        _ => return expression,
+    };
+    SyntaxTerm::Let {
+        name: "word".into(),
+        click_type: Some(ClickType::Program(ty)),
+        value: Box::new(expression),
+        body: Box::new(SyntaxTerm::Binding("word".into())),
+    }
+}
+
 /// Keep the observation's interpretation inside its program point selector.
 fn synthesize_observation_operand(
     expression: SyntaxTerm,
@@ -10133,6 +10145,16 @@ pub(super) fn synthesize_surface_resource_subject(
         };
         base_names_object = false;
         base
+    };
+    // The return slot can be named before construction, even at a
+    // recorded point where the result value has no binding yet.
+    let surface_base = match surface_base {
+        SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(
+            crate::kernel::BindingName::ContractResult,
+        )) if matches!(range.base().base, AddressBase::ExternalObject(_)) => {
+            program_operand(ProgramExpression::AddressOf(Box::new(base)))
+        }
+        base => base,
     };
     let cast = |base: SyntaxTerm, to: ProgramType| {
         let cast = synthesize_observation_operand(base, to);
@@ -11625,6 +11647,15 @@ fn by_value_parameter_input_field(
             declared,
         ));
     }
+    scalar_field_read_at_offset(layout, base, offset, value_type)
+}
+
+fn scalar_field_read_at_offset(
+    layout: &crate::languages::interface::RecordLayout,
+    base: ProgramExpression,
+    offset: u32,
+    value_type: ProgramType,
+) -> Option<(SyntaxTerm, ProgramType)> {
     let (name, field_offset, interface_type, pointee_constant) =
         layout.scalar_field_at_byte_offset(offset)?;
     let declared = interface_type.to_kernel_type();
@@ -12885,6 +12916,7 @@ fn synthesize_parameter_indexed_load(
         .find_map(|(parameter, argument)| {
             let base = argument.pointer_literal()?;
             if pointer.base != base.base
+                || parameter.pointee_struct_layout().is_some()
                 || parameter.interface_type().pointee_type()?.to_kernel_type() != value_type
                 || !parameter_names_its_argument(
                     &crate::surface::surface_parameter_binding(parameter.binding_name()),
@@ -12911,10 +12943,12 @@ fn synthesize_parameter_indexed_load(
             {
                 return None;
             }
+            let base = parameter_pointer_name(parameter, argument);
             Some(SyntaxTerm::Index(
-                Box::new(SyntaxTerm::ProgramExpression(parameter_pointer_name(
-                    parameter, argument,
-                ))),
+                Box::new(
+                    qualify_program_index(&base, parameter_binding)
+                        .unwrap_or_else(|| program_operand(base)),
+                ),
                 Box::new(unsuffixed_int32_literal(&index).unwrap_or(index)),
             ))
         })
@@ -12932,6 +12966,15 @@ fn synthesize_local_indexed_load(
     state.locals().object_values().find_map(|(name, value)| {
         let view = value.pointer()?;
         let base = view.address();
+        if is_materialized_address(base)
+            || name == &crate::kernel::CONTRACT_RESULT
+            || matches!(
+                view.object_class(),
+                Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+            )
+        {
+            return None;
+        }
         // `local[index]` is the C spelling only when the local is the base
         // the address was formed from: the address is the local's own offset
         // plus an index. Two unrelated pointers into one symbolic block (a
@@ -12962,10 +13005,12 @@ fn synthesize_local_indexed_load(
         if !pointer_indices::load_free(index.operand_view()) {
             return None;
         }
+        let base = ProgramExpression::Variable(surface_local_name(name));
         Some(SyntaxTerm::Index(
-            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                surface_local_name(name),
-            ))),
+            Box::new(
+                qualify_program_index(&base, parameter_binding)
+                    .unwrap_or_else(|| program_operand(base)),
+            ),
             Box::new(pointer_indices::raise(
                 index.operand_view(),
                 parameter_binding,
@@ -13035,6 +13080,19 @@ fn synthesize_parameter_field_load_matching(
             continue;
         };
         let offset_bytes = element_offset.checked_mul(4)?;
+        // An embedded record can put a scalar between the outer
+        // record's field starts. Keep its full path at the original offset.
+        if let Some(ty) = value_type
+            && layout.scalar_field_at_byte_offset(offset_bytes)
+                .is_some_and(|(name, ..)| name.contains('.'))
+        {
+            let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
+                parameter.binding_name(),
+            ));
+            if let Some((field, _)) = scalar_field_read_at_offset(layout, base, offset_bytes, ty) {
+                return Some(field);
+            }
+        }
         let Some((field_name, field)) = layout
             .fields()
             .iter()

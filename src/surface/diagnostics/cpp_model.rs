@@ -162,9 +162,10 @@ fn describe_model_path(mut root: &SyntaxTerm, final_field: Option<&str>) -> Opti
         if bound.is_empty() {
             return None;
         }
-        let mut path: Vec<_> = final_field.into_iter().collect();
+        let mut path: Vec<_> = final_field.into_iter().flat_map(|field| field.rsplit('.')).collect();
         while let SyntaxTerm::Field { base, field, .. } = root {
-            path.push(field.as_str());
+            // A raised layout leaf can carry the entire dotted path.
+            path.extend(field.rsplit('.'));
             root = base;
         }
         path.reverse();
