@@ -6434,58 +6434,46 @@ fn validate_aggregate_initializer(
     interface_type: InterfaceType,
     initializer: &CExpression,
 ) -> Result<(), CSyntaxError> {
-    match interface_type {
-        InterfaceType::Int64(_) => {
-            if matches!(
-                initializer,
-                CExpression::Int32Literal(_)
-                    | CExpression::UInt8Literal(_)
-                    | CExpression::UInt32Literal(_)
-                    | CExpression::Int64Literal(_)
-            ) {
-                Ok(())
-            } else {
-                Err(parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                ))
-            }
-        }
-        InterfaceType::UInt64(_) => {
-            let valid = match initializer {
-                CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::UInt64Literal(_) => true,
-                CExpression::Int64Literal(value) => *value >= 0,
-                _ => false,
-            };
-            if valid {
-                Ok(())
-            } else {
-                Err(parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                ))
-            }
-        }
+    use CExpression::{Int32Literal, Int64Literal, UInt8Literal, UInt32Literal, UInt64Literal};
+    const UNSUPPORTED: &str = "aggregate initializers currently support only integer, floating-point, or null-pointer literals";
+    let valid = match interface_type {
+        InterfaceType::Int64(_) => matches!(
+            initializer,
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | Int64Literal(_)
+        ),
+        InterfaceType::UInt64(_) => match initializer {
+            Int32Literal(_) | UInt8Literal(_) | UInt32Literal(_) | UInt64Literal(_) => true,
+            Int64Literal(value) => *value >= 0,
+            _ => false,
+        },
         ty if supports_null_aggregate_initializer(ty) => {
-            if matches!(initializer, CExpression::Int32Literal(0)) {
-                Ok(())
-            } else {
-                Err(parser.error_here(
+            if !matches!(initializer, Int32Literal(0)) {
+                return Err(parser.error_here(
                     "aggregate pointer initializers currently support only the null pointer literal",
-                ))
+                ));
             }
+            true
         }
-        _ => validate_static_initializer(InitializerStorage::Global, parser, interface_type, false, initializer).map_err(|error| {
-            if error.message().contains("out of range") {
-                error
-            } else {
-                parser.error_here(
-                    "aggregate initializers currently support only integer, floating-point, or null-pointer literals",
-                )
-            }
-        }),
-    }
+        _ => {
+            return validate_static_initializer(
+                InitializerStorage::Global,
+                parser,
+                interface_type,
+                false,
+                initializer,
+            )
+            .map_err(|error| {
+                if error.message().contains("out of range") {
+                    error
+                } else {
+                    parser.error_here(UNSUPPORTED)
+                }
+            });
+        }
+    };
+    valid
+        .then_some(())
+        .ok_or_else(|| parser.error_here(UNSUPPORTED))
 }
 
 fn align_up(offset: u32, alignment: u32) -> Option<u32> {
@@ -6727,8 +6715,9 @@ fn flatten_aggregate_layout(
     structs: &DeclarationMap<RecordLayout>,
     unions: &DeclarationMap<CUnionLayout>,
 ) -> (Vec<RecordScalarField>, Vec<RecordUnionLayout>) {
-    fn append_nested_fields(
+    fn append_nested(
         aggregate_fields: &mut Vec<RecordScalarField>,
+        aggregate_unions: &mut Vec<RecordUnionLayout>,
         prefix: &str,
         base_offset: u32,
         nested_layout: &RecordLayout,
@@ -6744,14 +6733,6 @@ fn flatten_aggregate_layout(
                 interface_type: nested_field.interface_type,
             });
         }
-    }
-
-    fn append_nested_unions(
-        aggregate_unions: &mut Vec<RecordUnionLayout>,
-        prefix: &str,
-        base_offset: u32,
-        nested_layout: &RecordLayout,
-    ) {
         for nested_union in &nested_layout.aggregate_unions {
             aggregate_unions.push(RecordUnionLayout {
                 name: format!("{prefix}.{}", nested_union.name),
@@ -6774,13 +6755,8 @@ fn flatten_aggregate_layout(
             let nested_layout = structs
                 .get(nested_name)
                 .expect("embedded struct field has a parsed layout");
-            append_nested_fields(
+            append_nested(
                 &mut aggregate_fields,
-                field_name,
-                field.offset_bytes(),
-                nested_layout,
-            );
-            append_nested_unions(
                 &mut aggregate_unions,
                 field_name,
                 field.offset_bytes(),
@@ -6806,13 +6782,8 @@ fn flatten_aggregate_layout(
                     )
                     .expect("validated embedded struct array field offset");
                 let index_path = row_major_index_path(flat_index, shape);
-                append_nested_fields(
+                append_nested(
                     &mut aggregate_fields,
-                    &format!("{field_name}{index_path}"),
-                    element_offset,
-                    nested_layout,
-                );
-                append_nested_unions(
                     &mut aggregate_unions,
                     &format!("{field_name}{index_path}"),
                     element_offset,
@@ -6847,43 +6818,6 @@ fn flatten_aggregate_layout(
         }
     }
     (aggregate_fields, aggregate_unions)
-}
-
-fn field_expression(
-    pointer: CExpression,
-    field_type: InterfaceType,
-    field_struct_name: Option<String>,
-    field_union_name: Option<String>,
-    function_pointer_signature: Option<CallbackInterface>,
-    array_shape: Option<Vec<u32>>,
-    source: Option<CFieldSource>,
-    pointee_constant: bool,
-    access_class: Option<crate::kernel::effective_type::CAccessClass>,
-) -> CExpression {
-    if let Some(union_name) = field_union_name {
-        return CExpression::UnionAddress {
-            pointer: Box::new(pointer),
-            union_name,
-        };
-    }
-    if field_type == InterfaceType::Int32
-        && let Some(struct_name) = field_struct_name
-    {
-        return CExpression::AggregateAddress {
-            pointer: Box::new(pointer),
-            struct_name,
-        };
-    }
-    CExpression::Field {
-        pointer: Box::new(pointer),
-        field_type,
-        pointee_constant,
-        field_struct_name,
-        function_pointer_signature,
-        array_shape,
-        source,
-        access_class,
-    }
 }
 
 fn contains_aggregate_value(expression: &CExpression) -> bool {
@@ -8880,8 +8814,8 @@ impl Parser {
         Ok(kernel_name)
     }
 
-    fn scalar_struct_value_layout(&self, struct_name: &str) -> Result<RecordLayout, CSyntaxError> {
-        let layout = self.structs.get(struct_name).cloned().ok_or_else(|| {
+    fn scalar_struct_value_layout(&self, struct_name: &str) -> Result<&RecordLayout, CSyntaxError> {
+        let layout = self.structs.get(struct_name).ok_or_else(|| {
             self.error_here(format!("unknown struct declaration `{struct_name}`"))
         })?;
         for field in layout.fields.values() {
@@ -8901,28 +8835,16 @@ impl Parser {
                 continue;
             }
             if let Some(nested_name) = field.struct_name.as_deref()
-                && field.array_element_width.is_some()
-                && field.array_shape.is_some()
+                && (field.array_element_width.is_some() && field.array_shape.is_some()
+                    || field.interface_type == InterfaceType::Int32
+                        && field.array_element_width.is_none())
             {
                 self.scalar_struct_value_layout(nested_name)?;
                 continue;
             }
-            if field.interface_type == InterfaceType::Int32
-                && field.struct_name.is_some()
-                && field.array_element_width.is_none()
-            {
-                self.scalar_struct_value_layout(
-                    field
-                        .struct_name
-                        .as_deref()
-                        .expect("embedded struct field has a struct name"),
-                )?;
-                continue;
-            }
-            if field.union_name.is_some()
-                || (field.struct_name.is_some()
-                    && !field.interface_type.is_pointer()
-                    && !matches!(field.interface_type, InterfaceType::PointerArray(_, _, _)))
+            if (field.struct_name.is_some()
+                && !field.interface_type.is_pointer()
+                && !matches!(field.interface_type, InterfaceType::PointerArray(_, _, _)))
                 || !(field.interface_type.is_common_by_value_field()
                     || matches!(
                         field.interface_type,
@@ -10266,7 +10188,8 @@ impl Parser {
                             .struct_name
                             .as_deref()
                             .expect("plain struct parameter carries its name"),
-                    )?,
+                    )?
+                    .clone(),
                 )
             } else {
                 None
@@ -11342,7 +11265,7 @@ impl Parser {
             statements.push(self.parse_statement()?);
         }
         self.expect(Token::RBrace)?;
-        let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+        let body = statement_sequence(statements);
         let body = self.lower_call_expressions(body)?;
         let body = self.finish_compound_literal_block(body);
         let end_scope = self.visible_bindings.clone();
@@ -11433,7 +11356,7 @@ impl Parser {
             }
             cases.push(CSwitchCase {
                 value,
-                body: Box::new(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)),
+                body: Box::new(statement_sequence(statements)),
             });
         }
         self.expect(Token::RBrace)?;
@@ -11638,8 +11561,7 @@ impl Parser {
                 Task::Block(statements, lowerable) => {
                     if self.peek() == Some(&Token::RBrace) {
                         self.expect(Token::RBrace)?;
-                        let body =
-                            balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                        let body = statement_sequence(statements);
                         let body = if lowerable {
                             self.lower_statement_calls(body)?
                         } else {
@@ -12485,7 +12407,7 @@ impl Parser {
                     // Keep copy/initializer validation at the operations that
                     // actually read or construct aggregate values.
                     Some(if self.peek() == Some(&Token::Equal) {
-                        self.scalar_struct_value_layout(struct_name)?
+                        self.scalar_struct_value_layout(struct_name)?.clone()
                     } else {
                         self.structs.get(struct_name).cloned().ok_or_else(|| {
                             self.error_here(format!("unknown struct declaration `{struct_name}`"))
@@ -12884,7 +12806,7 @@ impl Parser {
             self.position += 1;
         }
         self.expect(Token::Semicolon)?;
-        Ok(balanced_statement_sequence(declarations).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(declarations))
     }
 
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -12904,7 +12826,7 @@ impl Parser {
                 .struct_name
                 .clone()
                 .expect("plain static aggregate carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
+            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
             Some((struct_name, layout))
         } else {
             if parsed_type.struct_name.is_some()
@@ -13196,23 +13118,9 @@ impl Parser {
         let start = self.aggregate_expression_steps.len();
         let (prefix, expression) = self.lower_expression_calls(expression)?;
         let copy = self.aggregate_copy_statement_raw(target_pointer, target_struct, expression)?;
-        let steps = self
-            .aggregate_expression_steps
-            .drain(start..)
-            .collect::<Vec<_>>();
+        let steps = self.aggregate_expression_steps.split_off(start);
         let lowered = prepend_statements(prefix, copy);
-        Ok(if steps.is_empty() {
-            lowered
-        } else {
-            CStatement::Seq(
-                Box::new(lowered),
-                Box::new(CStatement::EndAggregateLifetimes {
-                    names: Vec::new(),
-                    steps,
-                    site: CSite::NONE,
-                }),
-            )
-        })
+        Ok(end_steps_after(lowered, steps, CSite::NONE))
     }
 
     fn aggregate_copy_statement_raw(
@@ -13221,7 +13129,7 @@ impl Parser {
         target_struct: &str,
         expression: CExpression,
     ) -> Result<CStatement, CSyntaxError> {
-        self.scalar_struct_value_layout(target_struct)?;
+        let layout = self.scalar_struct_value_layout(target_struct)?;
         let is_step_result = matches!(expression, CExpression::StepResult { .. });
         let (source_pointer, source_struct) = self.aggregate_copy_source(expression)?;
         if target_struct != source_struct {
@@ -13229,10 +13137,6 @@ impl Parser {
                 "cannot copy `struct {source_struct}` into `struct {target_struct}`"
             )));
         }
-        let layout = self
-            .structs
-            .get(target_struct)
-            .expect("validated struct value has a layout");
         if is_step_result || !layout.aggregate_unions.is_empty() {
             return Ok(CStatement::AggregateCopy {
                 target: target_pointer,
@@ -13340,7 +13244,7 @@ impl Parser {
                 });
             }
         }
-        Ok(balanced_statement_sequence(stores).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(stores))
     }
 
     fn parse_for_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13356,7 +13260,7 @@ impl Parser {
             self.position += 1;
             initializers.push(self.parse_for_assignment_initializer()?);
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_declaration_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13427,7 +13331,7 @@ impl Parser {
             }
             self.position += 1;
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_assignment_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13851,7 +13755,7 @@ impl Parser {
             self.position += 1;
             steps.push(self.parse_update_statement("for-loop step")?);
         }
-        Ok(balanced_statement_sequence(steps).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(steps))
     }
 
     fn lower_aggregate_call_result(
@@ -13868,7 +13772,7 @@ impl Parser {
         self.next_call_result = self.next_call_result.saturating_add(1);
         // Value returns already materialize independent aggregate storage.
         // Retain its pointer; copying into the destination is a separate effect.
-        let layout = self.scalar_struct_value_layout(&struct_name)?;
+        let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
         self.aggregate_expression_steps.push(call);
         prefix.push(CStatement::CallResult {
             aggregate_layout: Some(layout.clone()),
@@ -13990,7 +13894,7 @@ impl Parser {
                         "aggregate call result requires a destination of type `struct {struct_name}`"
                     )));
                 }
-                let layout = self.scalar_struct_value_layout(&struct_name)?;
+                let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
                 let start = self.aggregate_expression_steps.len();
                 let (mut prefix, source) =
                     self.lower_aggregate_call_result(function_name, arguments, struct_name)?;
@@ -14000,7 +13904,7 @@ impl Parser {
                     layout,
                     site: CSite::NONE,
                 });
-                let steps = self.aggregate_expression_steps.drain(start..).collect();
+                let steps = self.aggregate_expression_steps.split_off(start);
                 prefix.push(CStatement::EndAggregateLifetimes {
                     names: Vec::new(),
                     steps,
@@ -14693,10 +14597,7 @@ impl Parser {
     ) -> Result<(Option<Box<CStatement>>, CExpression), CSyntaxError> {
         let start = self.aggregate_expression_steps.len();
         let (prefix, condition) = self.lower_expression_calls(condition)?;
-        let aggregate_steps = self
-            .aggregate_expression_steps
-            .drain(start..)
-            .collect::<Vec<_>>();
+        let aggregate_steps = self.aggregate_expression_steps.split_off(start);
         let (test, condition) = if prefix.is_empty() {
             (test, condition)
         } else {
@@ -14735,26 +14636,11 @@ impl Parser {
             } => {
                 let start = self.aggregate_expression_steps.len();
                 let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
-                let before_arm = |arm| {
-                    if steps.is_empty() {
-                        arm
-                    } else {
-                        CStatement::Seq(
-                            Box::new(CStatement::EndAggregateLifetimes {
-                                names: Vec::new(),
-                                steps: steps.clone(),
-                                site: CSite::NONE,
-                            }),
-                            Box::new(arm),
-                        )
-                    }
-                };
-                let then_branch = before_arm(self.lower_statement_calls(*then_branch)?);
-                let else_branch = before_arm(self.lower_statement_calls(*else_branch)?);
+                let steps = self.aggregate_expression_steps.split_off(start);
+                let then_branch =
+                    end_steps_before(self.lower_statement_calls(*then_branch)?, &steps);
+                let else_branch =
+                    end_steps_before(self.lower_statement_calls(*else_branch)?, &steps);
                 Ok(prepend_statements(
                     prefix,
                     CStatement::If {
@@ -14824,30 +14710,16 @@ impl Parser {
             } => {
                 let start = self.aggregate_expression_steps.len();
                 let (prefix, expression) = self.lower_expression_calls(expression)?;
-                let steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let steps = self.aggregate_expression_steps.split_off(start);
                 let cases = cases
                     .into_iter()
                     .map(|case| {
                         Ok(CSwitchCase {
                             value: case.value,
-                            body: Box::new({
-                                let body = self.lower_statement_calls(*case.body)?;
-                                if steps.is_empty() {
-                                    body
-                                } else {
-                                    CStatement::Seq(
-                                        Box::new(CStatement::EndAggregateLifetimes {
-                                            names: Vec::new(),
-                                            steps: steps.clone(),
-                                            site: CSite::NONE,
-                                        }),
-                                        Box::new(body),
-                                    )
-                                }
-                            }),
+                            body: Box::new(end_steps_before(
+                                self.lower_statement_calls(*case.body)?,
+                                &steps,
+                            )),
                         })
                     })
                     .collect::<Result<Vec<_>, CSyntaxError>>()?;
@@ -14859,18 +14731,7 @@ impl Parser {
                         site: site.clone(),
                     },
                 );
-                Ok(if steps.is_empty() {
-                    lowered
-                } else {
-                    CStatement::Seq(
-                        Box::new(lowered),
-                        Box::new(CStatement::EndAggregateLifetimes {
-                            names: Vec::new(),
-                            steps,
-                            site,
-                        }),
-                    )
-                })
+                Ok(end_steps_after(lowered, steps, site))
             }
             statement => self.lower_flat_statement_calls(statement),
         }
@@ -14887,21 +14748,12 @@ impl Parser {
         let site = statement.site().cloned().unwrap_or(CSite::NONE);
         let is_return = matches!(statement, CStatement::Return(..));
         let lowered = self.lower_flat_statement_calls_inner(statement)?;
-        let steps = self
-            .aggregate_expression_steps
-            .drain(start..)
-            .collect::<Vec<_>>();
-        if steps.is_empty() || is_return {
-            return Ok(lowered);
-        }
-        Ok(CStatement::Seq(
-            Box::new(lowered),
-            Box::new(CStatement::EndAggregateLifetimes {
-                names: Vec::new(),
-                steps,
-                site,
-            }),
-        ))
+        let steps = self.aggregate_expression_steps.split_off(start);
+        Ok(if is_return {
+            lowered
+        } else {
+            end_steps_after(lowered, steps, site)
+        })
     }
 
     fn lower_flat_statement_calls_inner(
@@ -15270,7 +15122,7 @@ impl Parser {
                 lowered.push(argument);
                 continue;
             };
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
+            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
             let (source, source_struct) = self.aggregate_copy_source(argument)?;
             if source_struct != struct_name {
                 return Err(self.error_here(format!(
@@ -17610,7 +17462,7 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
-        Ok(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(statements))
     }
 
     fn parse_cast_expression(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -18268,20 +18120,14 @@ impl Parser {
                     if let Some((struct_name, element_width, shape)) =
                         self.struct_array_field_info(&expression)
                     {
-                        let mut indexes = vec![first_index];
-                        while self.peek() == Some(&Token::LBracket) {
-                            self.position += 1;
-                            indexes.push(self.parse_expression()?);
-                            self.expect(Token::RBracket)?;
-                        }
-                        if indexes.len() != shape.len() {
-                            return Err(self.error_here(format!(
-                                "multidimensional struct array field requires {} indices, got {}",
-                                shape.len(),
-                                indexes.len()
-                            )));
-                        }
-                        let offset = flatten_array_indices(indexes, &shape, false);
+                        let indexes = self.parse_array_indices(
+                            first_index,
+                            shape.len(),
+                            true,
+                            format_args!("struct array field"),
+                        )?;
+                        let offset = flatten_array_indices(indexes, shape, false);
+                        let struct_name = struct_name.to_owned();
                         let stride = widened_stride(offset, element_width);
                         expression = CExpression::AggregateAddress {
                             pointer: Box::new(CExpression::Add(
@@ -18293,21 +18139,12 @@ impl Parser {
                         continue;
                     }
                     if let Some(shape) = Self::scalar_array_field_shape(&expression) {
-                        let mut indexes = vec![first_index];
-                        // A further subscript indexes the element, such as
-                        // a string a pointer array holds.
-                        while indexes.len() < shape.len() && self.peek() == Some(&Token::LBracket) {
-                            self.position += 1;
-                            indexes.push(self.parse_expression()?);
-                            self.expect(Token::RBracket)?;
-                        }
-                        if indexes.len() != shape.len() {
-                            return Err(self.error_here(format!(
-                                "multidimensional scalar array field requires {} indices, got {}",
-                                shape.len(),
-                                indexes.len()
-                            )));
-                        }
+                        let indexes = self.parse_array_indices(
+                            first_index,
+                            shape.len(),
+                            false,
+                            format_args!("scalar array field"),
+                        )?;
                         let offset = flatten_array_indices(indexes, shape, false);
                         expression = self.index_expression(expression, offset);
                         continue;
@@ -18341,30 +18178,15 @@ impl Parser {
                         }
                         continue;
                     }
-                    let shape = match &expression {
-                        CExpression::Variable(name) => {
-                            self.variable_array_shapes.get(name).cloned()
-                        }
-                        _ => None,
-                    };
-                    if let Some(shape) = shape {
-                        let name = match &expression {
-                            CExpression::Variable(name) => name,
-                            _ => unreachable!("array shape belongs to a variable"),
-                        };
-                        let mut indexes = vec![first_index];
-                        while indexes.len() < shape.len() && self.peek() == Some(&Token::LBracket) {
-                            self.position += 1;
-                            indexes.push(self.parse_expression()?);
-                            self.expect(Token::RBracket)?;
-                        }
-                        if indexes.len() != shape.len() {
-                            return Err(self.error_here(format!(
-                                "multidimensional array `{name}` requires {} indices, got {}",
-                                shape.len(),
-                                indexes.len()
-                            )));
-                        }
+                    if let CExpression::Variable(name) = &expression
+                        && let Some(shape) = self.variable_array_shapes.get(name).cloned()
+                    {
+                        let indexes = self.parse_array_indices(
+                            first_index,
+                            shape.len(),
+                            false,
+                            format_args!("array `{name}`"),
+                        )?;
                         let unbounded_outer = self.incomplete_array_names.contains(name)
                             || name
                                 .named()
@@ -18427,23 +18249,10 @@ impl Parser {
                 }
                 Some(Token::Dot) | Some(Token::Arrow) => {
                     let dot = self.peek() == Some(&Token::Dot);
-                    let union_base = match &expression {
-                        CExpression::UnionAddress { union_name, .. } => Some(union_name.clone()),
-                        _ => None,
-                    };
                     self.position += 1;
                     let field_position = self.here();
                     let field_name = self.expect_ident("field name")?;
-                    let (
-                        pointer,
-                        field_type,
-                        field_struct_name,
-                        field_union_name,
-                        function_pointer_signature,
-                        array_shape,
-                        pointee_constant,
-                        access_class,
-                    ) = if dot {
+                    expression = if dot {
                         let struct_value = matches!(
                             &expression,
                             CExpression::Variable(name)
@@ -18467,40 +18276,55 @@ impl Parser {
                             || aggregate_result
                             || matches!(&expression, CExpression::UnionAddress { .. })
                         {
-                            self.resolve_field_access(&expression, &field_name, dot)?
+                            self.resolve_field_access(expression, &field_name, dot)?
                         } else {
-                            self.resolve_array_struct_field_access(&expression, &field_name)?
+                            self.resolve_array_struct_field_access(expression, &field_name)?
                         }
                     } else {
-                        self.resolve_field_access(&expression, &field_name, dot)?
+                        self.resolve_field_access(expression, &field_name, dot)?
                     };
-                    expression = if let Some(union_name) = union_base {
-                        CExpression::UnionField {
-                            pointer: Box::new(pointer),
-                            field_type,
-                            union_name,
-                            pointee_constant,
+                    // Aggregate selections consume an ordinal too, even though
+                    // only a scalar field stores its source. Union members do neither.
+                    if !matches!(expression, CExpression::UnionField { .. }) {
+                        let source = self.mint_field_source_id(field_name, field_position);
+                        if let CExpression::Field { source: slot, .. } = &mut expression {
+                            *slot = source;
                         }
-                    } else {
-                        field_expression(
-                            pointer,
-                            field_type,
-                            field_struct_name,
-                            field_union_name,
-                            function_pointer_signature,
-                            array_shape,
-                            self.mint_field_source_id(field_name, field_position),
-                            pointee_constant,
-                            access_class,
-                        )
-                    };
+                    }
                 }
                 _ => return Ok(expression),
             }
         }
     }
 
-    fn struct_array_field_info(&self, expression: &CExpression) -> Option<(String, u32, Vec<u32>)> {
+    /// Scalar arrays leave extra subscripts for the element (e.g. a string).
+    /// Embedded struct arrays require the entire subscript chain to match.
+    fn parse_array_indices(
+        &mut self,
+        first: CExpression,
+        rank: usize,
+        consume_all: bool,
+        description: std::fmt::Arguments<'_>,
+    ) -> Result<Vec<CExpression>, CSyntaxError> {
+        let mut indexes = vec![first];
+        while (consume_all || indexes.len() < rank) && self.peek() == Some(&Token::LBracket) {
+            self.position += 1;
+            indexes.push(self.parse_expression()?);
+            self.expect(Token::RBracket)?;
+        }
+        if indexes.len() != rank {
+            return Err(self.error_here(format!(
+                "multidimensional {description} requires {rank} indices, got {}",
+                indexes.len()
+            )));
+        }
+        Ok(indexes)
+    }
+
+    fn struct_array_field_info<'a>(
+        &self,
+        expression: &'a CExpression,
+    ) -> Option<(&'a str, u32, &'a [u32])> {
         let CExpression::Field {
             field_type: InterfaceType::UInt8Array(_),
             field_struct_name: Some(struct_name),
@@ -18511,9 +18335,9 @@ impl Parser {
             return None;
         };
         Some((
-            struct_name.clone(),
+            struct_name,
             self.structs.get(struct_name)?.size_bytes(),
-            shape.clone(),
+            shape,
         ))
     }
 
@@ -19419,24 +19243,12 @@ impl Parser {
 
     fn resolve_field_access(
         &self,
-        base: &CExpression,
+        base: CExpression,
         field_name: &str,
         dot: bool,
-    ) -> Result<
-        (
-            CExpression,
-            InterfaceType,
-            Option<String>,
-            Option<String>,
-            Option<CallbackInterface>,
-            Option<Vec<u32>>,
-            bool,
-            Option<crate::kernel::effective_type::CAccessClass>,
-        ),
-        CSyntaxError,
-    > {
-        let (struct_name, union_name) = match base {
-            CExpression::Assignment { .. } => (self.struct_pointer_name(base), None),
+    ) -> Result<CExpression, CSyntaxError> {
+        let (struct_name, union_name) = match &base {
+            CExpression::Assignment { .. } => (self.struct_pointer_name(&base), None),
             CExpression::Call { function_name, .. } if !dot => {
                 let struct_name = self
                     .function_declaration_for_call(function_name)
@@ -19447,7 +19259,7 @@ impl Parser {
             CExpression::Call { .. }
             | CExpression::IndirectCall { .. }
             | CExpression::Ternary { .. }
-            | CExpression::StatementExpression { .. } => (self.aggregate_struct_name(base), None),
+            | CExpression::StatementExpression { .. } => (self.aggregate_struct_name(&base), None),
             CExpression::StepResult { struct_name, .. } => (struct_name.clone(), None),
             CExpression::Variable(base_name) => {
                 (self.variable_structs.get(base_name).cloned(), None)
@@ -19455,7 +19267,7 @@ impl Parser {
             CExpression::Field {
                 field_struct_name, ..
             } => {
-                if self.struct_array_field_info(base).is_some() {
+                if self.struct_array_field_info(&base).is_some() {
                     return Err(self.error_here(
                         "arrays of embedded structs require an index before field access",
                     ));
@@ -19463,7 +19275,7 @@ impl Parser {
                 (field_struct_name.clone(), None)
             }
             CExpression::Load(_, _) | CExpression::Index(_, _, _) => {
-                (self.struct_pointer_name(base), None)
+                (self.struct_pointer_name(&base), None)
             }
             CExpression::SequentialRead {
                 interface_type,
@@ -19489,26 +19301,7 @@ impl Parser {
                     "cannot access field through incomplete struct `{struct_name}`"
                 ))
             })?;
-            let field = layout.fields.get(field_name).ok_or_else(|| {
-                self.error_here(format!(
-                    "struct `{struct_name}` has no field `{field_name}`"
-                ))
-            })?;
-            if field.long_double {
-                return Err(self.error_here(
-                    "long double member value operations need an extended-precision model",
-                ));
-            }
-            return Ok((
-                member_pointer(base.clone(), field),
-                field.interface_type,
-                field.struct_name.clone(),
-                field.union_name.clone(),
-                field.function_pointer_signature.clone(),
-                field.array_shape.clone(),
-                field.pointee_constant,
-                self.member_access_class(&struct_name, field),
-            ));
+            return self.struct_member(base, &struct_name, layout, field_name);
         }
         if let Some(union_name) = union_name {
             let layout = self.unions.get(union_name).ok_or_else(|| {
@@ -19530,7 +19323,8 @@ impl Parser {
                     "union `{union_name}` member `{field_name}` has a parsed ABI layout but compound member access is not yet supported"
                 )));
             }
-            let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
+            let union_name = union_name.clone();
+            let pointer = offset_field_pointer(base, field.offset_bytes);
             let pointer = if field.interface_type.array_length().is_some() {
                 CExpression::Subobject {
                     pointer: Box::new(pointer),
@@ -19539,16 +19333,12 @@ impl Parser {
             } else {
                 pointer
             };
-            return Ok((
-                pointer,
-                field.interface_type,
-                None,
-                None,
-                None,
-                None,
-                field.pointee_constant,
-                None,
-            ));
+            return Ok(CExpression::UnionField {
+                pointer: Box::new(pointer),
+                field_type: field.interface_type,
+                union_name,
+                pointee_constant: field.pointee_constant,
+            });
         }
         Err(self.error_here(format!(
             "cannot access field `{field_name}` through a non-struct-pointer expression"
@@ -19557,21 +19347,9 @@ impl Parser {
 
     fn resolve_array_struct_field_access(
         &self,
-        base: &CExpression,
+        base: CExpression,
         field_name: &str,
-    ) -> Result<
-        (
-            CExpression,
-            InterfaceType,
-            Option<String>,
-            Option<String>,
-            Option<CallbackInterface>,
-            Option<Vec<u32>>,
-            bool,
-            Option<crate::kernel::effective_type::CAccessClass>,
-        ),
-        CSyntaxError,
-    > {
+    ) -> Result<CExpression, CSyntaxError> {
         let (element_pointer, struct_name) = match base {
             CExpression::Index(array, index, _) => {
                 let struct_name = match array.as_ref() {
@@ -19585,25 +19363,20 @@ impl Parser {
                         expression,
                         interface_type,
                         ..
-                    } if *interface_type == InterfaceType::UInt8Pointer
-                        && self.struct_pointer_name(expression).is_some() =>
-                    {
+                    } if *interface_type == InterfaceType::UInt8Pointer => {
                         self.struct_pointer_name(expression)
                     }
-                    _ => {
-                        return Err(self
-                            .error_here("`.` currently supports only indexed arrays of structs"));
-                    }
+                    _ => None,
                 };
                 let struct_name = struct_name.ok_or_else(|| {
                     self.error_here("`.` currently supports only indexed arrays of structs")
                 })?;
-                (CExpression::Add(array.clone(), index.clone()), struct_name)
+                (CExpression::Add(array, index), struct_name)
             }
             CExpression::AggregateAddress {
                 pointer,
                 struct_name,
-            } => (pointer.as_ref().clone(), struct_name.clone()),
+            } => (*pointer, struct_name),
             _ => {
                 return Err(
                     self.error_here("`.` currently supports only indexed arrays of structs")
@@ -19613,6 +19386,16 @@ impl Parser {
         let layout = self.structs.get(&struct_name).ok_or_else(|| {
             self.error_here(format!("unknown struct declaration `{struct_name}`"))
         })?;
+        self.struct_member(element_pointer, &struct_name, layout, field_name)
+    }
+
+    fn struct_member(
+        &self,
+        base: CExpression,
+        struct_name: &str,
+        layout: &RecordLayout,
+        field_name: &str,
+    ) -> Result<CExpression, CSyntaxError> {
         let field = layout.fields.get(field_name).ok_or_else(|| {
             self.error_here(format!(
                 "struct `{struct_name}` has no field `{field_name}`"
@@ -19623,16 +19406,31 @@ impl Parser {
                 "long double member value operations need an extended-precision model",
             ));
         }
-        Ok((
-            member_pointer(element_pointer, field),
-            field.interface_type,
-            field.struct_name.clone(),
-            field.union_name.clone(),
-            field.function_pointer_signature.clone(),
-            field.array_shape.clone(),
-            field.pointee_constant,
-            self.member_access_class(&struct_name, field),
-        ))
+        let pointer = Box::new(member_pointer(base, field));
+        if let Some(name) = &field.union_name {
+            return Ok(CExpression::UnionAddress {
+                pointer,
+                union_name: name.clone(),
+            });
+        }
+        if field.interface_type == InterfaceType::Int32
+            && let Some(name) = &field.struct_name
+        {
+            return Ok(CExpression::AggregateAddress {
+                pointer,
+                struct_name: name.clone(),
+            });
+        }
+        Ok(CExpression::Field {
+            pointer,
+            field_type: field.interface_type,
+            field_struct_name: field.struct_name.clone(),
+            function_pointer_signature: field.function_pointer_signature.clone(),
+            array_shape: field.array_shape.clone(),
+            source: None,
+            pointee_constant: field.pointee_constant,
+            access_class: self.member_access_class(struct_name, field),
+        })
     }
 
     /// Constant conveniences are fallbacks, not C identifier reservations.
@@ -20019,7 +19817,7 @@ impl Parser {
                 *self = candidate;
                 self.expect(Token::RBrace)?;
                 self.expect(Token::RParen)?;
-                let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                let body = statement_sequence(statements);
                 if statement_contains_control_transfer(&body) {
                     return Err(self.error_here(
                         "GNU statement expressions cannot contain `return`, `break`, or `continue` in this slice",
@@ -20811,6 +20609,10 @@ fn tokenize(source: &str) -> Result<(Vec<Token>, Vec<SourcePosition>), CSyntaxEr
     Ok((tokens, positions))
 }
 
+fn statement_sequence(statements: Vec<CStatement>) -> CStatement {
+    balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)
+}
+
 fn balanced_statement_sequence(mut statements: Vec<CStatement>) -> Option<CStatement> {
     while statements.len() > 1 {
         let mut next_level = Vec::with_capacity(statements.len().div_ceil(2));
@@ -20985,6 +20787,34 @@ fn fill_missing_sites(statement: &mut CStatement, site: &CSite) {
             _ => {}
         }
     }
+}
+
+fn end_steps_before(arm: CStatement, steps: &[u32]) -> CStatement {
+    if steps.is_empty() {
+        return arm;
+    }
+    CStatement::Seq(
+        Box::new(CStatement::EndAggregateLifetimes {
+            names: Vec::new(),
+            steps: steps.to_vec(),
+            site: CSite::NONE,
+        }),
+        Box::new(arm),
+    )
+}
+
+fn end_steps_after(statement: CStatement, steps: Vec<u32>, site: CSite) -> CStatement {
+    if steps.is_empty() {
+        return statement;
+    }
+    CStatement::Seq(
+        Box::new(statement),
+        Box::new(CStatement::EndAggregateLifetimes {
+            names: Vec::new(),
+            steps,
+            site,
+        }),
+    )
 }
 
 /// `statement` after `prefix`, the statements its lowering moved ahead of

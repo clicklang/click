@@ -376,7 +376,6 @@ impl Parser {
         let mut bit_cursor = 0u64;
         let mut bit_fields = Vec::new();
         let mut saw_bit_field = false;
-        let mut qualified_scalar = false;
         let mut struct_alignment = 1u32;
         while self.peek() != Some(&Token::RBrace) {
             if self.peek().is_none() {
@@ -389,45 +388,19 @@ impl Parser {
             let inline_union =
                 self.peek_ident() == Some("union") && self.peek_next() == Some(&Token::LBrace);
             let field_type = self.parse_type_with_anonymous_struct(inline_union, true, false)?;
-            if let Some((field_name, interface_type, function_pointer_signature)) =
-                self.parse_function_pointer_declarator(field_type.clone())?
-            {
-                let (field_size, mut field_alignment) = self.abi.size_and_alignment(interface_type);
-                if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
-                    field_alignment = field_alignment.max(attribute_alignment);
-                }
-                let offset_bytes =
-                    self.aligned_struct_offset(bit_cursor, field_alignment, &name)?;
-                if fields
-                    .insert(
-                        field_name.clone(),
-                        RecordField {
-                            interface_type,
-                            long_double: false,
-                            pointee_constant: false,
-                            struct_name: None,
-                            enum_name: None,
-                            union_name: None,
-                            function_pointer_signature: Some(function_pointer_signature),
-                            array_element_width: None,
-                            array_shape: None,
-                            offset: offset_bytes.into(),
-                            byte_width: field_size,
-                            boxed: None,
-                        },
-                    )
-                    .is_some()
-                {
-                    return Err(self
-                        .error_here(format!("duplicate field `{field_name}` in struct `{name}`")));
-                }
-                bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
-                struct_alignment = struct_alignment.max(field_alignment);
-                self.expect(Token::Semicolon)?;
-                continue;
-            }
+            let mut callback = self.parse_function_pointer_declarator(field_type.clone())?;
             loop {
-                if self.peek() == Some(&Token::Colon)
+                let direct_callback = callback.is_some();
+                let (field_name, signature, declarator) = if let Some((field_name, ty, signature)) =
+                    callback.take()
+                {
+                    let (size, alignment) = self.abi.size_and_alignment(ty);
+                    (
+                        field_name,
+                        Some(signature),
+                        (ty, size, alignment, None, None, None),
+                    )
+                } else if self.peek() == Some(&Token::Colon)
                     || (matches!(self.peek(), Some(Token::Ident(_)))
                         && self.peek_next() == Some(&Token::Colon))
                 {
@@ -446,9 +419,15 @@ impl Parser {
                     }
                     self.position += 1;
                     continue;
-                }
-                qualified_scalar |= field_type.is_constant || field_type.is_volatile;
-                let field_name = self.expect_ident("struct field name")?;
+                } else {
+                    let field_name = self.expect_ident("struct field name")?;
+                    let declarator = self.parse_struct_field_declarator(&field_type, &name)?;
+                    (
+                        field_name,
+                        field_type.function_pointer_signature.clone(),
+                        declarator,
+                    )
+                };
                 let (
                     interface_type,
                     field_size,
@@ -456,7 +435,8 @@ impl Parser {
                     field_struct_name,
                     array_element_width,
                     array_shape,
-                ) = self.parse_struct_field_declarator(&field_type, &name)?;
+                ) = declarator;
+                let same_type = !direct_callback && interface_type == field_type.interface_type;
                 if let Some(attribute_alignment) = self.consume_field_alignment_attribute()? {
                     field_alignment = field_alignment.max(attribute_alignment);
                 }
@@ -467,18 +447,12 @@ impl Parser {
                         field_name.clone(),
                         RecordField {
                             interface_type,
-                            long_double: field_type.long_double,
-                            pointee_constant: field_type.pointee_constant,
+                            long_double: !direct_callback && field_type.long_double,
+                            pointee_constant: !direct_callback && field_type.pointee_constant,
                             struct_name: field_struct_name,
-                            enum_name: (interface_type == field_type.interface_type)
-                                .then(|| field_type.enum_name.clone())
-                                .flatten(),
-                            union_name: (interface_type == field_type.interface_type)
-                                .then(|| field_type.union_name.clone())
-                                .flatten(),
-                            function_pointer_signature: field_type
-                                .function_pointer_signature
-                                .clone(),
+                            enum_name: same_type.then(|| field_type.enum_name.clone()).flatten(),
+                            union_name: same_type.then(|| field_type.union_name.clone()).flatten(),
+                            function_pointer_signature: signature,
                             array_element_width,
                             array_shape,
                             offset: offset_bytes.into(),
@@ -493,7 +467,7 @@ impl Parser {
                 }
                 bit_cursor = 8 * (u64::from(offset_bytes) + u64::from(field_size));
                 struct_alignment = struct_alignment.max(field_alignment);
-                if self.peek() != Some(&Token::Comma) {
+                if direct_callback || self.peek() != Some(&Token::Comma) {
                     break;
                 }
                 self.position += 1;
@@ -530,7 +504,7 @@ impl Parser {
             return Err(self.error_here(format!("duplicate struct declaration `{name}`")));
         }
         if saw_bit_field {
-            return self.register_bit_field_record(name, layout, bit_fields, qualified_scalar);
+            return self.register_bit_field_record(name, layout, bit_fields);
         }
         self.structs.insert(name, layout);
         Ok(())
