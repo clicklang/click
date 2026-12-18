@@ -2502,7 +2502,7 @@ impl EqualityGraph {
             || (native
                 && observation
                     .as_ref()
-                    .is_some_and(|view| view.format.format().bits() <= 32));
+                    .is_some_and(|view| view.format.bits() <= 32));
         let changed = changed || modular || native;
         state.close(Vec::new());
         if changed {
@@ -2708,7 +2708,7 @@ impl EqualityGraph {
                 {
                     return false;
                 }
-                if format.format().bits() < 32
+                if format.bits() < 32
                     && let Some(widened) =
                         crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
                             field.producer_view(),
@@ -3680,7 +3680,7 @@ impl EqualityGraph {
             });
             let literal = |bits: u32| {
                 result_ty
-                    .filter(|ty| ty.format().bits() == 32)
+                    .filter(|ty| ty.bits() == 32)
                     .map(|ty| KernelTerm::int32_literal(bits).with_machine_observation_type(ty))
                     .unwrap_or_else(|| term.clone())
             };
@@ -3694,7 +3694,7 @@ impl EqualityGraph {
                 operator: crate::kernel::MachineUnaryOp::BitwiseNot,
                 operand,
             } = term.node()
-                && format.format().bits() == 32
+                && format.bits() == 32
                 && let Some(bits) = child_const(operand)
             {
                 return literal(!bits);
@@ -3707,7 +3707,7 @@ impl EqualityGraph {
             else {
                 return term.clone();
             };
-            if format.format().bits() != 32 {
+            if format.bits() != 32 {
                 return term.clone();
             }
             use crate::kernel::MachineBinaryOp as Op;
@@ -3752,7 +3752,7 @@ impl EqualityGraph {
                 else {
                     return None;
                 };
-                if format.format().bits() != 32 {
+                if format.bits() != 32 {
                     return None;
                 }
                 match (*operator, *inner_op) {
@@ -3783,7 +3783,7 @@ impl EqualityGraph {
                 }) else {
                     return child.clone();
                 };
-                if ty.format().bits() == 32
+                if ty.bits() == 32
                     && let Some(bits) = direct_constant(child)
                 {
                     return KernelTerm::int32_literal(bits).with_machine_observation_type(ty);
@@ -3805,7 +3805,7 @@ impl EqualityGraph {
                 crate::kernel::KernelType::Program(ty) => *ty,
                 _ => return None,
             })?;
-            if ty.format().bits() != 32 {
+            if ty.bits() != 32 {
                 return None;
             }
             let node = state.terms.shared_int32_class(term);
@@ -3844,7 +3844,7 @@ impl EqualityGraph {
         else {
             return term.clone();
         };
-        if format.format().bits() != 32 {
+        if format.bits() != 32 {
             return term.clone();
         }
         // Read the written child operation, not the representative of its
@@ -3870,7 +3870,7 @@ impl EqualityGraph {
             else {
                 return None;
             };
-            if format.format().bits() != 32 {
+            if format.bits() != 32 {
                 return None;
             }
             match (*operator, *inner_op) {

@@ -106,9 +106,8 @@ impl EndpointKeys {
             return key.clone();
         }
         let view = V::Shared(root);
-        let Some((format, MachineBinaryOp::Add, _)) = view
-            .binary()
-            .filter(|(format, _, _)| format.format().bits() == 32)
+        let Some((format, MachineBinaryOp::Add, _)) =
+            view.binary().filter(|(format, _, _)| format.bits() == 32)
         else {
             return Key::new(view);
         };

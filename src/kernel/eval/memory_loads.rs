@@ -842,7 +842,7 @@ fn evaluate_indexed_read_with_output(
                 return None;
             }
             let (carrier, operand) = stored.value().machine()?;
-            if carrier.format().bits() != format.format().bits() {
+            if carrier.bits() != format.bits() {
                 return None;
             }
             match value_type {
@@ -2126,7 +2126,7 @@ fn evaluate_retained_memory_load_case(
     let selected_by_facts = std::cell::Cell::new(false);
     let keeps_written_type = value_type.pointee_type().is_some()
         || MachineIntegerType::from_program_type(value_type)
-            .is_some_and(|format| format.format().bits() < 64);
+            .is_some_and(|format| format.bits() < 64);
     let keeps_fact_selected_concrete_cell = purpose != LoadPurpose::Logical
         && allow_symbolic_external_load
         && (assumptions.should_prefer_symbolic_external_loads() || reads_written_state)
@@ -2155,8 +2155,8 @@ fn evaluate_retained_memory_load_case(
                 MachineIntegerType::from_program_type(value_type),
             )
             && source != destination
-            && source.format().bits() == destination.format().bits()
-            && source.format().bits() <= 32
+            && source.bits() == destination.bits()
+            && source.bits() <= 32
         {
             let root = root.checking_machine_cast_preserving_sign_pairs(source, destination);
             return vec![ExpressionPath {
@@ -2958,7 +2958,7 @@ fn finish_unresolved_load(
                 let format =
                     MachineIntegerType::from_program_type(value_type).expect("wide integer");
                 format
-                    .constant_value(MachineIntegerConstant::from_term_bits(format.format(), 0))
+                    .constant_value(MachineIntegerConstant::from_term_bits(format, 0))
                     .expect("zero at its wide integer format")
             }
             ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
@@ -5527,7 +5527,7 @@ pub fn read_over_write_execution_value(value: ExecutionValue) -> ExecutionValue 
     let Some((format, word)) = value.written_machine() else {
         return value;
     };
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return value;
     }
     let word = word.written_input_view();
@@ -5574,9 +5574,7 @@ fn outcome_cell_word(
             });
         }
         let target = MachineIntegerType::from_program_type(kind.scalar_read_type()?)?;
-        if source.format().bits() != target.format().bits()
-            || !matches!(target.format().bits(), 8 | 16 | 32)
-        {
+        if source.bits() != target.bits() || !matches!(target.bits(), 8 | 16 | 32) {
             return None;
         }
         // The cell's other signedness decodes with the written modular cast,
@@ -6567,7 +6565,7 @@ pub fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, value: bo
         recorded
             .written_integer_operand()
             .is_some_and(|(format, word)| {
-                format.format().bits() <= 32 && word.same_predicate_operand(stored)
+                format.bits() <= 32 && word.same_predicate_operand(stored)
             })
     })
 }
@@ -6609,9 +6607,7 @@ fn canonical_predicate_read(
 ) -> Option<crate::kernel::memory_history::CanonicalReadValue> {
     let read = root.held_written_machine_read()?;
     let format = read.borrowed_identity().1.written_integer_format()?;
-    if format.format().width() != operator.format().format().width()
-        || !read.is_registered_at_format(format)
-    {
+    if format.width() != operator.format().width() || !read.is_registered_at_format(format) {
         return None;
     }
     canonical_selected_read_value(&read)

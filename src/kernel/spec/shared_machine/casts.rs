@@ -49,7 +49,7 @@ pub(in crate::kernel) fn execution_machine_cast(
     destination: MachineIntegerType,
     mode: IntegerCastMode,
 ) -> Option<KernelTerm> {
-    if destination.format().bits() > 64 {
+    if destination.bits() > 64 {
         return None;
     }
     if mode == IntegerCastMode::UInt64BitsToInt64 {
@@ -116,7 +116,7 @@ pub(in crate::kernel) fn execution_machine_cast(
         return None;
     }
     let (source, operand) = value.machine()?;
-    if source.format().bits() > 64 {
+    if source.bits() > 64 {
         return None;
     }
     // Rust and C++20 fold a literal before applying the word conversion.
@@ -126,7 +126,7 @@ pub(in crate::kernel) fn execution_machine_cast(
             .written_literal()
             .and_then(|literal| literal.constant_at(source))
     {
-        let bits = constant.convert_modulo(destination.format()).bits();
+        let bits = constant.convert_modulo(destination).bits();
         return Some(KernelTerm::machine_word(destination, bits));
     }
     if source == destination {
@@ -151,7 +151,7 @@ fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<Kernel
         }
     } else {
         let format = MachineIntegerType::from_program_type(source)?;
-        if format.format().bits() > 64
+        if format.bits() > 64
             || !root.is_shared_machine_operand()
             || root.machine_constant_reading().is_some()
         {
@@ -170,7 +170,7 @@ pub(in crate::kernel::spec) fn cast_narrowing(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() <= destination.format().bits() || source.format().bits() > 64 {
+    if source.bits() <= destination.bits() || source.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
@@ -183,7 +183,7 @@ pub(in crate::kernel::spec) fn cast_widening(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source.format().bits() >= destination.format().bits() || destination.format().bits() > 64 {
+    if source.bits() >= destination.bits() || destination.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
@@ -196,10 +196,7 @@ pub(in crate::kernel::spec) fn cast_signedness(
 ) -> Option<KernelTerm> {
     let (source, operand) = value.machine()?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    if source == destination
-        || source.format().bits() != destination.format().bits()
-        || source.format().bits() > 64
-    {
+    if source == destination || source.bits() != destination.bits() || source.bits() > 64 {
         return None;
     }
     cast_operand(operand, source, destination)
@@ -249,7 +246,7 @@ pub(in crate::kernel) fn cast_root(
     if matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
         return root.cast_written_literal(source, destination);
     }
-    let result = if source.format().bits() < 64 {
+    let result = if source.bits() < 64 {
         // Producer syntax keeps the native constructor's inverse sign pair;
         // checking is allowed a different numeric reading of that pair.
         root.checking_machine_cast_preserving_sign_pairs(source, destination)
@@ -290,7 +287,7 @@ fn cast_wide(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
     let source = MachineIntegerType::from_program_type(value.program_type())?;
     let destination = MachineIntegerType::from_program_type(target)?;
     if source == destination
-        || (source.format().bits() != 128 && destination.format().bits() != 128)
+        || (source.bits() != 128 && destination.bits() != 128)
         || !root.is_shared_machine_operand()
         || !MachineOperandView::Shared(root).accepts_cast_operand(source)
     {
@@ -485,7 +482,7 @@ fn execution_cast_builds_the_conversion_table_term() {
             );
             assert_eq!(retained, expected, "{source:?} to {destination:?}");
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let width = source.format().bits();
+            let width = source.bits();
             for bits in patterns {
                 let bits = if width >= 64 {
                     bits

@@ -159,7 +159,7 @@ fn rewrite_goal_machine_predicate(
         .machine_predicate_roots()
         .ok_or(UNSUPPORTED)?;
     let wide_equality = matches!(operator,
-        BitvectorComparisonOp::Compare(format, CompareRelation::Equal) if format.format().bits() == 64);
+        BitvectorComparisonOp::Compare(format, CompareRelation::Equal) if format.bits() == 64);
     let mut new_left = shared::rewrite_at(left, from, to, wide_equality).ok_or(UNSUPPORTED)?;
     let mut new_right = shared::rewrite_at(right, from, to, wide_equality).ok_or(UNSUPPORTED)?;
     let changed = &new_left != left || &new_right != right;
@@ -425,7 +425,7 @@ pub fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         }
         let view = condition.producer_view();
         if let Some((format, CompareRelation::Equal, [a, b])) = view.comparison() {
-            if format.format().bits() > 32 && format != MachineIntegerType::Int64 {
+            if format.bits() > 32 && format != MachineIntegerType::Int64 {
                 return None;
             }
             // A pointer alignment `(p as uint64 & m) == 0` is one atom with
@@ -626,7 +626,7 @@ fn native_comparison_of_computed_observations(
     };
     let observed = arguments.each_ref().map(|argument| match argument.node() {
         KernelTermNode::MachineObservation { format, operand }
-            if matches!(format.format().bits(), 32 | 64)
+            if matches!(format.bits(), 32 | 64)
                 && !matches!(
                     operand.node(),
                     KernelTermNode::Variable(_)
@@ -1102,7 +1102,7 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
         // This is a word equality only when both exact observations use
         // the same format. Signed and unsigned Integer values differ.
         let format = left.ty();
-        if format != right.ty() || format.format().bits() != 32 {
+        if format != right.ty() || format.bits() != 32 {
             return false;
         }
         let (left, right) = (left.operand_view(), right.operand_view());
@@ -2605,7 +2605,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     && (format == MachineIntegerType::Int32
                         || (format == MachineIntegerType::UInt32
                             && relation == CompareRelation::Equal)
-                        || format.format().bits() < 32) =>
+                        || format.bits() < 32) =>
             {
                 Proposition::condition_is(
                     rewrite_comparison_reads(
@@ -2686,7 +2686,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             matches!(
                 format,
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
-            ) || format.format().bits() < 32
+            ) || format.bits() < 32
         })
     else {
         return Err("`rewrite` expects a mathematical Integer, native 32-bit/64-bit, floating-point, pointer, or algebraic equality".into());
@@ -4519,7 +4519,7 @@ mod tests {
             let field = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert!(reverse_equality(&Proposition::condition_is(field.clone(), false)).is_none());
             let reverse = reverse_equality(&Proposition::condition_is(field, true));
-            if format.format().bits() <= 32 || format == Int64 {
+            if format.bits() <= 32 || format == Int64 {
                 let [a, b] = words;
                 let expected =
                     KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, [b, a]);

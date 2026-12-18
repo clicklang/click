@@ -342,7 +342,7 @@ impl MemoryStateLabels {
             let numeric = value.retained().numeric_value();
             let float = numeric.value().float();
             let word = match numeric.value().written_machine() {
-                Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+                Some((format, word)) if format.bits() <= 64 => word.written_input_view(),
                 Some(_) => continue,
                 None if let Some(float) = float => float_label_operand(float),
                 None => match stored_bool_operand(&numeric) {
@@ -3419,10 +3419,9 @@ impl Renderer<'_> {
                 self.fmt(format_args!("{bits}"));
             }
             WrittenMachineLeaf::Literal(format, bits) => {
-                let value =
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits);
-                let width = format.format().bits();
-                if format.format().is_signed() {
+                let value = crate::kernel::MachineIntegerConstant::from_term_bits(format, bits);
+                let width = format.bits();
+                if format.is_signed() {
                     self.fmt(format_args!(
                         "{}i{width}",
                         value.to_i128().expect("signed literal")

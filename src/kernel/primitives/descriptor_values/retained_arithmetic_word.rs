@@ -32,7 +32,7 @@ impl RetainedArithmeticWord {
         ) || !matches!(
             root.node(),
             KernelTermNode::MachineBinary { format, .. }
-            | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
+            | KernelTermNode::MachineUnary { format, .. } if format.bits() == 64
         ) {
             return Err(root);
         }

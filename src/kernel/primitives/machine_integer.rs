@@ -5,6 +5,8 @@
 //! Checked conversions preserve the numeric value; modulo conversions are an
 //! explicit, separate policy for languages that specify them.
 
+#[cfg(test)]
+use super::MachineIntegerWidth;
 use super::{MachineIntegerType, ProgramValue};
 use crate::kernel::MachineCastSpelling;
 use num_bigint::BigInt;
@@ -171,99 +173,29 @@ impl WrittenMachineRead {
     }
 }
 
-/// Closed set of supported representation widths. No zero or oversized shifts
-/// can be introduced through a caller-supplied numeric width.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum MachineIntegerWidth {
-    Bits8,
-    Bits16,
-    Bits32,
-    Bits64,
-    Bits128,
-}
-
-impl MachineIntegerWidth {
-    pub const fn bits(self) -> u32 {
-        match self {
-            Self::Bits8 => 8,
-            Self::Bits16 => 16,
-            Self::Bits32 => 32,
-            Self::Bits64 => 64,
-            Self::Bits128 => 128,
-        }
-    }
-}
-
-/// A value format, independent of source spelling, ABI alignment, and the
-/// widths currently admitted by a frontend or the symbolic execution model.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct MachineIntegerFormat {
-    width: MachineIntegerWidth,
-    signed: bool,
-}
-
-impl MachineIntegerFormat {
-    /// Whether every source value is representable without changing its
-    /// numeric interpretation. This is a width/signedness check, not a walk.
-    pub const fn contains(self, source: Self) -> bool {
-        if self.signed {
-            if source.signed {
-                self.bits() >= source.bits()
-            } else {
-                self.bits() > source.bits()
-            }
-        } else {
-            !source.signed && self.bits() >= source.bits()
-        }
-    }
-
-    pub const fn new(width: MachineIntegerWidth, signed: bool) -> Self {
-        Self { width, signed }
-    }
-
-    pub const fn width(self) -> MachineIntegerWidth {
-        self.width
-    }
-
-    pub const fn bits(self) -> u32 {
-        self.width.bits()
-    }
-
-    pub const fn byte_width(self) -> u32 {
-        self.bits() / 8
-    }
-
-    pub const fn is_signed(self) -> bool {
-        self.signed
-    }
-
-    pub const fn mask(self) -> u128 {
-        if self.bits() == 128 {
-            u128::MAX
-        } else {
-            (1u128 << self.bits()) - 1
-        }
-    }
-
-    /// Inclusive exact numeric bounds. The largest allocation is 128 bits;
-    /// arithmetic work is charged before constructing either BigInt.
-    pub fn bounds(self) -> (BigInt, BigInt) {
-        crate::instrumentation::record_deterministic_work(self.bits() as usize * 2);
-        if self.signed {
-            let upper = (self.mask() >> 1) as i128;
-            (BigInt::from(-upper - 1), BigInt::from(upper))
-        } else {
-            (BigInt::from(0), BigInt::from(self.mask()))
-        }
-    }
-}
-
 /// A constant with a checked format and at most that format's number of bits.
 /// Fields are private so malformed payload/width pairs cannot enter a consumer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct MachineIntegerConstant {
-    format: MachineIntegerFormat,
+    format: MachineIntegerType,
     bits: u128,
+}
+
+// Keep the established spelling of machine leaves in diagnostics.
+impl std::fmt::Debug for MachineIntegerConstant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MachineIntegerConstant")
+            .field(
+                "format",
+                &format_args!(
+                    "MachineIntegerFormat {{ width: {:?}, signed: {} }}",
+                    self.format.width(),
+                    self.format.is_signed()
+                ),
+            )
+            .field("bits", &self.bits)
+            .finish()
+    }
 }
 
 /// Failure of truncating division in one already-resolved machine format.
@@ -277,14 +209,14 @@ pub enum MachineIntegerDivisionError {
 
 impl MachineIntegerConstant {
     /// Interpret an explicitly supplied representation, without truncation.
-    pub fn from_bits(format: MachineIntegerFormat, bits: u128) -> Option<Self> {
+    pub fn from_bits(format: MachineIntegerType, bits: u128) -> Option<Self> {
         crate::instrumentation::record_deterministic_work(1);
         (bits <= format.mask()).then_some(Self { format, bits })
     }
 
-    pub fn from_signed(format: MachineIntegerFormat, value: i128) -> Option<Self> {
+    pub fn from_signed(format: MachineIntegerType, value: i128) -> Option<Self> {
         crate::instrumentation::record_deterministic_work(1);
-        if !format.signed {
+        if !format.is_signed() {
             return Self::from_unsigned(format, u128::try_from(value).ok()?);
         }
         let upper = (format.mask() >> 1) as i128;
@@ -297,9 +229,9 @@ impl MachineIntegerConstant {
         })
     }
 
-    pub fn from_unsigned(format: MachineIntegerFormat, value: u128) -> Option<Self> {
+    pub fn from_unsigned(format: MachineIntegerType, value: u128) -> Option<Self> {
         crate::instrumentation::record_deterministic_work(1);
-        let upper = if format.signed {
+        let upper = if format.is_signed() {
             format.mask() >> 1
         } else {
             format.mask()
@@ -312,12 +244,12 @@ impl MachineIntegerConstant {
 
     /// Checked numeric conversion from an exact Integer. Huge numerals are
     /// refused by their cached bit length, before inspecting their limbs.
-    pub fn from_integer(format: MachineIntegerFormat, value: &BigInt) -> Option<Self> {
+    pub fn from_integer(format: MachineIntegerType, value: &BigInt) -> Option<Self> {
         crate::instrumentation::record_deterministic_work(1);
         if value.bits() > u64::from(format.bits()) {
             return None;
         }
-        if format.signed {
+        if format.is_signed() {
             Self::from_signed(format, value.to_i128()?)
         } else {
             Self::from_unsigned(format, value.to_u128()?)
@@ -326,23 +258,23 @@ impl MachineIntegerConstant {
 
     /// Decimal spelling of a numeric value; parsing never wraps or reinterprets
     /// an out-of-range literal. Work is proportional to the explicit spelling.
-    pub fn parse_decimal(format: MachineIntegerFormat, value: &str) -> Option<Self> {
+    pub fn parse_decimal(format: MachineIntegerType, value: &str) -> Option<Self> {
         crate::instrumentation::record_deterministic_work(value.len().saturating_add(1));
-        if format.signed {
+        if format.is_signed() {
             Self::from_signed(format, value.parse().ok()?)
         } else {
             Self::from_unsigned(format, value.parse().ok()?)
         }
     }
 
-    pub const fn format(self) -> MachineIntegerFormat {
+    pub const fn format(self) -> MachineIntegerType {
         self.format
     }
 
     /// The constant named by a typed literal,
     /// whose bits its builders already checked. Charges no work: reading the
     /// node's fields does not.
-    pub const fn from_term_bits(format: MachineIntegerFormat, bits: u128) -> Self {
+    pub const fn from_term_bits(format: MachineIntegerType, bits: u128) -> Self {
         debug_assert!(bits <= format.mask());
         Self { format, bits }
     }
@@ -367,7 +299,7 @@ impl MachineIntegerConstant {
         if divisor.bits == 0 {
             return Err(DivisionByZero);
         }
-        if self.format.signed {
+        if self.format.is_signed() {
             let left = self.signed_value();
             let right = divisor.signed_value();
             let quotient = left.checked_div(right).ok_or(SignedOverflow)?;
@@ -394,7 +326,7 @@ impl MachineIntegerConstant {
     /// Compare two literals already read at the same machine format.
     pub(super) fn compare(self, relation: super::CompareRelation, right: Self) -> bool {
         debug_assert_eq!(self.format, right.format);
-        if self.format.signed {
+        if self.format.is_signed() {
             relation.holds(self.signed_value(), right.signed_value())
         } else {
             relation.holds(self.bits, right.bits)
@@ -411,7 +343,7 @@ impl MachineIntegerConstant {
     }
 
     pub fn to_i128(self) -> Option<i128> {
-        if self.format.signed {
+        if self.format.is_signed() {
             Some(self.signed_value())
         } else {
             i128::try_from(self.bits).ok()
@@ -419,7 +351,7 @@ impl MachineIntegerConstant {
     }
 
     pub fn to_u128(self) -> Option<u128> {
-        if self.format.signed {
+        if self.format.is_signed() {
             u128::try_from(self.signed_value()).ok()
         } else {
             Some(self.bits)
@@ -428,7 +360,7 @@ impl MachineIntegerConstant {
 
     pub fn to_integer(self) -> BigInt {
         crate::instrumentation::record_deterministic_work(self.format.bits() as usize);
-        if self.format.signed {
+        if self.format.is_signed() {
             BigInt::from(self.signed_value())
         } else {
             BigInt::from(self.bits)
@@ -436,8 +368,8 @@ impl MachineIntegerConstant {
     }
 
     /// Preserve the numeric value, including signedness changes, or refuse.
-    pub fn checked_convert(self, destination: MachineIntegerFormat) -> Option<Self> {
-        if self.format.signed {
+    pub fn checked_convert(self, destination: MachineIntegerType) -> Option<Self> {
+        if self.format.is_signed() {
             Self::from_signed(destination, self.signed_value())
         } else {
             Self::from_unsigned(destination, self.bits)
@@ -447,9 +379,9 @@ impl MachineIntegerConstant {
     /// Explicit congruence modulo 2^destination-width. This policy implements
     /// Rust integer `as` and C++20 integral conversions; it must not silently
     /// choose the implementation-defined signed narrowing policy of C.
-    pub fn convert_modulo(self, destination: MachineIntegerFormat) -> Self {
+    pub fn convert_modulo(self, destination: MachineIntegerType) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        let extended = if self.format.signed {
+        let extended = if self.format.is_signed() {
             self.signed_value() as u128
         } else {
             self.bits
@@ -462,70 +394,9 @@ impl MachineIntegerConstant {
 }
 
 impl MachineIntegerType {
-    /// The byte width of the word a value of this type rides in: 4 for 8 to
-    /// 32 bits, whose values ride in the 32-bit word, 8 for 64 bits and 16
-    /// for 128.
-    pub(crate) const fn carrier_bytes(self) -> u32 {
-        match self {
-            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 | Self::Int32 | Self::UInt32 => 4,
-            Self::Int64 | Self::UInt64 => 8,
-            Self::Int128 | Self::UInt128 => 16,
-        }
-    }
-
-    /// The Click name of the type.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Int8 => "int8",
-            Self::UInt8 => "uint8",
-            Self::Int16 => "int16",
-            Self::UInt16 => "uint16",
-            Self::Int32 => "int32",
-            Self::UInt32 => "uint32",
-            Self::Int64 => "int64",
-            Self::UInt64 => "uint64",
-            Self::Int128 => "int128",
-            Self::UInt128 => "uint128",
-        }
-    }
-
-    /// The type of `format`, the inverse of [`Self::format`].
-    pub const fn of_format(format: MachineIntegerFormat) -> Self {
-        use MachineIntegerWidth::*;
-        match (format.width(), format.is_signed()) {
-            (Bits8, true) => Self::Int8,
-            (Bits8, false) => Self::UInt8,
-            (Bits16, true) => Self::Int16,
-            (Bits16, false) => Self::UInt16,
-            (Bits32, true) => Self::Int32,
-            (Bits32, false) => Self::UInt32,
-            (Bits64, true) => Self::Int64,
-            (Bits64, false) => Self::UInt64,
-            (Bits128, true) => Self::Int128,
-            (Bits128, false) => Self::UInt128,
-        }
-    }
-
-    pub const fn format(self) -> MachineIntegerFormat {
-        use MachineIntegerWidth::*;
-        let (width, signed) = match self {
-            Self::Int8 => (Bits8, true),
-            Self::UInt8 => (Bits8, false),
-            Self::Int16 => (Bits16, true),
-            Self::UInt16 => (Bits16, false),
-            Self::Int32 => (Bits32, true),
-            Self::UInt32 => (Bits32, false),
-            Self::Int64 => (Bits64, true),
-            Self::UInt64 => (Bits64, false),
-            Self::Int128 => (Bits128, true),
-            Self::UInt128 => (Bits128, false),
-        };
-        MachineIntegerFormat::new(width, signed)
-    }
-
     pub fn accepts_wide_operand(self, value: crate::kernel::MachineOperandView<'_>) -> bool {
         use crate::kernel::WrittenMachineLeaf as Leaf;
-        if self.format().bits() != 128 {
+        if self.bits() != 128 {
             return false;
         }
         match value.written_leaf() {
@@ -545,7 +416,7 @@ impl MachineIntegerType {
     }
 
     pub fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
-        if self.format() != value.format() {
+        if self != value.format() {
             return None;
         }
         let bits = value.bits();
@@ -583,7 +454,7 @@ impl MachineIntegerType {
 /// relation: the operand's word is the canonical carrier of its value, the
 /// Stage 0 invariant). One comparison.
 pub fn is_narrow_widening32(source: MachineIntegerType, destination: MachineIntegerType) -> bool {
-    source.format().bits() < 32 && destination.format().bits() == 32
+    source.bits() < 32 && destination.bits() == 32
 }
 
 /// Whether a conversion from `source` to `destination` is the 32-bit sign
@@ -847,7 +718,7 @@ mod tests {
     #[test]
     fn a_formatted_constant_debug_prints_its_former_variant() {
         use MachineIntegerType as M;
-        let wide = MachineIntegerConstant::from_signed(M::Int8.format(), -56).unwrap();
+        let wide = MachineIntegerConstant::from_signed(M::Int8, -56).unwrap();
         use crate::kernel::MachineOperandView;
         let minus_one = machine_literal(M::Int64, u64::MAX.into());
         let signed_byte = machine_literal(M::Int8, wide.bits());
@@ -1003,7 +874,7 @@ mod tests {
         ];
         let variable = Variable(149_001);
         for source in types {
-            let (min, max) = source.format().bounds();
+            let (min, max) = source.bounds();
             let mut samples = vec![
                 min.clone(),
                 &min + 1,
@@ -1012,7 +883,7 @@ mod tests {
                 0.into(),
                 1.into(),
             ];
-            if source.format().is_signed() {
+            if source.is_signed() {
                 samples.push((-1).into());
             }
             for bit in [7, 15, 31, 63, 64, 100, 126, 127] {
@@ -1026,7 +897,7 @@ mod tests {
                 }
             }
             for destination in types {
-                if source.format().bits() != 128 && destination.format().bits() != 128 {
+                if source.bits() != 128 && destination.bits() != 128 {
                     continue;
                 }
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
@@ -1035,8 +906,7 @@ mod tests {
                 )
                 .unwrap();
                 for integer in &samples {
-                    let input =
-                        MachineIntegerConstant::from_integer(source.format(), integer).unwrap();
+                    let input = MachineIntegerConstant::from_integer(source, integer).unwrap();
                     let actual = substitute_bitvector_variable_in_program_value(
                         &symbolic,
                         variable,
@@ -1047,9 +917,9 @@ mod tests {
                         destination,
                     )
                     .unwrap();
-                    let modulus = BigInt::from(1) << destination.format().bits();
+                    let modulus = BigInt::from(1) << destination.bits();
                     let mut expected = ((integer % &modulus) + &modulus) % &modulus;
-                    if destination.format().is_signed() && expected >= (&modulus >> 1) {
+                    if destination.is_signed() && expected >= (&modulus >> 1) {
                         expected -= &modulus;
                     }
                     assert_eq!(
@@ -1074,15 +944,15 @@ mod tests {
         let types = [Int8, UInt8, Int32, UInt32, Int64, UInt64, Int128, UInt128];
         let variable = Variable(149_003);
         let modulo = |value: &BigInt, ty: MachineIntegerType| {
-            let modulus = BigInt::from(1) << ty.format().bits();
+            let modulus = BigInt::from(1) << ty.bits();
             let mut result = ((value % &modulus) + &modulus) % &modulus;
-            if ty.format().is_signed() && result >= (&modulus >> 1) {
+            if ty.is_signed() && result >= (&modulus >> 1) {
                 result -= modulus;
             }
             result
         };
         for source in types {
-            let (min, max) = source.format().bounds();
+            let (min, max) = source.bounds();
             for intermediate in types {
                 for destination in types {
                     let input = machine_variable(source, variable);
@@ -1125,7 +995,7 @@ mod tests {
                     }
                     for input in [min.clone(), max.clone(), 0.into(), 1.into()] {
                         let constant =
-                            MachineIntegerConstant::from_integer(source.format(), &input).unwrap();
+                            MachineIntegerConstant::from_integer(source, &input).unwrap();
                         let result = substitute_bitvector_variable_in_program_value(
                             &value,
                             variable,
@@ -1167,8 +1037,7 @@ mod tests {
         let types = crate::kernel::machine_integer::FORMATS_THROUGH_64;
         let variable = Variable(138_001);
         for source in types {
-            let format = source.format();
-            let (min, max) = format.bounds();
+            let (min, max) = source.bounds();
             let mut samples = vec![
                 min.clone(),
                 min + 1,
@@ -1177,12 +1046,12 @@ mod tests {
                 BigInt::from(0),
                 BigInt::from(1),
             ];
-            if format.is_signed() {
+            if source.is_signed() {
                 samples.push(BigInt::from(-1));
             }
-            if format.bits() == 8 {
+            if source.bits() == 8 {
                 samples.extend((0..=255).map(|bits| {
-                    if format.is_signed() {
+                    if source.is_signed() {
                         BigInt::from(bits as u8 as i8)
                     } else {
                         BigInt::from(bits)
@@ -1197,7 +1066,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(symbolic.program_type(), destination.program_type());
                 for integer in &samples {
-                    let constant = MachineIntegerConstant::from_integer(format, integer).unwrap();
+                    let constant = MachineIntegerConstant::from_integer(source, integer).unwrap();
                     let substituted = substitute_bitvector_variable_in_term(
                         &Term::ProgramValue(symbolic.clone().into()),
                         variable,
@@ -1206,9 +1075,9 @@ mod tests {
                     let Term::ProgramValue(actual) = substituted else {
                         unreachable!()
                     };
-                    let modulus = BigInt::from(1u8) << destination.format().bits();
+                    let modulus = BigInt::from(1u8) << destination.bits();
                     let mut expected = ((integer % &modulus) + &modulus) % &modulus;
-                    if destination.format().is_signed() && expected >= (&modulus >> 1) {
+                    if destination.is_signed() && expected >= (&modulus >> 1) {
                         expected -= &modulus;
                     }
                     let (result_type, term) = actual
@@ -1240,11 +1109,11 @@ mod tests {
         }
     }
 
-    fn formats() -> impl Iterator<Item = MachineIntegerFormat> {
+    fn formats() -> impl Iterator<Item = MachineIntegerType> {
         use MachineIntegerWidth::*;
         [Bits8, Bits16, Bits32, Bits64, Bits128]
             .into_iter()
-            .flat_map(|width| [false, true].map(|signed| MachineIntegerFormat::new(width, signed)))
+            .flat_map(|width| [false, true].map(|signed| MachineIntegerType::new(width, signed)))
     }
 
     fn types() -> impl Iterator<Item = MachineIntegerType> {
@@ -1316,7 +1185,7 @@ mod tests {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn truncating_machine_division_exhausts_signed_and_unsigned_bytes() {
         for signed in [false, true] {
-            let format = MachineIntegerFormat::new(MachineIntegerWidth::Bits8, signed);
+            let format = MachineIntegerType::new(MachineIntegerWidth::Bits8, signed);
             for left in 0..=255 {
                 for right in 0..=255 {
                     check_truncating_division(
@@ -1394,8 +1263,8 @@ mod tests {
                 assert!(MachineIntegerConstant::from_bits(format, mask + 1).is_none());
             }
         }
-        let signed = MachineIntegerFormat::new(MachineIntegerWidth::Bits8, true);
-        let unsigned = MachineIntegerFormat::new(MachineIntegerWidth::Bits8, false);
+        let signed = MachineIntegerType::new(MachineIntegerWidth::Bits8, true);
+        let unsigned = MachineIntegerType::new(MachineIntegerWidth::Bits8, false);
         for bits in 0..=255u128 {
             let signed = MachineIntegerConstant::from_bits(signed, bits).unwrap();
             let unsigned = MachineIntegerConstant::from_bits(unsigned, bits).unwrap();
@@ -1465,10 +1334,10 @@ mod tests {
 
     #[test]
     fn machine_integer_128_bit_widening_and_narrowing_keep_numeric_and_modulo_policies_distinct() {
-        let i128_format = MachineIntegerFormat::new(MachineIntegerWidth::Bits128, true);
-        let u128_format = MachineIntegerFormat::new(MachineIntegerWidth::Bits128, false);
-        let i64_format = MachineIntegerType::Int64.format();
-        let u64_format = MachineIntegerType::UInt64.format();
+        let i128_format = MachineIntegerType::new(MachineIntegerWidth::Bits128, true);
+        let u128_format = MachineIntegerType::new(MachineIntegerWidth::Bits128, false);
+        let i64_format = MachineIntegerType::Int64;
+        let u64_format = MachineIntegerType::UInt64;
         let negative = MachineIntegerConstant::from_signed(i64_format, -1).unwrap();
         let widened = negative.checked_convert(i128_format).unwrap();
         assert_eq!(widened.to_i128(), Some(-1));
@@ -1502,9 +1371,9 @@ mod tests {
     #[test]
     fn machine_integer_runtime_carriers_round_trip_and_reject_wrong_width_or_signedness() {
         for ty in types() {
-            let (lo, hi) = ty.format().bounds();
+            let (lo, hi) = ty.bounds();
             for value in [lo, hi, 0.into(), 1.into()] {
-                let constant = MachineIntegerConstant::from_integer(ty.format(), &value).unwrap();
+                let constant = MachineIntegerConstant::from_integer(ty, &value).unwrap();
                 let term = crate::kernel::KernelMachineLiteral::constant_term(constant);
                 let literal = term.machine_literal().unwrap();
                 assert_eq!(literal.constant_at(ty), Some(constant));
@@ -1520,7 +1389,7 @@ mod tests {
                     );
                     assert_eq!(
                         literal.constant_at(other).is_some(),
-                        ty.format().bits() == 32 && other.format().bits() == 32
+                        ty.bits() == 32 && other.bits() == 32
                     );
                     assert!(other.constant_from_value(&runtime).is_none());
                 }

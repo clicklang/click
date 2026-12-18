@@ -468,7 +468,7 @@ fn wide_cast_composition_is_an_equality_without_erasing_the_terms() {
         let restored = cast(Ty::Int128, source, signed);
         assert_ne!(restored, original, "the cast structure must survive");
         let graph = EqualityGraph::default();
-        let equal = if source.format().bits() == 32 {
+        let equal = if source.bits() == 32 {
             graph.are_int32_equal(&restored, &original)
         } else {
             graph.are_uint64_equal(&restored, &original)

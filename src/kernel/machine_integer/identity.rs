@@ -257,7 +257,7 @@ pub(crate) fn machine_operation_of_integer_value_shared(
             return Some((
                 SharedMachineIntegerTerm::literal(
                     ty,
-                    crate::kernel::MachineIntegerConstant::from_integer(ty.format(), value)?.bits(),
+                    crate::kernel::MachineIntegerConstant::from_integer(ty, value)?.bits(),
                 ),
                 value.clone(),
                 value.clone(),
@@ -270,7 +270,7 @@ pub(crate) fn machine_operation_of_integer_value_shared(
         }
         let (low, high) = range::range(machine.ty());
         let reading = IntegerTerm::Machine(machine.clone());
-        if machine.ty().format().bits() == ty.format().bits()
+        if machine.ty().bits() == ty.bits()
             && machine
                 .operand_view()
                 .observe(ty)
@@ -361,8 +361,7 @@ fn inverse_operation_mapping_preserves_constant_operation_structure() {
     let _session = crate::kernel::VerificationSession::enter();
     let exports = KernelTermExport::machine_export_count();
     for ty in super::FORMATS {
-        let format = ty.format();
-        let (low, high) = format.bounds();
+        let (low, high) = ty.bounds();
         let fits = |value: i64| {
             let n = BigInt::from(value);
             low <= n && n <= high
@@ -374,7 +373,7 @@ fn inverse_operation_mapping_preserves_constant_operation_structure() {
                         .exact(IntegerTerm::constant_i64(a), IntegerTerm::constant_i64(b))
                         .into();
                     let mapped = machine_operation_of_integer_value_shared(&exact, ty);
-                    if format.bits() == 128 || !fits(a) || !fits(b) {
+                    if ty.bits() == 128 || !fits(a) || !fits(b) {
                         assert!(mapped.is_none(), "{ty:?} {exact:?}");
                         continue;
                     }

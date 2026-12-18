@@ -950,7 +950,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
                 field.producer_view(),
             )
-            .is_some_and(|view| view.format.format().bits() == 64)
+            .is_some_and(|view| view.format.bits() == 64)
         };
         if !matches!(input.goal(), Some(Proposition::ConditionIs(field, _)) if is_wide_word(field))
         {

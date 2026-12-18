@@ -362,7 +362,7 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
                 if let Some(bits) = view.written_word32() {
                     values.push(bits);
                 } else if let Some((format, op, [left, right])) = view.binary() {
-                    if format.format().bits() != 32 {
+                    if format.bits() != 32 {
                         return None;
                     }
                     pending.extend([
@@ -371,7 +371,7 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
                         Work::Read(left),
                     ]);
                 } else if let Some((format, _, child)) = view.unary() {
-                    if format.format().bits() != 32 {
+                    if format.bits() != 32 {
                         return None;
                     }
                     pending.extend([Work::Complement, Work::Read(child)]);
@@ -761,22 +761,22 @@ mod tests {
             let refused = field(binary(
                 Op::ShiftLeft,
                 literal(1),
-                KernelTerm::int32_literal(format.format().bits()),
+                KernelTerm::int32_literal(format.bits()),
             ));
             assert_eq!(normalize_stored_bitvector(&refused).root(), refused.root());
             assert!(!refused.has_written_output());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
 
             for (op, left, right) in [
-                (Op::Add, literal(format.format().mask()), literal(3)),
+                (Op::Add, literal(format.mask()), literal(3)),
                 (
                     Op::ShiftLeft,
-                    literal(format.format().mask()),
+                    literal(format.mask()),
                     KernelTerm::int32_literal(2),
                 ),
             ] {
                 let normalized = normalize_stored_bitvector(&field(binary(op, left, right)));
-                let mask = format.format().mask();
+                let mask = format.mask();
                 let expected = match op {
                     Op::Add => 2,
                     _ => (mask << 2) & mask,

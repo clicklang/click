@@ -1070,18 +1070,17 @@ fn shared_narrowed_cast_identity(
             carrier.with_machine_observation_type(T::Int32),
         ));
     }
-    let bits = destination.format().bits();
-    let source_bits = source.format().bits();
-    if !matches!(bits, 8 | 16) || destination.format().contains(source.format()) || source_bits > 64
-    {
+    let bits = destination.bits();
+    let source_bits = source.bits();
+    if !matches!(bits, 8 | 16) || destination.contains(source) || source_bits > 64 {
         return None;
     }
-    let (lo, hi) = if destination.format().is_signed() {
+    let (lo, hi) = if destination.is_signed() {
         (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1)
     } else {
         (0, (1i64 << bits) - 1)
     };
-    let source_signed = source.format().is_signed();
+    let source_signed = source.is_signed();
     let needs_lower = source_signed && -(1i128 << (source_bits - 1)) < i128::from(lo);
     let max = if source_signed {
         (1i128 << (source_bits - 1)) - 1
@@ -1574,7 +1573,7 @@ mod tests {
         let signed = format == MachineIntegerType::Int32;
         let literal = |v: u32| KernelTerm::machine_word(format, v.into());
         let operand = |ty: MachineIntegerType, bits| {
-            if ty.format().bits() == 32 {
+            if ty.bits() == 32 {
                 KernelTerm::machine_word(format, bits)
             } else {
                 KernelTerm::machine_word(ty, bits)
@@ -1582,8 +1581,8 @@ mod tests {
         };
         let mut left = operand(lt, x);
         let mut right = operand(rt, y);
-        let a = (lt.format().bits() == 32).then_some(x as u32);
-        let b = (rt.format().bits() == 32).then_some(y as u32);
+        let a = (lt.bits() == 32).then_some(x as u32);
+        let b = (rt.bits() == 32).then_some(y as u32);
         if let (Some(x), Some(y)) = (a, b) {
             let bits = match op {
                 Add => Some(x.wrapping_add(y)),
@@ -1686,16 +1685,16 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-            let left = KernelTerm::machine_word(format, format.format().mask());
+            let left = KernelTerm::machine_word(format, format.mask());
             for (op, right_format, bits) in [
                 (Multiply, format, 2),
                 (BitwiseAnd, format, 7),
                 (ShiftLeft, T::Int32, 3),
-                (ShiftLeft, T::UInt32, u128::from(format.format().bits())),
+                (ShiftLeft, T::UInt32, u128::from(format.bits())),
                 (ShiftLeft, T::UInt64, 1),
             ] {
                 let right = KernelTerm::machine_word(right_format, bits);
-                let mask = format.format().mask();
+                let mask = format.mask();
                 let expected = match op {
                     Multiply => KernelTerm::machine_word(format, mask - 1),
                     BitwiseAnd => KernelTerm::machine_word(format, 7),
@@ -1761,7 +1760,7 @@ mod tests {
                         let result = selected_literal_binary(format, op, &left, &right).unwrap();
                         assert_eq!(KernelTermExport::machine_export_count(), before);
                         if op.is_shift()
-                            && right_type.format().bits() != 32
+                            && right_type.bits() != 32
                             && let KernelTermNode::MachineBinary { arguments, .. } = result.node()
                         {
                             assert_eq!(arguments[1], right);
@@ -2011,7 +2010,7 @@ mod tests {
             T::UInt64,
         ] {
             for destination in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-                let value = if source.format().bits() >= 32 {
+                let value = if source.bits() >= 32 {
                     terms::machine_binary(
                         source,
                         MachineBinaryOp::Add,

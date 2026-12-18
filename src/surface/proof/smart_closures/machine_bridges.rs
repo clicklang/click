@@ -530,7 +530,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some((format, op, [lhs, rhs])) = machine.operand_view().binary() else {
                 continue;
             };
-            if format.format().bits() != machine.ty().format().bits() {
+            if format.bits() != machine.ty().bits() {
                 continue;
             }
             let format = machine.ty();
@@ -592,13 +592,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     }
                 }
                 MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
-                    let Some(count) = amount.to_u32().filter(|n| *n < format.format().bits())
-                    else {
+                    let Some(count) = amount.to_u32().filter(|n| *n < format.bits()) else {
                         continue;
                     };
                     let scale = BigInt::one() << count;
                     if op == MachineBinaryOp::ShiftLeft {
-                        let (source_min, source_max) = format.format().bounds();
+                        let (source_min, source_max) = format.bounds();
                         known(
                             &mut proof,
                             &mut cited,
@@ -612,14 +611,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         let factor_bound = le(number(scale.clone()), number(scale.clone()));
                         known(&mut proof, &mut cited, factor_bound)?;
                         let exact = mul(number(scale.clone()), source.clone());
-                        let (min, max) = format.format().bounds();
+                        let (min, max) = format.bounds();
                         let mut bounds = Vec::new();
-                        if format.format().is_signed() {
+                        if format.is_signed() {
                             bounds.push(le(number(0), source.clone()));
-                            bounds.push(le(
-                                source.clone(),
-                                number(format.format().bounds().1 >> count),
-                            ));
+                            bounds.push(le(source.clone(), number(format.bounds().1 >> count)));
                         }
                         bounds.extend([
                             le(number(min), exact.clone()),

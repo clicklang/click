@@ -92,7 +92,7 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
             .producer_view()
             .comparison()
             .and_then(|(format, relation, operands)| {
-                if format.format().bits() == 32 && relation == CompareRelation::Equal {
+                if format.bits() == 32 && relation == CompareRelation::Equal {
                     retained_operand_comparison(format, relation, operands)
                 } else {
                     None
@@ -101,7 +101,7 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
     let field = retained.as_ref().unwrap_or(condition);
     let source = field.producer_view();
     if let Some((format, relation, operands)) = source.comparison()
-        && format.format().bits() >= 32
+        && format.bits() >= 32
         && operands.iter().all(|operand| match operand {
             MachineOperandView::Shared(root) => {
                 root.ty() == &crate::kernel::KernelType::Program(format.program_type())
@@ -245,7 +245,7 @@ fn operand_key(
             // Native 64-bit equality uses Int64 even for UInt64 literals.
             // Its shared Integer reading spells the same bits as Int64.
             // Give these fixed-size endpoints the same existing index key.
-            if equality && source_format.format().bits() == 64 {
+            if equality && source_format.bits() == 64 {
                 let (carrier, _) = literal.written_bits();
                 literal
                     .constant_at(carrier)
@@ -362,8 +362,7 @@ fn constant_reading(view: &NativeComparisonView, key: &Key) -> Option<bool> {
                 .word32_constant()
                 .or_else(|| {
                     let (format, operation, [a, b]) = left.binary()?;
-                    (format.format().bits() == 32
-                        && operation == crate::kernel::MachineBinaryOp::BitwiseAnd)
+                    (format.bits() == 32 && operation == crate::kernel::MachineBinaryOp::BitwiseAnd)
                         .then(|| a.word32_constant().or_else(|| b.word32_constant()))
                         .flatten()
                 })
@@ -377,7 +376,7 @@ fn constant_reading(view: &NativeComparisonView, key: &Key) -> Option<bool> {
     }
     // The unsigned 64-bit folding constructors recognize these endpoint rules.
     if view.format == MachineIntegerType::UInt64 {
-        let (min, max) = view.format.format().bounds();
+        let (min, max) = view.format.bounds();
         match view.relation {
             Relation::LessEqual if left.as_ref() == Some(&min) || right.as_ref() == Some(&max) => {
                 return Some(true);
@@ -1148,7 +1147,7 @@ mod machine_source_key_tests {
                 ),
                 KernelTerm::machine_word(format, 0),
                 KernelTerm::machine_word(format, 7),
-                KernelTerm::machine_word(format, format.format().mask()),
+                KernelTerm::machine_word(format, format.mask()),
             ];
             for left in &roots {
                 for right in &roots {

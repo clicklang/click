@@ -3389,7 +3389,7 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
                     alpha_machine_key::<ALLOW_LOADS>(right, bindings, next_binder)?,
                 ))
             }
-            BitvectorComparisonOp::Compare(format, relation) if format.format().bits() < 32 => {
+            BitvectorComparisonOp::Compare(format, relation) if format.bits() < 32 => {
                 alpha_narrow_comparison_key::<ALLOW_LOADS>(
                     format,
                     relation,
@@ -4562,11 +4562,11 @@ mod integer_alpha_scaling_tests {
             AlphaBitvectorKey::UInt64Constant(u64::MAX),
         );
         for format in [Int8, UInt128] {
-            let bits = format.format().mask();
+            let bits = format.mask();
             check(
                 KernelTerm::machine_word(format, bits),
                 AlphaBitvectorKey::MachineIntegerConstant(
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits),
+                    crate::kernel::MachineIntegerConstant::from_term_bits(format, bits),
                 ),
             );
         }

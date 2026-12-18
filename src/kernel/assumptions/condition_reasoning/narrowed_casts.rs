@@ -47,20 +47,17 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     source: Ty,
     destination: Ty,
 ) -> Option<(Vec<NarrowedCastBound>, KernelTerm)> {
-    let bits = destination.format().bits();
-    if !matches!(bits, 8 | 16)
-        || destination.format().contains(source.format())
-        || source.format().bits() > 64
-    {
+    let bits = destination.bits();
+    if !matches!(bits, 8 | 16) || destination.contains(source) || source.bits() > 64 {
         return None;
     }
-    let (lo, hi) = if destination.format().is_signed() {
+    let (lo, hi) = if destination.is_signed() {
         (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1)
     } else {
         (0, (1i64 << bits) - 1)
     };
-    let source_signed = source.format().is_signed();
-    let source_bits = source.format().bits();
+    let source_signed = source.is_signed();
+    let source_bits = source.bits();
     // Unsigned sources are never below `lo <= 0`; a signed source is below
     // it only when its own minimum is.
     let needs_lower = source_signed && -(1i128 << (source_bits - 1)) < i128::from(lo);
@@ -198,15 +195,15 @@ impl PureFactContext {
         let (MachineCastSpelling::Generic, source, destination, value) = term.cast()? else {
             return None;
         };
-        if !matches!(destination.format().bits(), 8 | 16)
-            || destination.format().contains(source.format())
-            || source.format().bits() > 64
+        if !matches!(destination.bits(), 8 | 16)
+            || destination.contains(source)
+            || source.bits() > 64
         {
             return None;
         }
-        let bits = destination.format().bits();
+        let bits = destination.bits();
         let modulus = 1i64 << bits;
-        let lo = if destination.format().is_signed() {
+        let lo = if destination.is_signed() {
             -(modulus / 2)
         } else {
             0
@@ -254,7 +251,7 @@ mod tests {
 
     fn constant(ty: Ty, value: i128) -> Option<KernelTerm> {
         Some(KernelMachineLiteral::constant_term(
-            MachineIntegerConstant::from_signed(ty.format(), value)?,
+            MachineIntegerConstant::from_signed(ty, value)?,
         ))
     }
 
@@ -285,7 +282,7 @@ mod tests {
     }
 
     fn samples(ty: Ty) -> Vec<i128> {
-        let (min, max) = ty.format().bounds();
+        let (min, max) = ty.bounds();
         let (min, max) = (i128::try_from(min).unwrap(), i128::try_from(max).unwrap());
         let mut values = vec![min, min + 1, max - 1, max, 0, 1, -1];
         for edge in [128i128, 256, 32768, 65536, 1 << 31, 1 << 32] {
@@ -318,7 +315,7 @@ mod tests {
 
         for source in SOURCES {
             for destination in NARROW {
-                if destination.format().contains(source.format()) {
+                if destination.contains(source) {
                     let variable = KernelTerm::variable(
                         KernelType::Program(source.program_type()),
                         Variable(1),
@@ -328,7 +325,7 @@ mod tests {
                     );
                     continue;
                 }
-                let (lo, hi) = destination.format().bounds();
+                let (lo, hi) = destination.bounds();
                 let (lo, hi) = (i128::try_from(lo).unwrap(), i128::try_from(hi).unwrap());
                 for value in samples(source) {
                     let term = constant(source, value).unwrap();

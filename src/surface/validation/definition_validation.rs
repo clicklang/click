@@ -2707,7 +2707,7 @@ fn captured_segment_bound(
     let ty = bound.program_type();
     (ty == ProgramType::Bool
         || crate::kernel::MachineIntegerType::from_program_type(ty)
-            .is_some_and(|format| format.format().bits() <= 64))
+            .is_some_and(|format| format.bits() <= 64))
     .then_some(bound)
 }
 

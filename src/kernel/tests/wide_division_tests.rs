@@ -341,7 +341,7 @@ fn wide_division_promotions_are_explicit_and_operand_definedness_is_preserved() 
                 MachineIntegerType::Int128
                     .constant_value(
                         MachineIntegerConstant::from_signed(
-                            MachineIntegerType::Int128.format(),
+                            MachineIntegerType::Int128,
                             if remainder { -1 } else { -2 }
                         )
                         .unwrap()

@@ -144,15 +144,13 @@ enum Establish {
         right: SyntaxTerm,
         subtract: bool,
         /// The operation's machine format.
-        format: crate::kernel::MachineIntegerFormat,
+        format: crate::kernel::MachineIntegerType,
     },
 }
 
 /// The format of the machine `+` or `-` whose observation an identity
 /// `to_integer(a op b) == to_integer(a) op to_integer(b)` states.
-fn observed_operation_format(
-    identity: &Proposition,
-) -> Option<crate::kernel::MachineIntegerFormat> {
+fn observed_operation_format(identity: &Proposition) -> Option<crate::kernel::MachineIntegerType> {
     let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
         &identity.written_integer_comparison()
     else {
@@ -163,7 +161,7 @@ fn observed_operation_format(
         crate::kernel::machine_integer::identity::additive_mathematical(
             &crate::kernel::IntegerTerm::Machine(side.machine()?),
         )
-        .map(|(ty, _)| ty.format())
+        .map(|(ty, _)| ty)
     })
 }
 
@@ -217,7 +215,7 @@ impl Drop for OperationBridgeScope {
 
 /// The type range of the observation of `value`, a machine value of
 /// `format`.
-fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerFormat) -> Vec<Carried> {
+fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerType) -> Vec<Carried> {
     let (minimum, maximum) = format.bounds();
     let (minimum, maximum) = (minimum.to_string(), maximum.to_string());
     [
@@ -281,7 +279,7 @@ fn is_rewrite_equality(kernel: &Proposition) -> bool {
                 op,
                 operands.each_ref(),
             )
-            .is_some_and(|view| view.format.format().bits() <= 64);
+            .is_some_and(|view| view.format.bits() <= 64);
     }
     if let Some((format, relation, truth)) = kernel.machine_comparison_kind() {
         return truth
@@ -595,7 +593,7 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.written(side(995450), side(995451));
             assert_eq!(
                 is_rewrite_equality(&Proposition::condition_is(equality.clone(), true)),
-                format.format().bits() <= 64
+                format.bits() <= 64
             );
             assert!(!is_rewrite_equality(&Proposition::condition_is(
                 equality, false

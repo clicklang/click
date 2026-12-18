@@ -64,7 +64,7 @@ fn state_indices_preserve_operand_syntax_and_frame_limits() {
                 (&before, true),
                 (
                     &separate,
-                    format.format().bits() == 32 && op != MachineBinaryOp::BitwiseAnd,
+                    format.bits() == 32 && op != MachineBinaryOp::BitwiseAnd,
                 ),
                 (&overlap, false),
             ] {

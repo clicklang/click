@@ -324,7 +324,7 @@ fn visit_antecedent_order(
                 // Word equality is sign-independent (uint64 equality uses the int64
                 // carrier). A literal supplies both endpoints at the binder's width.
                 Relation::Equal
-                    if view.format.format().bits() == format.format().bits()
+                    if view.format.bits() == format.bits()
                         && (left.written_literal_bits().is_some()
                             || right.written_literal_bits().is_some()) =>
                 {

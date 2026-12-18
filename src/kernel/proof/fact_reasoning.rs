@@ -700,7 +700,7 @@ fn normalize_condition_selection(
     if let Some((field, true)) = &stored_goal
         && let Some((format, CompareRelation::Equal, [left, right])) =
             field.producer_view().comparison_roots()
-        && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
+        && (format.bits() <= 32 || format == MachineIntegerType::Int64)
     {
         let recorded = if format == MachineIntegerType::Int64 {
             crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
@@ -1242,8 +1242,8 @@ enum OrderFamilies {
 impl OrderFamilies {
     fn includes(self, format: MachineIntegerType) -> bool {
         match self {
-            Self::Word32 => format.format().bits() == 32,
-            Self::All => format.format().bits() <= 64,
+            Self::Word32 => format.bits() == 32,
+            Self::All => format.bits() <= 64,
         }
     }
 }
@@ -1636,8 +1636,8 @@ fn shared_orders_match(left: &Proposition, right: &Proposition, word32_only: boo
                 format,
                 relation,
                 arguments,
-            } if matches!(format.format().bits(), 8 | 16 | 32 | 64)
-                && (!word32_only || format.format().bits() == 32) =>
+            } if matches!(format.bits(), 8 | 16 | 32 | 64)
+                && (!word32_only || format.bits() == 32) =>
             {
                 (
                     Some(*format),
@@ -1783,19 +1783,18 @@ fn retained_comparison_equivalent(
     if relation != integer.relation || machine_value != (integer_value ^ integer.negated) {
         return false;
     }
-    let format = if relation == CompareRelation::Equal
-        && machine_format.format().bits() == integer.format.format().bits()
-    {
-        match machine_format.format().bits() {
-            32 => MachineIntegerType::Int32,
-            64 => MachineIntegerType::Int64,
-            _ => return false,
-        }
-    } else if machine_format == integer.format {
-        machine_format
-    } else {
-        return false;
-    };
+    let format =
+        if relation == CompareRelation::Equal && machine_format.bits() == integer.format.bits() {
+            match machine_format.bits() {
+                32 => MachineIntegerType::Int32,
+                64 => MachineIntegerType::Int64,
+                _ => return false,
+            }
+        } else if machine_format == integer.format {
+            machine_format
+        } else {
+            return false;
+        };
     operands.into_iter().zip(&integer.operands).all(|(a, b)| {
         let retained;
         let a = match a {

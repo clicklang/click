@@ -1186,7 +1186,7 @@ impl<'a> Proof<'a> {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
                     let numeric = value.retained().numeric_value();
                     match numeric.value().written_machine() {
-                        Some((format, word)) if format.format().bits() <= 64 => {
+                        Some((format, word)) if format.bits() <= 64 => {
                             word.written_input_view().variable().copied()
                         }
                         None if numeric.program_type() == ProgramType::Bool => {

@@ -789,9 +789,9 @@ both possibilities (`mdtests/pure_conditional_compound_guards*.md`).
 ### Machine-integer rules
 
 `src/kernel/machine_integer/` states each correspondence between machine
-and `Integer` facts once, as a function of the format
-(`MachineIntegerType`, a name for a `MachineIntegerFormat`). No caller lists
-the widths a rule supports; it asks the module
+and `Integer` facts once, as a function of the format. `MachineIntegerType`
+is the one-byte descriptor used by machine constants, terms and quantified
+binders. Rules select the supported widths in this module
 (`design/machine-integers.md`, "Rules stated once over a format").
 
 | Rule | Module function | Statement |

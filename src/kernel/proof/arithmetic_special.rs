@@ -40,7 +40,7 @@ fn word_literal(
     format: MachineIntegerType,
     value: &num_bigint::BigInt,
 ) -> Option<crate::kernel::KernelTerm> {
-    let constant = MachineIntegerConstant::from_integer(format.format(), value)?;
+    let constant = MachineIntegerConstant::from_integer(format, value)?;
     Some(crate::kernel::KernelTerm::machine_word(
         format,
         constant.bits(),
@@ -2433,7 +2433,7 @@ fn shift_count_mask(
     if format != width {
         return None;
     }
-    let mask = u64::from(width.format().bits() - 1);
+    let mask = u64::from(width.bits() - 1);
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(count, literal)| {
@@ -2453,7 +2453,7 @@ pub fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Propositi
         return None;
     };
     let comparison = structural_boolean_comparison_view(condition.operand_view())?;
-    if !matches!(comparison.format.format().bits(), 32 | 64) {
+    if !matches!(comparison.format.bits(), 32 | 64) {
         return None;
     }
     if comparison.relation != CompareRelation::Equal || comparison.negated {
@@ -2467,7 +2467,7 @@ pub fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Propositi
         let Some((width, _, _)) = masked.binary() else {
             continue;
         };
-        if width.format().bits() != comparison.format.format().bits() {
+        if width.bits() != comparison.format.bits() {
             continue;
         }
         let Some(count) = shift_count_mask(width, masked) else {
@@ -2483,8 +2483,8 @@ pub fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Propositi
                 true,
             ))
         };
-        let upper = bound(CompareRelation::LessThan, width.format().bits())?;
-        return Some(if width.format().is_signed() {
+        let upper = bound(CompareRelation::LessThan, width.bits())?;
+        return Some(if width.is_signed() {
             vec![bound(CompareRelation::GreaterEqual, 0)?, upper]
         } else {
             vec![upper]
@@ -2505,7 +2505,7 @@ pub fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Propositio
                 matches!(
                     lhs.ty(),
                     MachineIntegerType::Int32 | MachineIntegerType::Int64
-                ) && lhs.ty().format().bits() == unsigned.format().bits()
+                ) && lhs.ty().bits() == unsigned.bits()
             }
             IntegerTerm::Constant(_) => true,
             _ => false,
@@ -2537,7 +2537,7 @@ fn signed_shift_bound_mask_identity_view(
     let (format, MachineBinaryOp::ShiftRight, [maximum, masked]) = bound.binary()? else {
         return None;
     };
-    let signed_max = match width.format().bits() {
+    let signed_max = match width.bits() {
         32 => i64::from(i32::MAX),
         _ => i64::MAX,
     };
@@ -2562,14 +2562,14 @@ fn signed_max_shift(
 ) -> Option<(MachineIntegerType, crate::kernel::MachineOperandView<'_>)> {
     let mut shifted = bound.operand_view();
     if let Some((_, source, destination, operand)) = shifted.cast()
-        && source.format().bits() == destination.format().bits()
+        && source.bits() == destination.bits()
     {
         shifted = operand;
     }
     let (format, MachineBinaryOp::ShiftRight, [max, count]) = shifted.binary()? else {
         return None;
     };
-    let (max_value, unsigned) = match format.format().bits() {
+    let (max_value, unsigned) = match format.bits() {
         32 => (i64::from(i32::MAX), MachineIntegerType::UInt32),
         64 => (i64::MAX, MachineIntegerType::UInt64),
         _ => return None,
@@ -2685,7 +2685,7 @@ pub fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Propositio
         MachineIntegerType::UInt64 => MachineIntegerType::Int64,
         _ => return None,
     };
-    let maximum = word_literal(signed, &signed.format().bounds().1)?;
+    let maximum = word_literal(signed, &signed.bounds().1)?;
     // A shift's operands are its retained children.
     let MachineOperandView::Shared(count) = count;
     let count = count.clone();
@@ -2713,7 +2713,7 @@ fn shift_count_upper_bound(
 ) -> Option<Proposition> {
     use crate::kernel::MachineOperandView as View;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    let limit = word_literal(format, &format.format().bits().into())?;
+    let limit = word_literal(format, &format.bits().into())?;
     Some(Proposition::condition_is(
         condition_for_operand_views(
             format,
@@ -2782,10 +2782,10 @@ pub fn promoted_right_shift_bound(goal: &Proposition) -> Option<bool> {
     };
     let (narrow, _) = promoted.narrow_widening32_operand()?;
     let count = crate::kernel::machine_integer::bounds::constant_shift_count(amount)?;
-    if narrow.format().is_signed() || count >= 32 {
+    if narrow.is_signed() || count >= 32 {
         return None;
     }
-    let (minimum, maximum) = narrow.format().bounds();
+    let (minimum, maximum) = narrow.bounds();
     let maximum = maximum >> count;
     let endpoint = literal.constant_at(format)?.to_integer();
     Some(match relation {
@@ -2827,8 +2827,8 @@ fn with_shifted_one_count<R>(
         else {
             continue;
         };
-        let bits = format.format().bits();
-        if comparison.format.format().bits() != bits
+        let bits = format.bits();
+        if comparison.format.bits() != bits
             || constant_shift_count(one) != Some(1)
             || constant_shift_count(zero) != Some(0)
         {
@@ -2867,7 +2867,7 @@ pub fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition
         else {
             return None;
         };
-        let width = word_literal(MachineIntegerType::UInt64, &format.format().bits().into())?;
+        let width = word_literal(MachineIntegerType::UInt64, &format.bits().into())?;
         Some(Proposition::condition_is(
             condition_for_operand_views(
                 MachineIntegerType::UInt64,
@@ -2885,12 +2885,9 @@ fn shifted_one_count_bounds(
     signed: bool,
 ) -> Option<Vec<Proposition>> {
     use crate::kernel::MachineOperandView as View;
-    let bits = format.format().bits();
+    let bits = format.bits();
     let written = count.binary_right_format(MachineBinaryOp::ShiftLeft, format);
-    let count_format = MachineIntegerType::of_format(crate::kernel::MachineIntegerFormat::new(
-        written.format().width(),
-        signed,
-    ));
+    let count_format = MachineIntegerType::new(written.width(), signed);
     let bound = |relation, endpoint: u32| {
         let literal = word_literal(count_format, &endpoint.into())?;
         // The bound is the written comparison of the count, as lowering
@@ -2920,7 +2917,7 @@ pub fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposition> {
         };
         if operation_format != format
             || crate::kernel::machine_integer::bounds::constant_shift_count(amount)?
-                >= format.format().bits()
+                >= format.bits()
         {
             return None;
         }
@@ -2962,7 +2959,7 @@ pub fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) ->
     let Some(case) = numeric_view(premise) else {
         return false;
     };
-    if case.format.format().bits() != view.format.format().bits()
+    if case.format.bits() != view.format.bits()
         || !matches!(case.relation, Relation::Less | Relation::LessEqual)
     {
         return false;
@@ -3013,7 +3010,7 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
         if relation != CompareRelation::Equal || *truth {
             return None;
         }
-        let width = format.format().bits();
+        let width = format.bits();
         return [(left, right), (right, left)]
             .into_iter()
             .find_map(|(product, zero)| {
@@ -3065,7 +3062,7 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
             let KernelTermNode::MachineObservation { format, operand } = product.node() else {
                 return None;
             };
-            odd_product_operand_nonzero(format.format().bits(), View::Shared(operand))
+            odd_product_operand_nonzero(format.bits(), View::Shared(operand))
         })
 }
 
@@ -3084,7 +3081,7 @@ fn odd_product_operand_nonzero(
     if !matches!(
         format,
         MachineIntegerType::UInt32 | MachineIntegerType::UInt64
-    ) || width != format.format().bits()
+    ) || width != format.bits()
     {
         return None;
     }
@@ -3124,7 +3121,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
     };
     if operation_format != format
         || if minus_one {
-            !format.format().is_signed()
+            !format.is_signed()
                 || !matches!(
                     operator,
                     MachineBinaryOp::BitwiseOr | MachineBinaryOp::BitwiseXor
@@ -3855,7 +3852,7 @@ pub fn rounded_integer_cast_plan(
 ) -> Option<(FloatBoundWeakening, MachineIntegerConstant, bool)> {
     let bound = float_bound(goal)?;
     let (format, endpoint, strict, bits) = rounded_integer_float_endpoint(&bound, Some(source))?;
-    let endpoint = MachineIntegerConstant::from_integer(format.format(), &endpoint.into())?;
+    let endpoint = MachineIntegerConstant::from_integer(format, &endpoint.into())?;
     Some((
         FloatBoundWeakening::new(&bound, bits, false)?,
         endpoint,
@@ -3876,10 +3873,10 @@ fn rounded_integer_float_endpoint(
 
     let (source, root) = bound.operand.conversion()?;
     let format = MachineIntegerType::from_program_type(source)?;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
-    let (minimum, maximum) = format.format().bounds();
+    let (minimum, maximum) = format.bounds();
     let (endpoint, strict) = if let Some(premise) = premise {
         let operand = MachineOperandView::Shared(root);
         let Proposition::ConditionIs(condition, truth) = premise else {
@@ -3928,7 +3925,7 @@ pub(crate) fn is_rounded_integer_float_bound(goal: &Proposition) -> bool {
     float_bound(goal)
         .and_then(|bound| bound.operand.conversion())
         .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
-        .is_some_and(|format| format.format().bits() <= 64)
+        .is_some_and(|format| format.bits() <= 64)
 }
 
 /// One checked unary transfer followed by ordered endpoint weakening.
@@ -4141,7 +4138,7 @@ pub(crate) fn finite_integer_conversion(goal: &Proposition) -> bool {
     float_finiteness_operand(goal)
         .and_then(|operand| operand.conversion())
         .and_then(|(source, _)| MachineIntegerType::from_program_type(source))
-        .is_some_and(|format| format.format().bits() <= 64)
+        .is_some_and(|format| format.bits() <= 64)
 }
 
 /// One sign flip or exact widening preserves finiteness.

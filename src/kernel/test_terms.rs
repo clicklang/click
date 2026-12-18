@@ -507,13 +507,13 @@ pub(crate) fn machine_arithmetic(
     right: KernelTerm,
 ) -> KernelTerm {
     use crate::kernel::MachineBinaryOp as Op;
-    let bits = format.format().bits();
+    let bits = format.bits();
     let mask = if bits == 128 {
         u128::MAX
     } else {
         (1u128 << bits) - 1
     };
-    let signed = format.format().is_signed();
+    let signed = format.is_signed();
     let literal = |root: &KernelTerm| {
         let (_, value) = view(root).written_literal_bits()?;
         Some(value & mask)

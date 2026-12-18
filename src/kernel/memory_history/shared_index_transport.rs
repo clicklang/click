@@ -121,8 +121,7 @@ fn held_index_read(root: &KernelTerm) -> Option<std::borrow::Cow<'_, WrittenMach
         return None;
     };
     let format = MachineIntegerType::from_program_type(*ty)?;
-    (matches!(format.format().bits(), 32 | 64) && read.is_registered_at_format(format))
-        .then_some(read)
+    (matches!(format.bits(), 32 | 64) && read.is_registered_at_format(format)).then_some(read)
 }
 
 fn import_held_index_read(
@@ -131,7 +130,7 @@ fn import_held_index_read(
 ) -> Option<KernelTerm> {
     let read = held_index_read(value.shared_operand()?)?;
     let (point, address, kind) = read.written_read_parts();
-    if kind.byte_width() != format.format().bits() / 8 {
+    if kind.byte_width() != format.bits() / 8 {
         return None;
     }
     KernelTerm::scalar_read_descriptor(format, point, address, kind)
@@ -299,7 +298,7 @@ fn normalize_stored_index_read(root: &KernelTerm) -> Option<KernelTerm> {
     let format = MachineIntegerType::from_program_type(*ty)?;
     let (point, address, kind) = root.borrowed_read_descriptor()?;
     if (!kind.is_word32() && LoadKind::of_type(ProgramType::Int64) != Some(kind))
-        || kind.byte_width() != format.format().bits() / 8
+        || kind.byte_width() != format.bits() / 8
     {
         return None;
     }
@@ -1412,7 +1411,7 @@ mod tests {
                 check(invalid.clone(), invalid);
             }
             for op in [Op::ShiftLeft, Op::ShiftRight] {
-                let invalid = binary(op, c(3), c(u128::from(ty.format().bits())));
+                let invalid = binary(op, c(3), c(u128::from(ty.bits())));
                 check(invalid.clone(), invalid);
             }
         }

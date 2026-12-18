@@ -152,7 +152,7 @@ mod tests {
             Ty::Int64,
             Ty::UInt64,
         ] {
-            let (min, max) = ty.format().bounds();
+            let (min, max) = ty.bounds();
             for subtract in [false, true] {
                 let (premises, goal, _) = inputs(ty, subtract, min.clone(), max.clone());
                 assert!(check_rule(vec![0, 1], &goal, &premises).is_ok());
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn integer_operation_identity_refuses_missing_wrong_and_out_of_range_bounds() {
         for ty in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64] {
-            let (min, max) = ty.format().bounds();
+            let (min, max) = ty.bounds();
             let (premises, goal, value) = inputs(ty, true, min.clone(), max.clone());
             for bounds in [
                 vec![],
@@ -222,12 +222,8 @@ mod tests {
     fn integer_operation_identity_refuses_mismatched_operations_types_and_polarity() {
         let left = roots::int32_variable(171_001);
         let right = roots::int32_variable(171_002);
-        let (premises, goal, value) = inputs(
-            Ty::Int32,
-            false,
-            Ty::Int32.format().bounds().0,
-            Ty::Int32.format().bounds().1,
-        );
+        let (premises, goal, value) =
+            inputs(Ty::Int32, false, Ty::Int32.bounds().0, Ty::Int32.bounds().1);
         // The stated value must be the operation's own: a sum is not a difference.
         let difference = IntegerTerm::subtract(
             IntegerTerm::from_machine(Ty::Int32, crate::kernel::MachineOperandView::Shared(&left))
@@ -268,7 +264,7 @@ mod tests {
             assert!(check_rule(vec![0, 1], &forged, &premises).is_err());
         }
         // Unsigned bounds do not license a signed identity's wider range.
-        let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.format().bounds().1);
+        let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.bounds().1);
         assert!(check_rule(vec![0, 1], &goal, &unsigned).is_err());
         // A multiplication is not an addition.
         let product = IntegerTerm::from_machine(

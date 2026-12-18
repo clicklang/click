@@ -32,7 +32,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     word32: impl Fn(View<'a>) -> Option<u32>,
 ) -> (MachineIntegerType, [FactOperand<'a>; 2]) {
     let format = relation.fact_format(format);
-    if relation == CompareRelation::Equal && format.format().bits() == 32 {
+    if relation == CompareRelation::Equal && format.bits() == 32 {
         let peel = |term: View<'a>| match term.cast() {
             Some((Encoding::Generic, source, destination, operand))
                 if crate::kernel::is_sign_cast32(source, destination) =>
@@ -54,7 +54,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
             .unwrap_or(FactOperand::Term(term)),
         _ => FactOperand::Term(term),
     };
-    if format.format().bits() < 32 {
+    if format.bits() < 32 {
         return (format, [narrow_value(left), narrow_value(right)]);
     }
     let widening = |term: View<'a>| match term.cast() {
@@ -68,8 +68,8 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
     if format == MachineIntegerType::Int32
         && let Some((source, _)) = widening(left).or_else(|| widening(right))
     {
-        let bits = source.format().bits();
-        let (low, high) = if source.format().is_signed() {
+        let bits = source.bits();
+        let (low, high) = if source.is_signed() {
             (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
         } else {
             (0, (1i128 << bits) - 1)
@@ -102,7 +102,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
         // equality. Read its signed identity value without
         // converting or exporting the surrounding operand.
         if relation == CompareRelation::Equal
-            && format.format().bits() == 32
+            && format.bits() == 32
             && let Some(bits) = word32(term)
         {
             FactOperand::Value(i128::from(bits as i32))

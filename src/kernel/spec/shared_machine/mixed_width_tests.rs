@@ -78,10 +78,8 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                             2 => constant_word(format, &0.into()).unwrap(),
                             _ => {
                                 let high = num_bigint::BigInt::from(1u8)
-                                    << (format.format().bits()
-                                        - u32::from(format.format().is_signed()))
-                                        as usize;
-                                let n = if format.format().is_signed() {
+                                    << (format.bits() - u32::from(format.is_signed())) as usize;
+                                let n = if format.is_signed() {
                                     -high
                                 } else {
                                     high - 1u8

@@ -285,15 +285,15 @@ impl PureFactContext {
                 operand.cast()
             && let Some((Encoding::Generic, source, destination, inner)) = converted_operand.cast()
             && widened_from == destination
-            && source.format().bits() == destination.format().bits()
-            && source.format().bits() < 32
-            && source.format().is_signed() != destination.format().is_signed()
+            && source.bits() == destination.bits()
+            && source.bits() < 32
+            && source.is_signed() != destination.is_signed()
         {
-            let maximum = signed_maximum(source.format().bits());
+            let maximum = signed_maximum(source.bits());
             let inner = converted(source, Ty::Int32, inner);
             let inner = inner.operand_view();
             return Some(match test(relation, value, maximum)? {
-                Test::Sign { negative } if destination.format().is_signed() => {
+                Test::Sign { negative } if destination.is_signed() => {
                     vec![bound(
                         Ty::Int32,
                         if negative {
@@ -305,7 +305,7 @@ impl PureFactContext {
                         maximum,
                     )]
                 }
-                Test::Half { above } if !destination.format().is_signed() => {
+                Test::Half { above } if !destination.is_signed() => {
                     vec![sign_condition(Ty::Int32, inner, above)]
                 }
                 _ => return None,
@@ -314,13 +314,13 @@ impl PureFactContext {
         // A narrow conversion of a 32-bit carrier needs its original range guards.
         if format == Ty::Int32
             && let Some((Encoding::Generic, source, destination, inner)) = operand.cast()
-            && source.format().bits() == destination.format().bits()
-            && source.format().bits() < 32
-            && source.format().is_signed() != destination.format().is_signed()
+            && source.bits() == destination.bits()
+            && source.bits() < 32
+            && source.is_signed() != destination.is_signed()
         {
-            let maximum = signed_maximum(source.format().bits());
+            let maximum = signed_maximum(source.bits());
             return Some(match test(relation, value, maximum)? {
-                Test::Sign { negative } if destination.format().is_signed() => {
+                Test::Sign { negative } if destination.is_signed() => {
                     let unsigned_bound = self.decide_boolean_operand(
                         bound(Ty::UInt32, R::LessEqual, inner, 2 * maximum + 1).producer_view(),
                     ) == Some(true);
@@ -338,7 +338,7 @@ impl PureFactContext {
                         maximum,
                     )]
                 }
-                Test::Half { above } if !destination.format().is_signed() => {
+                Test::Half { above } if !destination.is_signed() => {
                     if !in_range(inner, -maximum - 1, maximum) {
                         return None;
                     }
@@ -353,8 +353,8 @@ impl PureFactContext {
             _ => return None,
         };
         match (
-            format.format().is_signed(),
-            test(relation, value, signed_maximum(format.format().bits()))?,
+            format.is_signed(),
+            test(relation, value, signed_maximum(format.bits()))?,
         ) {
             (true, Test::Sign { negative }) => Some(if wide {
                 let wrapped = unsigned64_wrapper(operand);
@@ -415,15 +415,15 @@ impl BooleanOperandView<'_> {
         let Some(view) = comparison(self) else {
             return false;
         };
-        if view.format != Ty::Int32 && view.format.format().bits() >= 32 {
+        if view.format != Ty::Int32 && view.format.bits() >= 32 {
             return false;
         }
         let sign_cast = |term: View<'_>| {
             matches!(term.cast(),
             Some((Encoding::Generic, source, destination, _))
-                if source.format().bits() == destination.format().bits()
-                    && source.format().bits() < 32
-                    && source.format().is_signed() != destination.format().is_signed())
+                if source.bits() == destination.bits()
+                    && source.bits() < 32
+                    && source.is_signed() != destination.is_signed())
         };
         view.operands.iter().any(|side| {
             let side = side.operand_view();
@@ -480,7 +480,7 @@ mod tests {
         let context = PureFactContext::new();
         for format in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64] {
             let mut operands = vec![sum(format)];
-            if format.format().bits() == 32 {
+            if format.bits() == 32 {
                 let other = if format == Ty::Int32 {
                     Ty::UInt32
                 } else {
@@ -500,12 +500,12 @@ mod tests {
                     sum(Ty::Int64),
                 ));
             }
-            let (relations, threshold) = if format.format().is_signed() {
+            let (relations, threshold) = if format.is_signed() {
                 ([R::LessThan, R::GreaterEqual], 0)
             } else {
                 (
                     [R::GreaterThan, R::LessEqual],
-                    signed_maximum(format.format().bits()),
+                    signed_maximum(format.bits()),
                 )
             };
             let threshold_literal = literal(format, threshold);

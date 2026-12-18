@@ -151,7 +151,7 @@ impl LoadKind {
             return None;
         }
         let (source, MachineOperandView::Shared(operand)) = stored.written_machine()?;
-        if stored.program_type() != source.program_type() || source.format().bits() > 64 {
+        if stored.program_type() != source.program_type() || source.bits() > 64 {
             return None;
         }
         let decoding = if Self::of_type(source.program_type()) == Some(self) {
@@ -162,7 +162,7 @@ impl LoadKind {
             Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 | Self::Int32 | Self::UInt32
         ) {
             let destination = self.written_integer_format()?;
-            if source.format().width() != destination.format().width() {
+            if source.width() != destination.width() {
                 return None;
             }
             destination
@@ -782,7 +782,7 @@ impl StoredMemoryValue {
     ) -> Option<MachineIntegerType> {
         let carrier = MachineIntegerType::from_program_type(self.program_type())?;
         let (point, address, kind) = read.written_read_parts();
-        (carrier.format().bits() <= 32
+        (carrier.bits() <= 32
             && kind.written_integer_format() == Some(carrier)
             && point.read_version_id().is_some()
             && read.identity().0.is_interned()
@@ -1013,7 +1013,7 @@ impl StoredMemoryValue {
             }
             return None;
         };
-        if bits > format.format().mask() {
+        if bits > format.mask() {
             return None;
         }
         KernelMachineLiteral::from_term_bits(format, bits).constant_at(expected)

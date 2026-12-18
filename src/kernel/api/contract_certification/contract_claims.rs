@@ -799,7 +799,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
         let Some((format, operand)) = value.written_machine() else {
             return false;
         };
-        if format.format().bits() > 64 {
+        if format.bits() > 64 {
             return false;
         }
         let Some((point, load_pointer, kind)) = operand.written_read_point() else {

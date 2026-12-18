@@ -86,7 +86,7 @@ impl KernelTerm {
             let operands = [left, right].map(|literal| literal.guard_operand(format));
             return Self::boolean_overflow_raw(format, operation, operands);
         }
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             for (argument, literal) in arguments.iter_mut().zip(literals) {
                 if let Some(value) = literal {
                     *argument = value.guard_operand(format);
@@ -155,8 +155,8 @@ mod tests {
         use OverflowOperation::*;
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let signed = format.format().is_signed();
-            let mask = format.format().mask();
+            let signed = format.is_signed();
+            let mask = format.mask();
             let max = if signed { mask >> 1 } else { mask };
             let min = if signed { max + 1 } else { 0 };
             let literal = |bits| KernelTerm::machine_word(format, bits);

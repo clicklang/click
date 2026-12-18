@@ -5921,7 +5921,7 @@ impl Elaborator<'_> {
             && let Some(ty) = machine
             && let Some(text) = super::integer_constant_spelling(argument)
         {
-            return crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
+            return crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text)
                 .and_then(|value| ty.constant_value(value))
                 .map(crate::surface::SurfaceProgramField::Value);
         }
@@ -6417,7 +6417,7 @@ impl Elaborator<'_> {
                     };
                     let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)?;
                     let text = super::integer_constant_spelling(argument)?;
-                    crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
+                    crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text)
                 .and_then(|value| ty.constant_value(value))
                 .is_none()
                 .then(|| {

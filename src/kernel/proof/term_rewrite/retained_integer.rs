@@ -709,7 +709,7 @@ mod tests {
         );
         let mut cases = Vec::new();
         for format in crate::kernel::machine_integer::FORMATS {
-            let bits = format.format().bits();
+            let bits = format.bits();
             let mask = if bits == 128 {
                 u128::MAX
             } else {

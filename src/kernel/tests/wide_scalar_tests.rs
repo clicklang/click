@@ -22,7 +22,7 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
         (MachineIntegerType::UInt128, BigInt::from(1u128 << 64)),
         (MachineIntegerType::UInt128, BigInt::from(0)),
     ] {
-        let constant = MachineIntegerConstant::from_integer(ty.format(), &integer).unwrap();
+        let constant = MachineIntegerConstant::from_integer(ty, &integer).unwrap();
         let value = ty.constant_value(constant).unwrap();
         assert_eq!(value.program_type(), ty.program_type());
         assert_eq!(value.byte_width(), 16);
@@ -49,11 +49,8 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
         evaluated(ProgramExpression::value(
             MachineIntegerType::Int128
                 .constant_value(
-                    MachineIntegerConstant::from_signed(
-                        MachineIntegerType::Int128.format(),
-                        i128::MIN
-                    )
-                    .unwrap()
+                    MachineIntegerConstant::from_signed(MachineIntegerType::Int128, i128::MIN)
+                        .unwrap()
                 )
                 .unwrap()
         ))
@@ -65,11 +62,8 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
         evaluated(ProgramExpression::value(
             MachineIntegerType::UInt128
                 .constant_value(
-                    MachineIntegerConstant::from_unsigned(
-                        MachineIntegerType::UInt128.format(),
-                        u128::MAX
-                    )
-                    .unwrap()
+                    MachineIntegerConstant::from_unsigned(MachineIntegerType::UInt128, u128::MAX)
+                        .unwrap()
                 )
                 .unwrap()
         ))
@@ -132,9 +126,9 @@ fn wide_scalar_symbolic_identity_substitution_and_observation_preserve_type() {
             unreachable!()
         };
         assert_eq!(observed.ty(), ty);
-        let (min, max) = ty.format().bounds();
+        let (min, max) = ty.bounds();
         for integer in [min, max] {
-            let constant = MachineIntegerConstant::from_integer(ty.format(), &integer).unwrap();
+            let constant = MachineIntegerConstant::from_integer(ty, &integer).unwrap();
             let substituted = substitute_bitvector_variable_in_program_value(
                 &value,
                 variable,

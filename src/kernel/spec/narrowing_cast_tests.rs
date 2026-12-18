@@ -11,8 +11,8 @@ fn retained_narrowing_casts_keep_width_spelling_and_low_bits() {
     let _session = VerificationSession::enter();
     for source in FORMATS {
         for destination in FORMATS {
-            let width = source.format().bits();
-            let target = destination.format().bits();
+            let width = source.bits();
+            let target = destination.bits();
             if width <= target {
                 continue;
             }
@@ -79,19 +79,11 @@ fn retained_narrowing_casts_keep_width_spelling_and_low_bits() {
                 narrowed(sum.clone())
             };
             check(sum, expected_sum);
-            let maximum = source.format().mask() >> u32::from(source.format().is_signed());
-            for bits in [
-                0,
-                maximum,
-                if source.format().is_signed() {
-                    maximum + 1
-                } else {
-                    1
-                },
-            ] {
+            let maximum = source.mask() >> u32::from(source.is_signed());
+            for bits in [0, maximum, if source.is_signed() { maximum + 1 } else { 1 }] {
                 check(
                     roots::machine_literal(source, bits),
-                    roots::machine_literal(destination, bits & destination.format().mask()),
+                    roots::machine_literal(destination, bits & destination.mask()),
                 );
             }
             for original in FORMATS {
@@ -108,9 +100,9 @@ fn retained_narrowing_casts_keep_width_spelling_and_low_bits() {
                 };
                 // A low word cancels a 32-bit extension. A narrowing through
                 // two 32-bit carriers composes at the original format.
-                let expected = if target == 32 && original.format().bits() == 32 {
+                let expected = if target == 32 && original.bits() == 32 {
                     input.with_machine_observation_type(destination)
-                } else if width <= 32 && original.format().bits() <= 32 {
+                } else if width <= 32 && original.bits() <= 32 {
                     if original == destination {
                         input
                     } else {

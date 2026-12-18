@@ -34,7 +34,7 @@ fn expression(op: MachineBinaryOp, a: SpecExpression, b: SpecExpression) -> Spec
 fn annotated_narrow_results_match_native_modular_arithmetic() {
     let _session = VerificationSession::enter();
     for format in FORMATS {
-        let (low, high) = format.format().bounds();
+        let (low, high) = format.bounds();
         let mut operands = vec![
             value_of(format, roots::int32_var(Variable(995460))),
             value_of(format, opaque(format, "narrow_operand", Variable(995461))),

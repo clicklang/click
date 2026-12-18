@@ -468,7 +468,7 @@ pub(super) fn selected_instance_resource_load_values(
                     let value = evaluation.locals.get(name)?;
                     let scalar_matches = value.program_type() == *value_type
                         && MachineIntegerType::from_program_type(*value_type)
-                            .is_some_and(|format| format.format().bits() < 128);
+                            .is_some_and(|format| format.bits() < 128);
                     if !scalar_matches && !value_type.accepts(value.native().as_ref()) {
                         return None;
                     }

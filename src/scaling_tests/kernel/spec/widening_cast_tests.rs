@@ -4,7 +4,7 @@ use super::*;
 fn widening_casts_retain_growing_arithmetic_prefixes_without_exports() {
     for source in FORMATS {
         for destination in FORMATS {
-            if source.format().bits() >= destination.format().bits() {
+            if source.bits() >= destination.bits() {
                 continue;
             }
             let mut previous = None;

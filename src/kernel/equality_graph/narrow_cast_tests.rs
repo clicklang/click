@@ -67,7 +67,7 @@ fn a_narrow_cast_is_its_word_with_no_fact() {
             let word = narrow_cast_word(source, destination, x.clone()).unwrap();
             // The word is `int32` for an `int32` or narrow operand, `uint32`
             // for a `uint32` operand or a 64-bit one's low word.
-            let word_format = if source.format().bits() < 32 || source == Ty::Int32 {
+            let word_format = if source.bits() < 32 || source == Ty::Int32 {
                 Ty::Int32
             } else {
                 Ty::UInt32
@@ -87,7 +87,7 @@ fn a_narrow_cast_is_its_word_with_no_fact() {
                     "{source:?} -> {destination:?}: {widened:?} == {expected:?}"
                 );
                 // Another width's mask is not the cast's word.
-                let other = if destination.format().bits() == 8 {
+                let other = if destination.bits() == 8 {
                     Ty::UInt16
                 } else {
                     Ty::UInt8
@@ -99,12 +99,12 @@ fn a_narrow_cast_is_its_word_with_no_fact() {
                 );
                 // Nor is the operand's own word, unless the cast keeps the
                 // operand's value.
-                if destination.format().contains(source.format()) {
+                if destination.contains(source) {
                     continue;
                 }
-                let operand_word = if source.format().bits() < 32 {
+                let operand_word = if source.bits() < 32 {
                     self::cast(source, Ty::Int32, x.clone())
-                } else if source.format().bits() == 64 {
+                } else if source.bits() == 64 {
                     low_word(&x)
                 } else {
                     x.clone()

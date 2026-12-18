@@ -1030,8 +1030,8 @@ fn fixed_memory_bounds_retain_literal_spelling_and_decline_computed_values() {
         (T::Int64, T::Int64),
         (T::UInt64, T::UInt64),
     ] {
-        let root = t::machine_literal(written, written.format().mask())
-            .with_machine_observation_type(format);
+        let root =
+            t::machine_literal(written, written.mask()).with_machine_observation_type(format);
         let result = bound(root.clone()).expect("a fixed range endpoint");
         assert_eq!(result.written_integer_root(), Some((format, &root)));
         assert!(!root.has_cached_machine_leaf());

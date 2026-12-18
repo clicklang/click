@@ -210,7 +210,7 @@ fn narrow_width(a: &KernelTerm, b: &KernelTerm) -> Option<W> {
             return None;
         };
         let format = M::from_program_type(*program)?;
-        matches!(format.format().bits(), 8 | 16).then(|| W::native(format))
+        matches!(format.bits(), 8 | 16).then(|| W::native(format))
     };
     width(a).or_else(|| width(b))
 }
@@ -305,7 +305,7 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
             crate::kernel::DeclaredResultType::int32(),
         );
         // A 128-bit value admits a call only through its conversion.
-        let inner = if ty.format().bits() == 128 {
+        let inner = if ty.bits() == 128 {
             crate::kernel::test_terms::machine_cast(M::Int32, ty, inner)
         } else {
             inner
@@ -389,7 +389,7 @@ fn machine_literal_aliases_reach_canonical_integer_observations() {
         for n in [-1i64, 0, 1, 127, 255, 32768, i64::from(u32::MAX)] {
             let integer = I::constant_i64(n);
             let Some(literal) = crate::kernel::MachineIntegerConstant::from_integer(
-                t.format(),
+                t,
                 &num_bigint::BigInt::from(n),
             )
             .map(|c| crate::kernel::test_terms::machine_literal(t, c.bits())) else {

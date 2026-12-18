@@ -752,12 +752,12 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
         } else if let Some(variable) = term.variable() {
             variables.insert(*variable);
         } else if let Some((op, children)) = term.bitvector_binary() {
-            if !matches!(op, B::Machine(format, _) if format.format().bits() != 32) {
+            if !matches!(op, B::Machine(format, _) if format.bits() != 32) {
                 pending.extend(children);
             }
         } else if let Some((op, child)) = term.bitvector_unary() {
             match op {
-                U::Machine(format, MachineUnaryOp::BitwiseNot) if format.format().bits() == 32 => {
+                U::Machine(format, MachineUnaryOp::BitwiseNot) if format.bits() == 32 => {
                     pending.push(child)
                 }
                 U::Float32Negate | U::Float64Negate => pending.push(child),

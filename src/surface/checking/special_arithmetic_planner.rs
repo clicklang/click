@@ -355,7 +355,7 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
     let IntegerTerm::Machine(machine) = observed.value_read() else {
         return None;
     };
-    let (min, max) = machine.ty().format().bounds();
+    let (min, max) = machine.ty().bounds();
     let bound = |lower: bool| {
         premises.iter().position(|premise| {
             // A bound with an exact native spelling is filed natively, as

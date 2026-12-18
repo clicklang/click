@@ -464,9 +464,9 @@ fold over the state before the write.
 
 ## Shared machine constants
 
-`MachineIntegerFormat` records signedness and one of the fixed widths 8, 16,
+`MachineIntegerType` records signedness and one of the fixed widths 8, 16,
 32, 64, or 128. `MachineIntegerConstant` pairs that format with a checked
-two's-complement payload; its private fields prevent oversized payloads from
+two's-complement payload. Its private fields prevent oversized payloads from
 entering a consumer. The inclusive bounds, literal checking, numeric observation,
 and conversion policies share this representation. `Bool` is not one of these
 formats: it is the logical sort (Stage 5 of `design/machine-integers.md`),

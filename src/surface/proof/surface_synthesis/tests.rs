@@ -5740,7 +5740,7 @@ fn local_read_test_store(
                 format,
                 crate::kernel::test_terms::machine_literal(
                     format,
-                    u128::from(bits) & format.format().mask(),
+                    u128::from(bits) & format.mask(),
                 ),
             )
         }
@@ -5752,11 +5752,8 @@ fn local_read_test_store(
             let format = MachineIntegerType::from_program_type(value_type).unwrap();
             format
                 .constant_value(
-                    crate::kernel::MachineIntegerConstant::from_bits(
-                        format.format(),
-                        u128::from(bits),
-                    )
-                    .unwrap(),
+                    crate::kernel::MachineIntegerConstant::from_bits(format, u128::from(bits))
+                        .unwrap(),
                 )
                 .unwrap()
         }
@@ -6656,7 +6653,7 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
             ("outer(inner(x))", spelling),
             ("outer(inner(x + 1))", spelling),
         ];
-        if format.format().bits() <= 64 {
+        if format.bits() <= 64 {
             expressions.push(("outer(x) as int64", "int64"));
             expressions.push(("(outer(inner(x)) as uint64) + 1u64", "uint64"));
         }
@@ -10193,7 +10190,7 @@ fn narrow_comparison_literals_preserve_format_polarity_and_builtin_truth() {
         (T::Int16, "int16"),
         (T::UInt16, "uint16"),
     ] {
-        let (min, max) = format.format().bounds();
+        let (min, max) = format.bounds();
         for (left, right, less) in [(min.clone(), max.clone(), true), (max, min, false)] {
             for (operator, holds) in [("<", less), ("<=", less), (">", !less), (">=", !less)] {
                 let _session = crate::kernel::VerificationSession::enter();
@@ -10231,8 +10228,8 @@ fn retained_narrow_literal_comparisons_raise_without_filing_native_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-        let operands = [format.format().mask(), 0]
-            .map(|bits| crate::kernel::test_terms::machine_literal(format, bits));
+        let operands =
+            [format.mask(), 0].map(|bits| crate::kernel::test_terms::machine_literal(format, bits));
         let root = KernelTerm::boolean_comparison_raw(
             format,
             CompareRelation::LessEqual,
@@ -11182,7 +11179,7 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
                     .unwrap();
             // Same-format observations canonically use a native comparison.
             // A mixed-format observation pair must retain its Integer form.
-            let other_format = if format.format().bits() == 32 {
+            let other_format = if format.bits() == 32 {
                 T::Int64
             } else {
                 T::Int32

@@ -179,7 +179,7 @@ pub(crate) fn overflow_query_of_integer_bound(
                         == Some(SharedIntegerTerm::from_root(side.clone()))
                 };
                 let view = machine.operand_view();
-                if machine.ty().format().bits() == ty.format().bits() && reads_side(view) {
+                if machine.ty().bits() == ty.bits() && reads_side(view) {
                     return Some(ComparisonOperand::Observation(view.retain(ty)));
                 }
                 let widened = machine.cast_operand(ty);
@@ -336,8 +336,8 @@ mod shared_query_tests {
                                 overflow_fact_of_integer_bound(&bound, FORMATS.into_iter()),
                                 (format == bounds_format
                                     || (lower == 1
-                                        && !format.format().is_signed()
-                                        && !bounds_format.format().is_signed()))
+                                        && !format.is_signed()
+                                        && !bounds_format.is_signed()))
                                 .then(|| Proposition::condition_is(
                                     StoredConditionTerm::written_overflow(
                                         format,

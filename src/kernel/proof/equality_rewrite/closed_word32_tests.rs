@@ -164,7 +164,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                         crate::kernel::StoredConditionTerm::constant(false).producer_view(),
                     )
                     .rewrite_written_field(&input);
-                    let expected = if format.format().bits() == 32 {
+                    let expected = if format.bits() == 32 {
                         T::Int32
                     } else {
                         format

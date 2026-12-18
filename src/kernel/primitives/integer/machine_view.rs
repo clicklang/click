@@ -325,7 +325,7 @@ pub(crate) fn shared_machine_read_uses(
                     source,
                     operand,
                     ..
-                } => vec![(operand, Some(source.format().byte_width()))],
+                } => vec![(operand, Some(source.byte_width()))],
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![(operand, width)],
                 _ => Vec::new(),
@@ -401,14 +401,14 @@ pub(super) fn cast_reading(
     destination: MachineIntegerType,
 ) -> Option<CastReading> {
     if encoding == MachineCastSpelling::Generic {
-        if ty.format().bits() == 32 && crate::kernel::is_sign_cast32(source, destination) {
+        if ty.bits() == 32 && crate::kernel::is_sign_cast32(source, destination) {
             return Some(CastReading::Operand(ty));
         }
         if destination != ty {
-            return (ty.format().bits() <= 32 && ty.format().contains(destination.format()))
+            return (ty.bits() <= 32 && ty.contains(destination))
                 .then_some(CastReading::Destination);
         }
-        if ty.format().bits() > source.format().bits() && ty.format().contains(source.format()) {
+        if ty.bits() > source.bits() && ty.contains(source) {
             return Some(CastReading::Operand(source));
         }
     } else if destination == ty
@@ -1099,7 +1099,7 @@ impl<'a> MachineOperandView<'a> {
         };
         Some((
             destination,
-            MachineIntegerConstant::from_integer(destination.format(), literal)?,
+            MachineIntegerConstant::from_integer(destination, literal)?,
         ))
     }
 
@@ -1274,7 +1274,7 @@ impl<'a> MachineOperandView<'a> {
                 // term. It has no numeric reading. A written operand still
                 // has to fit its carrier before a cast can consume it.
                 if matches!(literal, KernelMachineLiteral::Unmasked(..)) {
-                    return ty.format().bits() != 128
+                    return ty.bits() != 128
                         && matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)));
                 }
                 return literal.constant_at(ty).is_some();
@@ -1282,7 +1282,7 @@ impl<'a> MachineOperandView<'a> {
             if self.variable().is_some() {
                 return true;
             }
-            if ty.format().bits() == 128
+            if ty.bits() == 128
                 && let Some(kind) = self.read_kind()
             {
                 return LoadKind::of_type(ty.program_type()) == Some(kind);
@@ -1299,16 +1299,14 @@ impl<'a> MachineOperandView<'a> {
                 if destination != ty {
                     return false;
                 }
-                if ty.format().bits() > source.format().bits()
-                    && ty.format().contains(source.format())
-                {
+                if ty.bits() > source.bits() && ty.contains(source) {
                     ty = source;
                     self = operand;
                     continue;
                 }
                 return true;
             }
-            return ty.format().bits() != 128;
+            return ty.bits() != 128;
         }
     }
 
@@ -1473,7 +1471,7 @@ impl<'a> MachineOperandView<'a> {
     /// A literal at either 32- or 64-bit word width, with either signedness.
     pub fn is_written_word_literal(self) -> bool {
         self.written_literal_bits()
-            .is_some_and(|(format, _)| matches!(format.format().bits(), 32 | 64))
+            .is_some_and(|(format, _)| matches!(format.bits(), 32 | 64))
     }
 
     pub(in crate::kernel) fn constant_at(
@@ -1495,7 +1493,7 @@ impl<'a> MachineOperandView<'a> {
                 .then(|| literal.clone());
         }
         let (format, bits) = self.written_literal_bits()?;
-        (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
+        (bits <= format.mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
     }
 
     /// A literal as written at this position, including an unmasked input.
@@ -1597,7 +1595,7 @@ impl<'a> MachineOperandView<'a> {
             return value;
         }
         if let Some((format, MachineBinaryOp::BitwiseAnd, [a, b])) = self.binary()
-            && format.format().bits() == 32
+            && format.bits() == 32
         {
             return [a, b]
                 .into_iter()
@@ -1687,7 +1685,7 @@ impl<'a> MachineOperandView<'a> {
             )
         {
             // Only an exact Integer-to-128 conversion is a wide observation.
-            if ty.format().bits() == 128
+            if ty.bits() == 128
                 && !matches!(term.node(), KernelTermNode::IntegerToMachine { destination, .. } if *destination == ty)
             {
                 return None;
@@ -1708,7 +1706,7 @@ impl<'a> MachineOperandView<'a> {
             && matches!(term.node(), KernelTermNode::Call { .. })
         {
             // The bounded native 128-bit profile does not admit call roots.
-            if ty.format().bits() == 128 {
+            if ty.bits() == 128 {
                 return None;
             }
             return Some(IntegerTerm::Machine(
@@ -1728,7 +1726,7 @@ impl<'a> MachineOperandView<'a> {
             let Self::Shared(term) = self;
             match term.node() {
                 KernelTermNode::ApplicationCount(count) => {
-                    if ty.format().bits() == 128 {
+                    if ty.bits() == 128 {
                         return None;
                     }
                     return Some(IntegerTerm::Machine(
@@ -1740,7 +1738,7 @@ impl<'a> MachineOperandView<'a> {
                     object_class,
                     ..
                 } => {
-                    if ty.format().bits() == 128 {
+                    if ty.bits() == 128 {
                         return None;
                     }
                     return Some(IntegerTerm::Machine(
@@ -1763,7 +1761,7 @@ impl<'a> MachineOperandView<'a> {
         crate::kernel::machine_integer::format_audit::record_word_operator(ty, self);
         match self {
             Self::Shared(term)
-                if ty.format().bits() == 128
+                if ty.bits() == 128
                     && !matches!(term.node(), KernelTermNode::Variable(_))
                     && !matches!(self.read(), Some((_, _, kind))
                         if LoadKind::of_type(ty.program_type()) == Some(kind))
@@ -1788,10 +1786,7 @@ impl<'a> MachineOperandView<'a> {
                         encoding: MachineCastSpelling::Generic,
                         destination,
                         ..
-                    } if *destination != ty
-                        && ty.format().bits() <= 32
-                        && ty.format().contains(destination.format()) =>
-                    {
+                    } if *destination != ty && ty.bits() <= 32 && ty.contains(*destination) => {
                         *destination
                     }
                     _ => ty,
@@ -1809,7 +1804,7 @@ impl<'a> MachineOperandView<'a> {
     /// Read literal casts at their source width. Nonliteral inputs retain
     /// the outer spelling, even when the numeric reading skips a cast.
     fn observe_retained(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
-        if ty.format().bits() == 128 {
+        if ty.bits() == 128 {
             crate::instrumentation::record_deterministic_work(1);
             if !ty.accepts_wide_operand(self) {
                 return None;
@@ -2033,7 +2028,7 @@ mod tests {
         ];
         let _session = crate::kernel::VerificationSession::enter();
         for source in formats {
-            let bits = source.format().mask();
+            let bits = source.mask();
             let written = KernelTerm::written_machine_literal(source, bits);
             assert_eq!(
                 MachineOperandView::Shared(&written).written_literal_bits(),
@@ -2050,15 +2045,14 @@ mod tests {
                 assert_eq!(view.written_literal().as_ref(), Some(literal));
                 for destination in formats {
                     let expected = (destination == source
-                        || destination.format().bits() == 32 && source.format().bits() == 32)
+                        || destination.bits() == 32 && source.bits() == 32)
                         .then_some(bits);
                     assert_eq!(literal.constant_at(destination).map(|v| v.bits()), expected);
                     assert_eq!(view.accepts_cast_operand(destination), expected.is_some());
                     assert_eq!(
                         view.observe(destination),
                         expected.map(|bits| IntegerTerm::constant(
-                            MachineIntegerConstant::from_term_bits(destination.format(), bits)
-                                .to_integer(),
+                            MachineIntegerConstant::from_term_bits(destination, bits).to_integer(),
                         )),
                     );
                 }
@@ -2188,7 +2182,7 @@ mod tests {
                     let observed = MachineOperandView::Shared(&root).observe(observation);
                     let integer_conversion =
                         matches!(root.node(), KernelTermNode::IntegerToMachine { .. });
-                    if observation.format().bits() == 128
+                    if observation.bits() == 128
                         && !(integer_conversion && observation == destination)
                     {
                         assert!(observed.is_none());
@@ -2311,19 +2305,18 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let exports = KernelTermExport::machine_export_count();
         for written in FORMATS {
-            let literal = KernelTerm::machine_word(written, written.format().mask());
+            let literal = KernelTerm::machine_word(written, written.mask());
             for source in FORMATS {
                 let root = literal.with_machine_observation_type(source);
                 let KernelTermNode::MachineLiteral(value) = root.node() else {
                     panic!("expected literal")
                 };
                 // Only the two 32-bit types accept one another's literal spelling.
-                let admitted = written == source
-                    || (written.format().bits() == 32 && source.format().bits() == 32);
+                let admitted = written == source || (written.bits() == 32 && source.bits() == 32);
                 let reading = value.constant_at(source);
                 assert_eq!(reading.is_some(), admitted, "{written:?} at {source:?}");
                 let Some(reading) = reading else { continue };
-                assert_eq!(reading.bits(), source.format().mask());
+                assert_eq!(reading.bits(), source.mask());
                 for destination in FORMATS {
                     let cast = root.checking_machine_cast(source, destination);
                     let expected_format = if source == destination {
@@ -2331,10 +2324,10 @@ mod tests {
                     } else {
                         destination
                     };
-                    let expected_bits = if source.format().is_signed() {
-                        destination.format().mask()
+                    let expected_bits = if source.is_signed() {
+                        destination.mask()
                     } else {
-                        source.format().mask() & destination.format().mask()
+                        source.mask() & destination.mask()
                     };
                     assert_eq!(cast.ty(), &KernelType::Program(destination.program_type()));
                     assert_eq!(
@@ -2588,8 +2581,7 @@ mod tests {
                     assert_eq!(
                         result.is_some(),
                         matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::ShiftRight)
-                            || op == MachineBinaryOp::Remainder
-                                && (upper || ty.format().is_signed())
+                            || op == MachineBinaryOp::Remainder && (upper || ty.is_signed())
                     );
                 }
                 assert!(!observation.has_boxed_operand());
@@ -2613,7 +2605,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         for observed_ty in crate::kernel::machine_integer::FORMATS {
             let actual = MachineOperandView::Shared(&shared).observe(observed_ty);
-            if observed_ty.format().bits() == 128 {
+            if observed_ty.bits() == 128 {
                 assert!(actual.is_none());
                 continue;
             }

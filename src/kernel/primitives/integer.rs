@@ -1263,33 +1263,7 @@ impl Clone for IntegerTerm {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum MachineIntegerType {
-    Int8,
-    Int16,
-    Int32,
-    UInt8,
-    UInt16,
-    UInt32,
-    Int64,
-    UInt64,
-    Int128,
-    UInt128,
-}
-
 impl MachineIntegerType {
-    /// The signed format of this format's width: the one format a width's
-    /// erased roots ([`crate::kernel::ErasedRoot`]) are keyed at.
-    pub(crate) fn signed_of_width(self) -> Self {
-        match self {
-            Self::Int8 | Self::UInt8 => Self::Int8,
-            Self::Int16 | Self::UInt16 => Self::Int16,
-            Self::Int32 | Self::UInt32 => Self::Int32,
-            Self::Int64 | Self::UInt64 => Self::Int64,
-            Self::Int128 | Self::UInt128 => Self::Int128,
-        }
-    }
-
     /// Make a symbolic value for a fresh declaration or proof binder.
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
         match self {
@@ -1402,7 +1376,7 @@ impl TypedRoot {
             debug_assert!(
                 matches!(self.source.ty(), KernelType::Program(program)
                     if MachineIntegerType::from_program_type(*program)
-                        .is_some_and(|source| source.format().width() == ty.format().width())),
+                        .is_some_and(|source| source.width() == ty.width())),
                 "only a same-width reading is built lazily"
             );
             let typed = self.source.with_machine_observation_type(ty);
@@ -1837,7 +1811,7 @@ impl SharedMachineIntegerTerm {
         {
             return None;
         }
-        if ty.format().bits() == 128 {
+        if ty.bits() == 128 {
             return None;
         }
         let word32 = matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32);
@@ -2011,7 +1985,7 @@ impl SharedMachineIntegerTerm {
             return None;
         };
         let source = MachineIntegerType::from_program_type(*program)?;
-        if source.format().width() != ty.format().width() || !root.is_shared_machine_operand() {
+        if source.width() != ty.width() || !root.is_shared_machine_operand() {
             return None;
         }
         let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, root);

@@ -64,14 +64,13 @@ pub(crate) fn positive_literal_remainder_divisor(
 /// with no division nodes (`representation::view_division`) have none.
 pub fn operation_bound(value: &SharedMachineIntegerTerm, upper: bool) -> Option<Proposition> {
     let ty = value.ty();
-    let format = ty.format();
-    let signed = format.is_signed();
+    let signed = ty.is_signed();
     let (division, [operand, divisor]) = representation::view_division(ty, value.operand_view())?;
     let divisor = divisor.written_literal()?;
     let divisor = match division {
         Division::ShiftRight => {
             let amount = usize::try_from(unsigned_constant(&divisor)?).ok()?;
-            if amount >= usize::try_from(format.bits()).ok()? {
+            if amount >= usize::try_from(ty.bits()).ok()? {
                 return None;
             }
             BigInt::one() << amount

@@ -13,7 +13,7 @@ fn var(format: Ty, id: u64) -> KernelTerm {
 
 /// A constant reduced modulo the width of its declared format.
 fn constant(format: Ty, bits: u128) -> KernelTerm {
-    machine_literal(format, bits & format.format().mask())
+    machine_literal(format, bits & format.mask())
 }
 
 /// The integral conversion `machine_integer_cast` builds.
@@ -248,11 +248,7 @@ fn check_narrow_store_equation(format: Ty) {
         } else {
             pointer.clone()
         };
-        let bits = if format.format().bits() == 8 {
-            0xf1
-        } else {
-            0xff01
-        };
+        let bits = if format.bits() == 8 { 0xf1 } else { 0xff01 };
         let value = narrow_stored_value(format, bits);
         let stored = constant(format, bits);
         let kind = LoadKind::of_value(&value).unwrap();

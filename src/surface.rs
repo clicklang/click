@@ -9858,7 +9858,7 @@ impl ParameterNaming {
                 && value.program_type() == parameter.interface_type().to_kernel_type()
                 && let Some(format) =
                     crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                && format.format().bits() <= 64
+                && format.bits() <= 64
                 && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
             {
                 predicate_sources
@@ -9875,7 +9875,7 @@ impl ParameterNaming {
             match argument {
                 ProgramExpression::Value(value)
                     if let Some((format, word)) = value.value().written_machine()
-                        && format.format().bits() <= 64
+                        && format.bits() <= 64
                         && parameters.get(index).is_some_and(|parameter| {
                             parameter.interface_type().to_kernel_type() == format.program_type()
                         }) =>

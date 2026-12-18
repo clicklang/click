@@ -292,7 +292,7 @@ pub fn integer_disequality_claims(proposition: &Proposition) -> Vec<IntegerAffin
 /// disequality with any other constant is no bound.
 pub fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> {
     let (value, constant) = integer_disequality(premise)?;
-    let (min, max) = value.ty().format().bounds();
+    let (min, max) = value.ty().bounds();
     let observed = IntegerTerm::Machine(value);
     let condition = if constant == min {
         crate::kernel::IntegerComparisonOperator::LessEqual

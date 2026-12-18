@@ -74,7 +74,7 @@ fn write_havoc_literal(identity: &mut String, format: MachineIntegerType, bits: 
         M::UInt32 => write!(identity, "tuc{};", constant_u32(bits)),
         M::Int64 => write!(identity, "ti64c{};", constant_i64(bits)),
         M::UInt64 => write!(identity, "tu64c{};", constant_u64(bits)),
-        _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
+        _ => write!(identity, "twc{:?}:{bits:032x};", format),
     }
     .expect("writing to a String");
 }
@@ -8472,12 +8472,11 @@ impl SymbolicMemory {
         }
         if let Some(value) = self.cells.concrete().get(pointer) {
             if let Some(stored) = MachineIntegerType::from_program_type(value.program_type())
-                && stored.format().bits() <= 64
+                && stored.bits() <= 64
             {
                 return MachineIntegerType::from_program_type(value_type).is_some_and(|read| {
                     read == stored
-                        || (read.format().bits() == stored.format().bits()
-                            && !value.has_pointer_integer_payload())
+                        || (read.bits() == stored.bits() && !value.has_pointer_integer_payload())
                 });
             }
             return value_type.accepts(value.native());
@@ -10123,7 +10122,7 @@ impl ProgramPoint {
         pointer: &Address,
         ty: MachineIntegerType,
     ) -> Option<ProgramValue> {
-        if ty.format().bits() != 128 {
+        if ty.bits() != 128 {
             return None;
         }
         let read =

@@ -432,8 +432,7 @@ pub(super) fn apply_witness_tactic(
         let Some((carrier, word)) = numeric.value().written_machine() else {
             return Err(wrong_type(expected, actual));
         };
-        if carrier != format || format.format().bits() == 128 && !format.accepts_wide_operand(word)
-        {
+        if carrier != format || format.bits() == 128 && !format.accepts_wide_operand(word) {
             return Err(wrong_type(expected, actual));
         }
         let witness = crate::kernel::StoredMachineTerm::from_value(numeric.into_value())

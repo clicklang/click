@@ -185,7 +185,7 @@ impl KernelFloatType {
     /// written at `int32` or `uint32`, a `float64` literal at `uint64`.
     /// `None` for any other carrier, or bits wider than it.
     pub(crate) fn literal_at(self, carrier: MachineIntegerType, bits: u128) -> Option<KernelTerm> {
-        (bits <= carrier.format().mask() && self.carrier_bits(carrier, bits).is_some())
+        (bits <= carrier.mask() && self.carrier_bits(carrier, bits).is_some())
             .then(|| self.written_literal(carrier, bits))
     }
 

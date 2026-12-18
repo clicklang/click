@@ -36,7 +36,7 @@ pub fn opaque_float_input(format: KernelFloatType, source: &KernelTerm) -> Kerne
 
 /// An integer literal whose bit pattern fits the declared format.
 pub fn machine_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
-    let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), bits)
+    let literal = crate::kernel::MachineIntegerConstant::from_bits(format, bits)
         .expect("literal fits its declared format");
     format
         .constant_value(literal)

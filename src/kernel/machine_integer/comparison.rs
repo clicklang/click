@@ -193,7 +193,7 @@ pub fn literal_machine_comparison_value(
 ) -> Option<bool> {
     use crate::kernel::KernelMachineLiteral;
     let [left, right] = operands;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
     let literal_at = |operand: MachineOperandView<'_>, ty: MachineIntegerType| {
@@ -208,7 +208,7 @@ pub fn literal_machine_comparison_value(
         let bits = |operand: MachineOperandView<'_>| {
             if operand.integer_conversion_destination().is_some() {
                 let (destination, value) = operand.checked_literal_integer_conversion()?;
-                return (destination.format().bits() == 64).then_some(value.bits() as u64);
+                return (destination.bits() == 64).then_some(value.bits() as u64);
             }
             operand.int64_constant().map(|n| n as u64)
         };
@@ -322,7 +322,7 @@ pub(crate) fn logical_comparison_decision(
     relation: crate::kernel::CompareRelation,
     operands: [crate::kernel::MachineOperandView<'_>; 2],
 ) -> Option<bool> {
-    if !matches!(format.format().bits(), 32 | 64) || retains_int32_match(format, operands) {
+    if !matches!(format.bits(), 32 | 64) || retains_int32_match(format, operands) {
         return None;
     }
     stored_logical_comparison(format, relation, operands, false)
@@ -344,7 +344,7 @@ fn comparison_observation(
     format: MachineIntegerType,
     relation: CompareRelation,
 ) -> MachineIntegerType {
-    if relation == CompareRelation::Equal && format.format().bits() == 64 {
+    if relation == CompareRelation::Equal && format.bits() == 64 {
         MachineIntegerType::Int64
     } else {
         format
@@ -359,7 +359,7 @@ pub(in crate::kernel) fn retained_comparison_operands(
 ) -> Option<[KernelTerm; 2]> {
     let observation = comparison_observation(format, relation);
     let variables = operands.map(|operand| operand.variable().copied());
-    if matches!(format.format().bits(), 32 | 64)
+    if matches!(format.bits(), 32 | 64)
         && matches!(variables, [Some(left), Some(right)] if left == right)
     {
         return Some([
@@ -367,7 +367,7 @@ pub(in crate::kernel) fn retained_comparison_operands(
             comparison_leaf_root(observation, operands[1])?,
         ]);
     }
-    if format.format().bits() == 64
+    if format.bits() == 64
         && let [Some(left), Some(right)] = operands.map(pointer_address_operand)
         && left == right
     {
@@ -386,7 +386,7 @@ pub(in crate::kernel) fn retained_comparison_operands(
     {
         return Some([left, right]);
     }
-    if !matches!(format.format().bits(), 32 | 64) {
+    if !matches!(format.bits(), 32 | 64) {
         return None;
     }
     let [left, right] = operands
@@ -418,7 +418,7 @@ fn direct_comparison_input(
     format: MachineIntegerType,
     operand: MachineOperandView<'_>,
 ) -> KernelTerm {
-    if format.format().bits() == 32
+    if format.bits() == 32
         && let Some((MachineIntegerType::UInt32, bits)) = operand.written_literal_bits()
     {
         return KernelTerm::comparison_uint32_literal(format, bits as u32);
@@ -453,7 +453,7 @@ fn comparison_atom_root(
         unreachable!("literal root")
     };
     let (source, bits) = literal.written_bits();
-    if normalize_word32 && format.format().bits() == 32 && source == MachineIntegerType::UInt32 {
+    if normalize_word32 && format.bits() == 32 && source == MachineIntegerType::UInt32 {
         return Some(KernelTerm::comparison_uint32_literal(format, bits as u32));
     }
     Some(root.with_machine_observation_type(format))
@@ -466,7 +466,7 @@ pub(crate) fn is_bounded_machine_comparison(condition: BooleanOperandView<'_>) -
     let Some((format, _, [left, right])) = condition.comparison() else {
         return false;
     };
-    if !matches!(format.format().bits(), 32 | 64) {
+    if !matches!(format.bits(), 32 | 64) {
         return false;
     }
     let a = bounded_comparison_operand(format, format, left, true);
@@ -498,7 +498,7 @@ fn bounded_comparison_operand(
     in_conditional: bool,
 ) -> Option<KernelTerm> {
     if let Some((format, op @ crate::kernel::MachineUnaryOp::BitwiseNot, child)) = operand.unary()
-        && matches!(format.format().bits(), 32 | 64)
+        && matches!(format.bits(), 32 | 64)
     {
         crate::instrumentation::record_deterministic_work(1);
         let child = comparison_atom_root(format, child, false)?;
@@ -509,7 +509,7 @@ fn bounded_comparison_operand(
     }
     if in_conditional
         && let Some((spelling, source, destination, child)) = operand.cast()
-        && observation.format().bits() == destination.format().bits()
+        && observation.bits() == destination.bits()
         && (matches!(
             spelling,
             crate::kernel::MachineCastSpelling::Int64From32
@@ -530,7 +530,7 @@ fn bounded_comparison_operand(
         );
     }
     let (format, operator, arguments) = operand.binary()?;
-    let width = format.format().bits();
+    let width = format.bits();
     if !matches!(width, 32 | 64) {
         return None;
     }
@@ -539,7 +539,7 @@ fn bounded_comparison_operand(
         O::BitwiseAnd | O::BitwiseOr | O::BitwiseXor => false,
         O::Add | O::Subtract | O::Multiply if in_conditional => {
             let word32 = observation == MachineIntegerType::UInt32 && width == 32;
-            let unsigned = !format.format().is_signed();
+            let unsigned = !format.is_signed();
             match arguments.map(|argument| argument.variable().is_some()) {
                 // Exact rewriting keeps the explicit operator format for
                 // two variables. Arithmetic with a literal can use word32.
@@ -553,7 +553,7 @@ fn bounded_comparison_operand(
         O::Divide | O::Remainder
             if in_conditional
                 && arguments[0].variable().is_some()
-                && ((!format.format().is_signed() && arguments[1].variable().is_some())
+                && ((!format.is_signed() && arguments[1].variable().is_some())
                     || arguments[1]
                         .written_literal()
                         .and_then(|literal| literal.constant_at(format))
@@ -562,9 +562,7 @@ fn bounded_comparison_operand(
         {
             false
         }
-        O::ShiftRight | O::ShiftLeft
-            if operator == O::ShiftRight || !format.format().is_signed() =>
-        {
+        O::ShiftRight | O::ShiftLeft if operator == O::ShiftRight || !format.is_signed() => {
             let variable_shift = in_conditional
                 && arguments
                     .iter()
@@ -655,13 +653,13 @@ fn read_conditional_atom(
             format,
             relation,
             arguments: guard,
-        } if matches!(format.format().bits(), 32 | 64) => {
+        } if matches!(format.bits(), 32 | 64) => {
             let [Some(left), Some(right)] = guard.each_ref().map(|root| operand(*format, root))
             else {
                 return None;
             };
             let normalize = |root: KernelTerm| {
-                if format.format().bits() == 32 && matches!(root.node(), N::MachineLiteral(_)) {
+                if format.bits() == 32 && matches!(root.node(), N::MachineLiteral(_)) {
                     comparison_leaf_root(*format, MachineOperandView::Shared(&root))
                         .expect("comparison literal")
                 } else {
@@ -762,7 +760,7 @@ fn condition_for_operand_views_in(
         // or literal operands stays retained.
         if structural
             && condition.producer_view().constant().is_some()
-            && matches!(format.format().bits(), 32 | 64)
+            && matches!(format.bits(), 32 | 64)
             && (crate::kernel::machine_operand_syntax_cmp(operands[0], operands[1]).is_eq()
                 || operands
                     .iter()
@@ -820,7 +818,7 @@ fn condition_for_operand_views_in(
     }
     if direct == [true, true] {
         let equal = || crate::kernel::machine_operand_syntax_cmp(operands[0], operands[1]).is_eq();
-        let condition = if format.format().bits() == 64 && relation == R::Equal && equal() {
+        let condition = if format.bits() == 64 && relation == R::Equal && equal() {
             StoredConditionTerm::constant(true)
         } else {
             StoredConditionTerm::machine_compare(format, relation, operands)
@@ -830,7 +828,7 @@ fn condition_for_operand_views_in(
         // decision.
         if structural
             && condition.producer_view().constant().is_some()
-            && matches!(format.format().bits(), 32 | 64)
+            && matches!(format.bits(), 32 | 64)
             && (equal()
                 || operands.iter().all(|operand| {
                     operand
@@ -852,7 +850,7 @@ fn condition_for_operand_views_in(
     // declared type, never the shape of the value a name or read holds. The
     // comparison of their observations has the same truth at 32 and 64 bits,
     // but it is another term, and no spelling lowers to it.
-    if structural && matches!(format.format().bits(), 32 | 64) {
+    if structural && matches!(format.bits(), 32 | 64) {
         if relation == R::Equal
             && let [V::Shared(left), V::Shared(right)] = operands
             && left == right
@@ -874,7 +872,7 @@ pub(in crate::kernel) fn observation_reading(
     relation: crate::kernel::CompareRelation,
     operands: [crate::kernel::MachineOperandView<'_>; 2],
 ) -> Option<StoredConditionTerm> {
-    if !matches!(format.format().bits(), 32 | 64) {
+    if !matches!(format.bits(), 32 | 64) {
         return None;
     }
     use crate::kernel::MachineOperandView as V;
@@ -987,8 +985,8 @@ fn observation_comparison(
             // Equality can observe a UInt64 word as Int64. Keep its bits
             // and use the comparison's sign for the Integer observation.
             let (source, _) = literal.written_bits();
-            let constant = if source.format().bits() == format.format().bits() {
-                literal.constant_at(source)?.convert_modulo(format.format())
+            let constant = if source.bits() == format.bits() {
+                literal.constant_at(source)?.convert_modulo(format)
             } else {
                 literal.constant_at(format)?
             };
@@ -1100,7 +1098,7 @@ impl ComparisonOperand {
         format: MachineIntegerType,
         integer: &num_bigint::BigInt,
     ) -> Option<Self> {
-        let value = crate::kernel::MachineIntegerConstant::from_integer(format.format(), integer)?;
+        let value = crate::kernel::MachineIntegerConstant::from_integer(format, integer)?;
         Some(Self::Stored(
             StoredMachineTerm::from_root(KernelTerm::machine_word(format, value.bits()))
                 .expect("typed comparison literal"),
@@ -1133,7 +1131,7 @@ impl NativeComparisonView {
     /// Only the selected roots and at most four child identities are inspected.
     pub(crate) fn cancelled_equality(&self) -> Option<NativeComparisonView> {
         use crate::kernel::{MachineBinaryOp, MachineOperandView as V};
-        if self.format.format().bits() != 32
+        if self.format.bits() != 32
             || !matches!(self.relation, Relation::Equal | Relation::NotEqual)
         {
             return None;
@@ -1144,7 +1142,7 @@ impl NativeComparisonView {
             .map(|operand| operand.operand_view());
         fn sum(view: V<'_>) -> Option<(MachineIntegerType, MachineBinaryOp, [V<'_>; 2])> {
             view.binary().filter(|(format, operation, _)| {
-                format.format().bits() == 32 && *operation == MachineBinaryOp::Add
+                format.bits() == 32 && *operation == MachineBinaryOp::Add
             })
         }
         let same = |a: V<'_>, b: V<'_>| match (a, b) {
@@ -1198,7 +1196,7 @@ impl NativeComparisonView {
     /// The value-preserving 32-bit reading of a narrow comparison, retaining
     /// shared operands. Checking folds only the two cast roots.
     pub(crate) fn widened(&self) -> Option<NativeComparisonView> {
-        if self.format.format().bits() >= 32 {
+        if self.format.bits() >= 32 {
             return None;
         }
         let destination = MachineIntegerType::Int32;
@@ -1301,11 +1299,11 @@ impl NativeComparisonView {
             };
             if view.variable().is_none() {
                 let (written, bits) = view.written_literal_bits()?;
-                if bits > written.format().mask()
+                if bits > written.mask()
                     || (written != self.format
-                        && !(written.format().bits() == self.format.format().bits()
-                            && (self.format.format().bits() == 32
-                                || (self.format.format().bits() == 64
+                        && !(written.bits() == self.format.bits()
+                            && (self.format.bits() == 32
+                                || (self.format.bits() == 64
                                     && relation == CompareRelation::Equal))))
                 {
                     return None;
@@ -1741,7 +1739,7 @@ fn comparison_view_at_format_from_sides(
     // natively at it; a constant is that format's constant. An observation
     // whose operand is a word of another width (the byte of a 32-bit sum)
     // has no native comparison: its root width, read in O(1), decides.
-    let narrow = ty.format().bits() < 32;
+    let narrow = ty.bits() < 32;
     let carrier = |side: ComparisonSide<'_>| -> Option<ComparisonOperand> {
         match side {
             ComparisonSide::Observation(machine)
@@ -1882,7 +1880,7 @@ pub fn integer_readings_with_promotions(proposition: &Proposition) -> Vec<Propos
             readings.extend(integer_observations_of_native_comparison(proposition));
             return readings;
         }
-        let promoted = if format.format().bits() < 32 {
+        let promoted = if format.bits() < 32 {
             narrow_comparison_as_int32(condition.producer_view())
         } else {
             None
@@ -1943,7 +1941,7 @@ pub(crate) fn narrow_comparison_as_int32(
     condition: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
     let (format, relation, operands) = condition.comparison_roots()?;
-    if format.format().bits() >= 32 {
+    if format.bits() >= 32 {
         return None;
     }
     // A widening cannot cancel a cast into a narrower format. Keep the
@@ -2246,7 +2244,7 @@ mod borrowed_comparison_tests {
                         &IntegerTerm::constant_i64(2)
                     )
                     .is_some(),
-                    destination.format().bits() == observed.format().bits()
+                    destination.bits() == observed.bits()
                 );
                 assert!(!root.has_cached_machine_leaf());
             }
@@ -2286,8 +2284,8 @@ mod borrowed_comparison_tests {
     #[test]
     fn literal_native_orders_are_builtin_truths_without_ambient_facts() {
         for format in crate::kernel::machine_integer::FORMATS_THROUGH_64 {
-            let signed = format.format().is_signed();
-            let left = KernelTerm::machine_word(format, format.format().mask());
+            let signed = format.is_signed();
+            let left = KernelTerm::machine_word(format, format.mask());
             let right = KernelTerm::machine_word(format, 0);
             for (relation, expected) in [
                 (R::Equal, false),
@@ -2613,7 +2611,7 @@ mod stored_spelling_tests {
                 )
                 .unwrap()
             };
-            let value = if reading.format().is_signed() {
+            let value = if reading.is_signed() {
                 (-1).into()
             } else {
                 num_bigint::BigInt::from(bits)
@@ -2742,11 +2740,11 @@ mod stored_spelling_tests {
                 (terms::machine_variable(format, name), None),
                 (KernelTerm::machine_word(format, 0), Some(0i128)),
                 (
-                    KernelTerm::machine_word(format, format.format().mask()),
-                    Some(if format.format().is_signed() {
+                    KernelTerm::machine_word(format, format.mask()),
+                    Some(if format.is_signed() {
                         -1
                     } else {
-                        format.format().mask() as i128
+                        format.mask() as i128
                     }),
                 ),
             ];
@@ -2787,9 +2785,7 @@ mod stored_spelling_tests {
                         };
                         let decided = match (*a, *b) {
                             (Some(a), Some(b)) => Some(op.holds(a, b)),
-                            (None, None)
-                                if op == CompareRelation::Equal && format.format().bits() == 64 =>
-                            {
+                            (None, None) if op == CompareRelation::Equal && format.bits() == 64 => {
                                 Some(true)
                             }
                             (None, Some(0))
@@ -2799,7 +2795,7 @@ mod stored_spelling_tests {
                             }
                             (None, Some(max))
                                 if matches!(format, M::UInt32 | M::UInt64)
-                                    && max == format.format().mask() as i128
+                                    && max == format.mask() as i128
                                     && op == CompareRelation::LessEqual =>
                             {
                                 Some(true)
@@ -2837,7 +2833,7 @@ mod stored_spelling_tests {
                                 if let Some(n) = number {
                                     assert_eq!(
                                         child.written_literal_bits().unwrap().1,
-                                        *n as u128 & format.format().mask()
+                                        *n as u128 & format.mask()
                                     );
                                 } else {
                                     assert_eq!(child.variable(), Some(&name));
@@ -2882,7 +2878,7 @@ mod stored_spelling_tests {
             assert!(matches!(operands[0], MachineOperandView::Shared(root) if root == &variable));
             assert_eq!(
                 operands[1].written_literal_bits(),
-                Some((format, (bound as u128) & format.format().mask()))
+                Some((format, (bound as u128) & format.mask()))
             );
             let unrepresentable = KernelTerm::integer_literal(out_of_range.into());
             assert!(

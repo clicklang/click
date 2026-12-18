@@ -68,7 +68,7 @@ impl IntegerSuffix {
 
     /// The least and greatest values of the type.
     pub(super) fn range(self) -> (i128, i128) {
-        let format = self.machine_type().format();
+        let format = self.machine_type();
         let width = format.bits();
         if format.is_signed() {
             (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1)
@@ -161,7 +161,7 @@ impl IntegerLiteral {
         negative: bool,
     ) -> Result<crate::kernel::MachineIntegerConstant, String> {
         let suffix = self.suffix.expect("typed literal");
-        let format = suffix.machine_type().format();
+        let format = suffix.machine_type();
         let (signed, width) = (format.is_signed(), format.bits());
         if negative && !signed {
             return Err(format!(
@@ -217,7 +217,7 @@ impl IntegerLiteral {
     pub(super) fn program_expression(&self, negative: bool) -> Result<CExpression, String> {
         let value = if self.suffix.is_some() {
             let constant = self.checked_constant(negative)?;
-            let format = crate::kernel::MachineIntegerType::of_format(constant.format());
+            let format = constant.format();
             if format == crate::kernel::MachineIntegerType::UInt64 {
                 return Ok(CExpression::UInt64Literal(constant_u64(constant.bits())));
             }
@@ -248,7 +248,7 @@ impl IntegerLiteral {
         // Narrow literal casts spell the signed or unsigned mathematical value
         // as an int32 literal, which is wide enough for all four formats.
         if let Some((format, operand)) = value.written_integer_operand()
-            && format.format().bits() < 32
+            && format.bits() < 32
         {
             let word = operand
                 .written_literal()

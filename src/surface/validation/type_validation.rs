@@ -3458,8 +3458,7 @@ pub(in crate::surface) fn implicitly_converts(
     if actual == expected {
         return true;
     }
-    let integer =
-        |ty: ProgramType| MachineIntegerType::from_program_type(ty).map(MachineIntegerType::format);
+    let integer = |ty: ProgramType| MachineIntegerType::from_program_type(ty);
     // A float holds an integer exactly when its significand covers the
     // integer's magnitude bits: 24 for `float`, 53 for `double`.
     let significand = |ty: ProgramType| match ty {
@@ -3493,7 +3492,7 @@ pub(in crate::surface) fn literal_fits(
         _ => return None,
     };
     let ty = crate::kernel::MachineIntegerType::from_program_type(expected.to_kernel_type())?;
-    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text).is_some())
+    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text).is_some())
 }
 
 pub(in crate::surface) fn click_types_compatible(

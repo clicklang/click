@@ -102,9 +102,8 @@ fn truncating_machine_division_work_scales_with_explicit_operations() {
 
 #[test]
 fn machine_integer_constant_work_is_linear_and_oversized_integer_rejection_is_constant() {
-    let format = MachineIntegerFormat::new(MachineIntegerWidth::Bits128, true);
-    let source =
-        MachineIntegerConstant::from_signed(MachineIntegerType::Int64.format(), -1).unwrap();
+    let format = MachineIntegerType::new(MachineIntegerWidth::Bits128, true);
+    let source = MachineIntegerConstant::from_signed(MachineIntegerType::Int64, -1).unwrap();
     let mut previous = None;
     for size in [4, 16, 64, 256, 1024] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

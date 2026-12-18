@@ -32,7 +32,7 @@ impl SpecValue {
         }
         if let Some((format, MachineOperandView::Shared(word))) = self.written_machine() {
             let view = MachineOperandView::Shared(word);
-            let bits = format.format().bits();
+            let bits = format.bits();
             if bits != 128
                 && let Some((_, truth)) = view.boolean_conversion()
             {
@@ -389,7 +389,7 @@ impl SpecValue {
                 return None;
             };
             let (format, read) = read.machine()?;
-            if !matches!(format.format().bits(), 8 | 16) {
+            if !matches!(format.bits(), 8 | 16) {
                 return None;
             }
             if !matches!(read.node(), KernelTermNode::MemoryLoad { .. }) {
@@ -431,7 +431,7 @@ impl SpecValue {
                 return None;
             }
             let (format, operand) = other?;
-            if format == MachineIntegerType::UInt64 || format.format().bits() > 64 {
+            if format == MachineIntegerType::UInt64 || format.bits() > 64 {
                 return None;
             }
             if matches!(
@@ -480,8 +480,8 @@ impl SpecValue {
         if relation == CompareRelation::Equal
             && let (Some((left_format, left)), Some((right_format, right))) = (left_operand, right_operand)
             && left_format != right_format
-            && left_format.format().bits() == 64
-            && right_format.format().bits() == 64
+            && left_format.bits() == 64
+            && right_format.bits() == 64
             && [left, right].iter().any(|operand| matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_))))
         {
             let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
@@ -780,26 +780,24 @@ fn widens_a_match_operand(root: &KernelTerm) -> bool {
                 destination,
                 operand,
                 ..
-            } if destination.format().bits() == 64
-                && matches!(operand.node(), KernelTermNode::Match(_)) =>
-            {
+            } if destination.bits() == 64 && matches!(operand.node(), KernelTermNode::Match(_)) => {
                 return true;
             }
             KernelTermNode::MachineBinary {
                 format, arguments, ..
-            } if format.format().bits() == 64 => {
+            } if format.bits() == 64 => {
                 stack.extend(arguments.iter());
             }
             KernelTermNode::MachineUnary {
                 format, operand, ..
-            } if format.format().bits() == 64 => {
+            } if format.bits() == 64 => {
                 stack.push(operand);
             }
             KernelTermNode::MachineCast {
                 destination,
                 operand,
                 ..
-            } if destination.format().bits() == 64 => {
+            } if destination.bits() == 64 => {
                 stack.push(operand);
             }
             _ => {}
@@ -880,7 +878,7 @@ fn retained_word_comparison(
     let (left, right) = (left.numeric_value(), right.numeric_value());
     let (format, left_word) = left.written_integer_operand()?;
     let (right_format, right_word) = right.written_integer_operand()?;
-    if !matches!(format.format().bits(), 32 | 64) {
+    if !matches!(format.bits(), 32 | 64) {
         return None;
     }
     // Identical or literal words only; a comparison the type range decides
@@ -1337,7 +1335,7 @@ mod condition_output_tests {
         let variable = Variable(10994037);
         let state = ExecutionState::new();
         for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
-            let bits = written.format().mask();
+            let bits = written.mask();
             let literal = KernelTerm::written_machine_literal(written, bits)
                 .with_machine_observation_type(carrier);
             for (value, expected) in [

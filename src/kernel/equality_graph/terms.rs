@@ -132,7 +132,7 @@ impl Int32Binary {
     /// remainder and right shift still read the source signedness.
     fn other(format: MachineIntegerType, op: MachineBinaryOp) -> Self {
         use MachineBinaryOp::*;
-        debug_assert_eq!(format.format().bits(), 32);
+        debug_assert_eq!(format.bits(), 32);
         let format = match op {
             Add | Subtract | Multiply | ShiftLeft | BitwiseAnd | BitwiseOr | BitwiseXor => {
                 MachineIntegerType::Int32
@@ -2163,12 +2163,12 @@ impl TermClasses {
             return None;
         }
         let unary = if let Some((format, _, value)) = term.unary()
-            && format.format().bits() == 32
+            && format.bits() == 32
         {
             Some((Int32Unary::Not, value))
         } else if let Some((MachineCastSpelling::Generic, source, destination, value)) = term.cast()
-            && source.format().bits() <= 32
-            && destination.format().bits() <= 32
+            && source.bits() <= 32
+            && destination.bits() <= 32
         {
             Some((Int32Unary::Cast(source, destination), value))
         } else {
@@ -2181,7 +2181,7 @@ impl TermClasses {
             );
         }
         let (format, op, [left, right]) = term.binary()?;
-        if format.format().bits() != 32
+        if format.bits() != 32
             || matches!(op, MachineBinaryOp::Add | MachineBinaryOp::BitwiseXor)
             || (format == MachineIntegerType::UInt32
                 && matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder))
@@ -2588,14 +2588,14 @@ impl TermClasses {
                 !(*self.int32_constants.get(&operand)? as u32),
             )));
         };
-        let bits = if source.format().bits() < 32 {
-            u128::from(*self.narrow_constants.get(&operand)?) & source.format().mask()
+        let bits = if source.bits() < 32 {
+            u128::from(*self.narrow_constants.get(&operand)?) & source.mask()
         } else {
             u128::from(*self.int32_constants.get(&operand)? as u32)
         };
-        let value = crate::kernel::MachineIntegerConstant::from_bits(source.format(), bits)
+        let value = crate::kernel::MachineIntegerConstant::from_bits(source, bits)
             .expect("the selected bits fit their source width");
-        let bits = value.convert_modulo(destination.format()).bits();
+        let bits = value.convert_modulo(destination).bits();
         Some(match destination {
             M::Int8 | M::UInt8 => Node::MachineNarrow(MachineAtom::literal(M::UInt8, bits)),
             M::Int16 | M::UInt16 => Node::MachineNarrow(MachineAtom::literal(M::UInt16, bits)),

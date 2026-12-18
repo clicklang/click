@@ -68,10 +68,8 @@ pub fn integer_observation(
 ) -> Option<crate::kernel::IntegerTerm> {
     if let Some((_, bits)) = crate::kernel::MachineOperandView::Shared(&root).written_literal_bits()
     {
-        let constant = crate::kernel::MachineIntegerConstant::from_term_bits(
-            format.format(),
-            bits & format.format().mask(),
-        );
+        let constant =
+            crate::kernel::MachineIntegerConstant::from_term_bits(format, bits & format.mask());
         return Some(crate::kernel::IntegerTerm::constant(constant.to_integer()));
     }
     crate::kernel::SharedMachineIntegerTerm::observe_shared(

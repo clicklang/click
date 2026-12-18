@@ -61,7 +61,7 @@ pub(super) enum OperatorFormat {
 
 impl OperatorFormat {
     fn of(format: MachineIntegerType) -> Self {
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             Self::Word32
         } else {
             Self::Format(format)
@@ -125,7 +125,7 @@ impl CastSource {
     fn bits(self) -> u32 {
         match self {
             Self::Word64 => 64,
-            Self::Format(format) => format.format().bits(),
+            Self::Format(format) => format.bits(),
         }
     }
 
@@ -133,9 +133,9 @@ impl CastSource {
     /// reads.
     fn reads_operator(self, format: OperatorFormat) -> bool {
         match (self, format) {
-            (Self::Format(source), OperatorFormat::Word32) => source.format().bits() == 32,
+            (Self::Format(source), OperatorFormat::Word32) => source.bits() == 32,
             (Self::Format(source), OperatorFormat::Format(format)) => source == format,
-            (Self::Word64, OperatorFormat::Format(format)) => format.format().bits() == 64,
+            (Self::Word64, OperatorFormat::Format(format)) => format.bits() == 64,
             (Self::Word64, OperatorFormat::Word32) => false,
         }
     }
@@ -160,13 +160,13 @@ pub(super) struct CastKey {
 
 impl CastKey {
     fn truncates(self) -> bool {
-        self.destination.format().bits() <= self.source.bits()
+        self.destination.bits() <= self.source.bits()
     }
 
     /// Whether the conversion is a 32-bit widening of an 8- or 16-bit value.
     fn widens_narrow(self) -> bool {
-        matches!(self.source, CastSource::Format(source) if source.format().bits() < 32)
-            && self.destination.format().bits() == 32
+        matches!(self.source, CastSource::Format(source) if source.bits() < 32)
+            && self.destination.bits() == 32
     }
 
     /// The other 32-bit widening of the same narrow source, if this
@@ -175,7 +175,7 @@ impl CastKey {
         if !self.widens_narrow() {
             return None;
         }
-        let destination = if self.destination.format().is_signed() {
+        let destination = if self.destination.is_signed() {
             MachineIntegerType::UInt32
         } else {
             MachineIntegerType::Int32
@@ -190,7 +190,7 @@ impl CastKey {
     /// format that contains the source.
     fn preserves_value(self) -> bool {
         match self.source {
-            CastSource::Format(source) => self.destination.format().contains(source.format()),
+            CastSource::Format(source) => self.destination.contains(source),
             CastSource::Word64 => false,
         }
     }
@@ -198,7 +198,7 @@ impl CastKey {
 
 /// Whether an operator computes in an 8- or 16-bit format.
 fn is_narrow_operator(format: OperatorFormat) -> bool {
-    matches!(format, OperatorFormat::Format(narrow) if narrow.format().bits() < 32)
+    matches!(format, OperatorFormat::Format(narrow) if narrow.bits() < 32)
 }
 
 /// A machine operator or conversion head, by node.
@@ -296,7 +296,7 @@ impl TermClasses {
                 operator(OperatorFormat::Word32, SignFree::Xor, left, Some(right))
             }
             Application::Int32Binary(Int32Binary::Other(format, op), left, right)
-                if format.format().bits() == 32 =>
+                if format.bits() == 32 =>
             {
                 operator(OperatorFormat::Word32, SignFree::of(op)?, left, Some(right))
             }
@@ -354,7 +354,7 @@ impl TermClasses {
                 };
                 // A 64-bit shift's count is an opaque argument, not a word.
                 let op = SignFree::of(op)
-                    .filter(|op| *op != SignFree::ShiftLeft || format.format().bits() <= 32)?;
+                    .filter(|op| *op != SignFree::ShiftLeft || format.bits() <= 32)?;
                 operator(OperatorFormat::of(format), op, left, Some(argument))
             }
             _ => None,
@@ -568,7 +568,7 @@ impl TermClasses {
         if !key.truncates() || !key.source.reads_operator(format) {
             return;
         }
-        let destination_bits = key.destination.format().bits();
+        let destination_bits = key.destination.bits();
         // σ keeps the width, and a 32-bit shift is one word operator at
         // either format, so σ distributes over a shift by any count; a
         // narrowing only over a constant count below its width.
@@ -637,16 +637,16 @@ impl TermClasses {
             return;
         };
         let destination = outer_key.destination;
-        let bits = destination.format().bits();
+        let bits = destination.bits();
         let exact =
             inner_key.preserves_value() && outer_key.source.reads_exactly(inner_key.destination);
-        let low_bits = bits <= inner_key.destination.format().bits()
+        let low_bits = bits <= inner_key.destination.bits()
             // A full-width source has canonical bits. Reducing modulo the
             // intermediate width and then a no-wider destination is the
             // direct modular conversion, even when the intermediate changes
             // signedness. Narrow source words need the existing restriction.
-            && (bits <= source.format().bits() || source.format().bits() >= 32)
-            && outer_key.source.bits() == inner_key.destination.format().bits();
+            && (bits <= source.bits() || source.bits() >= 32)
+            && outer_key.source.bits() == inner_key.destination.bits();
         if !exact && !low_bits {
             return;
         }
@@ -656,7 +656,7 @@ impl TermClasses {
         // The low word is one legacy node at either 32-bit destination, a
         // word of no signedness: the low word of a 32-bit value's extension
         // is that value's word, whichever signedness reads it.
-        if outer_key.source == CastSource::Word64 && source.format().bits() == 32 {
+        if outer_key.source == CastSource::Word64 && source.bits() == 32 {
             pending.push((outer, operand));
             return;
         }
@@ -676,7 +676,7 @@ impl TermClasses {
         };
         // A narrow value is native, a value of its own width, so the two
         // signednesses of 8 or 16 bits are a bijection as at 32 and 64.
-        if source.format().bits() != key.destination.format().bits()
+        if source.bits() != key.destination.bits()
             || source == key.destination
             || self.fired_machine_relations.contains(&(cast, cast))
         {
@@ -740,7 +740,7 @@ impl TermClasses {
         else {
             return;
         };
-        if format.format().bits() >= 32 {
+        if format.bits() >= 32 {
             return;
         }
         self.fired_machine_relations = self
@@ -831,7 +831,6 @@ impl TermClasses {
         pending: &mut PendingUnions,
     ) -> Option<u64> {
         use crate::kernel::machine_integer::conversion::{self, ConversionLowering as L};
-        let (from, to) = (source.format(), destination.format());
         let unary = |classes: &mut Self, op: U, width: crate::kernel::CarrierWidth| {
             let head = classes.intern_node(Node::MachineUnary(op, width));
             classes.intern_node(Node::Apply(head, value))
@@ -851,7 +850,7 @@ impl TermClasses {
                 }
                 // A 32-bit widening of a narrow value: a node of its own,
                 // over an operand of the narrow width.
-                L::Cast if from.bits() < 32 && to.bits() == 32 => self.intern_node(
+                L::Cast if source.bits() < 32 && destination.bits() == 32 => self.intern_node(
                     Node::Int32Unary(Int32Unary::Cast(source, destination), value),
                 ),
                 L::Cast => unary(
@@ -869,7 +868,7 @@ impl TermClasses {
                     crate::kernel::CarrierWidth::Bits32,
                 ),
                 L::Extend64 => {
-                    let op = match (to.is_signed(), from.is_signed()) {
+                    let op = match (destination.is_signed(), source.is_signed()) {
                         (true, true) => U::legacy_cast(MachineCastSpelling::Int64From32),
                         (true, false) => U::legacy_cast(MachineCastSpelling::Int64FromUInt32),
                         (false, true) => U::legacy_cast(MachineCastSpelling::UInt64FromInt32),
@@ -878,7 +877,7 @@ impl TermClasses {
                     unary(self, op, crate::kernel::CarrierWidth::Bits64)
                 }
                 // `int64_from_uint64_bits` names the same 64-bit word.
-                L::Reinterpret64 if to.is_signed() => value,
+                L::Reinterpret64 if destination.is_signed() => value,
                 L::Reinterpret64 => unary(
                     self,
                     U::legacy_cast(MachineCastSpelling::UInt64FromInt64),
@@ -936,7 +935,7 @@ impl TermClasses {
             }
             (OperatorFormat::Format(format), op, Some(right)) => {
                 // A 64-bit shift's count is an opaque argument.
-                if op == SignFree::ShiftLeft && format.format().bits() > 32 {
+                if op == SignFree::ShiftLeft && format.bits() > 32 {
                     return None;
                 }
                 let head = self.intern_node(Node::MachineBinary(

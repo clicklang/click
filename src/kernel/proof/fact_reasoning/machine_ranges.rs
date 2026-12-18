@@ -30,9 +30,8 @@ impl Range {
     }
 
     fn fits(self, ty: MachineIntegerType) -> Option<Self> {
-        let format = ty.format();
-        MachineIntegerConstant::from_signed(format, self.min)?;
-        MachineIntegerConstant::from_signed(format, self.max)?;
+        MachineIntegerConstant::from_signed(ty, self.min)?;
+        MachineIntegerConstant::from_signed(ty, self.max)?;
         Some(self)
     }
 
@@ -134,14 +133,14 @@ impl Check {
     ) -> Option<Range> {
         let depth = depth.checked_sub(1)?;
         self.left = self.left.checked_sub(1)?;
-        if ty.format().bits() > 64 || crate::instrumentation::deadline_exceeded_with_work(1) {
+        if ty.bits() > 64 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return None;
         }
         if let Some((format, bits)) = value.written_literal_bits() {
-            if format.format().bits() != ty.format().bits() {
+            if format.bits() != ty.bits() {
                 return None;
             }
-            let value = MachineIntegerConstant::from_term_bits(ty.format(), bits).to_i128()?;
+            let value = MachineIntegerConstant::from_term_bits(ty, bits).to_i128()?;
             return Some(Range::exact(value));
         }
         if let Some((guard, [yes, no])) = value.conditional_view() {
@@ -156,11 +155,11 @@ impl Check {
             return Self::read_at(ty, destination, range);
         }
         let (format, op, [a, b]) = value.binary()?;
-        if format.format().bits() != ty.format().bits() {
+        if format.bits() != ty.bits() {
             return None;
         }
         use MachineBinaryOp::*;
-        if op == BitwiseAnd && !format.format().is_signed() {
+        if op == BitwiseAnd && !format.is_signed() {
             // A literal mask bounds all possible inputs without reading the
             // masked operand. The parent operation must still fit its format.
             let mask = [a, b]
@@ -185,8 +184,8 @@ impl Check {
             }
             .fits(format)?,
             Divide | Remainder if a.min == a.max && b.min == b.max => {
-                let numerator = MachineIntegerConstant::from_signed(format.format(), a.min)?;
-                let divisor = MachineIntegerConstant::from_signed(format.format(), b.min)?;
+                let numerator = MachineIntegerConstant::from_signed(format, a.min)?;
+                let divisor = MachineIntegerConstant::from_signed(format, b.min)?;
                 let (quotient, remainder) = numerator.truncating_div_rem(divisor).ok()?;
                 let result = if op == Divide { quotient } else { remainder };
                 Range::exact(result.to_i128()?)
@@ -202,12 +201,12 @@ impl Check {
         if format == ty {
             return Some(range);
         }
-        if format.format().bits() != ty.format().bits() {
+        if format.bits() != ty.bits() {
             return None;
         }
         let read = |value| {
-            let bits = MachineIntegerConstant::from_signed(format.format(), value)?.bits();
-            MachineIntegerConstant::from_term_bits(ty.format(), bits).to_i128()
+            let bits = MachineIntegerConstant::from_signed(format, value)?.bits();
+            MachineIntegerConstant::from_term_bits(ty, bits).to_i128()
         };
         let min = read(range.min)?;
         let max = read(range.max)?;

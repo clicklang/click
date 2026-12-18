@@ -1,20 +1,22 @@
 # A canonical type language for Kernel Click
 
-Status — accepted direction. Stage 1 has started with the program types in
-[`src/kernel/types.rs`](../src/kernel/types.rs). The syntax below describes
-the target. Existing type identities and admission rules still apply.
+Status — stages 1–3 implemented. Expression results, machine formats and
+binder domains now live in [kernel types](../src/kernel/types.rs).
+The remaining stages below describe the migration of compound program
+types, declarations and expression builders.
 
 ## Design check
 
 - **Part** — Frontends, Symbolic execution and Proof construction (fast).
 - **Why here** — forming a term requires its immediate operands' types.
   No proof search can choose the type of a written operand.
-- **Fast** — stage 1 matches one fixed-size `ProgramType` by discriminant.
-  It copies immediate payloads, with no index, allocation, schema lookup or
-  traversal. Array length is data, never a loop bound. The existing
-  `intrinsic_format_queries_retain_growing_shared_prefixes` measures work
-  at 16, 64 and 256 operations. Before introducing indexed storage, measure
-  the growth cases in stage 2.
+- **Fast** — scalar types are inline. A variable-sized application or
+  declaration probes a weak pool by a fingerprint of the constructor,
+  payload and immediate child identities. Collisions compare exact keys.
+  A schema lookup selects a nominal key in its declaration graph.
+  [Shared-type scaling](../src/scaling_tests/kernel/types/application.rs)
+  checks depth and unrelated live types at 16, 64 and 256. Array length
+  is data, never a loop bound.
 - **Slow** — no search, budget or expansion changes.
 - **Fact-stable** — formation reads no path facts. Neither proving an
   equality nor learning a layout changes an existing term's type.
@@ -88,6 +90,33 @@ symbolic layout, opaque library instance or complete datatype. Preserve this
 distinction when resolving a handle. Abstract size does not follow from
 having a name. Keep `sizeof(T)` and `alignof(T)` as value expressions.
 See [abstract types](abstract-types.md) and [tuples](tuples.md).
+
+### Representation and lifetime
+
+`KernelType` is the result stored on a term. Small, closed types carry
+their canonical representation inline. They need no global table.
+`TypeApplication` is a shared nominal key. Resolving it in
+`AlgebraicSchemas` selects a constructor definition. `AlgebraicType` holds
+that interned identity and the schema graph needed to interpret its fields.
+Equality and hashing use the identity. Sharing a term that retains particular
+field evidence also requires agreement on its graph. The equality graph
+uses this type directly as part of a constructor, variable, call or read key.
+
+The pools share immutable keys across sessions and keep only weak references.
+Dropping the last handle releases its children. Each insertion performs
+bounded bucket maintenance. A fingerprint selects candidates only. Order
+is structural, and no address or creation number is printed or hashed.
+Named program carriers remain process-lived for the existing four-byte
+`Copy` slots. Their names, keyed layouts and declaration contents supply
+their stable spellings, ordering and hashes. The slot itself is private.
+
+`MachineIntegerType` is the single format descriptor. A width and a
+signedness select one of ten formats. Its range, mask and byte width are
+properties of that descriptor. `Sort::INT32` and `Sort::INT64` are
+constants of `Sort::ProgramInteger`. Previously the same signed binder
+could open to the same body yet miss the fact key of a binder built through
+the other constructor. Both alpha equivalence and indexing now see one
+identity. Raw words and arithmetic values still have separate domains.
 
 ### Roles and evidence
 

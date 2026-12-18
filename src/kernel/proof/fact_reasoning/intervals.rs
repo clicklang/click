@@ -36,7 +36,7 @@ fn bounds(
     let IntegerTerm::Machine(machine) = value.as_ref() else {
         return None;
     };
-    let (lo, hi) = machine.ty().format().bounds();
+    let (lo, hi) = machine.ty().bounds();
     Some((lo.to_i128()?, hi.to_i128()?))
 }
 fn child(
@@ -90,7 +90,7 @@ fn operation(
 
     if let Some((_, source, destination, operand)) = view.cast() {
         let range = child(operand, source, selected)?;
-        let (lo, hi) = destination.format().bounds();
+        let (lo, hi) = destination.bounds();
         return (range.0 >= lo.to_i128()? && range.1 <= hi.to_i128()?).then_some(range);
     }
     if machine.ty() != MachineIntegerType::Int32 {

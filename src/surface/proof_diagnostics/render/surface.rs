@@ -2088,18 +2088,13 @@ impl Printer<'_> {
                 self.constant(bits as u32, Some(Hint::Unsigned32))
             }
             WrittenMachineLeaf::Literal(format, bits) => {
-                let value =
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits)
-                        .to_integer();
-                let width = format.format().bits();
+                let value = crate::kernel::MachineIntegerConstant::from_term_bits(format, bits)
+                    .to_integer();
+                let width = format.bits();
                 if width < 32 {
                     Some(atom(value.to_string()))
                 } else {
-                    let sign = if format.format().is_signed() {
-                        'i'
-                    } else {
-                        'u'
-                    };
+                    let sign = if format.is_signed() { 'i' } else { 'u' };
                     Some(atom(format!("{value}{sign}{width}")))
                 }
             }
@@ -3503,7 +3498,7 @@ impl Printer<'_> {
         let WrittenMachineLeaf::Literal(format, bits) = leaf else {
             return self.machine_leaf(leaf, Hint::of_machine(carrier), depth);
         };
-        let format = if format.format().bits() == 32 {
+        let format = if format.bits() == 32 {
             match carrier {
                 M::Int64 | M::UInt64 | M::Int128 | M::UInt128 => M::Int32,
                 other => other,
@@ -3514,7 +3509,7 @@ impl Printer<'_> {
         if !self.source_mode() && format == M::Int32 && carrier == M::Int32 {
             return Some(atom((bits as u32 as i32).to_string()));
         }
-        let literal = WrittenMachineLeaf::Literal(format, bits & format.format().mask());
+        let literal = WrittenMachineLeaf::Literal(format, bits & format.mask());
         let spelling = self.machine_leaf(literal, Hint::of_machine(carrier), depth)?;
         Some(match carrier {
             M::Int8 => atom(typed_literal(spelling.text, "i8")),
@@ -4199,11 +4194,9 @@ mod tests {
                 .with_machine_observation_type(carrier);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
             let shared = PureFunctionArgument::from(word.clone());
-            let native =
-                PureFunctionArgument::from(crate::kernel::test_terms::machine_literal_value(
-                    carrier,
-                    bits & carrier.format().mask(),
-                ));
+            let native = PureFunctionArgument::from(
+                crate::kernel::test_terms::machine_literal_value(carrier, bits & carrier.mask()),
+            );
             for mode in [Mode::Source, Mode::Exact, Mode::ExactIdentity] {
                 let mut labels = MemoryStateLabels::default();
                 let mut printer = printer(&mut labels, mode);

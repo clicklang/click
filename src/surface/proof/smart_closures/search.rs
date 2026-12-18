@@ -2237,10 +2237,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return false;
                 }
                 let required = -claim.constant / coefficient;
-                let Some(constant) = crate::kernel::MachineIntegerConstant::from_integer(
-                    machine.ty().format(),
-                    &required,
-                ) else {
+                let Some(constant) =
+                    crate::kernel::MachineIntegerConstant::from_integer(machine.ty(), &required)
+                else {
                     return true;
                 };
                 let literal = crate::kernel::KernelTerm::written_machine_literal(
@@ -3061,8 +3060,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .observation_value_reading()
                 .and_then(|read| read.machine())
             {
-                Some(read) => read.ty().format().bounds(),
-                None => machine.ty().format().bounds(),
+                Some(read) => read.ty().bounds(),
+                None => machine.ty().bounds(),
             };
             let (lower, upper) = (
                 SyntaxProposition::Comparison {
@@ -3278,7 +3277,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(read) = operand.value_reading_or_self().machine() else {
                 return Ok(None);
             };
-            ranges.push(read.ty().format().bounds());
+            ranges.push(read.ty().bounds());
         }
         let follows = [&ranges[0].0, &ranges[0].1].into_iter().all(|left| {
             [&ranges[1].0, &ranges[1].1].into_iter().all(|right| {
@@ -10460,7 +10459,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Some(word.operand_view());
             }
             let (carrier, word) = value.written_integer_operand()?;
-            (carrier.format().bits() <= 64).then_some(word)
+            (carrier.bits() <= 64).then_some(word)
         }
         use crate::surface::proof_diagnostics::render::diagnostic_written_variable;
         let is_bound = |field: &AlgebraicValue| match field {
@@ -10877,11 +10876,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(value_expressions) = values
                 .iter()
                 .zip(&binder_types)
-                .map(|(value, ty)| {
+                .map(|(value, &ty)| {
                     let value =
                         ty.constant_value(crate::kernel::MachineIntegerConstant::from_term_bits(
-                            ty.format(),
-                            (*value as u128) & ty.format().mask(),
+                            ty,
+                            (*value as u128) & ty.mask(),
                         ))?;
                     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         value,
@@ -14894,7 +14893,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .any(signed_intervals::has_retained_read_source)
             && crate::kernel::proof::integer_arithmetic::integer_affine_machine_values(goal)
                 .iter()
-                .any(|value| value.ty().format().bits() == 32);
+                .any(|value| value.ty().bits() == 32);
         let interval_first = typed_first || scalar_observation;
         if arithmetic_domain
             && let Ok(Some(closed)) =

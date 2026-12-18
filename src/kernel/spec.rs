@@ -4629,7 +4629,7 @@ fn sequence_machine_equality(
     if format != other_format {
         return None;
     }
-    let condition = if format.format().bits() == 128 {
+    let condition = if format.bits() == 128 {
         // Wide equality uses the bounded mathematical Integer observation.
         crate::kernel::IntegerComparisonOperator::Equal
             .condition(left.observe(format)?, right.observe(format)?)
@@ -4664,7 +4664,7 @@ fn integer_sequence_slot_equality(
     // The refinement rule admits a plain integer in its left slot. Once
     // admitted, program comparison projects the numeric value on the right.
     let left = left.machine_operand(left_index)?;
-    if left.0.format().bits() > 64 {
+    if left.0.bits() > 64 {
         return None;
     }
     if let Some(right) = right.machine_operand(right_index) {
@@ -7055,7 +7055,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let mut obligations = path.obligations;
                 let operand = path.value.into_kernel();
                 if let KernelTermNode::IntegerLiteral(literal) = operand.node() {
-                    MachineIntegerConstant::from_integer(destination.format(), literal)
+                    MachineIntegerConstant::from_integer(*destination, literal)
                         .ok_or(ExecutionLimit::Paths)?;
                 } else {
                     let source = SharedIntegerTerm::from_root(
@@ -8892,7 +8892,7 @@ pub(in crate::kernel) fn program_value_bitvector_input(
 pub(super) fn integer_machine_bounds(
     destination: MachineIntegerType,
 ) -> (IntegerTerm, IntegerTerm) {
-    let (lower, upper) = destination.format().bounds();
+    let (lower, upper) = destination.bounds();
     (IntegerTerm::constant(lower), IntegerTerm::constant(upper))
 }
 
@@ -9835,7 +9835,7 @@ fn spec_if_comparison_retention(
     if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
     }
-    if format.format().bits() == 64 && relation == CompareRelation::Equal {
+    if format.bits() == 64 && relation == CompareRelation::Equal {
         return (
             [left, right].into_iter().all(|operand| {
                 operand.uint64_constant().is_some() || operand.int64_constant().is_some()
@@ -9843,8 +9843,7 @@ fn spec_if_comparison_retention(
             false,
         );
     }
-    let closed_word_equality =
-        closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
+    let closed_word_equality = closed && format.bits() == 32 && relation == CompareRelation::Equal;
     (
         closed && (!closed_word_equality || !checked_reads),
         closed_word_equality,
@@ -11194,7 +11193,7 @@ pub(super) fn program_value_comparison_proposition(
                 _ => return None,
             };
             let literal = MachineIntegerType::Int32.constant_from_value(value)?;
-            target.constant_value(literal.convert_modulo(target.format()))
+            target.constant_value(literal.convert_modulo(target))
         };
         let (left, right) = match (wide_literal(left, right), wide_literal(right, left)) {
             (Some(literal), _) => (literal, right.clone()),
@@ -11369,7 +11368,7 @@ fn native_narrow_comparison_operands<'a>(
 ) -> Option<(MachineIntegerType, [ComparisonOperandAt<'a>; 2])> {
     let narrow = |value: &'a ProgramValue| {
         let (format, operand) = value.written_integer_operand()?;
-        (format.format().bits() < 32).then_some((format, ComparisonOperandAt::Own(operand)))
+        (format.bits() < 32).then_some((format, ComparisonOperandAt::Own(operand)))
     };
     let literal = |format: MachineIntegerType, value: &ProgramValue| match value {
         ProgramValue::Int32(literal_word)
@@ -11390,10 +11389,9 @@ fn native_narrow_comparison_operands<'a>(
 
 fn narrow_comparison_literal(format: MachineIntegerType, bits: u128) -> Option<KernelTerm> {
     let value = i128::from(constant_u32(bits) as i32);
-    let (low, high) = format.format().bounds();
-    (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high).then(|| {
-        KernelTerm::written_machine_literal(format, value as u128 & format.format().mask())
-    })
+    let (low, high) = format.bounds();
+    (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
+        .then(|| KernelTerm::written_machine_literal(format, value as u128 & format.mask()))
 }
 
 #[cfg(test)]

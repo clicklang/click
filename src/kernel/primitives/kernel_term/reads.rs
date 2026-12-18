@@ -213,9 +213,7 @@ impl KernelTerm {
 
     #[cfg(test)]
     fn imported_read(format: MachineIntegerType, read: &WrittenMachineRead) -> Self {
-        if format.format().bits() == 128
-            && LoadKind::of_type(format.program_type()) == Some(read.kind())
-        {
+        if format.bits() == 128 && LoadKind::of_type(format.program_type()) == Some(read.kind()) {
             // A wide read keeps its selected descriptor across registry reset.
             // UInt64 cast admission checks registration separately.
             return Self::from_owned_machine_read(format, read.clone());
@@ -641,7 +639,7 @@ mod tests {
                 kind,
             );
             let term = KernelTerm::imported_read(format, &selected_input);
-            if format.format().bits() == 128 {
+            if format.bits() == 128 {
                 assert!(matches!(
                     term.integer_read_form(),
                     Some(crate::kernel::IntegerReadForm::Slot(..))
@@ -656,7 +654,7 @@ mod tests {
             assert_eq!(selected, &address);
             assert_eq!(selected_kind, kind);
             assert!(!term.has_cached_machine_leaf());
-            let cast = (format.format().bits() == 128).then(|| {
+            let cast = (format.bits() == 128).then(|| {
                 KernelTerm::machine_cast_shared(
                     MachineCastSpelling::Generic,
                     format,

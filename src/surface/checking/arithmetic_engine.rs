@@ -121,7 +121,7 @@ pub(in crate::surface) fn machine_observations(
         .flat_map(crate::kernel::proof::integer_arithmetic::integer_affine_machine_values)
         .collect::<Vec<_>>();
     let operands = values.iter().filter_map(|value| {
-        if value.ty().format().is_signed()
+        if value.ty().is_signed()
             || !matches!(
                 value.operand_view().binary(),
                 Some((_, MachineBinaryOp::ShiftRight, _))

@@ -62,9 +62,9 @@ impl TermClasses {
                 .expect("machine literal");
             if (width == W::Bits32 && spelling == MachineIntegerType::UInt32)
                 || (matches!(width, W::Bits8 | W::Bits16)
-                    && matches!(spelling.format().bits(), 8 | 16 | 128))
+                    && matches!(spelling.bits(), 8 | 16 | 128))
             {
-                MachineAtom::literal(format, bits & format.format().mask())
+                MachineAtom::literal(format, bits & format.mask())
             } else {
                 MachineAtom(
                     crate::kernel::SharedMachineIntegerTerm::from_shared(
@@ -168,7 +168,7 @@ impl TermClasses {
                 _ => None,
             };
             if operator_format.is_some_and(|format| {
-                let native = if format.format().bits() == 128 {
+                let native = if format.bits() == 128 {
                     W::Bits64
                 } else {
                     W::of_machine_type(format)
@@ -190,7 +190,7 @@ impl TermClasses {
                         format,
                         operator,
                         arguments: [left, right],
-                    } if matches!(format.format().bits(), 32 | 64) => match left.node() {
+                    } if matches!(format.bits(), 32 | 64) => match left.node() {
                         N::MachineBinary {
                             format: inner_format,
                             operator: inner_op,
@@ -257,7 +257,7 @@ impl TermClasses {
                         && *operator == MachineBinaryOp::ShiftLeft;
                     let right_width = if word_count { W::Bits32 } else { width };
                     let opaque_count = width != W::Bits32
-                        && format.format().bits() != 128
+                        && format.bits() != 128
                         && !word_count
                         && matches!(
                             operator,
@@ -376,7 +376,7 @@ impl TermClasses {
                         operator: inner_op,
                         arguments: [base, added],
                     } = left.node()
-                        && matches!(format.format().bits(), 32 | 64)
+                        && matches!(format.bits(), 32 | 64)
                         && format == inner_format
                         && matches!(
                             (operator, inner_op),
@@ -437,12 +437,12 @@ impl TermClasses {
                     let native = W::of_machine_type(*destination);
                     let narrow = generic
                         && width == native
-                        && destination.format().bits() < 32
-                        && source.format().bits() <= 64;
+                        && destination.bits() < 32
+                        && source.bits() <= 64;
                     let word = generic
                         && width == W::Bits32
-                        && source.format().bits() <= 32
-                        && destination.format().bits() <= 32;
+                        && source.bits() <= 32
+                        && destination.bits() <= 32;
                     if narrow || word || width == native {
                         let source_width = W::of_machine_type(*source);
                         if !finish {
@@ -947,7 +947,7 @@ mod tests {
             (Ty::UInt128, Ty::UInt8, W::Bits8, 0x1ff),
         ] {
             let source = KernelTerm::machine_word(format, bits);
-            let reduced = KernelTerm::machine_word(canonical, bits & canonical.format().mask());
+            let reduced = KernelTerm::machine_word(canonical, bits & canonical.mask());
             let other = KernelTerm::machine_word(canonical, 0);
             let a = classes.intern_shared_machine(&source, width);
             use crate::kernel::WrittenWordSlot;
@@ -1074,7 +1074,7 @@ mod tests {
                     [x.clone(), y.clone()],
                 );
                 let operands = [&sum, &y].map(V::Shared);
-                let supported = match format.format().bits() {
+                let supported = match format.bits() {
                     8 | 16 => relation == R::Equal,
                     32 => true,
                     64 => format == MachineIntegerType::Int64 || relation != R::Equal,
@@ -1203,7 +1203,7 @@ mod tests {
             let _session = crate::kernel::VerificationSession::enter();
             let variable = machine_variable(format, Variable(982401));
             let literal = machine_literal(
-                if format.format().bits() <= 32 {
+                if format.bits() <= 32 {
                     M::Int32
                 } else {
                     M::UInt64
@@ -1264,7 +1264,7 @@ mod tests {
                                 id
                             });
                         assert_ne!(classes.root(value), classes.root(inverted));
-                        if matches!(format.format().bits(), 32 | 64) {
+                        if matches!(format.bits(), 32 | 64) {
                             assert_eq!(classes.root(value), classes.root(cancelled));
                         }
                     }
@@ -1281,7 +1281,7 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            if format.format().bits() == 128 {
+            if format.bits() == 128 {
                 continue;
             }
             let width = W::of_machine_type(format);
@@ -1364,9 +1364,7 @@ mod tests {
                         variables.each_ref().map(V::Shared),
                     );
                     let transparent = width == W::of_machine_type(destination)
-                        || (width == W::Bits32
-                            && source.format().bits() <= 32
-                            && destination.format().bits() <= 32);
+                        || (width == W::Bits32 && source.bits() <= 32 && destination.bits() <= 32);
                     assert_eq!(
                         classes.root(left) == classes.root(right),
                         transparent,

@@ -2705,7 +2705,7 @@ fn collect_equality_atoms(
     }
     if let Some((format, relation, operands)) = stored.producer_view().comparison_roots() {
         if relation == CompareRelation::Equal
-            && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
+            && (format.bits() <= 32 || format == MachineIntegerType::Int64)
         {
             let mut seen = BTreeSet::new();
             for operand in operands {

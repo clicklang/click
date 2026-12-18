@@ -3,7 +3,9 @@
 //! never opens a declaration or walks through a child.
 mod application;
 mod intern;
+mod machine;
 pub use application::TypeApplication;
+pub use machine::{MachineIntegerType, MachineIntegerWidth};
 mod datatype;
 pub use datatype::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
@@ -13,7 +15,7 @@ pub use names::TypeParameterName;
 mod domains;
 pub use domains::{KernelType, Sort};
 
-use super::{CallbackSignature, KernelFloatType, MachineIntegerType, ProgramType, SliceElement};
+use super::{CallbackSignature, KernelFloatType, ProgramType, SliceElement};
 
 /// A structural view, never a replacement for the original identity.
 /// In particular the source spelling of plain char lives on PointerArray.

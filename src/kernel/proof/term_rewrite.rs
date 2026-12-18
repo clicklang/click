@@ -527,10 +527,7 @@ pub(in crate::kernel) fn machine_literal_root(
     format: MachineIntegerType,
     bits: u128,
 ) -> KernelTerm {
-    KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-        format.format(),
-        bits,
-    ))
+    KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(format, bits))
 }
 
 /// The `uint8` cast of a condition, a `Bool` value's root, for tests.
@@ -2651,17 +2648,14 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
         ProgramValue::UInt64(_) => ProgramValue::uint64_literal(0),
         ProgramValue::Int128(_) => MachineIntegerType::Int128
             .constant_value(
-                crate::kernel::MachineIntegerConstant::from_signed(
-                    MachineIntegerType::Int128.format(),
-                    0,
-                )
-                .unwrap(),
+                crate::kernel::MachineIntegerConstant::from_signed(MachineIntegerType::Int128, 0)
+                    .unwrap(),
             )
             .unwrap(),
         ProgramValue::UInt128(_) => MachineIntegerType::UInt128
             .constant_value(
                 crate::kernel::MachineIntegerConstant::from_unsigned(
-                    MachineIntegerType::UInt128.format(),
+                    MachineIntegerType::UInt128,
                     0,
                 )
                 .unwrap(),
@@ -3537,7 +3531,7 @@ impl<'a> TermRewrite<'a> {
                 .known_value(&rewritten)
                 .and_then(|stored| {
                     let (format, word) = stored.written_integer_operand()?;
-                    (format.format().bits() == 32).then_some(*word.variable()?)
+                    (format.bits() == 32).then_some(*word.variable()?)
                 })
                 .filter(|stored| {
                     crate::kernel::is_load_variable(stored)
@@ -5399,7 +5393,7 @@ impl<'a> TermRewrite<'a> {
     // written key or descriptor on structural import.
     fn machine_argument_root(value: &ProgramValue) -> Option<(MachineIntegerType, &KernelTerm)> {
         let (format, root) = value.written_integer_root()?;
-        if format.format().bits() == 64
+        if format.bits() == 64
             && (matches!(
                 root.node(),
                 KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
@@ -8013,7 +8007,7 @@ impl<'a> TermRewrite<'a> {
         let preserve_written = roots.iter().any(|(_, preserve)| *preserve);
         let [Some(left), Some(right)] = roots.map(|(root, preserve)| {
             let rewritten = self.shared_machine_operand_with_match_policy(root, preserve)?;
-            if format.format().bits() == 32
+            if format.bits() == 32
                 && !preserve_written
                 && let Some((MachineIntegerType::UInt32, bits)) =
                     MachineOperandView::Shared(&rewritten).written_literal_bits()
@@ -9340,7 +9334,7 @@ fn integer_index_literal(value: MachineOperandView<'_>) -> Option<KernelTerm> {
     let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
         return None;
     };
-    MachineIntegerConstant::from_integer(destination.format(), literal)
+    MachineIntegerConstant::from_integer(destination, literal)
         .map(KernelMachineLiteral::constant_term)
 }
 

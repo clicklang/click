@@ -244,7 +244,7 @@ fn shared_operand_leaf_pairs_with_policy(
                 let child_policy = match policy {
                     P::MemoryState(frame) => P::MemoryState(
                         frame
-                            && af.format().bits() == 32
+                            && af.bits() == 32
                             && matches!(
                                 ao,
                                 crate::kernel::MachineBinaryOp::Add

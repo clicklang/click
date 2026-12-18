@@ -192,7 +192,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let native_endpoint = SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::checked_integer_literal(endpoint),
         );
-        let source_type = MachineIntegerType::of_format(endpoint.format());
+        let source_type = endpoint.format();
         let endpoint = endpoint.to_integer();
         let ordered = |endpoint: SyntaxTerm| {
             if plan.lower {

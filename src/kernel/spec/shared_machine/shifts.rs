@@ -66,7 +66,7 @@ fn rust_with_count(
     ) -> Option<PreparedExpression>,
 ) -> Option<PreparedExpression> {
     let (format, view) = left.machine()?;
-    let bits = format.format().bits();
+    let bits = format.bits();
     if bits > 64 {
         return None;
     }
@@ -145,12 +145,12 @@ impl ShiftOperands {
             retained_operand(right_format, right),
             count_format,
         )?;
-        let wide = format.format().bits() == 64;
+        let wide = format.bits() == 64;
         let program_count_before_widening = (format == MachineIntegerType::UInt64
-            && count_format.format().bits() == 32)
+            && count_format.bits() == 32)
             .then(|| (count_format, count.clone()));
-        if wide && count_format.format().bits() == 32 {
-            let target = if count_format.format().is_signed() {
+        if wide && count_format.bits() == 32 {
+            let target = if count_format.is_signed() {
                 MachineIntegerType::Int64
             } else {
                 MachineIntegerType::UInt64
@@ -158,7 +158,7 @@ impl ShiftOperands {
             count = convert(count_format, count, target)?;
             count_format = target;
         }
-        let word_count = if !wide && count_format.format().bits() == 64 {
+        let word_count = if !wide && count_format.bits() == 64 {
             convert(count_format, count.clone(), MachineIntegerType::UInt32)?
         } else {
             count.clone()
@@ -190,7 +190,7 @@ impl ShiftOperands {
         count: KernelTerm,
     ) -> Self {
         let left = retained_operand(format, left);
-        let (word_count, word_format) = if format.format().bits() == 32 {
+        let (word_count, word_format) = if format.bits() == 32 {
             (count.checking_low_word(), MachineIntegerType::UInt32)
         } else {
             (count.clone(), MachineIntegerType::UInt64)
@@ -223,8 +223,8 @@ impl ShiftOperands {
         if let Some(negative) = self.negative_count() {
             require_false(negative);
         }
-        require_false(self.count_too_large(count_width.unwrap_or(self.format.format().bits())));
-        if op == MachineBinaryOp::ShiftLeft && self.format.format().is_signed() {
+        require_false(self.count_too_large(count_width.unwrap_or(self.format.bits())));
+        if op == MachineBinaryOp::ShiftLeft && self.format.is_signed() {
             require_false(self.negative_left());
             domain.push(Proposition::condition_is(self.signed_result_fits(), true));
         }
@@ -260,7 +260,6 @@ impl ShiftOperands {
     pub(in crate::kernel) fn negative_count(&self) -> Option<StoredConditionTerm> {
         let (count_format, count) = self.checked_domain_count();
         count_format
-            .format()
             .is_signed()
             .then(|| Self::compare(count_format, count, CompareRelation::LessThan, 0))
     }
@@ -323,7 +322,7 @@ impl ShiftOperands {
             );
             if (relation == CompareRelation::GreaterEqual && remainder_within_width(bits))
                 || (self.format == MachineIntegerType::UInt64
-                    && count_format.format().is_signed()
+                    && count_format.is_signed()
                     && crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(
                         &Proposition::condition_is(condition.clone(), false),
                     ) == Some(true))
@@ -335,13 +334,9 @@ impl ShiftOperands {
         };
         (
             self.count_format
-                .format()
                 .is_signed()
                 .then(|| check(CompareRelation::LessThan, 0)),
-            check(
-                CompareRelation::GreaterEqual,
-                self.format.format().bits().into(),
-            ),
+            check(CompareRelation::GreaterEqual, self.format.bits().into()),
         )
     }
 
@@ -379,7 +374,7 @@ impl ShiftOperands {
     }
 
     pub(in crate::kernel) fn unsigned_count(&self) -> bool {
-        !self.count_format.format().is_signed()
+        !self.count_format.is_signed()
     }
 
     pub(in crate::kernel) fn signed_result_fits(&self) -> StoredConditionTerm {

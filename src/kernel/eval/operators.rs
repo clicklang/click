@@ -1330,7 +1330,7 @@ fn wide_multiply_paths<V>(
     let left = resolve_wide_product_operand(left, assumptions);
     let right = resolve_wide_product_operand(right, assumptions);
     let product = IntegerTerm::multiply(left, right);
-    let (min, max) = destination.format().bounds();
+    let (min, max) = destination.bounds();
     let mut paths = Vec::new();
     for (guard, equivalent) in [
         (
@@ -1458,7 +1458,7 @@ pub(super) fn matching_wide_integer_operands(
     (format, left): (MachineIntegerType, MachineOperandView<'_>),
     (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
 ) -> Option<(MachineIntegerType, [IntegerTerm; 2])> {
-    if format != right_format || format.format().bits() != 128 {
+    if format != right_format || format.bits() != 128 {
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
@@ -5776,7 +5776,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
     count_format: MachineIntegerType,
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
-    let wide = count_format.format().bits() == 64;
+    let wide = count_format.bits() == 64;
     // Both 32-bit comparisons use the signed literal. Wide counts keep
     // their own format until the valid branch narrows them.
     let limit_format = if wide {
@@ -5815,7 +5815,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
                 facts,
                 obligations,
                 assumptions,
-                !count_format.format().is_signed(),
+                !count_format.is_signed(),
             )
         },
     )
@@ -5903,7 +5903,7 @@ pub(super) fn signed_shift_fits_from_bounds(
     facts: &ExecutionFacts,
 ) -> bool {
     use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-    let bits = format.format().bits();
+    let bits = format.bits();
     let upper = left
         .written_literal()
         .and_then(|word| word.constant_at(format))
@@ -5938,10 +5938,10 @@ pub(super) fn signed_shift_fits_from_bounds(
     let Some((_, source, destination, operand)) = count.cast() else {
         return false;
     };
-    if destination.format().bits() != bits {
+    if destination.bits() != bits {
         return false;
     }
-    match (source.format().bits(), bits) {
+    match (source.bits(), bits) {
         (32, 64) => fits(source, operand),
         (64, 32) if unsigned_count => fits(UInt64, operand),
         (64, 32) => assumptions

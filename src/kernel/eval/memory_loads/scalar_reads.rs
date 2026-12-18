@@ -65,9 +65,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         else {
             return false;
         };
-        if format.format().bits() > 64
-            || LoadKind::of_type(format.program_type()) != Some(self.kind)
-        {
+        if format.bits() > 64 || LoadKind::of_type(format.program_type()) != Some(self.kind) {
             return false;
         }
         matches!(

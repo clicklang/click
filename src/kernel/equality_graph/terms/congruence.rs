@@ -342,7 +342,7 @@ impl TermClasses {
         crate::instrumentation::record_deterministic_work(1);
         *remaining = remaining.checked_sub(1)?;
         Some(match term.node() {
-            I::Machine(machine) if machine.ty().format().bits() == 32 => {
+            I::Machine(machine) if machine.ty().bits() == 32 => {
                 *observed = true;
                 self.intern_shared_machine(machine.arithmetic_root(), W::Bits32)
             }
@@ -1589,9 +1589,9 @@ impl TermClasses {
                     }
                     if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
                         .written_integer_operand()
-                        .filter(|(format, _)| matches!(format.format().bits(), 8 | 16 | 32 | 128))
+                        .filter(|(format, _)| matches!(format.bits(), 8 | 16 | 32 | 128))
                     {
-                        let width = match format.format().bits() {
+                        let width = match format.bits() {
                             8 => W::Bits8,
                             16 => W::Bits16,
                             32 => W::Bits32,
@@ -1704,7 +1704,7 @@ impl TermClasses {
         crate::instrumentation::record_deterministic_work(1);
         let (mask, sign) = representation::narrow_carrier_mask(destination)
             .expect("a narrow destination has a carrier mask");
-        let (node, word, word_format) = if source.format().bits() <= 32 {
+        let (node, word, word_format) = if source.bits() <= 32 {
             let node = self.intern_node(Node::Int32Unary(
                 Int32Unary::Cast(source, destination),
                 value,
@@ -1717,7 +1717,7 @@ impl TermClasses {
             // one, so a chain of `uint32` widenings adds no second widening
             // for the sibling relation to join through σ; its `int32`
             // widening otherwise.
-            let (word, word_format) = if source.format().bits() < 32 {
+            let (word, word_format) = if source.bits() < 32 {
                 let widening = |to| Node::Int32Unary(Int32Unary::Cast(source, to), value);
                 match (
                     self.nodes.get(&widening(MachineIntegerType::Int32)),
@@ -2250,7 +2250,7 @@ impl TermClasses {
         relation: CompareRelation,
         [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> W {
-        if relation == CompareRelation::Equal && format.format().bits() == 32 {
+        if relation == CompareRelation::Equal && format.bits() == 32 {
             match left.root_width().or_else(|| right.root_width()) {
                 Some(width @ (W::Bits8 | W::Bits16)) => width,
                 _ => W::Bits32,

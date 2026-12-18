@@ -173,7 +173,7 @@ pub(in crate::kernel::eval) fn retained_paths(
     let equal =
         |a, b| StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [a, b]);
     let zero_divisor = equal(right, zero_view);
-    if !format.format().is_signed() {
+    if !format.is_signed() {
         unsigned_requirement(
             &facts,
             zero_divisor,

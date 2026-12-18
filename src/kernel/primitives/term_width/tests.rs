@@ -548,7 +548,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             "{format:?}"
         );
         let unary = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, x(format));
-        if format.format().bits() > 64 {
+        if format.bits() > 64 {
             assert_eq!(
                 width(&unary),
                 Err(WidthMismatch {

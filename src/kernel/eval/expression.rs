@@ -16,7 +16,7 @@ fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Opti
     let format = KernelFloatType::from_program_type(target_type)?;
     let source = value.program_type();
     let (integer, operand) = value.written_integer_operand()?;
-    if integer.format().bits() > 64 {
+    if integer.bits() > 64 {
         return None;
     }
     if operand.written_literal_bits().is_some()
@@ -303,15 +303,15 @@ pub(in crate::kernel) fn promote_program_path_root(
     destination: MachineIntegerType,
 ) -> Option<KernelTerm> {
     let value = value.numeric_value();
-    let to = destination.format();
     if matches!(value, ProgramValue::Bool(_)) {
-        if !matches!(to.bits(), 32 | 64) {
+        if !matches!(destination.bits(), 32 | 64) {
             return None;
         }
     } else {
         let (source, _) = value.written_integer_operand()?;
-        let from = source.format();
-        if from.bits() > 64 || !(to.contains(from) || (!to.is_signed() && from.bits() <= to.bits()))
+        if source.bits() > 64
+            || !(destination.contains(source)
+                || (!destination.is_signed() && source.bits() <= destination.bits()))
         {
             return None;
         }
@@ -338,9 +338,10 @@ fn convert_program_integer(
 ) -> Option<ProgramValue> {
     let source = MachineIntegerType::from_program_type(value.program_type())?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    let (from, to) = (source.format(), destination.format());
-    let sign_cast = from.bits() == 32 && to.bits() == 32;
-    if !to.contains(from) && (to.bits() < 32 || (to.is_signed() && !sign_cast)) {
+    let sign_cast = source.bits() == 32 && destination.bits() == 32;
+    if !destination.contains(source)
+        && (destination.bits() < 32 || (destination.is_signed() && !sign_cast))
+    {
         return narrow_integer(value, target, conversion, obligations, assumptions);
     }
     checked_c_integer_value(&value, source, destination)
@@ -459,7 +460,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
                 source,
                 crate::kernel::spec::program_value_bitvector_input(&value)?,
             )?);
-            let (min, max) = destination.format().bounds();
+            let (min, max) = destination.bounds();
             use crate::kernel::IntegerComparisonOperator::{GreaterEqual, LessEqual};
             for (operator, limit, context) in [
                 (GreaterEqual, min, "signed narrowing lower bound"),
@@ -728,7 +729,7 @@ fn narrow_integer(
         // context-dependent choice of representation here.
         _ if !checked => finish(),
         _ => {
-            if matches!(operand, MachineOperandView::Shared(_)) && source.format().bits() > 32 {
+            if matches!(operand, MachineOperandView::Shared(_)) && source.bits() > 32 {
                 return None;
             }
             let (bounds, _) =
@@ -781,7 +782,7 @@ fn checked_narrowing_identity_readings(
 
     let (source_type, operand) = source.numeric_value().written_integer_root()?;
     let (carrier, converted) = converted.written_integer_root()?;
-    if carrier.format().bits() >= 32 {
+    if carrier.bits() >= 32 {
         return None;
     }
     let (MachineCastSpelling::Generic, cast_source, destination, value) =
@@ -802,10 +803,10 @@ fn checked_narrowing_identity_readings(
         crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
         true,
     )];
-    if source_type.format().bits() <= 32 {
+    if source_type.bits() <= 32 {
         // Each narrow operand is sign or zero extended at its own type.
         let word = |ty: MachineIntegerType, root: &KernelTerm| {
-            if ty.format().bits() < 32 {
+            if ty.bits() < 32 {
                 KernelTerm::machine_cast_folded(
                     MachineCastSpelling::Generic,
                     ty,
@@ -2247,7 +2248,7 @@ pub(super) fn evaluate_cast_value_paths(
                     && value
                         .written_integer_operand()
                         .is_some_and(|(format, bits)| {
-                            format.format().bits() == 64
+                            format.bits() == 64
                                 && !lp64_cast_is_null(
                                     bits,
                                     &effective_assumptions,
@@ -3970,7 +3971,7 @@ fn record_call_output_read(
     if operand.read_kind().is_some() && operand.same_predicate_operand(read) {
         return;
     }
-    let comparison = if format.format().bits() == 128 {
+    let comparison = if format.bits() == 128 {
         let Some((_, [read, selected])) =
             super::operators::matching_wide_integer_operands((format, read), (carrier, operand))
         else {

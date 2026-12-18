@@ -89,26 +89,29 @@ pub(crate) fn lower(
     policy: ConversionPolicy,
 ) -> Conversion {
     use ConversionLowering as L;
-    let (from, to) = (source.format(), destination.format());
     let lowering = if source == destination {
         L::Identity
-    } else if from.bits() == 128 || to.bits() == 128 || to.bits() < 32 || from.bits() < 32 {
+    } else if source.bits() == 128
+        || destination.bits() == 128
+        || destination.bits() < 32
+        || source.bits() < 32
+    {
         L::Cast
-    } else if to.bits() == 32 {
-        match from.bits() {
+    } else if destination.bits() == 32 {
+        match source.bits() {
             64 => L::LowWord,
             32 => L::SignCast,
             _ => L::Cast,
         }
-    } else if from.bits() == 64 {
+    } else if source.bits() == 64 {
         L::Reinterpret64
     } else {
         L::Extend64
     };
     let owes_range = policy == ConversionPolicy::Checked
-        && !to.contains(from)
+        && !destination.contains(source)
         && lowering != L::SignCast
-        && (to.is_signed() || (to.bits() < 32 && from.bits() <= 64));
+        && (destination.is_signed() || (destination.bits() < 32 && source.bits() <= 64));
     Conversion {
         lowering,
         owes_range,
@@ -193,17 +196,12 @@ pub(crate) fn extension_encoding(
     {
         return None;
     }
-    Some(
-        match (
-            source.format().is_signed(),
-            destination.format().is_signed(),
-        ) {
-            (true, true) => E::Int64From32,
-            (false, true) => E::Int64FromUInt32,
-            (true, false) => E::UInt64FromInt32,
-            (false, false) => E::UInt64From32,
-        },
-    )
+    Some(match (source.is_signed(), destination.is_signed()) {
+        (true, true) => E::Int64From32,
+        (false, true) => E::Int64FromUInt32,
+        (true, false) => E::UInt64FromInt32,
+        (false, false) => E::UInt64From32,
+    })
 }
 
 /// Whether rule W reads a typed extension node with `encoding`, from
@@ -219,7 +217,7 @@ pub(crate) fn reads_as_operand(
     matches!(
         encoding,
         E::Int64From32 | E::Int64FromUInt32 | E::UInt64From32
-    ) && destination.format().contains(source.format())
+    ) && destination.contains(source)
 }
 
 /// The shared modular conversion of an evaluated, typed machine value to
@@ -258,12 +256,12 @@ pub(crate) fn convert_value(
         return crate::kernel::wrap_machine_root(destination, &root);
     }
     let (source, root) = value.written_integer_root()?;
-    let wide = source.format().bits() == 128 || destination.format().bits() == 128;
+    let wide = source.bits() == 128 || destination.bits() == 128;
     if wide && !MachineOperandView::Shared(root).accepts_cast_operand(source) {
         return None;
     }
     if let Some(constant) = source.constant_from_value(&value) {
-        return destination.constant_value(constant.convert_modulo(destination.format()));
+        return destination.constant_value(constant.convert_modulo(destination));
     }
     if source == destination {
         return Some(value);
@@ -393,7 +391,7 @@ pub fn widened_narrow_word(
         return None;
     };
     let view = machine.operand_view();
-    match machine.ty().format().bits() {
+    match machine.ty().bits() {
         16 | 32 => Some(match view.cast() {
             Some((E::Generic, source, destination, operand))
                 if crate::kernel::is_narrow_widening32(source, destination) =>
@@ -425,7 +423,7 @@ pub fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) -> bool {
     else {
         return false;
     };
-    let (source, destination) = (operand.ty().format(), machine.ty().format());
+    let (source, destination) = (operand.ty(), machine.ty());
     if source.bits() >= 32 || destination == source || !destination.contains(source) {
         return false;
     }
@@ -440,7 +438,7 @@ pub fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) -> bool {
 pub fn cast(
     observed: &IntegerTerm,
     original: &IntegerTerm,
-) -> Option<crate::kernel::primitives::MachineIntegerFormat> {
+) -> Option<crate::kernel::primitives::MachineIntegerType> {
     cast_through_readings(observed, original)
         .or_else(|| cast_of_written_sign_cast(observed, original))
 }
@@ -454,7 +452,7 @@ pub fn cast(
 fn cast_of_written_sign_cast(
     observed: &IntegerTerm,
     original: &IntegerTerm,
-) -> Option<crate::kernel::primitives::MachineIntegerFormat> {
+) -> Option<crate::kernel::primitives::MachineIntegerType> {
     let (IntegerTerm::Machine(machine), IntegerTerm::Machine(written)) =
         (observed.value_read(), original)
     else {
@@ -462,8 +460,8 @@ fn cast_of_written_sign_cast(
     };
     let (encoding, source, destination, _) = written.operand_view().cast()?;
     if encoding != MachineCastSpelling::Generic
-        || source.format().bits() != 32
-        || destination.format().bits() != 32
+        || source.bits() != 32
+        || destination.bits() != 32
         || source == destination
     {
         return None;
@@ -482,26 +480,23 @@ fn cast_of_written_sign_cast(
             source,
             destination,
             operand,
-        } if source.format().bits() == 32
-            && destination.format().bits() == 32
-            && source != destination =>
-        {
+        } if source.bits() == 32 && destination.bits() == 32 && source != destination => {
             matches_kernel(machine, operand)
         }
         _ => exact,
     };
-    (exact || numeric).then(|| machine.ty().format())
+    (exact || numeric).then(|| machine.ty())
 }
 
 fn cast_through_readings(
     observed: &IntegerTerm,
     original: &IntegerTerm,
-) -> Option<crate::kernel::primitives::MachineIntegerFormat> {
+) -> Option<crate::kernel::primitives::MachineIntegerType> {
     if narrow_widening(observed, original) {
         let IntegerTerm::Machine(machine) = observed else {
             unreachable!("a widening observes a machine value");
         };
-        return Some(machine.ty().format());
+        return Some(machine.ty());
     }
     // Each side is read through its value relations (rule W): an
     // observation of σ is its operand read at the observation's format.
@@ -519,8 +514,8 @@ fn cast_through_readings(
     if let Some((MachineCastSpelling::Generic, through, destination, inner)) =
         machine.operand_view().cast()
         && destination == machine.ty()
-        && through.format().bits() <= 32
-        && through.format().contains(destination.format())
+        && through.bits() <= 32
+        && through.contains(destination)
         && let Some(peeled) = inner.observe(machine.ty())
         && let Some(format) = cast(&peeled, original)
     {
@@ -562,8 +557,8 @@ fn masked_narrowing(
 ) -> bool {
     use crate::kernel::MachineBinaryOp;
     if operand.ty() != MachineIntegerType::UInt32
-        || machine.ty().format().bits() >= 32
-        || machine.ty().format().is_signed()
+        || machine.ty().bits() >= 32
+        || machine.ty().is_signed()
     {
         return false;
     }
@@ -572,10 +567,10 @@ fn masked_narrowing(
     else {
         return false;
     };
-    if format.format().bits() != 32 {
+    if format.bits() != 32 {
         return false;
     }
-    let mask = (1u32 << machine.ty().format().bits()) - 1;
+    let mask = (1u32 << machine.ty().bits()) - 1;
     let is_mask = |bits: crate::kernel::MachineOperandView<'_>| bits.written_word32() == Some(mask);
     let source = operand.operand_view().retain(MachineIntegerType::Int32);
     (is_mask(right) && left.retain(MachineIntegerType::Int32) == source)
@@ -585,7 +580,7 @@ fn masked_narrowing(
 fn cast_operand_identity(
     machine: &crate::kernel::SharedMachineIntegerTerm,
     operand: &crate::kernel::SharedMachineIntegerTerm,
-) -> Option<crate::kernel::MachineIntegerFormat> {
+) -> Option<crate::kernel::MachineIntegerType> {
     use crate::kernel::{KernelTermNode as N, MachineBinaryOp, MachineCastSpelling as E};
     let (source, destination) = (operand.ty(), machine.ty());
     if !operand.operand_view().accepts_cast_operand(source) {
@@ -619,30 +614,30 @@ fn cast_operand_identity(
         || sign_word(&converted).is_some_and(|word| matches_kernel(machine, &word))
         || same_literal(&converted)
     {
-        return Some(destination.format());
+        return Some(destination);
     }
-    if destination.format().bits() < 32 {
-        let low_word = match source.format().bits() {
+    if destination.bits() < 32 {
+        let low_word = match source.bits() {
             32 => Some(term.clone()),
             64 => Some(term.checking_low_word()),
             _ => None,
         };
         if low_word.is_some_and(|word| matches_kernel(machine, &word)) {
-            return Some(destination.format());
+            return Some(destination);
         }
     }
-    let promoted_unsigned = source.format().bits() < 32
-        && !source.format().is_signed()
-        && destination.format().bits() == 32
+    let promoted_unsigned = source.bits() < 32
+        && !source.is_signed()
+        && destination.bits() == 32
         && operand
             .operand_view()
             .binary()
             .is_some_and(|(format, op, children)| {
-                format.format().bits() == 32
+                format.bits() == 32
                     && op == MachineBinaryOp::BitwiseAnd
-                    && children.into_iter().any(|child| {
-                        child.written_word32() == Some((1u32 << source.format().bits()) - 1)
-                    })
+                    && children
+                        .into_iter()
+                        .any(|child| child.written_word32() == Some((1u32 << source.bits()) - 1))
             });
     if (representation::has_legacy_conversions(source)
         && representation::has_legacy_conversions(destination))
@@ -653,10 +648,10 @@ fn cast_operand_identity(
             || sign_word(&converted).is_some_and(|word| matches_kernel(machine, &word))
             || same_literal(&converted)
         {
-            return Some(destination.format());
+            return Some(destination);
         }
     }
-    masked_narrowing(machine, operand).then_some(destination.format())
+    masked_narrowing(machine, operand).then_some(destination)
 }
 
 #[cfg(test)]
@@ -842,11 +837,7 @@ mod shared_operand_tests {
                     MachineIntegerType::Int64 | MachineIntegerType::Int128 => source,
                     _ => destination,
                 };
-                assert_eq!(
-                    result,
-                    Some(reading.format()),
-                    "{source:?} to {destination:?}"
-                );
+                assert_eq!(result, Some(reading), "{source:?} to {destination:?}");
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -887,7 +878,7 @@ mod shared_operand_tests {
             "building the observation"
         );
         for (producer, result) in [
-            (root.clone(), Some(target.format())),
+            (root.clone(), Some(target)),
             (call("cast_read", true), None),
             (call("another_read", false), None),
         ] {
@@ -919,12 +910,12 @@ mod shared_operand_tests {
             let binary =
                 |op, left, right| KernelTerm::machine_binary_shared(source, op, [left, right]);
             let mut operands = vec![(variable.clone(), None)];
-            let (min, max) = source.format().bounds();
+            let (min, max) = source.bounds();
             for n in [0.into(), 1.into(), min, max] {
-                let value = MachineIntegerConstant::from_integer(source.format(), &n).unwrap();
+                let value = MachineIntegerConstant::from_integer(source, &n).unwrap();
                 operands.push((literal(value.bits()), Some(value)));
             }
-            if source.format().bits() < 128 {
+            if source.bits() < 128 {
                 for op in [Add, Subtract, Multiply] {
                     for n in [0, 1, 7] {
                         operands.push((binary(op, variable.clone(), literal(n)), None));
@@ -944,7 +935,7 @@ mod shared_operand_tests {
                     let expected = if source == destination {
                         root.clone()
                     } else if let Some(value) = constant {
-                        let bits = value.convert_modulo(destination.format()).bits();
+                        let bits = value.convert_modulo(destination).bits();
                         t::machine_literal(destination, bits)
                     } else {
                         let encoding = match (source, destination) {

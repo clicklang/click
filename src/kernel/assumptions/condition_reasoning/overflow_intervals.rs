@@ -56,8 +56,8 @@ impl PureFactContext {
         index: MachineOperandView<'_>,
     ) -> Option<(i64, i64)> {
         if let Some((_, source, MachineIntegerType::UInt64, word)) = index.cast()
-            && !source.format().is_signed()
-            && source.format().bits() <= 32
+            && !source.is_signed()
+            && source.bits() <= 32
         {
             return Some(self.widened_unsigned_interval(word, |_, _| {}));
         }
@@ -631,7 +631,7 @@ impl PureFactContext {
             let (format, MachineBinaryOp::BitwiseAnd, [a, b]) = term.binary()? else {
                 return None;
             };
-            if format.format().bits() != 32 {
+            if format.bits() != 32 {
                 return None;
             }
             let mask = a.word32_constant().or_else(|| b.word32_constant())?;
@@ -673,10 +673,10 @@ impl PureFactContext {
         // The `uint32` widening of an unsigned 8- or 16-bit value is in its
         // source's range (the format's own range, no fact read).
         if let Some((MachineCastSpelling::Generic, source, _, _)) = term.cast()
-            && source.format().bits() < 32
-            && !source.format().is_signed()
+            && source.bits() < 32
+            && !source.is_signed()
         {
-            range.1 = i64::try_from(source.format().bounds().1).unwrap_or(range.1);
+            range.1 = i64::try_from(source.bounds().1).unwrap_or(range.1);
         }
         if let Some((lo, hi)) = self.indexed_constant_interval_view(term, true) {
             source(term, true);
@@ -703,7 +703,7 @@ impl PureFactContext {
         let (E::Generic, source, MachineIntegerType::UInt32, value) = term.cast()? else {
             return None;
         };
-        if source.format().bits() >= 32 {
+        if source.bits() >= 32 {
             return None;
         }
         let root = match value {
@@ -1000,7 +1000,7 @@ impl PureFactContext {
             return (lower <= upper).then_some((lower, upper));
         }
         if let Some((format, op, [left, right])) = term.binary()
-            && format.format().bits() == 32
+            && format.bits() == 32
         {
             if matches!(op, Op::Add | Op::Subtract | Op::Multiply) {
                 return self.signed_interval_from_operands_view(term);
@@ -1032,7 +1032,7 @@ impl PureFactContext {
                 return (lo <= hi).then_some((lo, hi));
             }
             if crate::kernel::primitives::is_narrow_widening32(source, destination) {
-                let (min, max) = source.format().bounds();
+                let (min, max) = source.bounds();
                 let (lo, hi) = (
                     lower.max(i64::try_from(min).expect("narrow bound")),
                     upper.min(i64::try_from(max).expect("narrow bound")),
@@ -1086,7 +1086,7 @@ impl PureFactContext {
     fn integer_interval_from_operands(&self, term: MachineOperandView<'_>) -> Option<(i128, i128)> {
         use crate::kernel::MachineBinaryOp as Op;
         let (format, op, [left, right]) = term.binary()?;
-        if format.format().bits() != 32 || !matches!(op, Op::Add | Op::Subtract | Op::Multiply) {
+        if format.bits() != 32 || !matches!(op, Op::Add | Op::Subtract | Op::Multiply) {
             return None;
         }
         let (a, b) = self.signed_interval_view(left)?;

@@ -629,7 +629,7 @@ mod tests {
                 crate::kernel::test_terms::machine_variable(format, Variable(994006)),
             )
             .unwrap();
-            let source = if format.format().bits() == 32 {
+            let source = if format.bits() == 32 {
                 AddressOffset::int32_scaled(value.clone(), 4)
             } else {
                 AddressOffset::int64_scaled(value.clone(), 8, false)

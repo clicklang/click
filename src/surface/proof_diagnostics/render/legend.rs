@@ -271,7 +271,7 @@ impl MemoryStateLabels {
         };
         // A scalar substitution spells its replacement as a word even at a
         // narrow observation type. Other transforms display the carrier.
-        if operation == "substitute scalar variable" || matches!(format.format().bits(), 32 | 64) {
+        if operation == "substitute scalar variable" || matches!(format.bits(), 32 | 64) {
             self.legend_word(word)
         } else {
             self.render_legend_value(|renderer| {
@@ -287,7 +287,7 @@ impl MemoryStateLabels {
         if let ProgramValue::Pointer(pointer) = value {
             self.pointer_value_name(pointer.address())
         } else if let Some((format, word)) = value.written_integer_operand()
-            && matches!(format.format().bits(), 32 | 64)
+            && matches!(format.bits(), 32 | 64)
         {
             self.legend_word(word)
         } else {
@@ -432,7 +432,7 @@ impl MemoryStateLabels {
             MemoryDerivation::Store { pointer, value, .. } => {
                 let address = self.pointer_value_name(pointer);
                 let value = match value.value().written_machine() {
-                    Some((format, word)) if matches!(format.format().bits(), 32 | 64) => {
+                    Some((format, word)) if matches!(format.bits(), 32 | 64) => {
                         self.legend_word(word)
                     }
                     Some((format, word)) => self.render_legend_value(|renderer| {

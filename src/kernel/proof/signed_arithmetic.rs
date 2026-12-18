@@ -216,7 +216,7 @@ pub(crate) fn narrowed_word_cast(
     source: crate::kernel::MachineIntegerType,
     destination: crate::kernel::MachineIntegerType,
 ) -> bool {
-    source.format().bits() <= 32
+    source.bits() <= 32
         && crate::kernel::assumptions::narrowed_cast_identity(
             crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
                 source, 0,

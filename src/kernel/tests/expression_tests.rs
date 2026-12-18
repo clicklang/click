@@ -1546,7 +1546,7 @@ fn integer_truthiness_keeps_the_selected_read_and_folds_literal_zeros() {
         Ty::Int32,
         Ty::UInt32,
     ] {
-        for bits in [0, 1, format.format().mask()] {
+        for bits in [0, 1, format.mask()] {
             let value = machine_value(format, machine_literal(format, bits));
             let test = StoredConditionTerm::nonzero_test(&value).unwrap();
             assert_eq!(
@@ -4621,7 +4621,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             let ty = MachineIntegerType::from_program_type(target).unwrap();
             let expected = ty
                 .constant_value(
-                    MachineIntegerConstant::from_unsigned(ty.format(), u128::from(flag)).unwrap(),
+                    MachineIntegerConstant::from_unsigned(ty, u128::from(flag)).unwrap(),
                 )
                 .unwrap();
             assert_eq!(actual, ExpressionOutcome::Value(expected));

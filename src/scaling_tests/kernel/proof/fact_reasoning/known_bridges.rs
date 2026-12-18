@@ -125,7 +125,7 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
     };
     let constant_word = |ty: MachineIntegerType, value: &BigInt| {
         let value = i128::try_from(value).unwrap();
-        Some(machine_literal(ty, value as u128 & ty.format().mask()))
+        Some(machine_literal(ty, value as u128 & ty.mask()))
     };
     for (signed, unsigned) in [
         (MachineIntegerType::Int32, MachineIntegerType::UInt32),
@@ -134,8 +134,8 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
         let _session = VerificationSession::enter();
         let count = machine_variable(unsigned, Variable(995760));
         let other = machine_variable(unsigned, Variable(995761));
-        let width = unsigned.format().bits();
-        let maximum = signed.format().bounds().1;
+        let width = unsigned.bits();
+        let maximum = signed.bounds().1;
         let observe =
             |ty, op, left, right| integer_observation(ty, binary(ty, op, left, right)).unwrap();
         let masked = observe(

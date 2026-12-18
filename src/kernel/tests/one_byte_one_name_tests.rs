@@ -28,7 +28,7 @@ fn signed_byte(unsigned: &KernelTerm) -> KernelTerm {
 }
 
 fn constant(format: MachineIntegerType, value: i64) -> KernelTerm {
-    let bits = format.format().bits();
+    let bits = format.bits();
     machine_literal(format, value as u128 & ((1u128 << bits) - 1))
 }
 

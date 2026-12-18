@@ -4932,7 +4932,7 @@ pub(super) fn is_requirement_literal(
     format: MachineIntegerType,
     word: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
-    format.format().bits() <= 64
+    format.bits() <= 64
         && matches!(
             word.written_input_view().written_literal_bits(),
             Some((

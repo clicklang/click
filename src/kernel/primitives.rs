@@ -9,7 +9,7 @@ use super::reasoning::{
 };
 pub use super::types::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, KernelType,
-    Sort, TypeApplication, TypeParameterName,
+    MachineIntegerType, MachineIntegerWidth, Sort, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -120,7 +120,7 @@ impl WrittenMachineLeaf {
             WrittenMachineLeaf::Variable(variable) => {
                 f.debug_tuple("Variable").field(&variable).finish()
             }
-            WrittenMachineLeaf::Literal(format, bits) if bits > format.format().mask() => f
+            WrittenMachineLeaf::Literal(format, bits) if bits > format.mask() => f
                 .debug_struct("Constant")
                 .field("format", &format)
                 .field("bits", &bits)
@@ -142,10 +142,7 @@ impl WrittenMachineLeaf {
                 .finish(),
             WrittenMachineLeaf::Literal(format, bits) => f
                 .debug_tuple("MachineIntegerConstant")
-                .field(&MachineIntegerConstant::from_term_bits(
-                    format.format(),
-                    bits,
-                ))
+                .field(&MachineIntegerConstant::from_term_bits(format, bits))
                 .finish(),
         }
     }
@@ -346,9 +343,7 @@ mod machine_integer;
 pub use machine_integer::WrittenMachineRead;
 pub use machine_integer::is_narrow_widening32;
 pub(crate) use machine_integer::is_sign_cast32;
-pub use machine_integer::{
-    MachineIntegerConstant, MachineIntegerDivisionError, MachineIntegerFormat, MachineIntegerWidth,
-};
+pub use machine_integer::{MachineIntegerConstant, MachineIntegerDivisionError};
 mod remainder_rules;
 mod wide_order_guards;
 pub use integer::{
@@ -359,13 +354,13 @@ pub use integer::{
 pub use integer::{
     MachineCallWords, MachineOperandView, WrittenMachineLeaf, machine_operand_syntax_cmp,
 };
-pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 pub(crate) use integer::{
     PureApplicationIdentity, clear_shared_machine_variable_cache,
     shared_condition_operand_leaf_pairs, shared_machine_conversion_leaves,
     shared_machine_read_leaves, shared_machine_read_uses, shared_machine_syntax_equal,
     shared_machine_syntax_variables, shared_operand_leaf_pairs, shared_state_read_pairs,
 };
+pub use integer::{SharedMachineIntegerTerm, SignedDefinedWidth};
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
 mod cell_store;
@@ -8262,7 +8257,7 @@ impl UndefinedBehavior {
             }
             Self::SignedDivisionOverflow(format) => format!(
                 "signed overflow (the minimum signed {}-bit value divided by -1 overflows division and remainder)",
-                format.format().bits(),
+                format.bits(),
             ),
             Self::PointerArithmetic => "pointer arithmetic left the pointed-to object".to_string(),
             Self::SubobjectAccess { .. } => {

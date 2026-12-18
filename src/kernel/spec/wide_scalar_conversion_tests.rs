@@ -16,7 +16,7 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
             .observe(MachineIntegerType::Int128)
             .unwrap(),
     );
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     let bounds = [
         crate::kernel::IntegerComparisonOperator::GreaterEqual
             .condition(product.clone(), IntegerTerm::constant(min)),
@@ -103,7 +103,7 @@ fn wide_scalar_integer_conversion_checks_bounds_and_keeps_symbolic_obligations()
                 &mut SpecEvaluation::logical(&mut ExecutionBudget::default()),
             )
         };
-        let (min, max) = destination.format().bounds();
+        let (min, max) = destination.bounds();
         for integer in [min.clone(), max.clone()] {
             let paths = convert(IntegerTerm::constant(integer.clone())).unwrap();
             assert_eq!(paths.len(), 1);
