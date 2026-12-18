@@ -339,7 +339,12 @@ struct OutcomeSplit {
 }
 
 impl OutcomeBlock<'_, '_> {
-    fn classify(&self, step: &DeferredPostExecutionTactic) -> Result<PartitionStep, ClickError> {
+    fn classify(
+        &self,
+        step: &DeferredPostExecutionTactic,
+        scope: &Option<usize>,
+        has_prefix: bool,
+    ) -> Result<PartitionStep, ClickError> {
         check_verification_deadline()?;
         let partitioner = &self.partitioner;
         Ok(match &step.tactic {
@@ -350,19 +355,31 @@ impl OutcomeBlock<'_, '_> {
             | PostExecutionTactic::Match {
                 exclusions: None, ..
             } => {
-                // Complementary logical arms need no exhaustiveness proof.
-                let complementary = matches!(
-                    step.tactic,
-                    PostExecutionTactic::If {
-                        disjunction: false,
-                        execution_route: None,
+                // While routing a shared block, leave written haves to the
+                // ordered checker. They may use facts exported by an earlier
+                // join that are not available in this partition context.
+                // Only a disjunction missing its coverage needs the prefix.
+                let needs_prefix = if !partitioner.joining {
+                    true
+                } else if has_prefix
+                    && let PostExecutionTactic::If {
+                        disjunction: true,
+                        condition,
                         ..
-                    }
-                );
+                    } = &step.tactic
+                {
+                    let bindings = self
+                        .evidence
+                        .bindings_at(*scope, step.lexical_bindings.as_ref());
+                    let goal = (partitioner.lower)(condition, self.facts, bindings)?;
+                    !self.authority.contains_top_level(&goal)
+                } else {
+                    false
+                };
                 PartitionStep::Fork {
                     shared: partitioner.joining
                         && step.source_index < SYNTHETIC_CASES_SOURCE_INDEX_BASE,
-                    needs_prefix: !partitioner.joining || !complementary,
+                    needs_prefix,
                 }
             }
             _ => PartitionStep::Skip,
@@ -517,6 +534,7 @@ fn partition_outcome_block(
     let checked = interpret_partition_sequence(
         cursor,
         &mut block,
+        DeferredPostExecutionTactic::scope_body,
         OutcomeBlock::classify,
         OutcomeBlock::join,
         |block, step, scope, prefix, parent| block.fork(step, scope, prefix, parent),

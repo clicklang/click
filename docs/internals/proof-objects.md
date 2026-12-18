@@ -487,14 +487,17 @@ the outcome checker at its own source position. The next goal-directed
 step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
 
-Inside a returned `with` block, `if`, `cases` and `match` use the same arm
-interpreter even when every step is propositional. The sequence frame
-identifies an embedded scope. Its splits see the resources exposed by
-opening the scope. This also works when the block starts during execution
-and a step inside it returns. A local split contributes one inline certificate, including
-any proof of an `ensuring` fact before or after a resource operation.
-Only continuing arms check resource restoration and contribute facts to
-the join. The enclosing scope still checks its own restoration on exit.
+A returned `with` is a lexical scope. During partitioning, the sequence
+stack enters its body without introducing a new goal. A nested `finish()`
+therefore leaves the same join it would outside the scope. During checking,
+the stack runs the restoration when the scope ends. A departing path inherits
+the checked prefix and the restoration for each open resource, then unwinds
+those scopes from innermost to outermost. Only continuing arms contribute
+facts to the join.
+
+A `have` between two splits can depend on facts established at the first
+join. When the second split already has coverage, leave that proof for the
+ordered checker, which sees those facts.
 
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,

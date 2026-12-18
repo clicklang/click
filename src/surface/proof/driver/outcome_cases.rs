@@ -611,7 +611,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             .checked_joins
                             .insert(*site, selector.clone());
                     }
-                    if !prefix.steps.is_empty() {
+                    for (site, template) in prefix.opened.iter() {
+                        evidence
+                            .branch_decisions
+                            .opened_scopes
+                            .insert(*site, template.clone());
+                    }
+                    if !prefix.steps.is_empty() || !prefix.opened.is_empty() {
                         departures_to_advance.push((
                             i,
                             path_index,

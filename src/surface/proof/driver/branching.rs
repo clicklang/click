@@ -690,7 +690,8 @@ pub(in crate::surface::proof) enum PartitionStep {
 pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D, E>(
     cursor: SequenceStack<'a, T, C, ()>,
     domain: &mut D,
-    classify: impl Fn(&D, &'a T) -> Result<PartitionStep, ClickError>,
+    scope_body: impl Fn(&'a T) -> Option<(&'a [T], &'a T)>,
+    classify: impl Fn(&D, &'a T, &C, bool) -> Result<PartitionStep, ClickError>,
     mut join: impl FnMut(&mut D, E) -> Result<(), ClickError>,
     mut fork: impl FnMut(
         &mut D,
@@ -717,7 +718,11 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                 }
                 _ => unreachable!("partitions have no interface or restoration steps"),
             };
-            match classify(domain, step)? {
+            if let Some((body, _)) = scope_body(step) {
+                cursor.enter(body, scope, None, None);
+                return Ok(ArmResult::continuing(Some(cursor), last));
+            }
+            match classify(domain, step, &scope, !prefix.is_empty())? {
                 PartitionStep::Skip => {}
                 PartitionStep::Defer => prefix.push((scope, step)),
                 PartitionStep::Finish => {
@@ -757,9 +762,10 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
 /// Drive a single arm with the same interface dispatch as a suspended
 /// sequence. Hand the checked goal back at the next outcome operation or
 /// at the join. A terminal child prevents even opening the next goal.
-pub(in crate::surface::proof) fn interpret_block<T, S, G>(
+pub(in crate::surface::proof) fn interpret_block<'a, T, S, G>(
     state: S,
-    steps: &[T],
+    steps: &'a [T],
+    scope_body: impl Fn(&'a T) -> Option<(&'a [T], &'a T)>,
     mut check: impl FnMut(&mut S, &mut Option<G>, &T) -> Result<bool, ClickError>,
     mut advance: impl FnMut(S, Option<G>, Option<&T>) -> Result<ArmResult<S, ()>, ClickError>,
 ) -> Result<ArmResult<S, ()>, ClickError> {
@@ -773,14 +779,22 @@ pub(in crate::surface::proof) fn interpret_block<T, S, G>(
             stack
                 .next_with_interface(|_, step| check(state, &mut goal, step))
                 .transpose()
-                .map(|event| (event, goal))
+                .map(|event| {
+                    if let Ok(SequenceEvent::Step(step, _, _)) = &event
+                        && let Some((body, close)) = scope_body(step)
+                    {
+                        stack.open(Some(body), (), close);
+                    }
+                    (event, goal)
+                })
         },
         |state, (), (event, goal)| {
             let step = match event? {
                 SequenceEvent::Step(step, _, _) => Some(step),
                 SequenceEvent::End((), _) => None,
-                SequenceEvent::Restore(..) | SequenceEvent::Interface(..) => {
-                    unreachable!("the block has no registered exits")
+                SequenceEvent::Restore(step, _) => Some(step),
+                SequenceEvent::Interface(..) => {
+                    unreachable!("the block has no registered interface")
                 }
             };
             advance(state, goal, step)
@@ -965,6 +979,7 @@ mod tests {
         let result = interpret_block(
             (),
             &[1, 2, 3, 4, 5],
+            |_| None,
             |_, active, &step| {
                 checked.push(step);
                 if step % 2 == 0 {
@@ -1147,7 +1162,8 @@ mod tests {
         let result = interpret_partition_sequence(
             stack,
             &mut joins,
-            |_, &step| {
+            |_| None,
+            |_, &step, _, _| {
                 Ok(match step {
                     0 => PartitionStep::Defer,
                     1..=3 => PartitionStep::Fork {
@@ -1183,7 +1199,8 @@ mod tests {
         let result = interpret_partition_sequence(
             stack,
             &mut (),
-            |_, &step| {
+            |_| None,
+            |_, &step, _, _| {
                 Ok(match step {
                     0 => PartitionStep::Finish,
                     1 => PartitionStep::Defer,

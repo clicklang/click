@@ -187,9 +187,6 @@ pub(in crate::surface) struct ClaimProofResult {
 struct ReturnFrame {
     depth: usize,
     scope: Option<PersistentBinderMap<SyntaxTerm>>,
-    // An embedded with opens its resources during interpretation. Its
-    // splits must join on that state, not select a precomputed path.
-    embedded: bool,
 }
 
 type ReturnSequence<'a> =
@@ -604,6 +601,8 @@ struct ReturnCursor<'r> {
 /// takes a private exit inherits precisely the prefix it passed through.
 #[derive(Clone, Default)]
 pub(in crate::surface::proof) struct ReturnPrefix<'a> {
+    pub(in crate::surface::proof) opened:
+        crate::persistent::PersistentMap<usize, OpenResourceRestoration>,
     pub(in crate::surface::proof) joins:
         crate::persistent::PersistentMap<usize, SurfacePathSelector>,
     pub(in crate::surface::proof) end: Option<Proof<'a>>,
@@ -692,6 +691,7 @@ fn interpret_return_arm<'a>(
         )),
         None => error,
     };
+    let mut scopes = Vec::new();
     let mut sequence = interpret_block(
         (
             arm,
@@ -701,6 +701,7 @@ fn interpret_return_arm<'a>(
                 .unwrap_or_default(),
         ),
         steps,
+        |step| if routed { step.scope_body() } else { None },
         |(state, prefix), active: &mut Option<ReturnInterface<'a>>, child| {
             if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                 binds_locals |= deferred_value_binders(tactic).next().is_some();
@@ -746,6 +747,53 @@ fn interpret_return_arm<'a>(
                 return Ok(ArmResult::continuing((state, prefix), ()).finish());
             }
             let state = state.at_source_tactic(child.source_index);
+            if routed
+                && let PostExecutionTactic::Open {
+                    resource,
+                    body: Some(_),
+                    ..
+                } = &child.tactic
+            {
+                let (opened, restoration) = state.open_outcome_resource_scope(resource)?;
+                let mut slots = Vec::with_capacity(paths.len());
+                for path in paths.iter_mut() {
+                    slots.push(path.choices.len());
+                    path.choices.push(SurfacePathChoice {
+                        occurrence: child.source_index,
+                        selector: SurfacePathSelector::Open(Arc::clone(resource)),
+                        value: true,
+                        tactic_offset: path.body.len(),
+                        scope_end: None,
+                    });
+                }
+                scopes.push((state.surface_local_scope(), restoration.clone(), slots));
+                prefix.opened.insert(child.source_index, restoration);
+                return Ok(ArmResult::continuing((opened, prefix), ()));
+            }
+            if let PostExecutionTactic::CloseOpen {
+                resource,
+                restoration: None,
+                ..
+            } = &child.tactic
+            {
+                let (locals, restoration, slots) = scopes.pop().expect("entered return scope");
+                let (closed, tail) = state.close_return_scope(resource, &restoration)?;
+                for (path, slot) in paths.iter_mut().zip(slots) {
+                    if let Some(tail) = &tail {
+                        path.body.extend_from_slice(tail.steps());
+                    }
+                    path.choices[slot].scope_end = Some(SurfaceScopeEnd {
+                        step_offset: path.body.len(),
+                        nested_choices: path.choices.len() - slot - 1,
+                        binds_locals: false,
+                        finishes: false,
+                    });
+                }
+                return Ok(ArmResult::continuing(
+                    (closed.with_surface_local_scope(&locals), prefix),
+                    (),
+                ));
+            }
             if let Some(ReturnRouting {
                 coverage, prefixes, ..
             }) = routing.as_mut()
@@ -1309,7 +1357,6 @@ fn next_checked_post_execution_tactic<'a>(
         let ReturnFrame {
             depth: call_depth,
             scope: arm_scope,
-            embedded,
         } = frame;
         if matches!(
             deferred.tactic,
@@ -1421,7 +1468,6 @@ fn next_checked_post_execution_tactic<'a>(
                 ReturnFrame {
                     depth: call_depth,
                     scope: Some(bindings),
-                    embedded,
                 },
                 Some(boundary),
                 None,
@@ -1444,7 +1490,6 @@ fn next_checked_post_execution_tactic<'a>(
                 ReturnFrame {
                     depth: call_depth,
                     scope: scope.clone(),
-                    embedded: true,
                 },
                 close,
             );
@@ -1478,18 +1523,6 @@ fn next_checked_post_execution_tactic<'a>(
                     PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
                     _ => None,
                 });
-                if embedded && execution_route.is_none() {
-                    let (joined, certificate) = checked_return_join(
-                        scoped,
-                        condition,
-                        *disjunction,
-                        assertions.as_deref(),
-                        [then_tactics, else_tactics],
-                    )?;
-                    surface_tactics.extend(certificate.to_proof_tactics());
-                    *proof = Some(joined);
-                    continue;
-                }
                 if *disjunction
                     && let Some(have) = scoped
                         .focused_outcome_data()
@@ -1574,7 +1607,6 @@ fn next_checked_post_execution_tactic<'a>(
                 ReturnFrame {
                     depth: child_depth,
                     scope,
-                    embedded,
                 },
                 None,
                 None,
@@ -1632,7 +1664,6 @@ fn next_checked_post_execution_tactic<'a>(
             ReturnFrame {
                 depth: child_depth,
                 scope,
-                embedded,
             },
             boundary,
             interface,
