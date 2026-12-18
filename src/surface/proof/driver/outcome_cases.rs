@@ -40,10 +40,13 @@ fn advance_return_sequence<'a>(
                 let (opened, template) = state
                     .at_source_tactic(step.source_index)
                     .open_outcome_resource_scope(resource)?;
-                evidence
-                    .branch_decisions
-                    .opened_scopes
-                    .insert(step.source_index, template);
+                evidence.branch_decisions.opened_scopes.insert(
+                    step.source_index,
+                    ReturnScopeEvidence {
+                        restoration: template,
+                        closed: None,
+                    },
+                );
                 return Ok((opened, None));
             }
             let (checked, certificate) = check_return_operation(state, step, None)?;
@@ -353,7 +356,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 base: base_len,
                 leaves: Vec::new(),
                 coverage: Default::default(),
-                bind: &|step, facts, ev, bindings| {
+                prepare: &|step, facts, ev, bindings, opening| {
                     let mut entry = match &sequence_end {
                         Some(entry) => entry.clone(),
                         None => driver_proof.open_continuing_outcome(path_index)?,
@@ -369,7 +372,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         entry = entry.with_integer_local_scope(integers.clone());
                     }
                     let entry = entry.with_claim_lowering_facts(driver_proof, &facts[start..])?;
-                    PreparedReturnBinding::check(entry.at_source_tactic(step.source_index), step)
+                    PreparedReturnStep::check(
+                        entry.at_source_tactic(step.source_index),
+                        step,
+                        opening,
+                    )
                 },
                 lower: &|condition, facts, bindings| {
                     let mut scoped =

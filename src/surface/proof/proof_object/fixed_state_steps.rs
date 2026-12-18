@@ -128,12 +128,13 @@ struct OutcomePartitioner<'a> {
     base: usize,
     leaves: Vec<OutcomeLeaf>,
     coverage: crate::surface::proof::claim_proofs::ReturnCoverage,
-    bind: &'a dyn Fn(
+    prepare: &'a dyn Fn(
         &DeferredPostExecutionTactic,
         &[Proposition],
         &OutcomeEvidence,
         OutcomeBindings<'_>,
-    ) -> Result<PreparedReturnBinding, ClickError>,
+        Option<&PreparedReturnStep>,
+    ) -> Result<PreparedReturnStep, ClickError>,
     lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
@@ -382,7 +383,23 @@ impl OutcomeBlock<'_, '_> {
             {
                 PartitionStep::Bind
             }
-            PostExecutionTactic::Have(_) => PartitionStep::Defer,
+            PostExecutionTactic::Open { body: Some(_), .. }
+            | PostExecutionTactic::CloseOpen {
+                restoration: None, ..
+            } => PartitionStep::Bind,
+            // Keep resource exchanges in order when a later operation
+            // needs the current resource context to lower a split.
+            PostExecutionTactic::Leaf(
+                ProofTactic::UnfoldResource(_)
+                | ProofTactic::FoldResource(_)
+                | ProofTactic::CreateResource(_)
+                | ProofTactic::DestroyResource(_)
+                | ProofTactic::ReleaseView(_)
+                | ProofTactic::UserTactic(_)
+                | ProofTactic::Iterated(_),
+            )
+            | PostExecutionTactic::ResourceStepProved(_)
+            | PostExecutionTactic::Have(_) => PartitionStep::Defer,
             PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. } => {
                 // While routing a shared block, leave written haves to the
                 // ordered checker. They may use facts exported by an earlier
@@ -459,9 +476,13 @@ impl OutcomeBlock<'_, '_> {
         } = self;
         for (scope, source) in prefix {
             let occurrence = source.source_index;
-            if let PostExecutionTactic::Leaf(_) = &source.tactic {
+            if !matches!(source.tactic, PostExecutionTactic::Have(_)) {
                 let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
-                let checked = Arc::new((partitioner.bind)(source, facts, evidence, bindings)?);
+                let closing = matches!(source.tactic, PostExecutionTactic::CloseOpen { .. });
+                let opening = partitioner.coverage.steps.get(&occurrence).map(Arc::as_ref);
+                let checked = Arc::new((partitioner.prepare)(
+                    source, facts, evidence, bindings, opening,
+                )?);
                 for fact in &checked.delta {
                     facts.push(fact.clone());
                     *authority = authority.with_kernel_checked_fact(fact.clone());
@@ -472,7 +493,12 @@ impl OutcomeBlock<'_, '_> {
                     next_fact: facts.len(),
                     checked: checked.clone(),
                 });
-                partitioner.coverage.bindings.insert(occurrence, checked);
+                let steps = if closing {
+                    &mut partitioner.coverage.restorations
+                } else {
+                    &mut partitioner.coverage.steps
+                };
+                steps.insert(occurrence, checked);
                 continue;
             }
             if evidence.checked_haves.contains_key(&occurrence) {
@@ -2980,7 +3006,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn checked_return_open(
         &self,
         site: usize,
-    ) -> Option<OpenResourceRestoration> {
+    ) -> Option<ReturnScopeEvidence> {
         self.focused_outcome_data()?
             .branch_decisions
             .opened_scopes
@@ -3437,7 +3463,7 @@ mod outcome_case_tests {
                     base: 0,
                     leaves: vec![],
                     coverage: Default::default(),
-                    bind: &|_, _, _, _| unreachable!(),
+                    prepare: &|_, _, _, _, _| unreachable!(),
                     lower: &|condition, _, _| {
                         visits.set(visits.get() + 1);
                         let SyntaxProposition::PredicateCall { name, .. } = condition else {

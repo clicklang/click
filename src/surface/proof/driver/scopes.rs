@@ -10,7 +10,7 @@ impl<'a> Proof<'a> {
         restoration: &OpenResourceRestoration,
     ) -> Result<(Self, Option<ProofCertificate>), ClickError> {
         self.driver()
-            .close_scope_with_body_fact_proof(resource, restoration, &|proof| {
+            .close_scope_with_body_fact_proof(resource, restoration, false, &|proof| {
                 proof.close_outcome_resource_scope(resource, restoration, false, true)
             })
     }
@@ -232,11 +232,12 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         if scope.body.is_at_function_exit() {
             return close(&scope.body);
         }
-        let (closed, tail) =
-            scope
-                .body
-                .driver()
-                .close_scope_with_body_fact_proof(resource, restoration, &close)?;
+        let (closed, tail) = scope.body.driver().close_scope_with_body_fact_proof(
+            resource,
+            restoration,
+            false,
+            &close,
+        )?;
         let Some(tail) = tail else {
             return Ok(closed);
         };

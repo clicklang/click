@@ -1321,6 +1321,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
+        emit_named_fold: bool,
         close: &dyn Fn(&Proof<'a>) -> Result<Proof<'a>, ClickError>,
     ) -> Result<(Proof<'a>, Option<ProofCertificate>), ClickError> {
         let driver_proof = self.proof;
@@ -1346,7 +1347,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .recorded
                 .iter()
                 .filter(|requirement| {
-                    !named
+                    emit_named_fold
+                        || !named
                         || !driver_proof
                             .facts()
                             .assumptions()
@@ -1389,6 +1391,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Err(missed.classify(recorded.refusals[position].clone()));
             }
         };
+        // A private exit spells the restoration as a fold before the
+        // contract proof. Retain the actual obligation proofs with that
+        // fold, including exact premises that the implicit close can use.
+        if named && emit_named_fold {
+            let closed = finish_implicit_step(
+                driver_proof,
+                step,
+                probe,
+                &proved,
+                &recorded.recorded,
+                entries,
+            )?;
+            let certificate = closed.certificate_since(&driver_proof.checkpoint())?;
+            return Ok((closed, Some(certificate)));
+        }
         let haves = entries
             .into_iter()
             .map(|entry| ProofStep::Have {

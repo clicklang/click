@@ -521,7 +521,7 @@ pub(super) struct SurfacePathChoice {
 pub(super) struct SurfaceScopeEnd {
     pub(super) step_offset: usize,
     pub(super) nested_choices: usize,
-    pub(super) binds_locals: bool,
+    pub(super) keep_scope: bool,
     /// This path left the join to prove the enclosing goal.
     pub(super) finishes: bool,
 }
@@ -1702,7 +1702,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         && !paths[0].choices().iter().any(|choice| {
             choice
                 .scope_end
-                .is_some_and(|end| end.binds_locals || end.finishes)
+                .is_some_and(|end| end.keep_scope || end.finishes)
                 || matches!(
                     &choice.selector,
                     SurfacePathSelector::Joined(..)
@@ -1867,7 +1867,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         if chosen.len() == 1
             && chosen[0].choices[chosen[0].choice - 1]
                 .scope_end
-                .is_some_and(|end| end.finishes && !end.binds_locals)
+                .is_some_and(|end| end.finishes && !end.keep_scope)
         {
             let mut arm = synthesize_surface_cursors(chosen.clone())?;
             if let Some(marker) = arm
@@ -1888,7 +1888,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     let needs_scope = then_paths.iter().chain(&else_paths).any(|path| {
         path.choices[path.choice - 1]
             .scope_end
-            .is_some_and(|end| end.binds_locals || end.finishes)
+            .is_some_and(|end| end.keep_scope || end.finishes)
     });
     if matches!(
         first_choice.selector,
@@ -2081,6 +2081,14 @@ pub(super) enum OpenResourceRestoration {
     Declared { preserve_exposed_body: bool },
     Named(Arc<crate::kernel::ResourceInstance>),
     Iterated(Arc<crate::kernel::IteratedStep>),
+}
+
+/// A private exit inherits the openings it passed and the checked tails
+/// of scopes it already left. Only still-open scopes need restoration.
+#[derive(Clone)]
+pub(super) struct ReturnScopeEvidence {
+    pub(super) restoration: OpenResourceRestoration,
+    pub(super) closed: Option<Arc<ProofCertificate>>,
 }
 
 #[derive(Clone)]
