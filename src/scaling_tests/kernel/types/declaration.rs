@@ -39,10 +39,7 @@ fn substitution_is_per_operation_and_environment() {
             measure_deterministic_work(|| declaration.substitute(&[Value::Integer]).unwrap());
         assert_eq!(values.len(), 2);
         let (output, wide) = measure_deterministic_work(|| {
-            environment
-                .instantiate("Outer", &[Value::Integer])
-                .unwrap()
-                .unwrap()
+            environment.instantiate("Outer", &[Value::Integer]).unwrap()
         });
         assert_eq!(output.variants()[0].fields.len(), size);
         assert!(
@@ -52,10 +49,7 @@ fn substitution_is_per_operation_and_environment() {
                 .all(|field| field == &values[1])
         );
         let (_, lookup) = measure_deterministic_work(|| {
-            environment
-                .instantiate("Inner", &[Value::Integer])
-                .unwrap()
-                .unwrap()
+            environment.instantiate("Inner", &[Value::Integer]).unwrap()
         });
         assert!(compiled >= size && wide >= size && substitution > 0 && lookup > 0);
         samples.push((compiled, wide, substitution, lookup));

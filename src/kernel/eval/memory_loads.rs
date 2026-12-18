@@ -9415,8 +9415,9 @@ mod tests {
         use crate::kernel::TypeParameterName;
         let _session = crate::kernel::VerificationSession::enter();
         let name = "indexed_read_tests::StoredModel";
-        TypeParameterName::declare_library_instance(name);
-        let parameter = TypeParameterName::intern(name);
+        let parameter = TypeParameterName::of(&crate::kernel::AlgebraicType::primitive(
+            crate::kernel::TypeApplication::new(name.into(), vec![]),
+        ));
         let ty = ProgramType::Parameter(parameter);
         let cell = Address::new("local:stored-model".into(), AddressOffset::constant(0));
         let stored = KernelTerm::variable(

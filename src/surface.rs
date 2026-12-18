@@ -1252,7 +1252,7 @@ impl ClickType {
 /// library primitive type's, a Rust `Vec<u32>`, rather than an abstract
 /// type parameter's.
 pub(in crate::surface) fn holds_spec_value(name: crate::kernel::TypeParameterName) -> bool {
-    name.is_enum() || generics::primitive_instance_of(name.name()).is_some()
+    name.is_enum() || name.primitive_instance().is_some()
 }
 
 impl AlgebraicTypeApplication {

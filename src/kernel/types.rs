@@ -11,11 +11,10 @@ mod machine;
 mod names;
 mod program;
 
-pub use application::TypeApplication;
+pub use application::{AlgebraicValueType, TypeApplication};
 pub use callback::{CallbackParts, CallbackSignature};
-pub use datatype::{
-    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
-};
+use datatype::AlgebraicFieldObjectClasses;
+pub use datatype::{AlgebraicSchemas, AlgebraicType, AlgebraicVariantType};
 pub use declaration::{DatatypeDeclaration, DatatypeDeclarations, DatatypeField, FieldForm};
 pub use domains::{KernelType, Sort};
 pub use machine::{MachineIntegerType, MachineIntegerWidth};

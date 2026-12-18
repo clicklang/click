@@ -319,11 +319,7 @@ impl DatatypeDeclarations {
     /// Select a declaration at its given arguments. A primitive instance
     /// is opaque and has no constructor schema. Only the root arguments
     /// come from outside the declaration environment.
-    pub fn instantiate(
-        &self,
-        name: &str,
-        arguments: &[Value],
-    ) -> Result<Option<AlgebraicType>, String> {
+    pub fn instantiate(&self, name: &str, arguments: &[Value]) -> Result<AlgebraicType, String> {
         let selected = self.lookup(name, arguments.len())?;
         let mut seen = std::collections::HashSet::new();
         let mut inputs: Vec<_> = arguments.iter().collect();
@@ -340,11 +336,11 @@ impl DatatypeDeclarations {
                 _ => {}
             }
         }
+        let root = TypeApplication::new(name.to_owned(), arguments.to_vec());
         if selected.variants.is_none() {
-            return Ok(None);
+            return Ok(AlgebraicType::primitive(root));
         }
 
-        let root = TypeApplication::new(name.to_owned(), arguments.to_vec());
         let mut pending = vec![root.clone()];
         let mut instances = BTreeMap::new();
         let mut classes = BTreeMap::new();
@@ -391,7 +387,6 @@ impl DatatypeDeclarations {
         AlgebraicSchemas::instantiate(instances, classes)
             .get(&key)
             .and_then(|scope| scope.resolve(&key))
-            .map(Some)
             .ok_or_else(|| {
                 format!("recursive algebraic datatype `{name}` has no finite constructor value")
             })
@@ -483,7 +478,6 @@ mod tests {
         let u = Value::Program(ProgramType::UInt64);
         let applied = declarations
             .instantiate("Outer", &[t.clone(), u.clone()])
-            .unwrap()
             .unwrap();
         let fields = &applied.variants()[0].fields;
         let child = |i: usize| {
@@ -523,7 +517,7 @@ mod tests {
         let instance = |t| {
             declarations
                 .instantiate("Ref", &[t])
-                .map(|ty| ty.unwrap().variants()[0].fields[0].clone())
+                .map(|ty| ty.variants()[0].fields[0].clone())
         };
         assert_eq!(
             instance(Value::Program(ProgramType::UInt8Pointer)).unwrap(),
@@ -569,10 +563,7 @@ mod tests {
             variants: Some(vec![("Nil", &[]), ("Cons", &list)]),
         }])
         .unwrap();
-        let list = good
-            .instantiate("List", &[Value::Integer])
-            .unwrap()
-            .unwrap();
+        let list = good.instantiate("List", &[Value::Integer]).unwrap();
         let tail = &list.variants()[1].fields[1];
         assert_eq!(tail, &list.value_type());
         assert_eq!(list.resolve_nested_type(tail).unwrap(), list);
@@ -601,7 +592,26 @@ mod tests {
                 .unwrap_err()
                 .contains("no finite constructor")
         );
-        assert!(env.instantiate("Box", &[Value::Integer]).unwrap().is_some());
+        assert!(env.instantiate("Box", &[Value::Integer]).is_ok());
+    }
+
+    #[test]
+    fn a_selected_primitive_retains_its_checked_application() {
+        let parameters = ["T".to_owned()];
+        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::<Field> {
+            name: "Opaque",
+            parameters: &parameters,
+            variants: None,
+        }])
+        .unwrap();
+        assert!(environment.instantiate("Opaque", &[]).is_err());
+        let value = environment
+            .instantiate("Opaque", &[Value::Integer])
+            .unwrap();
+        let application = value.primitive_instance().unwrap();
+        assert_eq!(application.name(), "Opaque");
+        assert_eq!(application.arguments(), [Value::Integer]);
+        assert!(value.is_rigid() && value.variants().is_empty());
     }
 
     mod scaling_tests {

@@ -8,7 +8,7 @@ use super::reasoning::{
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
 pub use super::types::{
-    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, ArrayCell,
+    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
     Pointee, PointerArrayElement, ProgramType, ScalarPointee, SliceElement, Sort, TypeApplication,
@@ -4120,48 +4120,6 @@ pub struct SpecIntegerMatchArm {
     /// C and algebraic binders are represented by their typed environments.
     pub binding_variables: Vec<Option<Variable>>,
     pub body: Box<SpecIntegerExpression>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum AlgebraicValueType {
-    Parameter(String),
-    Program(ProgramType),
-    /// A pointer payload with a checked original object-class guarantee.
-    /// Null is allowed; a destination cast alone does not establish the class.
-    ObjectPointer(ProgramType, crate::kernel::effective_type::CAccessClass),
-    Integer,
-    Application(TypeApplication),
-}
-
-impl AlgebraicValueType {
-    pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        match self {
-            Self::ObjectPointer(_, class) => Some(class.clone()),
-            _ => None,
-        }
-    }
-
-    pub fn accepts_program_value(&self, value: &ProgramValue) -> bool {
-        match self {
-            Self::Program(ty) => *ty == value.program_type(),
-            Self::ObjectPointer(ty, class) => {
-                matches!(value, ProgramValue::Pointer(pointer) if pointer.program_type() == *ty
-                    && pointer.supports_object_class(class))
-            }
-            _ => false,
-        }
-    }
-
-    pub(crate) fn symbolic_program_value(&self, variable: Variable) -> Option<ProgramValue> {
-        let ty = match self {
-            Self::Program(ty) | Self::ObjectPointer(ty, _) => *ty,
-            _ => return None,
-        };
-        Some(
-            crate::kernel::symbolic_call_result(ty, variable)
-                .with_pointer_object_class(self.object_class()),
-        )
-    }
 }
 
 /// A resource field has a logical type, never a C storage location.

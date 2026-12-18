@@ -2,6 +2,7 @@
 //! constructor definition. The schema graph is evidence for elimination.
 //! It stays with the handle, outside the logical identity: e.g. two
 //! declarations can differ only in the class a pointer field carries.
+use super::TypeApplication;
 use super::intern::{Interned, Key, Pool};
 use crate::kernel::{AlgebraicValueType, ProgramType, ProgramValue, Variable};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,7 @@ struct Definition {
     root: AlgebraicValueType,
     variants: Arc<[AlgebraicVariantType]>,
     component: Option<Interned<Component>>,
+    primitive: bool,
 }
 
 impl std::fmt::Debug for Definition {
@@ -56,6 +58,7 @@ impl Definition {
             root,
             variants,
             component,
+            primitive: false,
         })
     }
 }
@@ -187,15 +190,43 @@ impl AlgebraicType {
     }
 
     pub fn parameter(name: String) -> Self {
-        static EMPTY: LazyLock<AlgebraicSchemas> = LazyLock::new(AlgebraicSchemas::empty);
         Self {
             definition: Definition::intern(AlgebraicValueType::Parameter(name), Arc::from([])),
-            schemas: EMPTY.clone(),
+            schemas: AlgebraicSchemas::empty(),
         }
     }
 
-    pub fn is_rigid(&self) -> bool {
+    /// A primitive is opaque and has a fixed-width representation.
+    /// Its typed arguments are retained even though it has no constructors.
+    pub fn primitive(application: TypeApplication) -> Self {
+        Self {
+            definition: Interned::new(Definition {
+                root: AlgebraicValueType::Application(application),
+                variants: Arc::from([]),
+                component: None,
+                primitive: true,
+            }),
+            schemas: AlgebraicSchemas::empty(),
+        }
+    }
+
+    pub fn primitive_instance(&self) -> Option<&TypeApplication> {
+        if !self.definition.primitive {
+            return None;
+        }
+        let AlgebraicValueType::Application(app) = &self.definition.root else {
+            unreachable!("a primitive has a nominal application")
+        };
+        Some(app)
+    }
+
+    pub fn is_parameter(&self) -> bool {
         matches!(self.definition.root, AlgebraicValueType::Parameter(_))
+    }
+
+    /// A rigid type has no constructor or induction rules.
+    pub fn is_rigid(&self) -> bool {
+        self.is_parameter() || self.definition.primitive
     }
 
     pub fn name(&self) -> &str {
@@ -376,12 +407,14 @@ impl Key for Component {
 
 /// The declared object class of each field of each constructor of one
 /// algebraic type, by constructor name. A field without one is `None`.
-pub type AlgebraicFieldObjectClasses =
+pub(super) type AlgebraicFieldObjectClasses =
     BTreeMap<String, Arc<[Option<crate::kernel::effective_type::CAccessClass>]>>;
 
 impl AlgebraicSchemas {
     fn empty() -> Self {
-        Self::group(vec![], BTreeMap::new(), BTreeMap::new())
+        static EMPTY: LazyLock<AlgebraicSchemas> =
+            LazyLock::new(|| AlgebraicSchemas::group(vec![], BTreeMap::new(), BTreeMap::new()));
+        EMPTY.clone()
     }
 
     /// Only the definitions of one recursive component live here.

@@ -108,9 +108,12 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
                 AddressOffset::constant(0),
             )
         };
-        // A library instance, as Surface registers it: opaque, of fixed width.
-        TypeParameterName::declare_library_instance("SliceIter<uint8>");
-        let algebraic_type = AlgebraicType::parameter("SliceIter<uint8>".into());
+        let algebraic_type = AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+            "SliceIter".into(),
+            vec![crate::kernel::AlgebraicValueType::Program(
+                crate::kernel::ProgramType::UInt8,
+            )],
+        ));
         let stored = |index| AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(Variable(991_000 + 1000 * sample + index)),

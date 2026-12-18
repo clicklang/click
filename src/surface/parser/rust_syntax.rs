@@ -1463,8 +1463,7 @@ impl Parser {
         else {
             return;
         };
-        if !matches!(super::generics::primitive_instance_of(value_type.name()), Some((primitive, _)) if primitive == "Vec")
-        {
+        if !matches!(value_type.primitive_instance(), Some(app) if app.name() == "Vec") {
             return;
         }
         self.rust_vec_params.insert(

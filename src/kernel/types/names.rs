@@ -1,12 +1,12 @@
 //! Named program carriers must stay Copy, including the parameter of a slice.
 //! The four-byte slot is a process-local locator. No slot number participates
 //! in ordering, diagnostics, layout spellings or content fingerprints.
-use super::AlgebraicSchemas;
+use super::{AlgebraicSchemas, TypeApplication};
 use crate::kernel::{AlgebraicType, KernelTerm, MachineOperandView, ProgramExpression};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 /// An abstract parameter, a keyed symbolic layout, an opaque library
 /// instance, or a complete program datatype such as a Rust enum.
@@ -16,9 +16,18 @@ pub struct TypeParameterName(u32);
 struct Carrier {
     ty: AlgebraicType,
     layout_name: Option<String>,
+    // Only diagnostics and retained program spellings need this expansion.
+    primitive_name: OnceLock<String>,
 }
 
 impl Carrier {
+    fn name(&self) -> &str {
+        match self.ty.primitive_instance() {
+            Some(app) => self.primitive_name.get_or_init(|| app.instance_spelling()),
+            None => self.ty.name(),
+        }
+    }
+
     // The same logical type can introduce fields with different declared
     // object classes. Program carriers must reproduce the declaration.
     fn key(&self) -> (&AlgebraicType, &AlgebraicSchemas, &Option<String>) {
@@ -60,7 +69,6 @@ struct Names {
     // and declarations are reclaimed by the weak pools.
     carriers: Vec<&'static Carrier>,
     rigid: BTreeMap<String, TypeParameterName>,
-    library_instances: BTreeSet<String>,
     // Index by the interned root's cached hash. No key operation under
     // this lock may resolve a nested program name through the registry.
     structural: HashMap<(AlgebraicType, AlgebraicSchemas), TypeParameterName>,
@@ -70,14 +78,17 @@ struct Names {
 impl Names {
     fn insert(&mut self, ty: AlgebraicType, layout_name: Option<String>) -> TypeParameterName {
         let slot = u32::try_from(self.carriers.len()).expect("program type identity exhausted");
-        self.carriers
-            .push(Box::leak(Box::new(Carrier { ty, layout_name })));
+        self.carriers.push(Box::leak(Box::new(Carrier {
+            ty,
+            layout_name,
+            primitive_name: OnceLock::new(),
+        })));
         TypeParameterName(slot)
     }
 
     fn lookup(&self, ty: &AlgebraicType) -> Option<TypeParameterName> {
         crate::instrumentation::record_deterministic_work(1);
-        if ty.is_rigid() {
+        if ty.is_parameter() {
             self.rigid.get(ty.name()).copied()
         } else {
             self.structural
@@ -120,7 +131,7 @@ impl TypeParameterName {
         carrier
             .layout_name
             .as_deref()
-            .unwrap_or_else(|| carrier.ty.name())
+            .unwrap_or_else(|| carrier.name())
     }
 
     pub fn of(ty: &AlgebraicType) -> Self {
@@ -129,7 +140,7 @@ impl TypeParameterName {
             return known;
         }
         let id = names.insert(ty.clone(), None);
-        if ty.is_rigid() {
+        if ty.is_parameter() {
             names.rigid.insert(ty.name().to_owned(), id);
         } else {
             names
@@ -140,7 +151,7 @@ impl TypeParameterName {
     }
 
     pub fn name(self) -> &'static str {
-        self.carrier().ty.name()
+        self.carrier().name()
     }
 
     pub fn algebraic_type(self) -> AlgebraicType {
@@ -159,30 +170,16 @@ impl TypeParameterName {
         !self.carrier().ty.is_rigid()
     }
 
-    /// Unlike an abstract parameter, a library instance has fixed width.
+    pub fn primitive_instance(self) -> Option<&'static TypeApplication> {
+        self.carrier().ty.primitive_instance()
+    }
+
+    /// A symbolic layout or rigid parameter has an abstract size.
+    /// Complete datatypes and opaque library instances use fixed-width cells.
     pub fn has_abstract_size(self) -> bool {
-        let carrier = self.carrier();
-        carrier.ty.is_rigid()
-            && !NAMES
-                .lock()
-                .expect("type parameter names")
-                .library_instances
-                .contains(carrier.ty.name())
+        self.carrier().ty.is_parameter()
     }
 
-    pub fn declare_library_instance(name: &str) {
-        NAMES
-            .lock()
-            .expect("type parameter names")
-            .library_instances
-            .insert(name.to_owned());
-    }
-
-    /// The bytes a value of this type takes in memory, `sizeof(T)`: a
-    /// number the type fixes and Click does not know. Two uses of one type
-    /// name the same term; a proof learns of it only the facts the program's
-    /// language states for every type, and an instance reads it as its own
-    /// type's size.
     /// Return the abstract type named by a `sizeof(T)` operand.
     pub fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
         let parameter = Self::of_term_name(Self::size_operand_name(operand)?)?;
@@ -200,7 +197,12 @@ impl TypeParameterName {
                 .get(term_name)
                 .copied();
         }
-        Some(Self::intern(term_name))
+        NAMES
+            .lock()
+            .expect("type parameter names")
+            .rigid
+            .get(term_name)
+            .copied()
     }
 
     pub(crate) fn matches_size_operand(self, operand: MachineOperandView<'_>) -> bool {
@@ -274,6 +276,25 @@ mod tests {
         assert_ne!(another, layout);
         assert_ne!(fingerprint(&layout), fingerprint(&another));
         assert_ne!(layout.cmp(&a), Ordering::Equal);
+    }
+
+    #[test]
+    fn a_primitive_does_not_rebind_an_abstract_layout_with_the_same_spelling() {
+        let name = "identity::Vec<uint32>";
+        let parameter = TypeParameterName::intern(name);
+        assert!(parameter.has_abstract_size());
+        let args = vec![AlgebraicValueType::Program(ProgramType::UInt32)];
+        let app = TypeApplication::new("identity::Vec".into(), args);
+        let library = AlgebraicType::primitive(app.clone());
+        let value = TypeParameterName::of(&library);
+        assert_ne!(value, parameter);
+        assert_eq!(parameter.name(), value.name());
+        assert!(parameter.has_abstract_size());
+        assert!(!value.has_abstract_size());
+        assert!(library.is_rigid() && !value.is_enum());
+        assert_eq!(value.primitive_instance(), Some(&app));
+        assert_eq!(library.value_type(), AlgebraicValueType::Application(app));
+        assert_eq!(TypeParameterName::intern(name), parameter);
     }
 
     #[test]

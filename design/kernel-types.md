@@ -1,9 +1,10 @@
 # A canonical type language for Kernel Click
 
-Status — stages 1–4 implemented. Expression results, machine formats and
+Status — stages 1–5 implemented. Expression results, machine formats and
 binder domains now live in [kernel types](../src/kernel/types.rs).
-The program types now encode their immediate children. The remaining stages
-cover declarations, typed expression builders and retirement of old forms.
+Program types encode their immediate children. Datatype declarations compile
+to lexical slots and instantiate into shared definitions. The remaining
+stages cover typed expression builders and retirement of old forms.
 
 ## Design check
 
@@ -142,6 +143,41 @@ components refuse formation, and the existing C boundary can explicitly
 select the unspecified signature. The exceptional channel is available to
 declarations that carry it. An ordinary C function pointer ignores whether
 the function throws. Its contract retains that distinction.
+
+### Declarations and substitution
+
+The frontend lends a [field view](../src/surface/datatype_declarations.rs)
+to [DatatypeDeclarations](../src/kernel/types/declaration.rs). The kernel
+resolves constructor names and type parameters once. Each declaration has
+its own numbered parameter slots. Substituting a parameter reads that
+slot from the current arguments. No name from a nested declaration can
+capture a caller's argument. Free rigid names retain their meaning in the
+enclosing proof. Declaration formation rejects unknown names, incorrect
+arity, invalid pointer classes and recursion that changes its arguments.
+A work queue starts from finite constructors and marks declarations as
+their required fields become inhabited.
+
+Instantiation evaluates a table of distinct field operations in dependency
+order once for each selected application. Fixed nodes are shared. A worklist
+visits referenced applications, including the other members of a recursive
+group. For example, instantiating `List(I32)` adds a nominal reference to
+`List(I32)` in the tail. That edge never copies or unfolds the definition.
+[Scaling tests](../src/scaling_tests/kernel/types/declaration.rs) measure
+shared arguments, recursion and unrelated declarations separately.
+
+The [schema graph](../src/kernel/types/datatype.rs) interns each strongly
+connected component with its direct imports. A child's identity survives
+selection through two different parents. A different reachable definition
+changes the parent identity even if the child's spelling stays the same.
+Field object classes required by a declaration are part of its type.
+Additional evidence used for a fresh field stays on the selected schema.
+Program carriers retain both.
+
+An opaque library instance keeps its application with typed arguments,
+including when carried in a program slot. It has no constructors and a
+fixed model width. A rigid parameter with the same printed name keeps
+its abstract layout. A displayed name cannot register a library type or
+change the meaning of an earlier declaration.
 
 ### Roles and evidence
 

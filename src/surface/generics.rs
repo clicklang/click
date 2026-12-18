@@ -423,52 +423,20 @@ pub(super) fn instantiate_algebraic_type(
     })
 }
 
-pub(crate) use crate::program_types::{
-    interface_type_from_program_type, primitive_instance_of, primitive_instance_type,
-};
+pub(crate) use crate::program_types::interface_type_from_program_type;
 
-/// The Surface type of a value whose type names an instance of a
-/// primitive type: a C value of the kernel's rigid `Vec<uint32>`, or the
-/// rigid type itself, is `Vec<uint32>`.
+/// A primitive held in a program carrier raises to its declared application.
 pub(super) fn primitive_instance_value_type(click_type: &ClickType) -> Option<ClickType> {
-    let kernel_name = match click_type {
-        ClickType::Program(InterfaceType::Parameter(name)) => name.name(),
-        ClickType::Algebraic(application) if application.rigid => application.name.as_str(),
-        _ => return None,
+    let ClickType::Program(InterfaceType::Parameter(name)) = click_type else {
+        return None;
     };
-    primitive_instance_of(kernel_name)?;
+    let instance = name.primitive_instance()?;
     Some(click_type_from_algebraic_value_type(
-        &AlgebraicValueType::Parameter(kernel_name.to_string()),
+        &AlgebraicValueType::Application(instance.clone()),
     ))
 }
 
-/// Whether the kernel type `kernel_name` is the instance of a Click library
-/// primitive type that `expected` writes.
-pub(super) fn is_primitive_instance(
-    kernel_name: &str,
-    expected: &AlgebraicTypeApplication,
-) -> bool {
-    !expected.rigid
-        && click_type_from_algebraic_value_type(&AlgebraicValueType::Parameter(
-            kernel_name.to_string(),
-        )) == ClickType::Algebraic(expected.clone())
-}
-
 pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueType) -> ClickType {
-    let primitive = match value_type {
-        AlgebraicValueType::Parameter(name) => primitive_instance_of(name),
-        _ => None,
-    };
-    if let Some((name, arguments)) = primitive {
-        return ClickType::Algebraic(AlgebraicTypeApplication {
-            rigid: false,
-            name,
-            arguments: arguments
-                .iter()
-                .map(click_type_from_algebraic_value_type)
-                .collect(),
-        });
-    }
     match value_type {
         AlgebraicValueType::Parameter(name) => ClickType::Algebraic(AlgebraicTypeApplication {
             rigid: true,

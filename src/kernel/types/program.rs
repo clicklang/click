@@ -401,6 +401,26 @@ impl ProgramType {
         }
     }
 
+    /// The Click spelling used by declarations. Keep trace spellings and
+    /// this spelling separate. For example a declaration writes `double`
+    /// while a proof trace calls the format `float64`.
+    pub fn declaration_spelling(self) -> String {
+        match self {
+            Self::Bool => "Bool".into(),
+            Self::Float32 => "float".into(),
+            Self::Float64 => "double".into(),
+            Self::PointerTo(target) => format!("{}*", target.program_type().declaration_spelling()),
+            Self::FunctionPointer(signature) => signature.declaration_spelling(),
+            Self::Array(ArrayCell::Number(n), _) => {
+                format!("{}*", Self::Number(n).declaration_spelling())
+            }
+            Self::Array(ArrayCell::Pointer(element), length) => {
+                format!("{}[{length}]", element.decayed_type_spelling())
+            }
+            _ => self.spelling().into(),
+        }
+    }
+
     pub(crate) fn spelling(self) -> &'static str {
         match self {
             Self::Parameter(name) => name.name(),

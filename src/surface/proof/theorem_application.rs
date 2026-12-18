@@ -1337,10 +1337,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                     (
                         ClickType::Algebraic(expected),
                         crate::kernel::AlgebraicValueType::Parameter(name),
-                    ) => {
-                        (expected.rigid && expected.name == *name)
-                            || generics::is_primitive_instance(name, expected)
-                    }
+                    ) => expected.rigid && expected.name == *name,
                     (
                         expected @ ClickType::CObjectPointer { interface_type, .. },
                         crate::kernel::AlgebraicValueType::ObjectPointer(actual, class),
@@ -1356,32 +1353,34 @@ pub(super) fn theorem_argument_bindings<'p>(
                     (
                         ClickType::Algebraic(expected),
                         crate::kernel::AlgebraicValueType::Application(app),
-                    ) => {
-                        !expected.rigid
-                            && expected.name == app.name()
-                            && expected.arguments.len() == app.arguments().len()
-                            && expected.arguments.iter().zip(app.arguments()).all(
-                                |(expected, actual)| {
-                                    click_type_matches_algebraic_value_type(expected, actual)
-                                },
-                            )
-                    }
+                    ) => application_matches(expected, app),
                     _ => false,
                 }
             }
-            let primitive_matches = value.algebraic_type.is_rigid()
-                && generics::is_primitive_instance(value.algebraic_type.name(), expected_type);
-            let type_matches = primitive_matches
-                || value.algebraic_type.is_rigid() == expected_type.rigid
-                    && value.algebraic_type.name() == expected_type.name
-                    && value.algebraic_type.arguments().len() == expected_type.arguments.len()
-                    && expected_type
+            fn application_matches(
+                expected: &crate::surface::AlgebraicTypeApplication,
+                app: &crate::kernel::TypeApplication,
+            ) -> bool {
+                !expected.rigid
+                    && expected.name == app.name()
+                    && expected.arguments.len() == app.arguments().len()
+                    && expected
                         .arguments
                         .iter()
-                        .zip(value.algebraic_type.arguments())
+                        .zip(app.arguments())
                         .all(|(expected, actual)| {
                             click_type_matches_algebraic_value_type(expected, actual)
-                        });
+                        })
+            }
+            let type_matches = match value.algebraic_type.value_type() {
+                crate::kernel::AlgebraicValueType::Parameter(name) => {
+                    expected_type.rigid && expected_type.name == name
+                }
+                crate::kernel::AlgebraicValueType::Application(app) => {
+                    application_matches(expected_type, &app)
+                }
+                _ => false,
+            };
             if !type_matches {
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects algebraic type `{}`, got `{}`",

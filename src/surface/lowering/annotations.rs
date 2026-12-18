@@ -8887,10 +8887,7 @@ fn algebraic_kernel_type_from_parts(
     name: &str,
     arguments: &[AlgebraicValueType],
 ) -> Result<AlgebraicType, String> {
-    Ok(environment
-        .datatypes()?
-        .instantiate(name, arguments)?
-        .unwrap_or_else(|| generics::primitive_instance_type(name, arguments)))
+    environment.datatypes()?.instantiate(name, arguments)
 }
 
 #[cfg(test)]

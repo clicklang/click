@@ -17142,7 +17142,7 @@ pub(in crate::surface) fn surface_algebraic_type(
     algebraic_type: &crate::kernel::AlgebraicType,
 ) -> AlgebraicTypeApplication {
     AlgebraicTypeApplication {
-        rigid: algebraic_type.is_rigid(),
+        rigid: algebraic_type.is_parameter(),
         name: algebraic_type.name().to_owned(),
         arguments: algebraic_type
             .arguments()

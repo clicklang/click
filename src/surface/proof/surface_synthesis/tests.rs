@@ -12779,7 +12779,7 @@ fn fixed_width_opaque_field_observation_round_trips_its_store_point() {
     use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, ExpressionOutcome, TypeParameterName};
 
     let _session = crate::kernel::VerificationSession::enter();
-    let parameter = TypeParameterName::of(&crate::surface::generics::primitive_instance_type(
+    let parameter = TypeParameterName::of(&crate::program_types::primitive_instance_type(
         "Vec",
         &[crate::kernel::AlgebraicValueType::Program(
             ProgramType::UInt32,
