@@ -582,9 +582,13 @@ tests. Nextest then builds the remaining test executables with one Cargo job
 so their compiler processes cannot overlap. Test execution still uses the
 available cores.
 
-Both the local gate and the CI archive use `opt-level = 1` for the kernel,
-leave Surface at level 0 and disable LTO. The standard-library proof can
-exceed its 30-second timeout with an unoptimized kernel, including on CI.
+Both the local gate and the CI archive use `opt-level = 1` for the kernel
+library linked into the other crates. The standard-library proof in the
+verifier can exceed its 30-second timeout with an unoptimized kernel.
+Cargo applies the package setting to the kernel unit tests too, so the
+gate uses `scripts/fast-gate-rustc.sh` to compile just that test executable
+at level 0. This saves compile time at the cost of slower kernel tests.
+Surface stays at level 0 and the gate disables LTO.
 Test assertions and overflow checks stay enabled. The low-memory build
 also sets 128 codegen units. Cold builds and rebuilds after edits can
 exceed ten minutes.
