@@ -514,6 +514,75 @@ fn constructor_injectivity_splits_pointer_fields() {
     assert!(joined.equality_graph.provenance_equal(&p, &q));
 }
 
+/// A full value is injective in its components, including the metadata
+/// carried by a slice. A read producing it is never injective in its cell.
+#[test]
+fn complete_pointer_projections_share_one_rule_without_identifying_the_cells() {
+    use super::wide_pointer_tests::{complete_equal, count};
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = model_type(
+        "WrappedRead",
+        AlgebraicValueType::Program(ProgramType::SlicePointer(
+            crate::kernel::SliceElement::UInt8,
+        )),
+    );
+    let wrap = |value: &Pointer| {
+        constructor(
+            &ty,
+            "Node",
+            vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                value.clone(),
+            ))],
+        )
+    };
+    let point = crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new())
+        .for_exact_read();
+    let [x, y] = [832_010, 832_011].map(|i| Address::symbolic(Variable(i)));
+    let read = |cell: &Address, n| {
+        Pointer::from_point_read(point.clone(), ProgramType::UInt8Pointer, cell)
+            .with_element_count_variable(Variable(n))
+    };
+    let a = read(&x, 832_012);
+    let b = read(&y, 832_013);
+    for by_field in [false, true] {
+        for early in [false, true] {
+            let mut graph = EqualityGraph::default();
+            let check = |graph: &EqualityGraph, expected| {
+                assert_eq!(
+                    graph.knows_condition(&complete_equal(&a, &b), true),
+                    expected
+                );
+                assert_eq!(
+                    graph.provenance_equal(a.provenance(), b.provenance()),
+                    expected
+                );
+                assert_eq!(
+                    graph.bounds_owners_equal(a.bounds_owner().unwrap(), b.bounds_owner().unwrap()),
+                    expected
+                );
+                assert_eq!(
+                    graph.are_uint64_equal(&count(832_012), &count(832_013)),
+                    expected
+                );
+                assert!(!graph.are_equal(&x, &y));
+            };
+            if !early {
+                check(&graph, false);
+            }
+            let mut sibling = graph.clone();
+            if by_field {
+                graph.add_algebraic_equality(&wrap(&a), &wrap(&b));
+            } else {
+                graph.add_pointer_equality(&a, &b);
+            }
+            check(&graph, true);
+            assert!(graph.are_equal(a.address(), b.address()));
+            sibling.add_equality(a.address(), b.address());
+            check(&sibling, false);
+        }
+    }
+}
+
 /// The element count of a wide pointer field joins the same rule:
 /// `Some(s) == Some(t)` gives `s.len() == t.len()` (`design/rust-slice-values.md`).
 #[test]

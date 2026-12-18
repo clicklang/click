@@ -1759,10 +1759,7 @@ impl EqualityGraph {
             self.add_offset_equality(&left.address().offset, &right.address().offset);
         }
         let mut state = self.state.lock().expect("equality graph");
-        let origins_changed = state
-            .terms
-            .merge_provenance(left.provenance(), right.provenance());
-        let changed = state.terms.add_pointer_equality(left, right) || origins_changed;
+        let changed = state.terms.add_pointer_equality(left, right);
         state.close(Vec::new());
         if changed {
             state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));

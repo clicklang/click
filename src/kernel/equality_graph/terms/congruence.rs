@@ -741,6 +741,10 @@ impl TermClasses {
         if let Some(count) = count {
             node = self.intern_node(Node::Apply(node, count));
         }
+        // The tuple is the complete value. Keep the exact field nodes as
+        // projections, using the same class index as every other constructor.
+        // A numerical address by itself never reaches this index.
+        self.retain_constructor_application(node);
         self.retain_pointer_value(node, pointer.clone());
         node
     }
@@ -1994,42 +1998,10 @@ impl TermClasses {
         a: &crate::kernel::Pointer,
         b: &crate::kernel::Pointer,
     ) -> bool {
-        let roots = (
-            self.provenance_node(a.provenance()),
-            self.provenance_node(b.provenance()),
-        );
-        let bounds = (self.bounds_node(a), self.bounds_node(b));
-        let counts = self.count_nodes(a, b);
         let a = self.intern_pointer_argument(a);
         let b = self.intern_pointer_argument(b);
         self.register_pending_loads();
-        let mut pending = PendingUnions::default();
-        pending.push(MergeRule::PointerProjection, roots);
-        pending.push(MergeRule::PointerProjection, bounds);
-        if let Some(counts) = counts {
-            pending.push(MergeRule::PointerProjection, counts);
-        }
-        pending.push(MergeRule::PointerEquality, (a, b));
-        self.close_pending(pending)
-    }
-
-    /// The element-count pair of two equal wide pointers. A thin pair has
-    /// none; a thin and a wide pointer are never equal values.
-    fn count_nodes(
-        &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
-    ) -> Option<(u64, u64)> {
-        let counts = [
-            a.shared()
-                .element_count_root()
-                .map(crate::kernel::MachineOperandView::Shared)?,
-            b.shared()
-                .element_count_root()
-                .map(crate::kernel::MachineOperandView::Shared)?,
-        ];
-        let [left, right] = self.machine_classes(W::Bits64, counts);
-        Some((left, right))
+        self.join(MergeRule::PointerEquality, (a, b))
     }
 
     pub(in crate::kernel::equality_graph) fn merge_pointer_read_domains(
@@ -2067,16 +2039,6 @@ impl TermClasses {
         true
     }
 
-    pub(in crate::kernel::equality_graph) fn merge_provenance(
-        &mut self,
-        a: &crate::kernel::Address,
-        b: &crate::kernel::Address,
-    ) -> bool {
-        let a = self.provenance_node(a);
-        let b = self.provenance_node(b);
-        self.join(MergeRule::Provenance, (a, b))
-    }
-
     pub(in crate::kernel::equality_graph) fn provenance_equal(
         &mut self,
         a: &crate::kernel::Address,
@@ -2097,31 +2059,6 @@ impl TermClasses {
         let b = self.intern_pointer_argument(b);
         self.register_pending_loads();
         self.root(a) == self.root(b)
-    }
-
-    /// Join the components of two complete pointer values already known
-    /// equal: their provenance and bounds here, and their addresses in the
-    /// block layer, as `EqualityGraph::add_pointer_equality` does for a
-    /// stated equality.
-    pub(super) fn join_pointer_components(
-        &mut self,
-        a: &crate::kernel::Pointer,
-        b: &crate::kernel::Pointer,
-        pending: &mut PendingUnions,
-    ) {
-        crate::instrumentation::record_deterministic_work(1);
-        let roots = (
-            self.provenance_node(a.provenance()),
-            self.provenance_node(b.provenance()),
-        );
-        let bounds = (self.bounds_node(a), self.bounds_node(b));
-        pending.push(MergeRule::PointerProjection, roots);
-        pending.push(MergeRule::PointerProjection, bounds);
-        if let Some(counts) = self.count_nodes(a, b) {
-            pending.push(MergeRule::PointerProjection, counts);
-        }
-        self.pointer_address_merges
-            .push_back((a.address().clone(), b.address().clone()));
     }
 
     pub(super) fn retain_pointer_value(&mut self, node: u64, value: crate::kernel::Pointer) {

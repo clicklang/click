@@ -473,7 +473,9 @@ pub(super) struct TermClasses {
     // application per class. Union compares the two classes' applications:
     // one variant joins their fields (injectivity), two variants make the
     // context empty. Each union reads only its two witnesses.
-    constructor_heads: PersistentMap<u64, (String, usize)>,
+    // Each head already identifies the datatype, variant and arity,
+    // or the complete pointer shape. Lookup needs only the arity.
+    constructor_heads: PersistentMap<u64, usize>,
     constructor_applications: PersistentMap<u64, u64>,
     argument_tags: PersistentSet<u64>,
     condition_kinds: PersistentSet<(congruence::ConditionKind, bool)>,
@@ -516,9 +518,6 @@ pub(super) struct TermClasses {
     class_casts: PersistentMap<u64, PersistentMap<machine_relations::CastKey, u64>>,
     fired_machine_relations: PersistentSet<(u64, u64)>,
     pending_machine_relations: Vec<(machine_relations::Relation, u64, u64)>,
-    // Pairs of complete pointer values whose classes merged, still to be
-    // joined component by component (provenance, bounds and address).
-    pending_pointer_joins: Vec<(crate::kernel::Pointer, crate::kernel::Pointer)>,
     relating_machine_terms: bool,
     // Constant signed int32 bounds belong to a value class, not a spelling.
     // A class union intersects two intervals in constant local work.
@@ -1623,10 +1622,19 @@ impl TermClasses {
         }
         let id = self.nodes.len() as u64;
         match &node {
-            Node::AlgebraicConstructor(_, variant, arity) => {
-                self.constructor_heads.insert(id, (variant.clone(), *arity));
+            Node::AlgebraicConstructor(_, _, arity) => {
+                self.constructor_heads.insert(id, *arity);
             }
-            Node::ArgumentTag(_) => self.argument_tags = self.argument_tags.with_value(id),
+            Node::PointerConstructor { wide } => {
+                self.constructor_heads.insert(id, 3 + usize::from(*wide));
+            }
+            // Only a transparent field type tag can be stripped by
+            // injectivity. An observation of an input may lose information.
+            Node::ArgumentTag(
+                congruence::ArgumentTag::Value(_)
+                | congruence::ArgumentTag::Algebraic
+                | congruence::ArgumentTag::Integer,
+            ) => self.argument_tags = self.argument_tags.with_value(id),
             _ => {}
         }
         let application = match &node {
@@ -2369,13 +2377,7 @@ impl TermClasses {
         ) else {
             return;
         };
-        let (Some((left_variant, _)), Some((right_variant, _))) = (
-            self.constructor_heads.get(&left_head),
-            self.constructor_heads.get(&right_head),
-        ) else {
-            return;
-        };
-        if left_variant != right_variant {
+        if left_head != right_head {
             self.scalar_constant_conflict = true;
             return;
         }
@@ -2407,7 +2409,7 @@ impl TermClasses {
             fields.push(*field);
             id = *head;
         }
-        let (_, arity) = self.constructor_heads.get(&id)?;
+        let arity = self.constructor_heads.get(&id)?;
         if fields.len() != *arity {
             return None;
         }
@@ -2902,10 +2904,6 @@ impl TermClasses {
                     self.fire_machine_relation(&mut pending);
                     continue;
                 }
-                if let Some((left, right)) = self.pending_pointer_joins.pop() {
-                    self.join_pointer_components(&left, &right, &mut pending);
-                    continue;
-                }
                 break;
             };
             crate::instrumentation::record_deterministic_work(1);
@@ -2936,12 +2934,11 @@ impl TermClasses {
             }
             if let Some(value) = self.pointer_values.get(&moved).cloned() {
                 self.pointer_values.remove(&moved);
-                // Two complete pointer values in one class are one value:
-                // their provenance, bounds and address are equal too, as for
-                // a stated pointer equality. Injectivity of a constructor
-                // over a pointer field reaches the components this way.
-                if let Some(previous) = self.pointer_values.get(&kept).cloned() {
-                    self.pending_pointer_joins.push((previous, value.clone()));
+                // Structured block-relative addresses also feed the affine
+                // index. Constructor projection handles all value fields.
+                if let Some(previous) = self.pointer_values.get(&kept) {
+                    self.pointer_address_merges
+                        .push_back((previous.address().clone(), value.address().clone()));
                 }
                 self.retain_pointer_value(kept, value);
             }
