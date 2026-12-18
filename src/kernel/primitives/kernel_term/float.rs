@@ -80,13 +80,6 @@ impl<const WIDE: bool> Hash for RetainedFloat<WIDE> {
 }
 
 impl KernelFloatType {
-    pub fn from_program_type(ty: ProgramType) -> Option<Self> {
-        match ty {
-            ProgramType::Float32 => Some(Self::Float32),
-            ProgramType::Float64 => Some(Self::Float64),
-            _ => None,
-        }
-    }
     pub fn program_type(self) -> ProgramType {
         match self {
             Self::Float32 => ProgramType::Float32,

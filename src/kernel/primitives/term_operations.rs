@@ -1990,71 +1990,6 @@ impl ProgramType {
                 && (untyped(self) || untyped(other)))
     }
 
-    pub fn pointer_to(self) -> Option<Self> {
-        match self {
-            Self::Parameter(parameter) => Some(Self::ParameterPointer(parameter)),
-            Self::ParameterPointer(_) => None,
-            Self::Bool => None,
-            Self::Int8 => Some(Self::Int8Pointer),
-            Self::Int16 => Some(Self::Int16Pointer),
-            Self::Int32 => Some(Self::Int32Pointer),
-            Self::UInt8 => Some(Self::UInt8Pointer),
-            Self::UInt16 => Some(Self::UInt16Pointer),
-            Self::UInt32 => Some(Self::UInt32Pointer),
-            Self::Int64 => Some(Self::Int64Pointer),
-            Self::Int128 => Some(Self::Int128Pointer),
-            Self::UInt64 => Some(Self::UInt64Pointer),
-            Self::UInt128 => Some(Self::UInt128Pointer),
-            Self::Float32 => Some(Self::Float32Pointer),
-            Self::Float64 => Some(Self::Float64Pointer),
-            Self::Int8Pointer => Some(Self::Int8PointerPointer),
-            Self::Int16Pointer => Some(Self::Int16PointerPointer),
-            Self::UInt16Pointer => Some(Self::UInt16PointerPointer),
-            Self::Int32Pointer => Some(Self::Int32PointerPointer),
-            Self::UInt8Pointer => Some(Self::UInt8PointerPointer),
-            Self::UInt32Pointer => Some(Self::UInt32PointerPointer),
-            Self::Int64Pointer => Some(Self::Int64PointerPointer),
-            Self::Int128Pointer => Some(Self::Int128PointerPointer),
-            Self::UInt64Pointer => Some(Self::UInt64PointerPointer),
-            Self::UInt128Pointer => Some(Self::UInt128PointerPointer),
-            Self::Float32Pointer => Some(Self::Float32PointerPointer),
-            Self::Float64Pointer => Some(Self::Float64PointerPointer),
-            Self::VoidPointer => Some(Self::VoidPointerPointer),
-            Self::Int8PointerPointer | Self::Int8Array(_) => None,
-            // A pointer to a `Pointer` cell is itself a `Pointer`, not a
-            // type of its own; no pointer-to-`Pointer` type exists.
-            Self::Pointer => None,
-            Self::Void
-            | Self::VoidPointerPointer
-            | Self::Int16PointerPointer
-            | Self::UInt16PointerPointer
-            | Self::Int32PointerPointer
-            | Self::UInt8PointerPointer
-            | Self::UInt32PointerPointer
-            | Self::Int128PointerPointer
-            | Self::Int64PointerPointer
-            | Self::UInt128PointerPointer
-            | Self::UInt64PointerPointer
-            | Self::FunctionPointer(_)
-            | Self::Int32Array(_)
-            | Self::UInt8Array(_)
-            | Self::Int16Array(_)
-            | Self::UInt16Array(_)
-            | Self::UInt32Array(_)
-            | Self::Int128Array(_)
-            | Self::Int64Array(_)
-            | Self::UInt128Array(_)
-            | Self::UInt64Array(_)
-            | Self::Float32PointerPointer
-            | Self::Float64PointerPointer
-            | Self::Float32Array(_)
-            | Self::Float64Array(_) => None,
-            Self::PointerArray(_, _) => None,
-            // No pointer-to-slice-pointer type exists yet.
-            Self::SlicePointer(_) => None,
-        }
-    }
-
     /// Whether this is a wide pointer type, whose values carry an element
     /// count ([`ProgramType::SlicePointer`]).
     pub fn is_slice_pointer(self) -> bool {
@@ -2291,59 +2226,6 @@ impl ProgramType {
 
     pub fn array_element_type(self) -> Option<Self> {
         self.array_elements().map(|(element, _)| element)
-    }
-
-    /// The element type and declared length, independent of the byte size.
-    pub fn array_elements(self) -> Option<(Self, u32)> {
-        Some(match self {
-            Self::Int8Array(length) => (Self::Int8, length),
-            Self::UInt8Array(length) => (Self::UInt8, length),
-            Self::Int16Array(length) => (Self::Int16, length),
-            Self::UInt16Array(length) => (Self::UInt16, length),
-            Self::Int32Array(length) => (Self::Int32, length),
-            Self::UInt32Array(length) => (Self::UInt32, length),
-            Self::Int64Array(length) => (Self::Int64, length),
-            Self::UInt64Array(length) => (Self::UInt64, length),
-            Self::Int128Array(length) => (Self::Int128, length),
-            Self::UInt128Array(length) => (Self::UInt128, length),
-            Self::Float32Array(length) => (Self::Float32, length),
-            Self::Float64Array(length) => (Self::Float64, length),
-            Self::PointerArray(element, length) => (element.pointer_type(), length),
-            _ => return None,
-        })
-    }
-
-    pub fn pointee_type(self) -> Option<Self> {
-        match self {
-            Self::VoidPointerPointer => Some(Self::VoidPointer),
-            Self::ParameterPointer(parameter) => Some(Self::Parameter(parameter)),
-            Self::Int8Pointer => Some(Self::Int8),
-            Self::Int16Pointer => Some(Self::Int16),
-            Self::Int32Pointer => Some(Self::Int32),
-            Self::UInt8Pointer => Some(Self::UInt8),
-            Self::UInt16Pointer => Some(Self::UInt16),
-            Self::UInt32Pointer => Some(Self::UInt32),
-            Self::Int64Pointer => Some(Self::Int64),
-            Self::Int128Pointer => Some(Self::Int128),
-            Self::UInt64Pointer => Some(Self::UInt64),
-            Self::UInt128Pointer => Some(Self::UInt128),
-            Self::Int8PointerPointer => Some(Self::Int8Pointer),
-            Self::Int16PointerPointer => Some(Self::Int16Pointer),
-            Self::Int32PointerPointer => Some(Self::Int32Pointer),
-            Self::UInt8PointerPointer => Some(Self::UInt8Pointer),
-            Self::UInt16PointerPointer => Some(Self::UInt16Pointer),
-            Self::UInt32PointerPointer => Some(Self::UInt32Pointer),
-            Self::Int64PointerPointer => Some(Self::Int64Pointer),
-            Self::Int128PointerPointer => Some(Self::Int128Pointer),
-            Self::UInt64PointerPointer => Some(Self::UInt64Pointer),
-            Self::UInt128PointerPointer => Some(Self::UInt128Pointer),
-            Self::Float32Pointer => Some(Self::Float32),
-            Self::Float64Pointer => Some(Self::Float64),
-            Self::Float32PointerPointer => Some(Self::Float32Pointer),
-            Self::Float64PointerPointer => Some(Self::Float64Pointer),
-            Self::PointerArray(element, _) => Some(element.pointer_type()),
-            _ => None,
-        }
     }
 
     fn is_function_pointer(self) -> bool {

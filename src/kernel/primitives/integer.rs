@@ -1314,22 +1314,6 @@ impl MachineIntegerType {
         }
     }
 
-    pub fn from_program_type(program_type: ProgramType) -> Option<Self> {
-        Some(match program_type {
-            ProgramType::Int8 => Self::Int8,
-            ProgramType::Int16 => Self::Int16,
-            ProgramType::Int32 => Self::Int32,
-            ProgramType::UInt8 => Self::UInt8,
-            ProgramType::UInt16 => Self::UInt16,
-            ProgramType::UInt32 => Self::UInt32,
-            ProgramType::Int64 => Self::Int64,
-            ProgramType::UInt64 => Self::UInt64,
-            ProgramType::Int128 => Self::Int128,
-            ProgramType::UInt128 => Self::UInt128,
-            _ => return None,
-        })
-    }
-
     pub fn program_type(self) -> ProgramType {
         match self {
             Self::Int8 => ProgramType::Int8,

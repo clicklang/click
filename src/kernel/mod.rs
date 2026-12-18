@@ -13,6 +13,7 @@ mod region_footprint;
 // still check every helper for dead code.
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod test_terms;
+mod types;
 pub use region_footprint::RegionFootprint;
 mod source_access;
 pub use source_access::{
