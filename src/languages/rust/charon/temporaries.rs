@@ -4041,15 +4041,19 @@ fn tested_then_read(
     if !block.statements.iter().all(is_storage_or_site) {
         return None;
     }
-    let payload_read = |arm: usize, variant: &str| {
+    let first_statement = |arm: usize| {
         if predecessors.get(arm) != Some(&1) {
             return None;
         }
-        let arm_block = blocks.get(arm)?;
-        let position = arm_block
+        blocks
+            .get(arm)?
             .statements
             .iter()
-            .position(|statement| !is_storage_or_site(statement))?;
+            .enumerate()
+            .find(|(_, statement)| !is_storage_or_site(statement))
+    };
+    let payload_read = |arm: usize, variant: &str| {
+        let (position, statement) = first_statement(arm)?;
         let S::Assign {
             value:
                 E::EnumField {
@@ -4058,7 +4062,7 @@ fn tested_then_read(
                     ..
                 },
             ..
-        } = &arm_block.statements[position]
+        } = statement
         else {
             return None;
         };
@@ -4068,15 +4072,8 @@ fn tested_then_read(
     // An option of a box tested for `Some` and moved out in that arm,
     // `b = t`: the arm's first statement reads the whole result.
     let box_read = |arm: usize| {
-        if predecessors.get(arm) != Some(&1) {
-            return None;
-        }
-        let arm_block = blocks.get(arm)?;
-        let position = arm_block
-            .statements
-            .iter()
-            .position(|statement| !is_storage_or_site(statement))?;
-        matches!(&arm_block.statements[position],
+        let (position, statement) = first_statement(arm)?;
+        matches!(statement,
             S::Assign { target: E::Local { .. }, value: E::Local { name } } if name == destination)
         .then_some((arm, position))
     };
@@ -4241,7 +4238,7 @@ macro_rules! expression_walks {
             };
             values.into_iter()
         }
-        fn $children(expression: &$($m)? E) -> impl Iterator<Item = &$($m)? E> {
+        pub(in crate::languages::rust) fn $children(expression: &$($m)? E) -> impl Iterator<Item = &$($m)? E> {
             let mut second: Option<&$($m)? E> = None;
             let values: &$($m)? [E] = match expression {
                 E::IntegerFrom { value, .. }
@@ -4338,20 +4335,14 @@ fn statement_named_locals(statement: &S) -> Vec<&MirLocalId> {
             option,
             payload,
             ..
-        } => std::iter::once(iterator)
-            .chain(option)
-            .chain(payload)
-            .collect(),
-        S::SharedArrayNext {
+        }
+        | S::SharedArrayNext {
             iterator,
             option,
             payload,
             ..
-        } => std::iter::once(iterator)
-            .chain(option)
-            .chain(payload)
-            .collect(),
-        S::RangeNext {
+        }
+        | S::RangeNext {
             iterator,
             option,
             payload,

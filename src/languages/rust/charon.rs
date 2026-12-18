@@ -32,7 +32,8 @@ mod split_slices_tests;
 mod str_methods;
 mod temporaries;
 pub(super) use temporaries::{
-    moved_drop_operands, scalar_expression_operands, tested_option_box_local,
+    children as expression_children, moved_drop_operands, scalar_expression_operands,
+    tested_option_box_local,
 };
 mod traits;
 mod try_flow;
