@@ -1738,7 +1738,7 @@ fn check_refuted_case<'a>(
         && capture_selects_source(expansion_capture.as_deref(), site, source_index)
     {
         record_proof_site_tactic_expansion(
-            expansion_capture.as_deref_mut(),
+            expansion_capture,
             site,
             source_index,
             &[ProofTactic::CloseUnreachable],
@@ -4120,7 +4120,8 @@ fn advance_prepared_execution_match<'a>(
             .expect("returned match")
             .presentation
             .deferred_value_bindings;
-        let mut deferred = vec![Arc::new(Vec::new()); arms.len()];
+        let empty = Arc::new(Vec::new());
+        let mut deferred = vec![empty; arms.len()];
         for index in live {
             deferred[index] = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
                 &arms[index],
@@ -4571,10 +4572,10 @@ fn resolve_completed_siblings<'a>(
 /// inside a continuing arm (charged at that arm's level). Once a first case
 /// has exited, its remaining else case is walked here with a retained join
 /// record, so a sequence of early returns does not grow the Rust stack.
-fn advance_focused_execution_region_with_branch_continuation<'a, 'n>(
+fn advance_focused_execution_region_with_branch_continuation<'a>(
     proof: Proof<'a>,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    region: &'n InternalProofNode,
+    region: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -6918,7 +6919,7 @@ fn advance_open_node<'a>(
         then_branch,
         else_branch,
         continuation,
-        expansion_capture.as_deref_mut(),
+        expansion_capture,
         proof_site,
         owning_source_index,
         depth,

@@ -3027,9 +3027,7 @@ impl TermClasses {
             if let Some(call) = call {
                 return Some(call.and_then(existing_atom));
             }
-            let root = match operand {
-                V::Shared(root) => root,
-            };
+            let V::Shared(root) = operand;
             Some(M::existing_int32_literal(root)?.and_then(existing_atom))
         };
         let [left, right] = operands;

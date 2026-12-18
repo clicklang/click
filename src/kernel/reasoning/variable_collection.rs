@@ -945,9 +945,7 @@ fn collect_machine_term_variables(
         }
         return;
     }
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = operand;
     if !root.is_shared_machine_operand()
         || root.has_machine_conversions()
         || root.has_machine_reads()
@@ -976,9 +974,7 @@ fn collect_comparison_variables(
     let mut pending = vec![right, left];
     let mut seen = std::collections::HashSet::new();
     while let Some(operand) = pending.pop() {
-        let root = match operand {
-            MachineOperandView::Shared(root) => root,
-        };
+        let MachineOperandView::Shared(root) = operand;
         if root.plain_word_depth().is_some()
             && matches!(
                 root.node(),
@@ -4567,9 +4563,7 @@ fn collect_machine_operand_capture_variables(
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = operand;
     if let Some(leaves) =
         shared_machine_conversion_leaves(root, || !checked_collection_checkpoint())
     {

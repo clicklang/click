@@ -4,6 +4,20 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+// A retained load has a domain at its own observation point. Keep
+// those bounds in the structural proof instead of asking the signed
+// theorem to read the operands again at the current point.
+fn scalar_arithmetic_guard(goal: &Proposition) -> bool {
+    crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal).is_some_and(
+        |guard| {
+            guard.operands.iter().all(|operand| {
+                let MachineOperandView::Shared(root) = operand.operand_view();
+                crate::surface::proof::surface_synthesis::bitvector_term_is_load_free(root)
+            })
+        },
+    )
+}
+
 thread_local! {
     static PREDICATE_SEARCH_PATH: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
@@ -326,7 +340,7 @@ fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<Cod
 /// recorded to end at that memory, or, when steps that recorded no region
 /// changed it since (the lifetime ends of a function's locals at its
 /// exit), the newest statement's region, stepping back over write-free ones.
-fn region_writing_memory_or_latest(
+pub(in crate::surface::proof) fn region_writing_memory_or_latest(
     records: &RecordedStates,
     memory: &crate::kernel::SharedMemory,
 ) -> Option<CodeRegionRef> {
@@ -6037,6 +6051,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let goal_spelling = search_input.goal_spelling();
         let structural_tried = if let Some(surface_goal) = goal_spelling.as_ref()
             && matches!(search_input.goal(), Some(Proposition::And(_, _)))
+            // A machine guard can raise as two comparisons. Prefer its
+            // indexed domain theorem before splitting the conjunction.
+            && !search_input.goal().is_some_and(scalar_arithmetic_guard)
             && surface_logical_children(surface_goal, true).is_some()
         {
             if let Some(structural) = crate::instrumentation::measure_operation(
@@ -12579,6 +12596,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 let selected = branch
                     .or_else(|| {
+                        // A case equality can reduce the goal to a constant.
+                        // Retain that single rewrite before invoking arithmetic.
+                        if !matches!(
+                            assumed_surface,
+                            SyntaxProposition::Comparison {
+                                operator: ComparisonOperator::Equal,
+                                ..
+                            }
+                        ) {
+                            return None;
+                        }
+                        let rewritten = focused_branch
+                            .driver()
+                            .apply_step(ProofStep::Rewrite(assumed_surface.clone()))
+                            .ok()?;
+                        rewritten.driver().apply_step(ProofStep::CloseByFact).ok()
+                    })
+                    .or_else(|| {
                         crate::surface::proof::ProofSearch::try_solve_closure(&(focused_branch))
                             .ok()
                             .flatten()
@@ -14355,6 +14390,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     arguments: vec![value.clone()],
                 };
                 let point = match contract_expression_as_program_expression(target_base) {
+                    // A raised single-cell view uses (q + i)[0..1].
+                    // Propose the same element theorem as for &q[i].
+                    Some(ProgramExpression::Cast { expression, .. })
+                        if target_segment.start == ProgramExpression::value(int32(0))
+                            && target_segment.end == ProgramExpression::value(int32(1)) =>
+                    {
+                        match *expression {
+                            ProgramExpression::Add(pointer, index) => Some((
+                                SyntaxTerm::ProgramExpression(*pointer),
+                                SyntaxTerm::ProgramExpression(*index),
+                            )),
+                            _ => None,
+                        }
+                    }
                     Some(ProgramExpression::AddressOf(element))
                         if target_segment.start == ProgramExpression::value(int32(0))
                             && target_segment.end == ProgramExpression::value(int32(1)) =>
@@ -14647,13 +14696,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if let Some(proof) = Self::try_selected_viewability_containment(search_input, surfaces) {
             return Some(proof);
         }
+        // An overflow guard can raise as a conjunction of exact bounds.
+        // Keep it intact for the selected domain theorem in either spelling.
+        let arithmetic_guard = search_input.goal().is_some_and(scalar_arithmetic_guard);
         let goal_spelling = search_input.goal_spelling();
         if search_input.has_conjunctive_goal()
             && !matches!(goal_spelling.as_ref(), Some(SyntaxProposition::And(..)))
-            && !search_input.goal().is_some_and(|goal| {
-                crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(goal)
-                    .is_some()
-            })
+            && !arithmetic_guard
         {
             let split = (|| {
                 let (proof, split, ids) = search_input.split_focused_both().ok()?;
@@ -14678,6 +14727,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let goal_spelling = search_input.goal_spelling();
         if let (Some(Proposition::And(_, _)), Some(SyntaxProposition::And(left, right))) =
             (search_input.goal(), goal_spelling.as_ref())
+            && !arithmetic_guard
         {
             let mut proof = search_input.clone();
             for conjunct in [left, right] {
@@ -14828,6 +14878,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
+        // An exact domain theorem already supplies a checked certificate.
+        // Avoid reconstructing its two bounds with general interval proofs.
+        if arithmetic_domain && let Some(closed) = try_typed_derivation() {
+            return Some(closed);
+        }
         // Try interval proofs early for scalar word observations. Retained
         // reads and history use their own checked proofs.
         let goal_spelling = proof.goal_spelling();
@@ -14878,7 +14933,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
-        if typed_first && let Some(closed) = try_typed_derivation() {
+        if typed_first
+            && !arithmetic_domain
+            && let Some(closed) = try_typed_derivation()
+        {
             return Some(closed);
         }
         if crate::kernel::proof::arithmetic_special::checks_selected_float_bounds(goal, &restricted)
@@ -14904,7 +14962,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Some(closed);
         }
-        if crate::kernel::proof::fact_reasoning::is_single_normalization_condition(goal)
+        // With no cited conditions the local Integer laws still apply,
+        // including distribution of a product over sums.
+        let unconditional = surfaces.is_empty() && goal.written_integer_comparison().is_some();
+        if unconditional
+            || crate::kernel::proof::fact_reasoning::is_single_normalization_condition(goal)
             || !crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(goal).is_empty()
         {
             let conditions = premise_pairs
@@ -14918,18 +14980,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
             // Use the selected-context reduction only to choose a checked strategy.
-            if !conditions.is_empty()
-                && crate::kernel::proof::fact_reasoning::normalize_using_conditions(
-                    goal,
-                    &condition_kernels,
-                    &crate::kernel::proof::PureFactStore::from_ordered(&restricted),
-                )
-                .is_ok()
+            if unconditional
+                || !conditions.is_empty()
+                    && crate::kernel::proof::fact_reasoning::normalize_using_conditions(
+                        goal,
+                        &condition_kernels,
+                        &crate::kernel::proof::PureFactStore::from_ordered(&restricted),
+                    )
+                    .is_ok()
             {
                 // Only a successful selected discovery hint gives an Integer
                 // observation this extra typed route. A failed goal must keep
                 // its original bounded search and diagnostic behavior.
-                if !interval_first
+                if !unconditional
+                    && !interval_first
                     && let Some(cited) = &cited
                     && let Ok(Some(closed)) = Self::try_signed_interval_using(&proof, cited)
                 {
@@ -15223,6 +15287,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             && let Some(spelled) = spell_signed_goal(goal, premise_pairs)
         {
             let scope = search_input.driver().open_have(spelled).ok()?;
+            // Opening a have no longer guarantees a spellable goal. Without
+            // one, deduce would select this same detour indefinitely.
+            scope.body().goal_spelling()?;
             let selected = premise_pairs
                 .iter()
                 .map(|(_, p)| p.clone())
@@ -15552,6 +15619,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let Some(surface_goal) = goal_spelling.as_ref() else {
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = base.driver().open_have(spelled).ok()?;
+                scope.body().goal_spelling()?;
                 let closed = scope.driver().try_deduce(listed)?;
                 return closed
                     .join()

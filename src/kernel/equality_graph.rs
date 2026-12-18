@@ -4061,9 +4061,7 @@ fn selected_graph_operand(
     operand: MachineOperandView<'_>,
     cited: &mut Option<KernelTerm>,
 ) -> KernelTerm {
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = operand;
     if !root.is_shared_machine_operand() {
         if let crate::kernel::KernelTermNode::ImportedScalar(input) = root.node()
             && MachineIntegerType::from_program_type(input.carrier()).is_some()

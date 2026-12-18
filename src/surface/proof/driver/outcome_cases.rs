@@ -610,7 +610,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .return_sites
                         .iter()
                         .filter_map(|(site, _)| prefixes.get(site))
-                        .last()
+                        .next_back()
                     else {
                         continue;
                     };

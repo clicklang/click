@@ -46,11 +46,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         };
         // The read is `p[i]`, or a typed load `load<T>(p)`, the cell `p[0]`.
         let (base, start) = match contract_expression_as_program_expression(current) {
-            Some(ProgramExpression::Index(base, index)) => {
-                (*base, SyntaxTerm::ProgramExpression(*index))
-            }
-            Some(ProgramExpression::TypedLoad { pointer, .. }) => {
-                (*pointer, SyntaxTerm::IntegerLiteral("0".into()))
+            Some(ProgramExpression::Index(base, index)) => (
+                SyntaxTerm::ProgramExpression(*base),
+                SyntaxTerm::ProgramExpression(*index),
+            ),
+            Some(ProgramExpression::TypedLoad { pointer, .. }) => (
+                SyntaxTerm::ProgramExpression(*pointer),
+                SyntaxTerm::IntegerLiteral("0".into()),
+            ),
+            None if let SyntaxTerm::MemoryLoad { pointer, .. } = current => {
+                ((**pointer).clone(), SyntaxTerm::IntegerLiteral("0".into()))
             }
             _ => return Ok(None),
         };
@@ -58,8 +63,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         let records = view.fixed_state.recorded_states;
+        // A slice data pointer can outlive the argument markers of a
+        // call. A retained result can name its storage only as a Surface
+        // term. Both need the writing region instead of the last marker.
+        let retained_base = match &base {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. }) => {
+                matches!(expression.as_ref(), ProgramExpression::SliceData(_))
+            }
+            SyntaxTerm::ProgramExpression(pointer) => {
+                matches!(pointer, ProgramExpression::SliceData(_))
+            }
+            _ => true,
+        };
         let kept = ResourceSubject::SavedMemory {
-            base: SyntaxTerm::ProgramExpression(base),
+            base,
             start,
             end: None,
         };
@@ -76,20 +93,28 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // after it, such as a Rust call's operand storage markers, left its
         // memory unchanged, and the region may be older than the recent
         // points below.
-        let named = returned
-            .then(|| {
-                crate::surface::proof::smart_closures::region_naming_returned_read(
-                    search_input,
-                    records,
-                )
+        let named = if returned {
+            crate::surface::proof::smart_closures::region_naming_returned_read(
+                search_input,
+                records,
+            )
+        } else if retained_base {
+            // A call can be followed by several write-free operand
+            // markers. Use the index of the write that produced this
+            // memory version even when it is outside the recent points.
+            crate::surface::proof::smart_closures::region_writing_memory_or_latest(
+                records,
+                &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+            )
+        } else {
+            None
+        }
+        .map(|region| {
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Exit,
             })
-            .flatten()
-            .map(|region| {
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region,
-                    kind: ProgramPointKind::Exit,
-                })
-            });
+        });
         let mut selectors: Vec<ProgramPointSelector> = named.iter().cloned().collect();
         selectors.extend(
             records
@@ -155,7 +180,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
-                None if (outcome || derive_separation) && footprint.members.len() == 1 => {
+                None if (outcome || derive_separation || Some(selector) == named.as_ref())
+                    && footprint.members.len() == 1 =>
+                {
                     let written = footprint.members.front().expect("one footprint member");
                     if !loop_exit
                         && let Some(separated) = Self::try_distinct_indexed_store_separation(
@@ -166,7 +193,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )?
                     {
                         Some(separated)
-                    } else if returned || derive_separation {
+                    } else if returned || derive_separation || Some(selector) == named.as_ref() {
                         attempt::candidate_outcome(Self::try_memory_footprint_separation(
                             &proof,
                             &footprint,
@@ -250,7 +277,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let field_type = field_type.clone();
+        let field_type = *field_type;
         let value_type = format.program_type();
         if field_type.pointee_type() != Some(value_type) {
             return Ok(None);
@@ -285,7 +312,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(displacement) = current_read.displacement.shared().as_const() else {
             return Ok(None);
         };
-        let width_bytes = i64::try_from(width).unwrap_or(i64::MAX);
+        let width_bytes = i64::from(width);
         if displacement < 0 || displacement % width_bytes != 0 {
             return Ok(None);
         }

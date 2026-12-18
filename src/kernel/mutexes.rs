@@ -1282,11 +1282,7 @@ impl MutexContext {
             .clone()
             .without_fact_delaying_normalization(&live, assumptions)
             .ok_or_else(|| MutexTransitionError::MissingLive(mutex.clone()))?;
-        let ledger = self
-            .state
-            .borrow_ledger
-            .clone()
-            .unwrap_or_else(BorrowLedger::new);
+        let ledger = self.state.borrow_ledger.clone().unwrap_or_default();
         let participant = match self.state.borrow_participant {
             Some(participant) => participant,
             None => ledger.fresh_participant().map_err(|error| {

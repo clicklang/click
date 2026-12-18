@@ -111,9 +111,41 @@ theorem adler_tail_index_after_next(total: int32, previous: int32, current: int3
     requires previous <= total;
     requires total <= 22207;
     requires current == previous - 1;
+    ensures 1 <= total - current by {
+        rewrite(current, previous - 1);
+        deduce(1 <= previous, previous <= total, total <= 22207);
+    }
     ensures (total - current) - 1 == total - previous by {
         rewrite(current, previous - 1);
         deduce(1 <= previous, previous <= total, total <= 22207);
+    }
+    ensures 0 <= (total - current) - 1 by {
+        rewrite(current, previous - 1);
+        deduce(1 <= previous, previous <= total, total <= 22207);
+    }
+    ensures (total - current) - 1 <= 2147483646 by {
+        rewrite(current, previous - 1);
+        deduce(1 <= previous, previous <= total, total <= 22207);
+    }
+    ensures (total - current) == ((total - current) - 1) + 1 by {
+        rewrite(current, previous - 1);
+        deduce(1 <= previous, previous <= total, total <= 22207);
+    }
+    ensures to_integer((total - current) - 1) <= to_integer(2147483646) by {
+        have (total - current) - 1 <= 2147483646 by {
+            rewrite(current, previous - 1);
+            deduce(1 <= previous, previous <= total, total <= 22207);
+        }
+        apply(click::integer::int32_to_integer_le((total - current) - 1, 2147483646));
+        close();
+    }
+    ensures to_integer(0) <= to_integer((total - current) - 1) by {
+        have 0 <= (total - current) - 1 by {
+            rewrite(current, previous - 1);
+            deduce(1 <= previous, previous <= total, total <= 22207);
+        }
+        apply(click::integer::int32_to_integer_le(0, (total - current) - 1));
+        close();
     }
 }
 
@@ -1420,7 +1452,10 @@ impl adler2::Adler32 {
         rewrite(adler_lane_a(to_integer(a), to_integer(at(vector_a, a_vec.0[0])), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3]))), to_integer(a) + to_integer(at(vector_a, a_vec.0[0])) + to_integer(at(vector_a, a_vec.0[1])) + to_integer(at(vector_a, a_vec.0[2])) + to_integer(at(vector_a, a_vec.0[3])));
         deduce(0 <= to_integer(a), 0 <= to_integer(at(vector_a, a_vec.0[0])), 0 <= to_integer(at(vector_a, a_vec.0[1])), 0 <= to_integer(at(vector_a, a_vec.0[2])), 0 <= to_integer(at(vector_a, a_vec.0[3])));
        }
-       have defined(((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32))) by close();
+       have defined(((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32))) by {
+        apply(integer::int32_sub_defined_of_nonneg_of_le((((bytes.len() - bytes.len() % 4u64) as uint32) as int32), ((adler_chunk_bytes(iter.len()) as uint32) as int32)));
+        close();
+       }
        have to_integer(((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32))) == to_integer((((bytes.len() - bytes.len() % 4u64) as uint32) as int32)) - to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32)) by close();
        have defined((((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32)) - 4)) by close();
        have 0 <= to_integer((((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32)) - 4)) by close();
@@ -2288,41 +2323,20 @@ impl adler2::Adler32 {
        );
        have loop(5).iter.len() <= backing_length by deduce(loop(5).iter.len() == at(tail_head, loop(5).iter.len()) - 1u64, 1u64 <= at(tail_head, loop(5).iter.len()), at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= backing_length);
        have 1u64 <= backing_length - loop(5).iter.len() by deduce(loop(5).iter.len() == at(tail_head, loop(5).iter.len()) - 1u64, 1u64 <= at(tail_head, loop(5).iter.len()), at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= backing_length);
-       have 0 <= ((loop(5).iter.len() as u32) as i32) by deduce(((loop(5).iter.len() as u32) as i32) == at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1, 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32));
+       have 0 <= ((loop(5).iter.len() as u32) as i32) by {
+         rewrite(((loop(5).iter.len() as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1);
+         have 0 < at(tail_head, ((loop(5).iter.len() as u32) as i32)) by deduce(1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)));
+         apply(click::integer::int32_sub_one_nonneg_of_pos(at(tail_head, ((loop(5).iter.len() as u32) as i32))));
+         close();
+       }
        have at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1 <= ((backing_length as u32) as i32) by deduce(1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32));
        have ((loop(5).iter.len() as u32) as i32) <= ((backing_length as u32) as i32) by { rewrite(((loop(5).iter.len() as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1); close(); }
-       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))) by deduce(
-        0 <= ((backing_length as u32) as i32),
-        ((backing_length as u32) as i32) <= 22207,
-        0 <= ((loop(5).iter.len() as u32) as i32),
-        ((loop(5).iter.len() as u32) as i32) <= ((backing_length as u32) as i32)
-       );
-       have 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) by deduce(((loop(5).iter.len() as u32) as i32) == at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1, 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32), ((backing_length as u32) as i32) <= 22207);
+       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))) by {
+        apply(integer::int32_sub_defined_of_nonneg_of_le(((backing_length as u32) as i32), ((loop(5).iter.len() as u32) as i32)));
+        close();
+       }
+       apply(adler_tail_index_after_next(((backing_length as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32)), ((loop(5).iter.len() as u32) as i32)));
        apply(integer::int32_subtract_to_integer(((backing_length as u32) as i32), ((loop(5).iter.len() as u32) as i32)));
-       have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 by deduce(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), ((backing_length as u32) as i32) <= 22207, 0 <= ((loop(5).iter.len() as u32) as i32));
-       have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 by deduce(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)));
-       have 0 <= 1 by close();
-       have to_integer(1) <= to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) by {
-        rewrite(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)));
-        deduce(
-         1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)),
-         defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))),
-         to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32))
-        );
-       }
-       have defined(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32))) - 1) by {
-        apply(integer::int32_sub_defined_of_nonneg_of_le((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), 1));
-       }
-       have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 and to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 by { all { to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 => { close(); } to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 => { close(); } } }
-       apply(integer::int32_subtract_to_integer((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), 1));
-       have 0 <= to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) by deduce(to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) == to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1, to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)));
-       have to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) <= 2147483646 by deduce(to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) == to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1, to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), 0 <= ((loop(5).iter.len() as u32) as i32), ((backing_length as u32) as i32) <= 22207);
-       have ((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) == (((backing_length as u32) as i32) - at(tail_head, ((loop(5).iter.len() as u32) as i32))) by {
-        apply(adler_tail_index_after_next(((backing_length as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32)), ((loop(5).iter.len() as u32) as i32)));
-       }
-       have 0 <= ((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) by deduce(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) == (((backing_length as u32) as i32) - at(tail_head, ((loop(5).iter.len() as u32) as i32))), 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32), ((backing_length as u32) as i32) <= 22207);
-       have ((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) <= 2147483646 by deduce(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) == (((backing_length as u32) as i32) - at(tail_head, ((loop(5).iter.len() as u32) as i32))), 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32), ((backing_length as u32) as i32) <= 22207);
-       have (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == ((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) + 1 by deduce(0 <= to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)), to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) <= 2147483646, ((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1) == (((backing_length as u32) as i32) - at(tail_head, ((loop(5).iter.len() as u32) as i32))), ((loop(5).iter.len() as u32) as i32) == at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1, 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32), ((backing_length as u32) as i32) <= 22207);
        have backing_length - loop(5).iter.len() - 1u64 == backing_length - at(tail_head, loop(5).iter.len()) by deduce(loop(5).iter.len() == at(tail_head, loop(5).iter.len()) - 1u64, 1u64 <= at(tail_head, loop(5).iter.len()), at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= backing_length);
        apply(integer::uint64_subtract_to_integer(backing_length, loop(5).iter.len()));
        have at(tail_head, loop(5).iter.len()) <= backing_length by deduce(at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= backing_length);

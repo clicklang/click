@@ -127,7 +127,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_integer_algebra(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_integer_algebra(body))
+        self.search_body(ProofSearch::try_integer_algebra)
     }
 
     /// Emit local word laws in an owned have body.
@@ -200,7 +200,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_intrinsic_sum_bound(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_intrinsic_sum_bound(body))
+        self.search_body(ProofSearch::try_intrinsic_sum_bound)
     }
 
     /// Emit the explicit interval-product proof inside a selected have body.
@@ -388,7 +388,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_direct_logical_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_direct_logical_closure(body))
+        self.search_body(ProofSearch::try_direct_logical_closure)
     }
 
     /// Keep the direct structural candidate and its loop-specific universal
@@ -407,7 +407,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_signed_definedness_closure(body))
+        self.search_body(ProofSearch::try_signed_definedness_closure)
     }
 
     pub(in crate::surface::proof) fn try_direct_model_equality_rewrite_closure(
@@ -453,7 +453,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_solve_closure_after_logical_miss(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_solve_closure_after_logical_miss(body))
+        self.search_body(ProofSearch::try_solve_closure_after_logical_miss)
     }
 
     /// A stated arithmetic subgoal closed by arithmetic alone
@@ -461,7 +461,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_arithmetic_fact_closure(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_arithmetic_fact_closure(body))
+        self.search_body(ProofSearch::try_arithmetic_fact_closure)
     }
 
     /// Selected-premise arithmetic without operation identities, for the bounds and
@@ -505,7 +505,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     pub(in crate::surface::proof) fn try_selected_arithmetic(
         &self,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_selected_arithmetic(body))
+        self.search_body(ProofSearch::try_selected_arithmetic)
     }
 
     pub(in crate::surface::proof) fn try_deduce(

@@ -2779,9 +2779,7 @@ fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation
 fn retained_overflow_word_key(operand: MachineOperandView<'_>) -> Option<NumericWordKey> {
     use crate::kernel::KernelTermNode as Node;
 
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = operand;
     match root.node() {
         Node::MachineLiteral(_) | Node::Variable(_) => {}
         Node::MemoryLoad { point, .. } if point.read_version_id().is_some() => {}

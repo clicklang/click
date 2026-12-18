@@ -10564,16 +10564,15 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, .. } => {
+        SyntaxTerm::Call { name, .. }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
-            {
+            => {
                 callees.names.push(name.clone());
             }
-        }
         _ => {}
     }
     input_reads_memory(validation::AnalysisInput::Term(expression), callees)

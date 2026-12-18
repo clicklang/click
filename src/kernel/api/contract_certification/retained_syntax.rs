@@ -1029,12 +1029,11 @@ fn width_operand(view: Operand<'_>) -> Option<Operand<'_>> {
 }
 
 fn has_stored_spelling(view: Operand<'_>) -> bool {
-    match view {
-        Operand::Shared(root) => match root.node() {
-            N::WrittenMachine(_) | N::MachineObservationInput { .. } | N::ImportedScalar(_) => true,
-            _ => false,
-        },
-    }
+    let Operand::Shared(root) = view;
+    matches!(
+        root.node(),
+        N::WrittenMachine(_) | N::MachineObservationInput { .. } | N::ImportedScalar(_)
+    )
 }
 
 fn numeric_call(

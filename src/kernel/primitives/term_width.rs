@@ -567,9 +567,7 @@ fn float_operation_width(format: KernelFloatType, operands: &[KernelTerm]) -> Wi
 /// it (a bare variable, a pointer address, a function application), or the
 /// first place its widths disagree.
 pub(crate) fn term_width(operand: MachineOperandView<'_>) -> WidthResult {
-    let root = match operand {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = operand;
     match root.node() {
         KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => {
             note_width_read();

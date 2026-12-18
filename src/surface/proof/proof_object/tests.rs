@@ -8821,14 +8821,12 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
     let cases = [
         (
             lower(&surface_add_goal),
-            "click::integer::int32_add_defined_of_nonneg_of_le_max_sub",
             [amount_nonnegative.clone(), within_headroom.clone()],
             [kernel_nonnegative.clone(), kernel_headroom.clone()],
             "symbolic-add",
         ),
         (
             lower(&surface_subtract_goal),
-            "click::integer::int32_sub_defined_of_nonneg_of_le",
             [amount_nonnegative.clone(), within_value.clone()],
             [kernel_nonnegative.clone(), kernel_within_value.clone()],
             "symbolic-subtract",
@@ -8865,28 +8863,57 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
         };
         slope * logarithmic_height + if pure { pure_constant } else { fixed_constant }
     };
-    // Subtraction records the definedness fact before using it. Both
-    // certificates discharge it with the named two-premise theorem.
-    let expected_certificate = |steps: &[ProofStep], theorem_name: &str, label: &str| {
-        let body = match (label, steps) {
-            ("symbolic-add", _) => steps,
-            (
-                "symbolic-subtract",
-                [
-                    ProofStep::Have {
-                        proposition, proof, ..
-                    },
-                    ProofStep::CloseByFact,
-                ],
-            ) if *proposition == surface_subtract_goal => proof.steps(),
-            _ => return false,
-        };
-        matches!(body, [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]
-            if application.name == theorem_name)
+    // Addition uses the headroom theorem. Subtraction proves the
+    // exact difference's two bounds using the value's type range.
+    let observe = |operand| SyntaxTerm::Call {
+        name: "to_integer".into(),
+        arguments: vec![expression(operand)],
     };
-
+    let difference = SyntaxTerm::Subtract(
+        Box::new(observe(value.clone())),
+        Box::new(observe(amount.clone())),
+    );
+    let le = |left, right| SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::LessEqual,
+        right,
+    };
+    let max = SyntaxTerm::IntegerLiteral("2147483647".into());
+    let min = SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral("2147483648".into())));
+    let range = le(observe(value.clone()), max.clone());
+    let lower_bound = le(min, difference.clone());
+    let upper_bound = le(difference, max);
+    let expected_certificate = |steps: &[ProofStep], label: &str| match (label, steps) {
+        ("symbolic-add", [ProofStep::ApplyTheorem(application), ProofStep::CloseByFact]) => {
+            application.name == "click::integer::int32_add_defined_of_nonneg_of_le_max_sub"
+        }
+        (
+            "symbolic-subtract",
+            [
+                ProofStep::Have {
+                    proposition: first,
+                    proof,
+                    ..
+                },
+                ProofStep::Have {
+                    proposition: second,
+                    ..
+                },
+                ProofStep::Have {
+                    proposition: third, ..
+                },
+                ProofStep::CloseByFact,
+            ],
+        ) => {
+            first == &range
+                && matches!(proof.steps(), [ProofStep::CloseByFact])
+                && second == &lower_bound
+                && third == &upper_bound
+        }
+        _ => false,
+    };
     for size in [16_u32, 64, 256, 1024, 4096] {
-        for (kernel_goal, theorem_name, selected, kernel_premises, label) in &cases {
+        for (kernel_goal, selected, kernel_premises, label) in &cases {
             let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
             facts.extend(kernel_premises.iter().cloned());
             let root = Proof::for_fixed_state_goal(
@@ -8919,7 +8946,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
             );
             assert!(closed.is_complete());
             assert!(
-                expected_certificate(closed.certificate().steps(), theorem_name, label),
+                expected_certificate(closed.certificate().steps(), label),
                 "size {size} fixed-state {label} certificate: {:?}",
                 closed.certificate().steps()
             );
@@ -8967,7 +8994,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
                 "size {size} restricted {label} solve allocated {restricted_allocations} persistent nodes (bound {restricted_bound})"
             );
             assert!(
-                expected_certificate(pure_closed.certificate().steps(), theorem_name, label),
+                expected_certificate(pure_closed.certificate().steps(), label),
                 "size {size} restricted {label} certificate: {:?}",
                 pure_closed.certificate().steps()
             );
@@ -9066,25 +9093,29 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
             "size {size} disjunction solve allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(closed.is_complete());
-        assert!(matches!(
-            closed.certificate().steps(),
-            [ProofStep::Cases {
-                disjunction: retained,
-                left_proof,
-                right_proof,
-                ..
-            }] if retained == &disjunction
-                && matches!(
-                    left_proof.steps(),
-                    [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
-                        if equality == &equal_zero
-                )
-                && matches!(
-                    right_proof.steps(),
-                    [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
-                        if equality == &equal_one
-                )
-        ));
+        assert!(
+            matches!(
+                closed.certificate().steps(),
+                [ProofStep::Cases {
+                    disjunction: retained,
+                    left_proof,
+                    right_proof,
+                    ..
+                }] if lower(retained) == kernel_disjunction
+                    && matches!(
+                        left_proof.steps(),
+                        [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
+                            if lower(equality) == lower(&equal_zero)
+                    )
+                    && matches!(
+                        right_proof.steps(),
+                        [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
+                            if lower(equality) == lower(&equal_one)
+                    )
+            ),
+            "{:?}",
+            closed.certificate().steps()
+        );
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
     }
