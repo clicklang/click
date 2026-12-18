@@ -92,6 +92,7 @@ pub(super) fn valid_function_root(root: &str) -> bool {
 /// line markers `map` decodes, onto the dependency closure of the function
 /// definitions in its primary source file and the selected included files.
 /// Bare names restrict the primary roots. Qualified names add header roots.
+#[cfg(test)]
 pub(crate) fn project_dependency_closure(
     source: &str,
     map: &CSourceMap,
