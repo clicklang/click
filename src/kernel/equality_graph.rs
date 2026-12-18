@@ -2633,6 +2633,10 @@ impl EqualityGraph {
             state.close(Vec::new());
             return supported;
         }
+        if view.pointer_term_operands().is_some() {
+            self.add_bool_connective(view, value);
+            return true;
+        }
         if value && condition.is_pointer_equality() {
             return false;
         }

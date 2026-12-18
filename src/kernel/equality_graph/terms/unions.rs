@@ -80,7 +80,7 @@ pub(super) use audit::Sorts;
 
 #[cfg(test)]
 mod audit {
-    use super::super::{Int32Unary, IntegerOperation, Node, congruence::ArgumentTag};
+    use super::super::{Application, Int32Unary, IntegerOperation, Node, congruence::ArgumentTag};
     use super::MergeRule;
     use crate::kernel::{AlgebraicType, CarrierWidth as W, ProgramType};
 
@@ -94,6 +94,7 @@ mod audit {
         Address,
         Offset,
         Pointer(bool),
+        PointerCases(ProgramType),
         PointerCall,
         Bounds,
         Provenance,
@@ -117,11 +118,30 @@ mod audit {
             use Domain::*;
             use Node as N;
             let sort = match node {
-                N::Apply(function, _) => {
-                    let Sort(result, arity) = &self.0[*function as usize];
-                    Sort(result.clone(), arity.checked_sub(1).expect("applied value"))
-                }
-                N::BoolConstant(_) | N::BoolVariable(_) | N::Condition(..) => Sort(Bool, 0),
+                N::App(app) => match app {
+                    Application::Apply(function, _) => {
+                        let Sort(result, arity) = &self.0[*function as usize];
+                        Sort(result.clone(), arity.checked_sub(1).expect("applied value"))
+                    }
+                    Application::Condition(..) => Sort(Bool, 0),
+                    Application::Int32Unary(Int32Unary::Cast(_, to), _) => {
+                        Sort(Bits(W::native(*to)), 0)
+                    }
+                    Application::Int32Add(..)
+                    | Application::Int32Binary(..)
+                    | Application::Int32Unary(Int32Unary::Not, _) => Sort(Bits(W::Bits32), 0),
+                    Application::UInt64Binary(..) | Application::UInt64Address(_) => {
+                        Sort(Bits(W::Bits64), 0)
+                    }
+                    Application::Address(..)
+                    | Application::AddressOffset(..)
+                    | Application::AddressShift(..) => Sort(Address, 0),
+                    Application::Int32Scaled(..)
+                    | Application::Int64Scaled(..)
+                    | Application::Add(..) => Sort(Offset, 0),
+                    Application::Footprint(..) => Sort(Footprint, 0),
+                },
+                N::BoolConstant(_) | N::BoolVariable(_) => Sort(Bool, 0),
                 N::Guard(_) => Sort(Bool, 0),
                 N::BoolCast(ty) | N::IntegerToMachine(ty) => Sort(Bits(W::native(*ty)), 1),
                 N::Float(head) => {
@@ -167,14 +187,14 @@ mod audit {
                     use super::super::congruence::ResultSort as R;
                     Sort(
                         match result {
-                            R::Machine(w) | R::Word(w) => Bits(*w),
-                            R::UnobservedWord | R::UnobservedMixed => Unobserved,
+                            R::Machine(w) | R::MachineCall(_, w) | R::Word(w) => Bits(*w),
+                            R::UnobservedWord | R::UnobservedMixed(_) => Unobserved,
                             R::Bool => Bool,
                             R::Float(format) => Float(*format),
                             R::Integer => Integer,
                             R::Algebraic(ty) => Algebraic(ty.clone()),
-                            R::PointerAddress => Address,
                             R::PointerIdentity => PointerCall,
+                            R::PointerCases(ty) => PointerCases(*ty),
                         },
                         if let N::Function(_, _, n) | N::Binder(_, _, n) = node {
                             *n
@@ -183,16 +203,7 @@ mod audit {
                         },
                     )
                 }
-                N::MachineNarrow(atom) => Sort(Bits(W::native(atom.0.ty())), 0),
-                N::Machine128(_) => Sort(Bits(W::Bits128), 0),
-                N::Int32Unary(Int32Unary::Cast(_, to), _) => Sort(Bits(W::native(*to)), 0),
-                N::Int32(_)
-                | N::Int32Add(..)
-                | N::Int32Binary(..)
-                | N::Int32Unary(Int32Unary::Not, _) => Sort(Bits(W::Bits32), 0),
-                N::UInt64(_) | N::UInt64Binary(..) | N::UInt64Address(_) => {
-                    Sort(Bits(W::Bits64), 0)
-                }
+                N::Bits(width, _) => Sort(Bits(*width), 0),
                 N::AlgebraicVariable(ty, _) => Sort(Algebraic(ty.clone()), 0),
                 N::AlgebraicConstructor(ty, _, n) => Sort(Algebraic(ty.clone()), *n),
                 N::Read(_, result) => {
@@ -209,20 +220,16 @@ mod audit {
                         1,
                     )
                 }
-                N::Address(..) | N::AddressOffset(..) | N::AddressShift(..) => Sort(Address, 0),
                 N::PointerFunctionIdentity(_) => Sort(PointerCall, 0),
                 N::PointerConstructor { wide } => Sort(Pointer(*wide), 3 + usize::from(*wide)),
                 N::BoundsOrigin(_) => Sort(Bounds, 0),
                 N::ProvenanceOrigin(_) => Sort(Provenance, 0),
-                N::Variable(_)
-                | N::Constant(_)
-                | N::Int32Scaled(..)
-                | N::Int64Scaled(..)
-                | N::Add(..) => Sort(Offset, 0),
-                N::Footprint(..) => Sort(Footprint, 0),
-                N::OpaqueArgument(ty, _) => Sort(Program(*ty), 0),
+                N::Variable(_) | N::Constant(_) => Sort(Offset, 0),
+                N::Void => Sort(Program(ProgramType::Void), 0),
                 N::ArgumentTag(tag) => match tag {
+                    ArgumentTag::PointerCase(ty, _) => Sort(PointerCases(*ty), 1),
                     ArgumentTag::PointerCallProvenance => Sort(Provenance, 1),
+                    ArgumentTag::PointerCallAddress => Sort(Address, 1),
                     ArgumentTag::PointerCallBounds => Sort(Bounds, 1),
                     ArgumentTag::PointerRootBounds => Sort(Bounds, 0),
                     ArgumentTag::PointerSubobjectBounds => Sort(Bounds, 2),
@@ -267,7 +274,7 @@ mod audit {
                 | R::Composition
                 | R::Reinterpretation
                 | R::Promotion => matches!(a.0, Bits(_)),
-                R::MatchArm => matches!(a.0, Bits(_) | Algebraic(_) | Integer),
+                R::MatchArm => matches!(a.0, Bits(_) | Float(_) | Algebraic(_) | Integer),
                 R::ConstructorField => true,
             };
             assert!(
@@ -284,10 +291,7 @@ mod audit {
         sorts.record(0, &Node::Constant(0));
         sorts.record(
             1,
-            &Node::Int32(super::super::MachineAtom::literal(
-                crate::kernel::MachineIntegerType::Int32,
-                0,
-            )),
+            &Node::literal(crate::kernel::MachineIntegerType::Int32, 0),
         );
         sorts.check(MergeRule::MachineEquality, 0, 1);
     }

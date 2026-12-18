@@ -18,6 +18,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum MatchCarrier {
     Machine(W),
+    Float,
     Integer,
     Algebraic,
 }
@@ -154,6 +155,7 @@ impl TermClasses {
             };
             let arm_node = match carrier {
                 MatchCarrier::Machine(width) => self.intern_shared_machine(&arm, width),
+                MatchCarrier::Float => self.intern_float(&arm),
                 MatchCarrier::Integer => {
                     self.intern_shared_integer(&crate::kernel::SharedIntegerTerm::from_root(arm))
                 }

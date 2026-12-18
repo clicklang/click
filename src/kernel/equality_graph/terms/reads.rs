@@ -14,10 +14,14 @@ pub(super) enum ReadResult {
     Bounds,
 }
 
+pub(super) fn word64_kind() -> K {
+    K::of_type(crate::kernel::ProgramType::UInt64).expect("64-bit integer load")
+}
+
 /// A slice count observes the entire slice. A 32-bit word must be an
 /// actual four-byte scalar, even though its load kind can also stand for
 /// the representation of a pointer.
-fn scalar_cell_bytes(kind: K) -> u32 {
+pub(super) fn scalar_cell_bytes(kind: K) -> u32 {
     if kind == K::SliceCount {
         crate::kernel::WIDE_POINTER_BYTE_WIDTH
     } else {
@@ -26,6 +30,23 @@ fn scalar_cell_bytes(kind: K) -> u32 {
 }
 
 impl TermClasses {
+    pub(super) fn intern_uint64_read(&mut self, point: &ProgramPoint, address: &Address) -> u64 {
+        let cell = self.cell_address(address);
+        let kind = word64_kind();
+        let id = self.intern_read(point.congruence_read_key(), ReadResult::Scalar(kind), cell);
+        if !self.registered_scalar_reads.contains(&id) {
+            self.registered_scalar_reads = self.registered_scalar_reads.with_value(id);
+            self.pending_call_kept_reads.push((
+                id,
+                point.clone(),
+                address.clone(),
+                kind,
+                kind.byte_width(),
+            ));
+        }
+        id
+    }
+
     pub(super) fn cell_address(&mut self, cell: &Address) -> u64 {
         let address = self.address(cell.base.clone(), cell.offset.clone()).0;
         self.read_address(address)
@@ -38,7 +59,7 @@ impl TermClasses {
         address: u64,
     ) -> u64 {
         let head = self.intern_node(Node::Read(version, result));
-        self.intern_node(Node::Apply(head, address))
+        self.apply(head, address)
     }
 
     /// A pointer's metadata is selected from the cell that supplied the
@@ -58,13 +79,10 @@ impl TermClasses {
     /// producer after the graph first saw it. The exact width guard prevents
     /// a wider observation from taking on a narrower read's equations.
     pub(super) fn enqueue_scalar_read(&mut self, id: u64, node: &Node) {
-        let (atom, width) = match node {
-            Node::Int32(atom) => (atom, W::Bits32),
-            Node::MachineNarrow(atom) => (atom, W::native(atom.0.ty())),
-            Node::Machine128(atom) => (atom, W::Bits128),
-            Node::UInt64(atom) => (atom, W::Bits64),
-            _ => return,
+        let Node::Bits(width, atom) = node else {
+            return;
         };
+        let width = *width;
         if self.registered_scalar_reads.contains(&id) {
             return;
         }
@@ -157,7 +175,7 @@ mod tests {
             K::UInt16,
             K::Int32,
             K::UInt32,
-            K::Bits64,
+            word64_kind(),
             K::SliceCount,
             K::Int128,
             K::UInt128,
@@ -180,7 +198,7 @@ mod tests {
                 let z = read(&mut graph, &other, &a, kind);
                 assert_ne!(graph.root(x), graph.root(z), "{kind:?}");
                 if kind == K::SliceCount {
-                    let word = read(&mut graph, &point, &b, K::Bits64);
+                    let word = read(&mut graph, &point, &b, word64_kind());
                     assert_ne!(graph.root(x), graph.root(word));
                 }
                 let u = read(&mut sibling, &point, &a, kind);

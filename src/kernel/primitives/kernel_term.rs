@@ -1331,63 +1331,63 @@ impl KernelTermNode {
     /// through the node. Adding a variant requires choosing its inputs.
     fn operands(&self) -> &[KernelTerm] {
         match self {
-        Self::ObservedPointer(value) => std::slice::from_ref(value.source()),
-        Self::Fold(fold) => &fold.arguments,
-        Self::Match(matched) => &matched.arguments,
-        Self::Constructor(constructor) => &constructor.fields,
-        Self::AlgebraicCall(call) => &call.arguments,
-        Self::FloatCall(call) => &call.arguments,
-        Self::IntegerOperation { arguments, .. }
-        | Self::MachineWordCall { arguments, .. }
-        | Self::Call { arguments, .. } => arguments,
-        Self::MachineBinary { arguments, .. }
-        | Self::FloatBinary { arguments, .. }
-        | Self::FloatIdentity { arguments, .. }
-        | Self::FloatCompare { arguments, .. }
-        | Self::BoolOverflow { arguments, .. }
-        | Self::BoolCompare { arguments, .. }
-        | Self::IntegerCompare { arguments, .. }
-        | Self::PointerTermEqual { arguments }
-        | Self::AlgebraicEqual { arguments }
-        | Self::BoolEqual { arguments } => arguments,
-        Self::If { arguments } => arguments,
-        Self::BoolCast { operand, .. }
-        | Self::ProgramParameter { operand }
-        | Self::FloatConvert { operand, .. }
-        | Self::FloatNegate { operand }
-        | Self::FloatClassify { operand, .. }
-        | Self::IntegerToMachine { operand, .. }
-        | Self::MachineObservation { operand, .. }
-        | Self::MachineUnary { operand, .. }
-        | Self::MachineCast { operand, .. } => std::slice::from_ref(operand),
-        Self::PointerArithmetic { operands, .. } => operands,
-        Self::PointerCall { call, .. } => std::slice::from_ref(call),
-        Self::ArrayReference { pointer, .. } => std::slice::from_ref(pointer),
-        Self::Variable(_)
-        | Self::ThreadHandle(_)
-        | Self::BoolLiteral(_)
-        | Self::IntegerLiteral(_)
-        | Self::MachineLiteral(_)
-        | Self::FloatLiteral { .. }
-        // Inputs represented by checked payloads instead of expression roots.
-        | Self::ApplicationCount(_)
-        | Self::AlgebraicRead(_)
-        | Self::FloatRead(_)
-        | Self::MemoryLoad { .. }
-        | Self::PointerRead { .. }
-        | Self::Pointer(_)
-        | Self::PointerEqual(_)
-        | Self::AddressEqual { .. }
-        | Self::AddressOffsetEqual { .. }
-        | Self::IntegerAddress { .. }
-        // Exact producer boundaries.
-        | Self::WrittenMachine(_)
-        | Self::ImportedScalar(_)
-        | Self::MachineObservationInput { .. }
-        | Self::CallArgument(_)
-        | Self::NativeDescriptor(_)
-        | Self::ObservedArgument(_) => &[],
-    }
+            Self::ObservedPointer(value) => std::slice::from_ref(value.source()),
+            Self::Fold(fold) => &fold.arguments,
+            Self::Match(matched) => &matched.arguments,
+            Self::Constructor(constructor) => &constructor.fields,
+            Self::AlgebraicCall(call) => &call.arguments,
+            Self::FloatCall(call) => &call.arguments,
+            Self::IntegerOperation { arguments, .. }
+            | Self::MachineWordCall { arguments, .. }
+            | Self::Call { arguments, .. } => arguments,
+            Self::MachineBinary { arguments, .. }
+            | Self::FloatBinary { arguments, .. }
+            | Self::FloatIdentity { arguments, .. }
+            | Self::FloatCompare { arguments, .. }
+            | Self::BoolOverflow { arguments, .. }
+            | Self::BoolCompare { arguments, .. }
+            | Self::IntegerCompare { arguments, .. }
+            | Self::PointerTermEqual { arguments }
+            | Self::AlgebraicEqual { arguments }
+            | Self::BoolEqual { arguments } => arguments,
+            Self::If { arguments } => arguments,
+            Self::BoolCast { operand, .. }
+            | Self::ProgramParameter { operand }
+            | Self::FloatConvert { operand, .. }
+            | Self::FloatNegate { operand }
+            | Self::FloatClassify { operand, .. }
+            | Self::IntegerToMachine { operand, .. }
+            | Self::MachineObservation { operand, .. }
+            | Self::MachineUnary { operand, .. }
+            | Self::MachineCast { operand, .. } => std::slice::from_ref(operand),
+            Self::PointerArithmetic { operands, .. } => operands,
+            Self::PointerCall { call, .. } => std::slice::from_ref(call),
+            Self::ArrayReference { pointer, .. } => std::slice::from_ref(pointer),
+            Self::Variable(_)
+            | Self::ThreadHandle(_)
+            | Self::BoolLiteral(_)
+            | Self::IntegerLiteral(_)
+            | Self::MachineLiteral(_)
+            | Self::FloatLiteral { .. }
+            // Inputs represented by checked payloads instead of expression roots.
+            | Self::ApplicationCount(_)
+            | Self::AlgebraicRead(_)
+            | Self::FloatRead(_)
+            | Self::MemoryLoad { .. }
+            | Self::PointerRead { .. }
+            | Self::Pointer(_)
+            | Self::PointerEqual(_)
+            | Self::AddressEqual { .. }
+            | Self::AddressOffsetEqual { .. }
+            | Self::IntegerAddress { .. }
+            // Exact producer boundaries.
+            | Self::WrittenMachine(_)
+            | Self::ImportedScalar(_)
+            | Self::MachineObservationInput { .. }
+            | Self::CallArgument(_)
+            | Self::NativeDescriptor(_)
+            | Self::ObservedArgument(_) => &[],
+        }
     }
 }
 

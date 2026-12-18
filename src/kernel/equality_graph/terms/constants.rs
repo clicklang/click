@@ -107,10 +107,10 @@ impl TermClasses {
         if bytes.is_empty() {
             return;
         }
-        let value = self.intern_node(super::Node::Int32(MachineAtom::literal(
+        let value = self.intern_node(super::Node::literal(
             MachineIntegerType::Int32,
             u128::from(value as i8 as u8),
-        )));
+        ));
         for byte in bytes.iter() {
             pending.push(super::MergeRule::ByteInverse, (*byte, value));
         }

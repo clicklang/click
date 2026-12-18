@@ -137,10 +137,14 @@ pub(super) enum ArgumentTag {
     /// The array's read state, none for an array read at no state.
     Array(Option<crate::kernel::program_point::ReadKey>, ProgramType),
     Algebraic,
+    // The null branch selects address comparison. This is a property of
+    // the written comparison, not an inference from numerical aliases.
+    PointerCase(ProgramType, bool),
     PointerRootBounds,
     PointerSubobjectBounds,
     PointerCallProvenance,
     PointerCallBounds,
+    PointerCallAddress,
     Integer,
     /// The element count of a slice-valued pure application, a projection
     /// of its identity as provenance and bounds are
@@ -148,23 +152,24 @@ pub(super) enum ArgumentTag {
     PointerCallCount,
 }
 
-/// The result seen by congruence. A pointer call can be read at its
-/// structured address or at the identity carrying its other projections.
-/// Keeping those heads separate prevents an address alias from equating
-/// the complete values.
+/// The result seen by congruence. Every projection of a pointer-valued
+/// function starts from one application of the function to its arguments.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ResultSort {
-    PointerAddress,
     PointerIdentity,
+    PointerCases(ProgramType),
     Bool,
     Integer,
     Float(KernelFloatType),
     Machine(W),
+    /// The callee's declaration is fixed even when the caller observes
+    /// the result at a different format. Synthetic atom keys have none.
+    MachineCall(Option<MachineIntegerType>, W),
     /// A word call has no declared result width. Its observation is
     /// selected independently of each retained argument.
     Word(W),
     UnobservedWord,
-    UnobservedMixed,
+    UnobservedMixed(Option<MachineIntegerType>),
     Algebraic(crate::kernel::AlgebraicType),
 }
 
@@ -175,6 +180,7 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     Overflow(MachineIntegerType, OverflowOperation),
     AddressEq,
     PointerEq,
+    PointerCasesEq,
     OffsetEq,
     AlgebraicEq,
     Integer(IntegerComparisonOperator),
@@ -214,6 +220,49 @@ enum Work<'a> {
     Wrap(ArgumentTag),
     Call(u64, usize),
 }
+
+fn declared_machine(result: &crate::kernel::DeclaredResultType) -> Option<MachineIntegerType> {
+    result
+        .get()
+        .and_then(crate::kernel::KernelType::machine_integer_type)
+}
+
+impl<'a> Work<'a> {
+    /// The top-level registrar and nested argument walker use exactly the
+    /// same head and slots, independent of the retained producer's form.
+    fn machine_call(root: &'a crate::kernel::KernelTerm, width: W) -> Option<Self> {
+        use crate::kernel::KernelTermNode as K;
+        let (input, result) = match root.node() {
+            K::MachineWordCall { name, arguments } => (
+                CallInput::WordRoots(name, arguments),
+                ResultSort::Word(width),
+            ),
+            K::Call { name, arguments } => {
+                let input = root
+                    .captured_machine_application()
+                    .map(CallInput::Captured)
+                    .unwrap_or(CallInput::Root(name, arguments));
+                (
+                    input,
+                    ResultSort::MachineCall(declared_machine(root.declared_result()), width),
+                )
+            }
+            node if let Some((name, slots)) = node.written_word_slots() => {
+                (CallInput::Words(name, slots), ResultSort::Word(width))
+            }
+            node if let Some(WrittenWordSlot::MixedCall(call)) = node.written_word_slot() => {
+                let (name, slots) = call.parts();
+                (
+                    CallInput::WrittenMachine(name, slots),
+                    ResultSort::MachineCall(declared_machine(call.declared()), width),
+                )
+            }
+            _ => return None,
+        };
+        Some(Self::Application(input, result))
+    }
+}
+
 // Read an Integer node from its root: literals, variables,
 // operations, conditionals and matches; an observation of an exact
 // written input or of a shared machine word, whose word the root
@@ -236,9 +285,7 @@ fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
                 K::MachineObservationInput { exact: true, .. }
             ) || operand.is_shared_machine_operand()
         }
-        K::Call { .. } => {
-            root.integer_application().is_some() && root.captured_machine_application().is_some()
-        }
+        K::Call { .. } => true,
         _ => false,
     };
     if from_root {
@@ -366,10 +413,7 @@ impl TermClasses {
     }
 
     fn intern_modular_constant(&mut self, bits: u32) -> u64 {
-        self.intern_node(Node::Int32(MachineAtom::literal(
-            MachineIntegerType::Int32,
-            u128::from(bits),
-        )))
+        self.intern_node(Node::literal(MachineIntegerType::Int32, u128::from(bits)))
     }
 
     fn modular_integer_word32(
@@ -432,13 +476,13 @@ impl TermClasses {
             // Keep the structural operation connected to its folded result.
             // These are checking equalities, never replacement stored terms.
             let raw = self.intern_node(if op == Add {
-                Node::Int32Add(left, right)
+                Node::App(Application::Int32Add(left, right))
             } else {
-                Node::Int32Binary(
+                Node::App(Application::Int32Binary(
                     Int32Binary::Other(MachineIntegerType::Int32, op),
                     left,
                     right,
-                )
+                ))
             });
             if let Some(&known) = self.modular_word_operations.get(&key) {
                 pending.push(MergeRule::Residue, (raw, known));
@@ -572,13 +616,13 @@ impl TermClasses {
                 _ => unreachable!(),
             }
             break self.intern_node(if op == Add {
-                Node::Int32Add(left, right)
+                Node::App(Application::Int32Add(left, right))
             } else {
-                Node::Int32Binary(
+                Node::App(Application::Int32Binary(
                     Int32Binary::Other(MachineIntegerType::Int32, op),
                     left,
                     right,
-                )
+                ))
             });
         };
         for (key, raw) in visited {
@@ -610,13 +654,6 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
-    pub(super) fn intern_pointer_call(&mut self, application: &SharedPureApplication) -> u64 {
-        self.intern_expression(Work::Application(
-            CallInput::Captured(application),
-            ResultSort::PointerAddress,
-        ))
-    }
-
     pub(super) fn intern_pointer_call_identity(
         &mut self,
         application: &SharedPureApplication,
@@ -627,6 +664,15 @@ impl TermClasses {
         ))
     }
 
+    pub(super) fn intern_machine_call(
+        &mut self,
+        root: &crate::kernel::KernelTerm,
+        width: W,
+    ) -> u64 {
+        self.intern_expression(Work::machine_call(root, width).expect("machine call"))
+    }
+
+    #[cfg(test)]
     pub(super) fn intern_captured_machine_call(
         &mut self,
         application: &SharedPureApplication,
@@ -634,54 +680,7 @@ impl TermClasses {
     ) -> u64 {
         self.intern_expression(Work::Application(
             CallInput::Captured(application),
-            ResultSort::Machine(width),
-        ))
-    }
-
-    pub(super) fn intern_word_roots(
-        &mut self,
-        name: &str,
-        roots: &[crate::kernel::KernelTerm],
-        width: W,
-    ) -> u64 {
-        self.intern_expression(Work::Application(
-            CallInput::WordRoots(name, roots),
-            ResultSort::Word(width),
-        ))
-    }
-    pub(super) fn intern_word_call(
-        &mut self,
-        name: &str,
-        slots: &[WrittenWordSlot],
-        width: W,
-    ) -> u64 {
-        self.intern_expression(Work::Application(
-            CallInput::Words(name, slots),
-            ResultSort::Word(width),
-        ))
-    }
-
-    pub(super) fn intern_written_machine_call(
-        &mut self,
-        name: &str,
-        slots: &[ApplicationSlot],
-        width: W,
-    ) -> u64 {
-        self.intern_expression(Work::Application(
-            CallInput::WrittenMachine(name, slots),
-            ResultSort::Machine(width),
-        ))
-    }
-
-    pub(super) fn intern_retained_machine_call(
-        &mut self,
-        name: &str,
-        arguments: &[crate::kernel::KernelTerm],
-        width: W,
-    ) -> u64 {
-        self.intern_expression(Work::Application(
-            CallInput::Root(name, arguments),
-            ResultSort::Machine(width),
+            ResultSort::MachineCall(declared_machine(application.declared()), width),
         ))
     }
 
@@ -704,11 +703,11 @@ impl TermClasses {
         let head = self.intern_node(Node::PointerConstructor {
             wide: count.is_some(),
         });
-        let node = self.intern_node(Node::Apply(head, root));
-        let node = self.intern_node(Node::Apply(node, bounds));
-        let mut node = self.intern_node(Node::Apply(node, address));
+        let node = self.apply(head, root);
+        let node = self.apply(node, bounds);
+        let mut node = self.apply(node, address);
         if let Some(count) = count {
-            node = self.intern_node(Node::Apply(node, count));
+            node = self.apply(node, count);
         }
         // The tuple is the complete value. Keep the exact field nodes as
         // projections, using the same class index as every other constructor.
@@ -770,9 +769,9 @@ impl TermClasses {
         operand: u64,
     ) -> u64 {
         let observe = self.intern_node(Node::IntegerOperation(IntegerOperation::Observe(format)));
-        let observed = self.intern_node(Node::Apply(observe, operand));
+        let observed = self.apply(observe, operand);
         let convert = self.intern_node(Node::IntegerToMachine(format));
-        let converted = self.intern_node(Node::Apply(convert, observed));
+        let converted = self.apply(convert, observed);
         self.join(MergeRule::ObservationRoundTrip, (converted, operand));
         converted
     }
@@ -786,15 +785,14 @@ impl TermClasses {
     ) -> u64 {
         let guard = self.guard_node(guard);
         let head = self.intern_node(Node::Choice(sort));
-        self.intern_node(Node::Apply(head, guard))
+        self.apply(head, guard)
     }
 
     fn guard_node(&mut self, guard: &crate::kernel::KernelTerm) -> u64 {
         self.bool_operand_node(crate::kernel::BooleanOperandView::Shared(guard))
             .unwrap_or_else(|| {
                 let id = self.intern_node(Node::Guard(guard.id()));
-                self.shared_boolean_classes
-                    .insert(guard.id(), (guard.clone(), id));
+                self.condition_parts.insert(guard.id(), (guard.clone(), id));
                 id
             })
     }
@@ -816,7 +814,7 @@ impl TermClasses {
             let node = match work {
                 Work::Application(application, result) => {
                     let arity = application.arity();
-                    let mode = if matches!(result, ResultSort::Machine(_)) {
+                    let mode = if matches!(result, ResultSort::MachineCall(..)) {
                         RootArgumentMode::Machine
                     } else {
                         RootArgumentMode::Argument
@@ -1008,14 +1006,12 @@ impl TermClasses {
                             pending.push(Work::CommonMachine(root, W::of_machine_type(ty)));
                             continue;
                         }
-                        K::Call { .. } => {
-                            let application = root
+                        K::Call { name, arguments } => {
+                            let call = root
                                 .captured_machine_application()
-                                .expect("captured Integer application");
-                            pending.push(Work::Application(
-                                CallInput::Captured(application),
-                                ResultSort::Integer,
-                            ));
+                                .map(CallInput::Captured)
+                                .unwrap_or(CallInput::Root(name, arguments));
+                            pending.push(Work::Application(call, ResultSort::Integer));
                             continue;
                         }
                         K::If {
@@ -1210,44 +1206,9 @@ impl TermClasses {
                         values.push(*class);
                         continue;
                     }
-                    // Retain the shared class memo while keeping mixed calls
-                    // and their typed arguments on the same worklist.
-                    if let crate::kernel::KernelTermNode::MachineWordCall { name, arguments } =
-                        root.node()
-                    {
+                    if let Some(call) = Work::machine_call(root, width) {
                         pending.push(Work::RememberCommonMachine(root, width));
-                        pending.push(Work::Application(
-                            CallInput::WordRoots(name, arguments),
-                            ResultSort::Word(width),
-                        ));
-                        continue;
-                    }
-                    if let Some((name, slots)) = root.node().written_word_slots() {
-                        pending.push(Work::RememberCommonMachine(root, width));
-                        pending.push(Work::Application(
-                            CallInput::Words(name, slots),
-                            ResultSort::Word(width),
-                        ));
-                        continue;
-                    }
-                    let call = match root.node().written_word_slot() {
-                        Some(WrittenWordSlot::MixedCall(call)) => {
-                            let (name, slots) = call.parts();
-                            Some(CallInput::WrittenMachine(name, slots))
-                        }
-                        _ => root
-                            .captured_machine_application()
-                            .map(CallInput::Captured)
-                            .or_else(|| match root.node() {
-                                crate::kernel::KernelTermNode::Call { name, arguments } => {
-                                    Some(CallInput::Root(name, arguments))
-                                }
-                                _ => None,
-                            }),
-                    };
-                    if let Some(call) = call {
-                        pending.push(Work::RememberCommonMachine(root, width));
-                        pending.push(Work::Application(call, ResultSort::Machine(width)));
+                        pending.push(call);
                     } else {
                         values.push(self.intern_shared_machine(root, width));
                     }
@@ -1286,7 +1247,7 @@ impl TermClasses {
                             let (name, slots) = call.parts();
                             pending.push(Work::Application(
                                 CallInput::WrittenMachine(name, slots),
-                                ResultSort::UnobservedMixed,
+                                ResultSort::UnobservedMixed(declared_machine(call.declared())),
                             ));
                             continue;
                         }
@@ -1408,11 +1369,31 @@ impl TermClasses {
                         pending.push(Work::AlgebraicRoot(root));
                         continue;
                     }
-                    if mode == RootArgumentMode::Field
-                        && let K::ProgramParameter { operand } = root.node()
-                    {
+                    if let K::ProgramParameter { operand } = root.node() {
+                        if tagged {
+                            let KernelType::Program(ty) = root.ty() else {
+                                unreachable!("program parameter")
+                            };
+                            pending.push(Work::Wrap(ArgumentTag::Value(*ty)));
+                        }
                         pending.push(Work::AlgebraicRoot(operand));
                         continue;
+                    }
+                    if matches!(
+                        root.ty(),
+                        KernelType::Bool | KernelType::Program(ProgramType::Bool)
+                    ) {
+                        let byte = crate::kernel::RetainedBool::from_match(root).or_else(|| {
+                            let ProgramValue::Bool(byte) = root.boolean_value()? else {
+                                return None;
+                            };
+                            Some(byte)
+                        });
+                        if let Some(byte) = byte {
+                            pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Bool)));
+                            values.push(self.intern_shared_machine(byte.operand_root(), W::Bits8));
+                            continue;
+                        }
                     }
                     if root.ty() == &KernelType::Integer {
                         pending.push(Work::Wrap(ArgumentTag::Integer));
@@ -1579,6 +1560,9 @@ impl TermClasses {
                     continue;
                 }
                 Work::Pointer(pointer) => {
+                    // The argument's declared type distinguishes overloads.
+                    // Its complete value still uses the common pointer tuple.
+                    pending.push(Work::Wrap(ArgumentTag::Value(pointer.program_type())));
                     values.push(self.intern_pointer_argument(pointer));
                     continue;
                 }
@@ -1591,59 +1575,36 @@ impl TermClasses {
                         pending.push(Work::Float(root));
                         continue;
                     }
-                    if let ProgramValue::Int64(word) = value {
-                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Int64)));
-                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
-                        continue;
-                    }
-                    if let ProgramValue::UInt64(word) = value {
-                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::UInt64)));
-                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
-                        continue;
-                    }
-                    if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
-                        .written_integer_operand()
-                        .filter(|(format, _)| matches!(format.bits(), 8 | 16 | 32 | 128))
-                    {
-                        let width = match format.bits() {
-                            8 => W::Bits8,
-                            16 => W::Bits16,
-                            32 => W::Bits32,
-                            _ => W::Bits128,
-                        };
+                    if let Some((format, root)) = value.written_integer_root() {
                         pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
-                        pending.push(Work::CommonMachine(root, width));
+                        pending.push(Work::CommonMachine(root, W::native(format)));
                         continue;
                     }
-                    // A Bool travels as its byte carrier but keeps its own argument tag (C1).
-                    if let ProgramValue::Bool(term) = value {
-                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Bool)));
-                        pending.push(Work::CommonMachine(term.operand_root(), W::Bits8));
-                        continue;
+                    match value {
+                        // A Bool travels as a byte but has its own argument type.
+                        ProgramValue::Bool(term) => {
+                            pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Bool)));
+                            pending.push(Work::CommonMachine(term.operand_root(), W::Bits8));
+                        }
+                        ProgramValue::Pointer(pointer) => pending.push(Work::Pointer(pointer)),
+                        ProgramValue::Parameter(term) => {
+                            pending.push(Work::Wrap(ArgumentTag::Value(value.program_type())));
+                            pending.push(Work::Algebraic(term));
+                        }
+                        ProgramValue::Void => values.push(self.intern_node(Node::Void)),
+                        _ => unreachable!("numeric and floating arguments routed above"),
                     }
-                    if let ProgramValue::Pointer(pointer) = value {
-                        values.push(self.intern_pointer_argument(pointer));
-                        continue;
-                    } else {
-                        values.push(self.intern_node(Node::OpaqueArgument(
-                            value.program_type(),
-                            SharedPureApplication::intern(
-                                String::new(),
-                                vec![A::from(value.clone())],
-                            ),
-                        )));
-                        continue;
-                    }
+                    continue;
                 }
                 Work::Wrap(tag) => {
                     let value = values.pop().expect("argument value");
                     let tag = self.intern_node(Node::ArgumentTag(tag));
-                    Node::Apply(tag, value)
+                    Node::App(Application::Apply(tag, value))
                 }
                 Work::Call(mut head, count) => {
                     let constructor = self.constructor_heads.contains_key(&head);
                     for argument in values.split_off(values.len() - count) {
-                        head = self.intern_node(Node::Apply(head, argument));
+                        head = self.apply(head, argument);
                     }
                     if constructor {
                         self.retain_constructor_application(head);
@@ -1725,7 +1686,7 @@ impl TermClasses {
         let (mask, sign) = representation::narrow_carrier_mask(destination)
             .expect("a narrow destination has a carrier mask");
         let (node, word, word_format) = if source.bits() <= 32 {
-            let node = self.intern_node(Node::Int32Unary(
+            let node = self.intern_application(Application::Int32Unary(
                 Int32Unary::Cast(source, destination),
                 value,
             ));
@@ -1738,7 +1699,8 @@ impl TermClasses {
             // for the sibling relation to join through σ; its `int32`
             // widening otherwise.
             let (word, word_format) = if source.bits() < 32 {
-                let widening = |to| Node::Int32Unary(Int32Unary::Cast(source, to), value);
+                let widening =
+                    |to| Node::App(Application::Int32Unary(Int32Unary::Cast(source, to), value));
                 match (
                     self.nodes.get(&widening(MachineIntegerType::Int32)),
                     self.nodes
@@ -1764,19 +1726,15 @@ impl TermClasses {
                 },
                 W::Bits32,
             ));
-            let node = self.intern_node(Node::Apply(head, value));
+            let node = self.apply(head, value);
             let low = self.intern_node(Node::MachineUnary(
                 U::legacy_cast(MachineCastSpelling::UInt32From64),
                 W::Bits32,
             ));
-            (
-                node,
-                self.intern_node(Node::Apply(low, value)),
-                MachineIntegerType::UInt32,
-            )
+            (node, self.apply(low, value), MachineIntegerType::UInt32)
         };
         let mask = self.narrow_cast_constant(mask);
-        let mut carrier = self.intern_node(Node::Int32Binary(
+        let mut carrier = self.intern_application(Application::Int32Binary(
             Int32Binary::Other(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::BitwiseAnd,
@@ -1787,9 +1745,12 @@ impl TermClasses {
         if let Some(sign) = sign {
             // `bitwise_xor` orders a constant before the masked word.
             let sign = self.narrow_cast_constant(sign);
-            let flipped =
-                self.intern_node(Node::Int32Binary(Int32Binary::BitwiseXor, sign, carrier));
-            carrier = self.intern_node(Node::Int32Binary(
+            let flipped = self.intern_application(Application::Int32Binary(
+                Int32Binary::BitwiseXor,
+                sign,
+                carrier,
+            ));
+            carrier = self.intern_application(Application::Int32Binary(
                 Int32Binary::Other(
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::MachineBinaryOp::Subtract,
@@ -1804,7 +1765,7 @@ impl TermClasses {
         // masked word. The other widening is interned only where a term
         // names it; it is then σ of this one (the sibling relation,
         // `machine_relations`), so its word is σ of the masked word.
-        let widening = self.intern_node(Node::Int32Unary(
+        let widening = self.intern_application(Application::Int32Unary(
             Int32Unary::Cast(destination, word_format),
             node,
         ));
@@ -1985,11 +1946,11 @@ impl TermClasses {
             let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerSubobjectBounds));
             let width =
                 self.intern_shared_machine(bounds.width(), crate::kernel::CarrierWidth::Bits32);
-            let head = self.intern_node(Node::Apply(head, width));
+            let head = self.apply(head, width);
             let start = self
                 .address(bounds.start().base.clone(), bounds.start().offset.clone())
                 .0;
-            self.intern_node(Node::Apply(head, start))
+            self.apply(head, start)
         } else if value.bounds_are_known() {
             self.intern_node(Node::ArgumentTag(ArgumentTag::PointerRootBounds))
         } else {
@@ -2069,9 +2030,8 @@ impl TermClasses {
         node
     }
 
-    /// Complete result domains depend on complete arguments. Their parallel
-    /// function head never joins raw output-address equations. Queue the one
-    /// selected identity definition so nested calls stay iterative.
+    /// Only complete arguments determine the call. Address equations
+    /// can join its address projection without reaching the other fields.
     fn retain_pointer_call_component(
         &mut self,
         origin: &crate::kernel::Address,
@@ -2089,16 +2049,18 @@ impl TermClasses {
         if !matches!(origin.offset.view(), OffsetView::Constant(0)) {
             return;
         }
-        let identity = self.pointer_call_identity(application);
-        let head = self.intern_node(Node::ArgumentTag(tag));
-        let projected = self.intern_node(Node::Apply(head, identity));
+        let projected = self.project_pointer_call(application, tag);
         self.join(MergeRule::PointerCallDefinition, (component, projected));
     }
 
     /// The identity node of a pointer- or slice-valued application, keyed by
     /// the application. Its first interning queues its definition from the
     /// argument classes, so applications to equal arguments share it.
-    fn pointer_call_identity(&mut self, application: &SharedPureApplication) -> u64 {
+    pub(super) fn project_pointer_call(
+        &mut self,
+        application: &SharedPureApplication,
+        tag: ArgumentTag,
+    ) -> u64 {
         let key = Node::PointerFunctionIdentity(application.clone());
         let new = !self.nodes.contains_key(&key);
         let identity = self.intern_node(key);
@@ -2106,7 +2068,8 @@ impl TermClasses {
             self.pending_pointer_identities
                 .push((identity, application.clone()));
         }
-        identity
+        let head = self.intern_node(Node::ArgumentTag(tag));
+        self.apply(head, identity)
     }
 
     /// The class of `f(x).len()`, the element count of the slice a
@@ -2115,9 +2078,7 @@ impl TermClasses {
     /// its provenance and bounds. One key lookup; the identity's definition
     /// from the argument classes is queued once.
     pub(super) fn pure_application_count(&mut self, application: &SharedPureApplication) -> u64 {
-        let identity = self.pointer_call_identity(application);
-        let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerCallCount));
-        self.intern_node(Node::Apply(head, identity))
+        self.project_pointer_call(application, ArgumentTag::PointerCallCount)
     }
 
     fn provenance_node_without_calls(&mut self, origin: &crate::kernel::Address) -> u64 {
@@ -2177,7 +2138,7 @@ impl TermClasses {
             _ => W::native(format),
         };
         let [a, b] = operands.map(|operand| self.intern_machine_operand(operand, width));
-        self.intern_node(Node::Condition(kind, a, b))
+        self.intern_application(Application::Condition(kind, a, b))
     }
 
     fn integer_comparison_node(
@@ -2186,7 +2147,7 @@ impl TermClasses {
         operands: [&SharedIntegerTerm; 2],
     ) -> u64 {
         let [left, right] = operands.map(|term| self.intern_shared_integer(term));
-        self.intern_node(Node::Condition(
+        self.intern_application(Application::Condition(
             ConditionKind::Integer(operator),
             left,
             right,
@@ -2240,7 +2201,11 @@ impl TermClasses {
 
     fn algebraic_condition_node(&mut self, [a, b]: [AlgebraicOperand<'_>; 2]) -> Option<u64> {
         let (left, right) = self.algebraic_nodes(a, b)?;
-        Some(self.intern_node(Node::Condition(ConditionKind::AlgebraicEq, left, right)))
+        Some(self.intern_application(Application::Condition(
+            ConditionKind::AlgebraicEq,
+            left,
+            right,
+        )))
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_algebraic_disequality(&self) -> bool {
@@ -2301,7 +2266,7 @@ impl TermClasses {
             ),
             WrittenPointerEquality::Offset([a, b]) => (OffsetEq, self.intern(a), self.intern(b)),
         };
-        let node = self.intern_node(Node::Condition(kind, left, right));
+        let node = self.intern_application(Application::Condition(kind, left, right));
         if let WrittenPointerEquality::Address([a, b]) = pair
             && a.base == b.base
         {
@@ -2310,7 +2275,7 @@ impl TermClasses {
             // arbitrary representative after later pointer aliases merge.
             let a = self.intern(&a.offset);
             let b = self.intern(&b.offset);
-            let offsets = self.intern_node(Node::Condition(OffsetEq, a, b));
+            let offsets = self.intern_application(Application::Condition(OffsetEq, a, b));
             self.join(MergeRule::SameBasePredicate, (node, offsets));
         }
         node
@@ -2335,7 +2300,7 @@ impl TermClasses {
         }
         let condition = self.stored_bool_node(guard)?;
         let head = self.intern_node(Node::BoolCast(destination));
-        let cast = self.intern_node(Node::Apply(head, condition));
+        let cast = self.apply(head, condition);
         if width != W::Bits128 {
             let mut constant = |bits| {
                 let word = crate::kernel::KernelTerm::written_machine_literal(destination, bits);
@@ -2359,45 +2324,86 @@ impl TermClasses {
     }
 
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
-        use crate::kernel::BooleanOperandView;
+        use crate::kernel::{BooleanOperandView, KernelTermNode as K, KernelType};
         if let BooleanOperandView::Shared(root) = operand
-            && (operand.conditional().is_some() || operand.equality().is_some())
+            && matches!(
+                root.node(),
+                K::If { .. } | K::BoolEqual { .. } | K::PointerTermEqual { .. }
+            )
         {
+            // Compare unresolved pointer choices without constructing any
+            // paths. A case has the complete producer and the null rule
+            // that will apply on selection. Its predicate carries truth
+            // only. It can never merge the two pointer values.
             let graph = std::cell::RefCell::new(self);
             return root
-                .map_boolean_with_connectives_cached(
+                .map_children_cached(
                     |term| {
                         graph
                             .borrow()
-                            .shared_boolean_classes
+                            .condition_parts
                             .get(&term.id())
                             .map(|(_, node)| *node)
                     },
+                    |term| match term.node() {
+                        K::If { arguments } => Some(arguments.as_slice()),
+                        K::BoolEqual { arguments } | K::PointerTermEqual { arguments } => {
+                            Some(arguments.as_slice())
+                        }
+                        _ => None,
+                    },
                     |leaf| {
-                        graph
-                            .borrow_mut()
-                            .bool_atom_node(BooleanOperandView::Shared(leaf))
-                            .ok_or(())
+                        let mut graph = graph.borrow_mut();
+                        if let KernelType::Program(ty) = leaf.ty() {
+                            let pointer = leaf
+                                .pointer_payload()
+                                .and_then(crate::kernel::SharedPointer::written_view)
+                                .or_else(|| match leaf.old_pointer_value()? {
+                                    ProgramValue::Pointer(value) => Some(value),
+                                    _ => None,
+                                })
+                                .ok_or(())?;
+                            let tag = ArgumentTag::PointerCase(*ty, pointer.is_null());
+                            let head = graph.intern_node(Node::ArgumentTag(tag));
+                            let node = graph.intern_pointer_argument(pointer);
+                            Ok(graph.apply(head, node))
+                        } else {
+                            graph
+                                .bool_atom_node(BooleanOperandView::Shared(leaf))
+                                .ok_or(())
+                        }
                     },
                     |term, children| {
                         let mut graph = graph.borrow_mut();
-                        let node = match children {
-                            [guard, yes, no] => {
-                                let mut node = graph.intern_node(Node::Choice(ResultSort::Bool));
-                                for &child in [guard, yes, no] {
-                                    node = graph.intern_node(Node::Apply(node, child));
+                        let node = match term.node() {
+                            K::If { .. } => {
+                                let sort = match term.ty() {
+                                    KernelType::Bool => ResultSort::Bool,
+                                    KernelType::Program(ty) => ResultSort::PointerCases(*ty),
+                                    _ => unreachable!("condition or pointer choice"),
+                                };
+                                let mut node = graph.intern_node(Node::Choice(sort));
+                                for child in children {
+                                    node = graph.apply(node, child);
                                 }
                                 node
                             }
-                            &[left, right] => graph.intern_node(Node::Condition(
-                                ConditionKind::BoolEq,
-                                left,
-                                right,
-                            )),
-                            _ => unreachable!("Boolean connective arity"),
+                            K::BoolEqual { .. } | K::PointerTermEqual { .. } => {
+                                let kind = if matches!(term.node(), K::BoolEqual { .. }) {
+                                    ConditionKind::BoolEq
+                                } else {
+                                    ConditionKind::PointerCasesEq
+                                };
+                                graph.intern_application(Application::Condition(
+                                    kind,
+                                    children[0],
+                                    children[1],
+                                ))
+                            }
+                            _ => unreachable!("condition connective"),
                         };
                         graph
-                            .shared_boolean_classes
+                            .condition_parts
                             .insert(term.id(), (term.clone(), node));
                         Ok(node)
                     },
@@ -2553,7 +2559,9 @@ impl TermClasses {
         }
         if value
             && let Some(Application::Condition(
-                ConditionKind::BoolEq | ConditionKind::FloatIdentity(_),
+                ConditionKind::BoolEq
+                | ConditionKind::FloatIdentity(_)
+                | ConditionKind::PointerCasesEq,
                 left,
                 right,
             )) = self.applications.get(&node).copied()
@@ -2837,7 +2845,11 @@ impl TermClasses {
             return None;
         }
 
-        let existing_atom = |atom| self.nodes.get(&Node::Int32(MachineAtom(atom))).copied();
+        let existing_atom = |atom| {
+            self.nodes
+                .get(&Node::Bits(W::Bits32, MachineAtom(atom)))
+                .copied()
+        };
         let existing_class = |call: Option<Option<M>>, operand| -> Option<Option<u64>> {
             if let Some(call) = call {
                 let found =
@@ -2924,7 +2936,7 @@ impl TermClasses {
         };
         let a = self.intern_machine_operand(a, W::native(format));
         let b = self.intern_machine_operand(b, W::native(right));
-        self.intern_node(Node::Condition(
+        self.intern_application(Application::Condition(
             ConditionKind::Overflow(format, operation),
             a,
             b,
@@ -3022,8 +3034,11 @@ impl TermClasses {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(b) = large.get(block) {
                 for (a, b) in [(*a, *b), (*b, *a)] {
-                    let address_condition =
-                        self.intern_node(Node::Condition(ConditionKind::AddressEq, a, b));
+                    let address_condition = self.intern_application(Application::Condition(
+                        ConditionKind::AddressEq,
+                        a,
+                        b,
+                    ));
                     if self
                         .condition_truth
                         .get(&self.root(address_condition))
@@ -3039,6 +3054,9 @@ impl TermClasses {
 }
 
 #[cfg(test)]
+mod substitution_tests;
+
+#[cfg(test)]
 mod root_bool_call_tests {
     use super::*;
     use crate::kernel::test_terms::{folded_add, int32_literal, int32_value, int32_variable};
@@ -3046,364 +3064,6 @@ mod root_bool_call_tests {
         Address, BooleanOperandView, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
         MachineOperandView::Shared, Pointer, ProgramType, Variable,
     };
-
-    fn value_node(graph: &mut TermClasses, root: &KernelTerm) -> (u64, MergeRule) {
-        match root.ty() {
-            KernelType::Bool => (
-                graph
-                    .bool_operand_node(BooleanOperandView::Shared(root))
-                    .unwrap(),
-                MergeRule::BoolEquality,
-            ),
-            KernelType::Integer => (
-                graph.intern_shared_integer(&SharedIntegerTerm::from_root(root.clone())),
-                MergeRule::IntegerEquality,
-            ),
-            KernelType::Program(ty)
-                if let Some(format) = MachineIntegerType::from_program_type(*ty) =>
-            {
-                (
-                    graph.intern_shared_machine(root, W::native(format)),
-                    MergeRule::MachineEquality,
-                )
-            }
-            KernelType::Algebraic(_) => (
-                graph.intern_algebraic_operand(AlgebraicOperand::Root(root)),
-                MergeRule::AlgebraicEquality,
-            ),
-            KernelType::Program(ty) if KernelFloatType::from_program_type(*ty).is_some() => {
-                (graph.intern_float(root), MergeRule::FloatIdentity)
-            }
-            other => panic!("missing test domain {other:?}"),
-        }
-    }
-
-    /// Change just one input. Register before and after the premise in
-    /// separate branches. Only an equation in this branch can identify the
-    /// outputs. An equality of outputs alone cannot recover the premise.
-    fn check_substitution([a, b]: [&KernelTerm; 2], [left, right]: [&KernelTerm; 2]) {
-        let mut graph = TermClasses::default();
-        let (x, rule) = value_node(&mut graph, a);
-        let (y, other) = value_node(&mut graph, b);
-        assert_eq!(rule, other);
-        let mut early = graph.clone();
-        early.join(rule, (x, y));
-        let (l, _) = value_node(&mut early, left);
-        let (r, _) = value_node(&mut early, right);
-        assert_eq!(early.root(l), early.root(r), "premise first for {left:?}");
-        let (l, result) = value_node(&mut graph, left);
-        let (r, _) = value_node(&mut graph, right);
-        let mut reverse = graph.clone();
-        graph.join(rule, (x, y));
-        assert_eq!(
-            graph.root(l),
-            graph.root(r),
-            "application first for {left:?}"
-        );
-        assert_ne!(
-            reverse.root(l),
-            reverse.root(r),
-            "leaked equality for {left:?}"
-        );
-        reverse.join(result, (l, r));
-        assert_ne!(
-            reverse.root(x),
-            reverse.root(y),
-            "invalid converse for {left:?}"
-        );
-    }
-
-    fn integer_variable(id: u64) -> KernelTerm {
-        KernelTerm::variable(KernelType::Integer, Variable(id))
-    }
-
-    fn integer_add(a: KernelTerm, b: KernelTerm) -> KernelTerm {
-        KernelTerm::integer_operation(crate::kernel::KernelIntegerOperator::Add, vec![a, b])
-            .unwrap()
-    }
-
-    fn fold(names: [u64; 2], body: KernelTerm) -> KernelTerm {
-        use crate::kernel::{KernelFold, KernelFoldIndex};
-        let literal = |n: u32| KernelTerm::integer_literal(n.into());
-        KernelFold::new(
-            KernelFoldIndex::Integer,
-            Variable(names[0]),
-            Variable(names[1]),
-            [literal(0), literal(4), literal(1), body],
-        )
-        .unwrap()
-        .into_term()
-    }
-
-    #[test]
-    fn folds_capture_free_classes_and_use_lexical_positions_for_bound_occurrences() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let [x, y] = [987_710, 987_711].map(integer_variable);
-        let make = |names: [u64; 2], free: &KernelTerm| {
-            fold(
-                names,
-                integer_add(
-                    integer_variable(names[0]),
-                    integer_add(free.clone(), integer_variable(names[1])),
-                ),
-            )
-        };
-        let a = make([1, 2], &x);
-        let renamed = make([3, 4], &x);
-        assert_ne!(a.id(), renamed.id(), "spelling survives abstraction");
-        let mut graph = TermClasses::default();
-        let [p, q] = [&a, &renamed].map(|v| value_node(&mut graph, v).0);
-        assert_eq!(graph.root(p), graph.root(q));
-        check_substitution([&x, &y], [&a, &make([3, 4], &y)]);
-        // A free expression is a single capture. Its equality need not
-        // be decomposable into equations between its children.
-        let sum = integer_add(x.clone(), integer_variable(987_712));
-        check_substitution([&sum, &y], [&make([1, 2], &sum), &make([3, 4], &y)]);
-
-        let [x_node, y_node] = [&x, &y].map(|v| value_node(&mut graph, v).0);
-        let inner = |outer, local, read| {
-            fold(
-                [outer, 6],
-                fold(
-                    [local, 7],
-                    integer_add(integer_variable(read), integer_variable(7)),
-                ),
-            )
-        };
-        let shadow = inner(987_710, 987_710, 987_710);
-        let alpha = inner(8, 9, 9);
-        let outer = inner(8, 9, 8);
-        let free = inner(8, 9, 987_711);
-        let [s, a, o, f] = [&shadow, &alpha, &outer, &free].map(|v| value_node(&mut graph, v).0);
-        graph.join(MergeRule::IntegerEquality, (x_node, y_node));
-        assert_eq!(graph.root(s), graph.root(a));
-        assert_ne!(graph.root(s), graph.root(o));
-        assert_ne!(graph.root(s), graph.root(f));
-        assert_ne!(graph.root(o), graph.root(f));
-    }
-
-    #[test]
-    fn machine_fold_bounds_seed_and_open_body_substitute_independently() {
-        use crate::kernel::{KernelFold, KernelFoldIndex};
-        let _session = crate::kernel::VerificationSession::enter();
-        let var = |n| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(n));
-        let [x, y] = [987_720, 987_721].map(var);
-        for position in 0..4 {
-            let [a, b] = [&x, &y].map(|input| {
-                let mut args = [var(10), var(11), var(12), var(13)];
-                args[position] = input.clone();
-                args[3] = KernelTerm::machine_binary_shared(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    [var(20), args[3].clone()],
-                );
-                KernelFold::new(KernelFoldIndex::Int32, Variable(20), Variable(21), args)
-                    .unwrap()
-                    .into_term()
-            });
-            check_substitution([&x, &y], [&a, &b]);
-        }
-    }
-
-    #[test]
-    fn match_congruence_is_independent_of_taking_an_arm() {
-        use crate::kernel::{AlgebraicValueType, KernelMatch};
-        let _session = crate::kernel::VerificationSession::enter();
-        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
-        let first = KernelTermImport::default().algebraic(&scrutinee);
-        let second = KernelTerm::variable(first.ty().clone(), Variable(987_732));
-        let [x, y] = [987_730, 987_731].map(integer_variable);
-        let arm = |target: &KernelTerm, name, free: &KernelTerm| {
-            KernelMatch::test_arm(
-                target.clone(),
-                vec![integer_variable(name)],
-                Default::default(),
-                integer_add(integer_variable(name), free.clone()),
-            )
-            .into_term()
-        };
-        let a = arm(&first, 1, &x);
-        let b = arm(&first, 2, &y);
-        let c = arm(&second, 3, &x);
-        check_substitution([&x, &y], [&a, &b]);
-        check_substitution([&first, &second], [&a, &c]);
-    }
-
-    #[test]
-    fn machine_predicates_substitute_at_every_position() {
-        use OverflowOperation::*;
-        let _session = crate::kernel::VerificationSession::enter();
-        for format in crate::kernel::machine_integer::FORMATS {
-            let make =
-                |ty, index| KernelTerm::variable(KernelType::machine_integer(ty), Variable(index));
-            let x = make(format, 987_601);
-            let y = make(format, 987_602);
-            let z = make(format, 987_603);
-            for i in 0..2 {
-                for op in [Add, Subtract, Multiply, Divide, ShiftLeft] {
-                    let [a, b] = [&x, &y].map(|v| {
-                        let mut args = [z.clone(), z.clone()];
-                        args[i] = v.clone();
-                        KernelTerm::boolean_overflow_raw(format, op, args)
-                    });
-                    check_substitution([&x, &y], [&a, &b]);
-                }
-                for relation in [CompareRelation::LessThan, CompareRelation::Equal] {
-                    let [a, b] = [&x, &y].map(|v| {
-                        let mut args = [z.clone(), z.clone()];
-                        args[i] = v.clone();
-                        KernelTerm::boolean_comparison_raw(format, relation, args)
-                    });
-                    check_substitution([&x, &y], [&a, &b]);
-                }
-            }
-            let [a, b] = [987_604, 987_605].map(|id| make(MachineIntegerType::UInt32, id));
-            let [p, q] = [&a, &b].map(|n| {
-                KernelTerm::boolean_overflow_raw(format, ShiftLeft, [z.clone(), n.clone()])
-            });
-            check_substitution([&a, &b], [&p, &q]);
-        }
-    }
-
-    #[test]
-    fn float_identity_substitutes_but_ieee_comparison_is_only_a_predicate() {
-        use crate::kernel::{
-            ComparisonOperator as Op, FloatBinaryOperator as B, FloatClassification as Class,
-        };
-        let _session = crate::kernel::VerificationSession::enter();
-        for (format, carrier, sign, nan) in [
-            (
-                KernelFloatType::Float32,
-                MachineIntegerType::UInt32,
-                1u128 << 31,
-                0x7fc00001,
-            ),
-            (
-                KernelFloatType::Float64,
-                MachineIntegerType::UInt64,
-                1u128 << 63,
-                0x7ff8000000000001,
-            ),
-        ] {
-            let ty = KernelType::Program(format.program_type());
-            let [x, y, z] = [987_410, 987_411, 987_412]
-                .map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
-            for op in [B::Add, B::Subtract, B::Multiply, B::Divide] {
-                for i in 0..2 {
-                    let [a, b] = [&x, &y].map(|v| {
-                        KernelTerm::float_binary(
-                            format,
-                            op,
-                            if i == 0 {
-                                [v.clone(), z.clone()]
-                            } else {
-                                [z.clone(), v.clone()]
-                            },
-                        )
-                        .unwrap()
-                    });
-                    check_substitution([&x, &y], [&a, &b]);
-                }
-            }
-            let [a, b] = [&x, &y]
-                .map(|v| KernelTerm::float_classify(format, Class::Finite, v.clone()).unwrap());
-            check_substitution([&x, &y], [&a, &b]);
-            let [a, b] = [&x, &y].map(|v| {
-                KernelTerm::numeric_float_convert(
-                    ProgramType::Int32,
-                    format.program_type(),
-                    v.clone(),
-                )
-                .unwrap()
-            });
-            check_substitution([&x, &y], [&a, &b]);
-
-            let mut graph = TermClasses::default();
-            let ieee = |a: &KernelTerm, b: &KernelTerm| {
-                KernelTerm::float_compare(format, Op::Equal, [a.clone(), b.clone()]).unwrap()
-            };
-            let identity = |a: &KernelTerm, b: &KernelTerm| {
-                KernelTerm::float_identity(format, [a.clone(), b.clone()]).unwrap()
-            };
-            let [zero, negative_zero, nan] =
-                [0, sign, nan].map(|bits| format.written_literal(carrier, bits));
-            graph.admit_float_predicate(&ieee(&zero, &negative_zero), true);
-            assert!(!graph.knows_bool_condition(
-                BooleanOperandView::Shared(&identity(&zero, &negative_zero)),
-                true
-            ));
-            assert!(
-                graph.knows_bool_condition(BooleanOperandView::Shared(&identity(&nan, &nan)), true)
-            );
-            assert!(
-                !graph.knows_bool_condition(BooleanOperandView::Shared(&ieee(&nan, &nan)), true)
-            );
-            graph.admit_float_predicate(&ieee(&x, &z), true);
-            graph.admit_float_predicate(&identity(&x, &y), true);
-            assert!(graph.knows_bool_condition(BooleanOperandView::Shared(&ieee(&y, &z)), true));
-            assert!(
-                !graph.knows_bool_condition(BooleanOperandView::Shared(&identity(&y, &z)), true)
-            );
-        }
-    }
-
-    #[test]
-    fn fresh_declaration_substitutes_at_each_mixed_parameter() {
-        use crate::kernel::PureFunctionSignature;
-        let _session = crate::kernel::VerificationSession::enter();
-        let parameters = vec![
-            KernelType::Integer,
-            KernelType::Program(ProgramType::Int32),
-            KernelType::Algebraic(mix_type()),
-            KernelType::Bool,
-            KernelType::Program(ProgramType::UInt64),
-            KernelType::Program(ProgramType::Float32),
-        ];
-        let arguments: Vec<_> = parameters
-            .iter()
-            .enumerate()
-            .map(|(i, ty)| KernelTerm::variable(ty.clone(), Variable(987_200 + i as u64)))
-            .collect();
-        for ty in &parameters {
-            let declaration =
-                PureFunctionSignature::new("opaque_test".into(), parameters.clone(), ty.clone())
-                    .unwrap();
-            let left = KernelTerm::call(&declaration, arguments.clone()).unwrap();
-            for (position, param) in parameters.iter().enumerate() {
-                let mut other = arguments.clone();
-                other[position] = KernelTerm::variable(param.clone(), Variable(987_208));
-                let right = KernelTerm::call(&declaration, other.clone()).unwrap();
-                check_substitution([&arguments[position], &other[position]], [&left, &right]);
-            }
-        }
-    }
-
-    #[test]
-    fn every_conditional_input_substitutes_independently() {
-        let _session = crate::kernel::VerificationSession::enter();
-        for ty in [
-            KernelType::Bool,
-            KernelType::Integer,
-            KernelType::Algebraic(mix_type()),
-            KernelType::Program(ProgramType::Int32),
-            KernelType::Program(ProgramType::UInt64),
-            KernelType::Program(ProgramType::Float32),
-        ] {
-            let inputs = [
-                KernelTerm::variable(KernelType::Bool, Variable(987_101)),
-                KernelTerm::variable(ty.clone(), Variable(987_102)),
-                KernelTerm::variable(ty, Variable(987_103)),
-            ];
-            let left = KernelTerm::conditional(inputs.clone()).unwrap();
-            for position in 0..3 {
-                let mut other = inputs.clone();
-                other[position] =
-                    KernelTerm::variable(inputs[position].ty().clone(), Variable(987_104));
-                let right = KernelTerm::conditional(other.clone()).unwrap();
-                check_substitution([&inputs[position], &other[position]], [&left, &right]);
-            }
-        }
-    }
 
     #[test]
     fn machine_calls_preserve_address_arguments_without_exporting_them() {
@@ -3466,7 +3126,7 @@ mod root_bool_call_tests {
         let carrier = classes.intern_shared_machine(byte.operand_root(), W::Bits8);
         let mut tagged = |ty| {
             let tag = classes.intern_node(Node::ArgumentTag(ArgumentTag::Value(ty)));
-            classes.intern_node(Node::Apply(tag, carrier))
+            classes.apply(tag, carrier)
         };
         assert_eq!(id, tagged(ProgramType::Bool));
         assert_ne!(id, tagged(ProgramType::UInt8));
@@ -3683,6 +3343,7 @@ mod root_bool_call_tests {
                 KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), arguments.clone());
             let mut graph = TermClasses::default();
             let bool_application = || KernelTermExport::written_boolean_call(&call).unwrap();
+            let word = KernelTerm::signed_atom_key_call("root_word".into(), arguments.clone());
             let machine_application = || {
                 SharedPureApplication::intern(
                     "root_word".into(),
@@ -3694,7 +3355,7 @@ mod root_bool_call_tests {
                     graph
                         .bool_atom_node(BooleanOperandView::Shared(&call))
                         .unwrap(),
-                    graph.intern_retained_machine_call("root_word", &arguments, W::Bits32),
+                    graph.intern_machine_call(&word, W::Bits32),
                 ];
                 let exported = [
                     graph.intern_bool_call(&bool_application()),
@@ -3710,7 +3371,7 @@ mod root_bool_call_tests {
                     graph
                         .bool_atom_node(BooleanOperandView::Shared(&call))
                         .unwrap(),
-                    graph.intern_retained_machine_call("root_word", &arguments, W::Bits32),
+                    graph.intern_machine_call(&word, W::Bits32),
                 ];
                 [(roots[0], exported[0]), (roots[1], exported[1])]
             };

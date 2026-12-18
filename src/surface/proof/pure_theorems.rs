@@ -4281,6 +4281,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fresh_mixed_function_substitutes_and_replays_without_injectivity() {
+        // Supply a primitive through the environment, as an imported
+        // library does. There is no body or theorem to reason from.
+        fn verify(source: &str) -> Result<VerifiedPureTheorem, ClickError> {
+            let mut file = crate::surface::parser::parse_file_items(source)?;
+            let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
+            file.click_function_definitions
+                .push(crate::surface::ClickFunctionDefinition {
+                    name: "observe".into(),
+                    type_parameters: Vec::new(),
+                    parameters,
+                    return_type: ClickType::Integer,
+                    return_object_class: None,
+                    decreases: None,
+                    body: None,
+                });
+            crate::surface::validation::validate_click_definitions(&file)?;
+            let mut verified = crate::surface::verification::verify_click_file_theorems(&file)?;
+            assert_eq!(verified.len(), 1);
+            Ok(verified.remove(0))
+        }
+
+        let params = [
+            ("x", "int32"),
+            ("n", "Integer"),
+            ("flag", "Bool"),
+            ("p", "int32*"),
+        ];
+        let signature = params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arguments = params.map(|(name, _)| name);
+        let first = format!("observe({})", arguments.join(", "));
+        for (position, (name, ty)) in params.into_iter().enumerate() {
+            let mut changed = arguments;
+            changed[position] = "other";
+            let second = format!("observe({})", changed.join(", "));
+            let theorem = |assumption: &str, goal: &str| {
+                format!(
+                    "theorem substitute({signature}, other: {ty}) {{
+                     requires {assumption};
+                     ensures {goal} by {{ close(); }}
+                 }}"
+                )
+            };
+            let premise = format!("{name} == other");
+            let conclusion = format!("{first} == {second}");
+            let source = theorem(&premise, &conclusion);
+            let verified = verify(&source).unwrap_or_else(|e| panic!("{}\n{source}", e.report()));
+            let certificate = format_proof_certificate(verified.proof.as_ref().unwrap());
+            let (head, _) = source.split_once(" by {").unwrap();
+            let expanded = format!("{head} {certificate} }}");
+            crate::surface::without_proof_search(|| verify(&expanded).map_err(|e| e.report()))
+                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+            let converse = theorem(&conclusion, &premise);
+            let error = verify(&converse).unwrap_err();
+            assert!(
+                error.message().contains("close()") && error.message().contains("could not"),
+                "{}\n{converse}",
+                error.report()
+            );
+        }
+    }
+
     fn verify_standard_declaration(source: &str) -> Result<(), ClickError> {
         verify_standard_declarations(source).map(|_| ())
     }

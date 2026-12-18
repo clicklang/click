@@ -331,6 +331,12 @@ impl PureFactContext {
                 if arguments[0].condition_storage_key() == arguments[1].condition_storage_key() {
                     return Some(true);
                 }
+                if let Some(value) = [true, false].into_iter().find(|&value| {
+                    self.equality_graph
+                        .knows_bool_value(field.operand_view(), value)
+                }) {
+                    return Some(value);
+                }
                 let [guard, yes, no] = field.pointer_cases()?;
                 field = if self.decide(&guard)? { yes } else { no };
             }

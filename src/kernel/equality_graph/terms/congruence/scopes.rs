@@ -5,12 +5,25 @@
 //! the template through the ordinary parent-use index.
 use super::super::MatchCarrier;
 use super::*;
+use crate::kernel::proof::term_rewrite::{self, BindingCarrier};
+use crate::kernel::{KernelAddressOffset as Offset, SharedAddress, SharedAddressOffset};
 use crate::kernel::{
     KernelFoldIndex, KernelIntegerOperator, KernelTerm, KernelTermNode as K, KernelType,
 };
 use std::collections::HashMap;
 
 type Declaration = (Variable, KernelType);
+
+// A change of machine interpretation preserves the variable's binder.
+// Mathematical and algebraic names can reuse the same variable number.
+fn carrier(ty: &KernelType) -> BindingCarrier {
+    match ty {
+        KernelType::Integer => BindingCarrier::Integer,
+        KernelType::Algebraic(_) => BindingCarrier::Algebraic,
+        KernelType::Program(_) | KernelType::Bool => BindingCarrier::Program,
+        KernelType::ArrayRef(_) | KernelType::Sequence(_) => unreachable!("binder sort"),
+    }
+}
 type Arm = (String, Vec<KernelType>);
 
 /// The scope, order and sorts of declarations are semantic. The spellings
@@ -54,13 +67,23 @@ impl Binder {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(in crate::kernel::equality_graph::terms) enum Template {
     Bound(usize),
+    Count(usize),
     Capture,
     Binder(Binder),
-    Call(Arc<str>),
+    Call(Arc<str>, Option<MachineIntegerType>),
     Words(Arc<str>),
     Constructor(Arc<str>),
     If,
     Parameter,
+    Array(Option<crate::kernel::program_point::ReadKey>),
+    ObservedPointer,
+    Read(ReadKey, ReadResult),
+    NumericAddress,
+    CaptureOffset,
+    AddOffset,
+    Scale32(i64),
+    Scale64(i64, bool),
+    OffsetName(Variable),
     Integer(KernelIntegerOperator),
     Observe(MachineIntegerType),
     IntegerToMachine,
@@ -84,12 +107,19 @@ impl Template {
         use ConditionKind as C;
         Some(match term.node() {
             K::Constructor(c) => Self::Constructor(c.variant.as_str().into()),
-            K::AlgebraicCall(c) => Self::Call(Arc::from(&*c.name)),
-            K::FloatCall(c) => Self::Call(Arc::from(&*c.name)),
-            K::Call { name, .. } => Self::Call(name.as_str().into()),
+            K::AlgebraicCall(c) => Self::Call(Arc::from(&*c.name), None),
+            K::FloatCall(c) => Self::Call(Arc::from(&*c.name), None),
+            K::Call { name, .. } => Self::Call(
+                name.as_str().into(),
+                declared_machine(term.declared_result()),
+            ),
             K::MachineWordCall { name, .. } => Self::Words(name.as_str().into()),
             K::If { .. } => Self::If,
             K::ProgramParameter { .. } => Self::Parameter,
+            K::ArrayReference { point, .. } => {
+                Self::Array(point.as_ref().map(ProgramPoint::congruence_read_key))
+            }
+            K::ObservedPointer(_) => Self::ObservedPointer,
             K::IntegerOperation { operator, .. } => Self::Integer(*operator),
             K::MachineObservation { format, .. } => Self::Observe(*format),
             K::IntegerToMachine { .. } => Self::IntegerToMachine,
@@ -124,7 +154,7 @@ impl Template {
             } => Self::Classify(*format, *classification),
             K::BoolEqual { .. } => Self::Predicate(C::BoolEq),
             K::AlgebraicEqual { .. } => Self::Predicate(C::AlgebraicEq),
-            K::PointerTermEqual { .. } => Self::Predicate(C::PointerEq),
+            K::PointerTermEqual { .. } => Self::Predicate(C::PointerCasesEq),
             K::IntegerCompare { operator, .. } => Self::Predicate(C::Integer(*operator)),
             K::BoolCompare {
                 format, relation, ..
@@ -160,8 +190,6 @@ impl Template {
             | K::CallArgument(_)
             | K::NativeDescriptor(_)
             | K::ObservedArgument(_)
-            | K::ObservedPointer(_)
-            | K::ArrayReference { .. }
             | K::PointerCall { .. }
             | K::PointerArithmetic { .. } => return None,
         })
@@ -173,13 +201,14 @@ enum Part<'a> {
     // Defer registration of a maximal free subtree. Its normal registrar
     // will consume all of it, regardless of its depth.
     Free(&'a KernelTerm),
+    FreeOffset(&'a SharedAddressOffset),
     Open { node: u64, first: usize },
 }
 
 impl Part<'_> {
     fn first(&self) -> usize {
         match *self {
-            Self::Free(_) => usize::MAX,
+            Self::Free(_) | Self::FreeOffset(_) => usize::MAX,
             Self::Open { first, .. } => first,
         }
     }
@@ -191,11 +220,14 @@ enum Task<'a> {
     Enter(Vec<Declaration>),
     Leave(usize),
     Payload(&'a KernelTerm),
+    Offset(&'a SharedAddressOffset),
+    FinishOffset(&'a SharedAddressOffset, Template, usize),
+    Cell(&'a KernelTerm, Template, &'a SharedAddress, Option<usize>),
 }
 
 #[derive(Default)]
 struct Scope {
-    positions: HashMap<Declaration, Vec<usize>>,
+    positions: HashMap<(Variable, BindingCarrier), Vec<usize>>,
     stack: Vec<Declaration>,
     // A lexical scope id is local to this traversal. Restore the previous
     // id after an arm so a shared free child keeps its memoized result.
@@ -211,7 +243,7 @@ impl Scope {
         self.frames.push(self.next);
         for decl in declarations {
             self.positions
-                .entry(decl.clone())
+                .entry((decl.0, carrier(&decl.1)))
                 .or_default()
                 .push(self.stack.len());
             self.stack.push(decl);
@@ -220,24 +252,105 @@ impl Scope {
 
     fn leave(&mut self, count: usize) {
         self.frames.pop();
-        for decl in self.stack.drain(self.stack.len() - count..) {
-            self.positions.get_mut(&decl).unwrap().pop();
+        for (name, ty) in self.stack.drain(self.stack.len() - count..) {
+            let key = (name, carrier(&ty));
+            let positions = self.positions.get_mut(&key).unwrap();
+            positions.pop();
+            if positions.is_empty() {
+                self.positions.remove(&key);
+            }
         }
         self.exact.truncate(self.stack.len() + 1);
     }
 
+    fn position(&self, name: Variable, carrier: BindingCarrier) -> Option<usize> {
+        self.positions.get(&(name, carrier))?.last().copied()
+    }
+
+    fn bound<'a>(&self, graph: &mut TermClasses, ty: &KernelType, first: usize) -> Part<'a> {
+        let position = self.stack.len() - first - 1;
+        let node = graph.template(ty, Template::Bound(position), 0);
+        Part::Open { node, first }
+    }
+
+    fn bound_base(&self, base: &AddressBase) -> Option<usize> {
+        let AddressBase::Symbolic(name) = base else {
+            return None;
+        };
+        let first = self.position(*name, BindingCarrier::Program)?;
+        matches!(&self.stack[first].1, KernelType::Program(ty) if ty.is_pointer() || ty.is_slice_pointer()).then_some(first)
+    }
+
+    fn native<'a>(&mut self, graph: &mut TermClasses, term: &'a KernelTerm) -> Part<'a> {
+        if term_rewrite::independent_of_binders(term, |v, sort| {
+            self.positions.contains_key(&(v, sort))
+        }) {
+            Part::Free(term)
+        } else {
+            Part::Open {
+                node: self.payload(graph, term),
+                first: 0,
+            }
+        }
+    }
+
     fn payload(&mut self, graph: &mut TermClasses, term: &KernelTerm) -> u64 {
+        let head = graph.template(term.ty(), Template::Payload(term.id()), 1);
+        self.in_environment(graph, head)
+    }
+
+    fn in_environment(&mut self, graph: &mut TermClasses, head: u64) -> u64 {
         if self.exact.is_empty() {
             self.exact.push(graph.intern_node(Node::EmptyScope));
         }
         for (name, ty) in &self.stack[self.exact.len() - 1..] {
             let head = graph.template(ty, Template::Scope(*name), 1);
             self.exact
-                .push(graph.intern_node(Node::Apply(head, *self.exact.last().unwrap())));
+                .push(graph.apply(head, *self.exact.last().unwrap()));
         }
-        let head = graph.template(term.ty(), Template::Payload(term.id()), 1);
-        graph.intern_node(Node::Apply(head, *self.exact.last().unwrap()))
+        graph.apply(head, *self.exact.last().unwrap())
     }
+}
+
+/// Reads and numeric address observations can have an open byte offset.
+/// Use the producer's version even when the cell depends on a bound index.
+fn cell(term: &KernelTerm) -> Option<(Template, &SharedAddress)> {
+    let (point, address, result) = match term.node() {
+        K::IntegerAddress { address, .. } => return Some((Template::NumericAddress, address)),
+        K::MemoryLoad {
+            point,
+            address,
+            kind,
+            ..
+        } => {
+            // A 32-bit descriptor can also name a complete pointer read.
+            // Require the same typed width as ordinary read registration.
+            let read = crate::kernel::eval::scalar_read_observation(
+                crate::kernel::MachineOperandView::Shared(term),
+            )?;
+            if read.bytes != super::super::reads::scalar_cell_bytes(*kind) {
+                return None;
+            }
+            (point, address, ReadResult::Scalar(*kind))
+        }
+        K::AlgebraicRead(read) => {
+            let KernelType::Algebraic(ty) = term.ty() else {
+                unreachable!("algebraic read")
+            };
+            let (point, address) = read.parts();
+            (point, address, ReadResult::Algebraic(ty.clone()))
+        }
+        K::FloatRead(read) => {
+            let (point, address) = read.parts();
+            (
+                point,
+                address,
+                ReadResult::Float(FloatOperandView::Shared(term).format()),
+            )
+        }
+        _ => return None,
+    };
+    Some((Template::Read(point.congruence_read_key(), result), address))
 }
 
 impl TermClasses {
@@ -268,12 +381,33 @@ impl TermClasses {
     fn body_part(&mut self, part: Part<'_>) -> u64 {
         match part {
             Part::Open { node, .. } => node,
+            Part::FreeOffset(offset) => {
+                let value = AddressOffset::try_from_shared(offset.clone()).expect("checked offset");
+                let class = self.intern(&value);
+                let head = self.template(&KernelType::Integer, Template::CaptureOffset, 1);
+                self.apply(head, class)
+            }
             Part::Free(term) => {
                 let class = self.free_value(term);
                 let head = self.template(term.ty(), Template::Capture, 1);
-                self.intern_node(Node::Apply(head, class))
+                self.apply(head, class)
             }
         }
+    }
+
+    fn open_application<'a>(
+        &mut self,
+        ty: &KernelType,
+        op: Template,
+        args: &[Part<'a>],
+        first: usize,
+    ) -> Part<'a> {
+        let mut node = self.template(ty, op, args.len());
+        for &arg in args {
+            let child = self.body_part(arg);
+            node = self.apply(node, child);
+        }
+        Part::Open { node, first }
     }
 
     /// Abstract only the body. Endpoints, seeds and scrutinees live in
@@ -288,6 +422,11 @@ impl TermClasses {
             KernelType::Algebraic(ty) => {
                 (ResultSort::Algebraic(ty.clone()), MatchCarrier::Algebraic)
             }
+            KernelType::Program(ty)
+                if let Some(format) = KernelFloatType::from_program_type(*ty) =>
+            {
+                (ResultSort::Float(format), MatchCarrier::Float)
+            }
             KernelType::Program(ty) => {
                 let width = scalar_width(*ty).expect("scalar match or fold");
                 (ResultSort::Machine(width), MatchCarrier::Machine(width))
@@ -300,7 +439,7 @@ impl TermClasses {
             unreachable!("closed binder")
         };
         let first = self.free_value(first);
-        let mut node = self.intern_node(Node::Apply(head, first));
+        let mut node = self.apply(head, first);
         for (index, &part) in parts.iter().enumerate().skip(1) {
             let value = if index < outside {
                 let Part::Free(term) = part else {
@@ -310,7 +449,7 @@ impl TermClasses {
             } else {
                 self.body_part(part)
             };
-            node = self.intern_node(Node::Apply(node, value));
+            node = self.apply(node, value);
         }
         self.binder_classes.insert(term.id(), (term.clone(), node));
         if matches!(term.node(), K::Match(_)) {
@@ -328,6 +467,7 @@ impl TermClasses {
         }
         let mut scope = Scope::default();
         let mut seen = HashMap::new();
+        let mut offsets = HashMap::new();
         let mut pending = vec![Task::Visit(root)];
         let mut parts = Vec::new();
         while let Some(task) = pending.pop() {
@@ -342,6 +482,95 @@ impl TermClasses {
                 Task::Leave(count) => {
                     scope.leave(count);
                     continue;
+                }
+                Task::Offset(offset) => {
+                    if let Some(&part) = offsets.get(&(offset, frame)) {
+                        parts.push(part);
+                        continue;
+                    }
+                    let part = match offset.node() {
+                        Offset::Add([a, b]) => {
+                            pending.push(Task::FinishOffset(offset, Template::AddOffset, 2));
+                            pending.extend([Task::Offset(b), Task::Offset(a)]);
+                            continue;
+                        }
+                        Offset::Int32Scaled { value, byte_width } => {
+                            pending.push(Task::FinishOffset(
+                                offset,
+                                Template::Scale32(*byte_width),
+                                1,
+                            ));
+                            pending.push(Task::Visit(value));
+                            continue;
+                        }
+                        Offset::Int64Scaled {
+                            value,
+                            byte_width,
+                            unsigned,
+                        } => {
+                            pending.push(Task::FinishOffset(
+                                offset,
+                                Template::Scale64(*byte_width, *unsigned),
+                                1,
+                            ));
+                            pending.push(Task::Visit(value));
+                            continue;
+                        }
+                        Offset::Variable(v)
+                            if scope.positions.contains_key(&(*v, BindingCarrier::Program)) =>
+                        {
+                            // A raw offset variable has no declared scalar format.
+                            let head =
+                                self.template(&KernelType::Integer, Template::OffsetName(*v), 1);
+                            Part::Open {
+                                node: scope.in_environment(self, head),
+                                first: 0,
+                            }
+                        }
+                        Offset::Constant(_) | Offset::Variable(_) => Part::FreeOffset(offset),
+                    };
+                    offsets.insert((offset, frame), part);
+                    parts.push(part);
+                    continue;
+                }
+                Task::FinishOffset(offset, op, arity) => {
+                    let base = parts.len() - arity;
+                    let args = &parts[base..];
+                    let first = args.iter().map(Part::first).min().unwrap();
+                    let part = if first == usize::MAX {
+                        Part::FreeOffset(offset)
+                    } else {
+                        self.open_application(&KernelType::Integer, op, args, first)
+                    };
+                    parts.truncate(base);
+                    offsets.insert((offset, frame), part);
+                    parts.push(part);
+                    continue;
+                }
+                Task::Cell(term, op, address, local) => {
+                    let offset = parts.pop().expect("selected cell offset");
+                    let part = if let Some(index) = local {
+                        let base = scope.bound(self, &scope.stack[index].1, index);
+                        self.open_application(
+                            term.ty(),
+                            op,
+                            &[base, offset],
+                            index.min(offset.first()),
+                        )
+                    } else if let Part::Open { node, first } = offset {
+                        let head = self.template(term.ty(), op, 2);
+                        let block =
+                            Address::new(address.atom().clone(), AddressOffset::constant(0));
+                        let base = self.numeric_address(&block);
+                        let read = self.apply(head, base);
+                        Part::Open {
+                            node: self.apply(read, node),
+                            first,
+                        }
+                    } else {
+                        Part::Free(term)
+                    };
+                    (term, part)
                 }
                 Task::Payload(term) => {
                     parts.push(Part::Open {
@@ -387,12 +616,27 @@ impl TermClasses {
                         }
                         _ if scope.stack.is_empty() => Part::Free(term),
                         K::Variable(name) => {
-                            let decl = (*name, term.ty().clone());
-                            if let Some(&first) = scope.positions.get(&decl).and_then(|v| v.last())
+                            if let Some(first) = scope.position(*name, carrier(term.ty())) {
+                                scope.bound(self, term.ty(), first)
+                            } else if let Some(first) = name
+                                .counted_slice()
+                                .and_then(|v| scope.position(v, BindingCarrier::Program))
+                                && matches!(&scope.stack[first].1, KernelType::Program(ty) if ty.is_slice_pointer())
                             {
                                 let position = scope.stack.len() - first - 1;
-                                let node = self.template(term.ty(), Template::Bound(position), 0);
+                                let node = self.template(term.ty(), Template::Count(position), 0);
                                 Part::Open { node, first }
+                            } else if name.counted_slice().is_some()
+                                || crate::kernel::is_load_variable(name)
+                            {
+                                scope.native(self, term)
+                            } else {
+                                Part::Free(term)
+                            }
+                        }
+                        K::Pointer(pointer) if let Some(name) = plain_pointer_name(pointer) => {
+                            if let Some(first) = scope.position(name, BindingCarrier::Program) {
+                                scope.bound(self, term.ty(), first)
                             } else {
                                 Part::Free(term)
                             }
@@ -403,15 +647,28 @@ impl TermClasses {
                         | K::BoolLiteral(_)
                         | K::FloatLiteral { .. } => Part::Free(term),
                         _ => {
-                            if let Some(op) = Template::operation(term) {
-                                pending.push(Task::Finish(term, op));
-                                pending.extend(term.children().iter().rev().map(Task::Visit));
-                                continue;
-                            } else {
+                            if let Some((op, address)) = cell(term) {
+                                let local = scope.bound_base(address.atom());
+                                if local.is_some()
+                                    || term_rewrite::independent_address_base(
+                                        address.atom(),
+                                        |v, sort| scope.positions.contains_key(&(v, sort)),
+                                    )
+                                {
+                                    pending.push(Task::Cell(term, op, address, local));
+                                    pending.push(Task::Offset(address.offset()));
+                                    continue;
+                                }
                                 Part::Open {
                                     node: scope.payload(self, term),
                                     first: 0,
                                 }
+                            } else if let Some(op) = Template::operation(term) {
+                                pending.push(Task::Finish(term, op));
+                                pending.extend(term.children().iter().rev().map(Task::Visit));
+                                continue;
+                            } else {
+                                scope.native(self, term)
                             }
                         }
                     };
@@ -427,12 +684,7 @@ impl TermClasses {
                         }
                         Part::Free(term)
                     } else {
-                        let mut node = self.template(term.ty(), op, args.len());
-                        for &arg in args {
-                            let child = self.body_part(arg);
-                            node = self.intern_node(Node::Apply(node, child));
-                        }
-                        Part::Open { node, first }
+                        self.open_application(term.ty(), op, args, first)
                     };
                     parts.truncate(base);
                     (term, part)
@@ -461,8 +713,46 @@ fn declaration(term: &KernelTerm) -> Option<Declaration> {
         K::ProgramParameter { operand } => operand,
         _ => term,
     };
-    let K::Variable(name) = var.node() else {
-        return None;
+    let name = match var.node() {
+        K::Variable(name) => *name,
+        K::Pointer(value) => plain_pointer_name(value)?,
+        _ => return None,
     };
-    Some((*name, var.ty().clone()))
+    Some((name, var.ty().clone()))
+}
+
+/// Recognize only a complete symbolic binding. A moved address, a
+/// different owner or a separately supplied count is not a bare name.
+fn plain_pointer_name(value: &crate::kernel::SharedPointer) -> Option<Variable> {
+    use crate::kernel::KernelArrayObject as Array;
+    let p = value.node();
+    if p.qualifiers.is_some() || !matches!(p.address.offset().node(), Offset::Constant(0)) {
+        return None;
+    }
+    match p.address.atom() {
+        AddressBase::Symbolic(name)
+            if p.provenance == p.address
+                && matches!(&p.array, Array::Opaque(Some(owner)) if owner == &p.address) =>
+        {
+            match value.element_count_root() {
+                None if !p.program_type.is_slice_pointer() => Some(*name),
+                Some(count)
+                    if p.program_type.is_slice_pointer()
+                        && matches!(count.node(), K::Variable(v) if v.counted_slice()==Some(*name)) =>
+                {
+                    Some(*name)
+                }
+                _ => None,
+            }
+        }
+        AddressBase::FunctionSymbolic(name)
+            if p.provenance.is_null()
+                && matches!(p.array, Array::Allocation)
+                && matches!(p.program_type, ProgramType::FunctionPointer(_))
+                && value.element_count_root().is_none() =>
+        {
+            Some(*name)
+        }
+        _ => None,
+    }
 }

@@ -87,6 +87,7 @@ impl TermClasses {
                 CallInput::Retained(&call.name, &call.arguments, &call.shared_machine_arguments),
                 ResultSort::Float(format),
             )),
+            K::Match(_) => values.push(self.intern_binder(producer)),
             K::FloatRead(read) => {
                 let (point, address) = read.parts();
                 let address = self.numeric_address(&address.export().expect("float read address"));
@@ -122,13 +123,13 @@ impl TermClasses {
                 let head =
                     self.intern_node(Node::Float(FloatHead::Classify(*format, *classification)));
                 let value = self.intern_float(operand);
-                return self.intern_node(Node::Apply(head, value));
+                return self.apply(head, value);
             }
             _ => unreachable!("float predicate"),
         };
         let left = self.intern_float(a);
         let right = self.intern_float(b);
-        self.intern_node(Node::Condition(kind, left, right))
+        self.intern_application(Application::Condition(kind, left, right))
     }
 
     pub(in crate::kernel::equality_graph) fn admit_float_predicate(

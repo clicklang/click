@@ -710,7 +710,7 @@ impl TermClasses {
         };
         self.fired_machine_relations = self.fired_machine_relations.with_value((widening, sibling));
         crate::instrumentation::record_deterministic_work(1);
-        let sigma = self.intern_node(Node::Int32Unary(
+        let sigma = self.intern_application(Application::Int32Unary(
             Int32Unary::Cast(other.destination, key.destination),
             self.root(sibling),
         ));
@@ -766,7 +766,7 @@ impl TermClasses {
         crate::instrumentation::record_deterministic_work(1);
         let widen = |classes: &mut Self, value: u64| {
             let value = classes.root(value);
-            classes.intern_node(Node::Int32Unary(
+            classes.intern_application(Application::Int32Unary(
                 Int32Unary::Cast(format, MachineIntegerType::Int32),
                 value,
             ))
@@ -817,7 +817,7 @@ impl TermClasses {
             }
             // σ, a node of its own.
             Application::Int32Unary(Int32Unary::Cast(source, destination), _) => {
-                Some(self.intern_node(Node::Int32Unary(
+                Some(self.intern_application(Application::Int32Unary(
                     Int32Unary::Cast(source, destination),
                     value,
                 )))
@@ -830,7 +830,7 @@ impl TermClasses {
                 }) if representation::narrow_carrier_mask(destination).is_some() => {
                     Some(self.narrow_cast_parts(source, destination, value, pending))
                 }
-                MachineHead::Unary(_) => Some(self.intern_node(Node::Apply(function, value))),
+                MachineHead::Unary(_) => Some(self.apply(function, value)),
                 MachineHead::Binary(_) => None,
             },
             _ => None,
@@ -850,7 +850,7 @@ impl TermClasses {
         use crate::kernel::machine_integer::conversion::{self, ConversionLowering as L};
         let unary = |classes: &mut Self, op: U, width: crate::kernel::CarrierWidth| {
             let head = classes.intern_node(Node::MachineUnary(op, width));
-            classes.intern_node(Node::Apply(head, value))
+            classes.apply(head, value)
         };
         Some(
             match conversion::lower(source, destination, conversion::ConversionPolicy::Modular)
@@ -858,7 +858,7 @@ impl TermClasses {
             {
                 L::Identity => value,
                 // σ is a node of its own, as the term arena interns it.
-                L::SignCast => self.intern_node(Node::Int32Unary(
+                L::SignCast => self.intern_application(Application::Int32Unary(
                     Int32Unary::Cast(source, destination),
                     value,
                 )),
@@ -867,9 +867,12 @@ impl TermClasses {
                 }
                 // A 32-bit widening of a narrow value: a node of its own,
                 // over an operand of the narrow width.
-                L::Cast if source.bits() < 32 && destination.bits() == 32 => self.intern_node(
-                    Node::Int32Unary(Int32Unary::Cast(source, destination), value),
-                ),
+                L::Cast if source.bits() < 32 && destination.bits() == 32 => {
+                    self.intern_node(Node::App(Application::Int32Unary(
+                        Int32Unary::Cast(source, destination),
+                        value,
+                    )))
+                }
                 L::Cast => unary(
                     self,
                     U::Cast {
@@ -931,13 +934,13 @@ impl TermClasses {
             return None;
         }
         let node = if width == W::Bits32 {
-            Node::Int32Unary(Int32Unary::Not, left)
+            Node::App(Application::Int32Unary(Int32Unary::Not, left))
         } else {
             let head = self.intern_node(Node::MachineUnary(
                 U::Machine(format, MachineUnaryOp::BitwiseNot),
                 width,
             ));
-            Node::Apply(head, left)
+            Node::App(Application::Apply(head, left))
         };
         Some(self.intern_node(node))
     }

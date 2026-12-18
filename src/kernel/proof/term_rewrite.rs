@@ -207,7 +207,7 @@ struct RewriteScope {
     algebraic: BTreeMap<Variable, Variable>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BindingCarrier {
     Program,
     Integer,
@@ -364,6 +364,16 @@ struct CarrierVariables {
 }
 
 impl CarrierVariables {
+    fn disjoint_from(self, bound: impl Fn(Variable, BindingCarrier) -> bool) -> bool {
+        [
+            (self.program_values, BindingCarrier::Program),
+            (self.integer, BindingCarrier::Integer),
+            (self.algebraic, BindingCarrier::Algebraic),
+        ]
+        .into_iter()
+        .all(|(names, carrier)| names.into_iter().all(|v| !bound(v, carrier)))
+    }
+
     fn for_rewrite(budgeted: bool) -> Self {
         Self {
             charge_work: true,
@@ -2047,6 +2057,65 @@ fn collect_algebraic_carriers_seen(
             collect_algebraic_carriers_seen(else_term, variables, seen);
         }
     }
+}
+
+/// Can this native operand be registered in the enclosing proof context?
+/// Use the same carrier walk as capture-avoiding substitution. A displacement,
+/// a slice length or a registered load may name a local variable even though
+/// the operand has no expression children. Memory states remain opaque.
+pub(in crate::kernel) fn independent_of_binders(
+    term: &KernelTerm,
+    bound: impl Fn(Variable, BindingCarrier) -> bool,
+) -> bool {
+    use KernelTermNode as K;
+    let mut names = CarrierVariables::for_rewrite(false);
+    names.reserve_guard_names = true;
+    match term.node() {
+        K::Variable(v) => collect_machine_variable_carriers(*v, &mut names),
+        K::ApplicationCount(count) => collect_application_carriers(&count.application, &mut names),
+        K::AlgebraicRead(read) | K::FloatRead(read) => {
+            collect_shared_address_carriers(read.parts().1, &mut names)
+        }
+        K::IntegerAddress { address, .. } | K::MemoryLoad { address, .. } => {
+            collect_shared_address_carriers(address, &mut names)
+        }
+        K::Pointer(pointer)
+        | K::PointerCall { value: pointer, .. }
+        | K::PointerArithmetic { value: pointer, .. } => {
+            collect_complete_pointer_carriers(pointer, &mut names)
+        }
+        K::PointerRead { value, address, .. } => {
+            collect_complete_pointer_carriers(value, &mut names);
+            collect_shared_address_carriers(address, &mut names);
+        }
+        K::PointerEqual(_) | K::AddressEqual { .. } | K::AddressOffsetEqual { .. } => {
+            collect_condition_view_carriers(BooleanOperandView::Shared(term), &mut names)
+        }
+        K::WrittenMachine(_) => collect_written_machine_carriers(term, &mut names),
+        K::MachineObservationInput { observation, .. } => {
+            collect_machine_carriers(observation, &mut names)
+        }
+        K::CallArgument(_) | K::NativeDescriptor(_) | K::ObservedArgument(_) => {
+            let Some(argument) = term.written_argument() else {
+                return false;
+            };
+            collect_argument_carriers(argument, &mut names, &mut BTreeSet::new());
+        }
+        _ => return false,
+    }
+    names.disjoint_from(bound)
+}
+
+/// A block can be captured separately from a bound displacement. Loaded
+/// blocks and function results can themselves depend on an enclosing name.
+pub(in crate::kernel) fn independent_address_base(
+    base: &AddressBase,
+    bound: impl Fn(Variable, BindingCarrier) -> bool,
+) -> bool {
+    let mut names = CarrierVariables::for_rewrite(false);
+    names.reserve_guard_names = true;
+    collect_address_base_carriers(base, &mut names);
+    names.disjoint_from(bound)
 }
 
 fn collect_complete_pointer_carriers(pointer: &SharedPointer, variables: &mut CarrierVariables) {
