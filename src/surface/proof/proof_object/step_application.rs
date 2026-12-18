@@ -1647,7 +1647,7 @@ impl<'a> Proof<'a> {
                 .structural_root
                 .as_ref()
                 .expect("checked structural parameter");
-            if value.algebraic_type.rigid {
+            if value.algebraic_type.is_rigid() {
                 return Err(self.step_error("structural induction requires a datatype; this is a Click library primitive type with no constructors"));
             }
             let mut locals = self.state().locals().clone();

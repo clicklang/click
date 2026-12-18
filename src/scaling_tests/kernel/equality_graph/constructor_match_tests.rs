@@ -71,10 +71,7 @@ fn matches_waiting_on_one_scrutinee_fire_in_linear_work() {
 
 #[test]
 fn a_chain_of_matches_does_linear_work_beyond_the_arm_selection() {
-    let nominal = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application("Chain".into(), vec![]);
     let ty = model_type("Chain", nominal);
     // `Node(t) => match t { .. }` to the given depth, over a nested value.
     let chain_match = |depth: usize| {

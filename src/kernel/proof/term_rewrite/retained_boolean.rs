@@ -601,7 +601,7 @@ mod tests {
                 KernelTerm::scalar_read_descriptor(format, &points[index], &addresses[index], kind)
                     .unwrap()
             });
-            let bits = 1 << (format.format().bits() - 1);
+            let bits = 1 << (format.bits() - 1);
             let replacement = crate::kernel::test_terms::stored(
                 crate::kernel::test_terms::machine_literal(format, bits),
             );

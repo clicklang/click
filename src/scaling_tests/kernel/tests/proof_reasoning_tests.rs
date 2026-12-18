@@ -30,7 +30,7 @@ fn nested_solve_derivations_keep_rule_temporaries_off_the_recursive_stack() {
                 let mut goal = crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     variable,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     Proposition::Implies(Box::new(positive), Box::new(nonnegative)),
                 );
                 let truth = Proposition::condition_is(

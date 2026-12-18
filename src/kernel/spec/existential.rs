@@ -178,14 +178,14 @@ mod tests {
         let domain = crate::kernel::quantifiers::test_forall(
             BinderName::written("i"),
             inner,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(Box::new(equality(inner, 0)), Box::new(equality(outer, 1))),
         );
         let body = equality(outer, 1);
         let scoped = ScopedExistential::new(
             "k".into(),
             outer,
-            Sort::ProgramInt32,
+            Sort::INT32,
             vec![path(body.clone(), domain.clone())],
         );
         assert_eq!(scoped.branches[0].proposition, body);
@@ -202,7 +202,7 @@ mod tests {
             crate::kernel::quantifiers::test_exists(
                 "k".into(),
                 outer,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::And(Box::new(domain), Box::new(body))
             )
         );
@@ -216,7 +216,7 @@ mod tests {
         let scoped = ScopedExistential::new(
             "k".into(),
             variable,
-            Sort::ProgramInt32,
+            Sort::INT32,
             vec![
                 path(equality(variable, 0), equality(variable, 1)),
                 path(equality(variable, 1), equality(variable, 0)),

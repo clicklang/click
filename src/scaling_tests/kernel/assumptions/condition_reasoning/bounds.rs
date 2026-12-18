@@ -260,7 +260,7 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
         let source = crate::kernel::quantifiers::test_forall(
             Default::default(),
             var,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(guard),
                 Box::new(Proposition::MemoryReadDefined {

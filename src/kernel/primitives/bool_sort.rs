@@ -96,7 +96,7 @@ impl super::StoredConditionTerm {
         let value = value.numeric_value();
         // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
         if let Some((format, word)) = value.written_integer_operand()
-            && format.format().bits() <= 64
+            && format.bits() <= 64
             && let Some((_, guard)) = word.boolean_conversion()
         {
             return Some(guard);

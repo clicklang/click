@@ -486,7 +486,7 @@ fn typed_binding_variable(
             program_declaration_variable(value).map(|variable| (BindingCarrier::Program, variable))
         }
         (
-            AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_),
+            AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_),
             AlgebraicValue::Algebraic(value),
         ) if value.algebraic_type.value_type() == *expected
             && matches!(&value.node, AlgebraicTermNode::Variable(_)) =>
@@ -527,10 +527,7 @@ pub(in crate::kernel) fn machine_literal_root(
     format: MachineIntegerType,
     bits: u128,
 ) -> KernelTerm {
-    KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-        format.format(),
-        bits,
-    ))
+    KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(format, bits))
 }
 
 /// The `uint8` cast of a condition, a `Bool` value's root, for tests.
@@ -2651,17 +2648,14 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
         ProgramValue::UInt64(_) => ProgramValue::uint64_literal(0),
         ProgramValue::Int128(_) => MachineIntegerType::Int128
             .constant_value(
-                crate::kernel::MachineIntegerConstant::from_signed(
-                    MachineIntegerType::Int128.format(),
-                    0,
-                )
-                .unwrap(),
+                crate::kernel::MachineIntegerConstant::from_signed(MachineIntegerType::Int128, 0)
+                    .unwrap(),
             )
             .unwrap(),
         ProgramValue::UInt128(_) => MachineIntegerType::UInt128
             .constant_value(
                 crate::kernel::MachineIntegerConstant::from_unsigned(
-                    MachineIntegerType::UInt128.format(),
+                    MachineIntegerType::UInt128,
                     0,
                 )
                 .unwrap(),
@@ -3537,7 +3531,7 @@ impl<'a> TermRewrite<'a> {
                 .known_value(&rewritten)
                 .and_then(|stored| {
                     let (format, word) = stored.written_integer_operand()?;
-                    (format.format().bits() == 32).then_some(*word.variable()?)
+                    (format.bits() == 32).then_some(*word.variable()?)
                 })
                 .filter(|stored| {
                     crate::kernel::is_load_variable(stored)
@@ -4352,8 +4346,6 @@ impl<'a> TermRewrite<'a> {
             Sort::Integer => Some(BindingCarrier::Integer),
             Sort::Algebraic(_) => Some(BindingCarrier::Algebraic),
             Sort::Bitvector32
-            | Sort::ProgramInt32
-            | Sort::ProgramInt64
             | Sort::ProgramInteger(_)
             | Sort::ProgramPointer(_)
             | Sort::ProgramObjectPointer(_, _)
@@ -5191,7 +5183,7 @@ impl<'a> TermRewrite<'a> {
                     return exhausted_algebraic(term);
                 }
                 if (!self.preserves_algebraic_matches()
-                    || term.algebraic_type.rigid
+                    || term.algebraic_type.is_rigid()
                     || selects_new_arm)
                     && has_constructor
                     && term.is_well_formed()
@@ -5401,7 +5393,7 @@ impl<'a> TermRewrite<'a> {
     // written key or descriptor on structural import.
     fn machine_argument_root(value: &ProgramValue) -> Option<(MachineIntegerType, &KernelTerm)> {
         let (format, root) = value.written_integer_root()?;
-        if format.format().bits() == 64
+        if format.bits() == 64
             && (matches!(
                 root.node(),
                 KernelTermNode::Call { .. } | KernelTermNode::IntegerAddress { .. }
@@ -6686,7 +6678,7 @@ impl<'a> TermRewrite<'a> {
         let arm = arms.iter().find(|arm| arm.variant == *variant)?;
         let schema = scrutinee
             .algebraic_type
-            .variants
+            .variants()
             .iter()
             .find(|schema| schema.name == *variant)?;
         self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
@@ -8015,7 +8007,7 @@ impl<'a> TermRewrite<'a> {
         let preserve_written = roots.iter().any(|(_, preserve)| *preserve);
         let [Some(left), Some(right)] = roots.map(|(root, preserve)| {
             let rewritten = self.shared_machine_operand_with_match_policy(root, preserve)?;
-            if format.format().bits() == 32
+            if format.bits() == 32
                 && !preserve_written
                 && let Some((MachineIntegerType::UInt32, bits)) =
                     MachineOperandView::Shared(&rewritten).written_literal_bits()
@@ -9342,7 +9334,7 @@ fn integer_index_literal(value: MachineOperandView<'_>) -> Option<KernelTerm> {
     let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
         return None;
     };
-    MachineIntegerConstant::from_integer(destination.format(), literal)
+    MachineIntegerConstant::from_integer(destination, literal)
         .map(KernelMachineLiteral::constant_term)
 }
 
@@ -9390,9 +9382,7 @@ fn machine_match_argument(format: MachineIntegerType, root: KernelTerm) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{
-        AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-    };
+    use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType};
 
     #[test]
     fn bounded_uint64_index_keeps_the_offset_key_and_unsigned_limits() {
@@ -10221,19 +10211,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Marker".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Marker".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Marker".into(), vec![]),
+            variants,
+        );
         let from = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(Variable(51)),
@@ -10976,19 +10957,8 @@ mod tests {
             },
         ]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "Iota".into(),
-            arguments: vec![],
-        };
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Iota".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let value_type = AlgebraicValueType::application("Iota".into(), vec![]);
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let constructor = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Constructor {
@@ -11108,19 +11078,10 @@ mod tests {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "MachineIota".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "MachineIota".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("MachineIota".into(), vec![]),
+            variants,
+        );
         let scrutinee = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(scrutinee_variable),
@@ -13304,19 +13265,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Marker".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Marker".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Marker".into(), vec![]),
+            variants,
+        );
         let [a, b, c] = [1_007_430, 1_007_431, 1_007_432].map(|id| Address::symbolic(Variable(id)));
         let integer = Variable(1_007_433);
         let marker = Variable(1_007_434);
@@ -13495,19 +13447,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "TypedRewrite".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "TypedRewrite".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("TypedRewrite".into(), vec![]),
+            variants,
+        );
         let algebraic_from = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(algebraic_source),
@@ -14370,19 +14313,8 @@ mod tests {
             ],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "MixedFoldMatch".into(),
-            arguments: vec![],
-        };
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "MixedFoldMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let value_type = AlgebraicValueType::application("MixedFoldMatch".into(), vec![]);
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let match_body = || {
             IntegerTerm::Add(
                 IntegerTerm::var(integer_source).into(),
@@ -14653,19 +14585,8 @@ mod tests {
             ],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "TypedCaptureMatch".into(),
-            arguments: vec![],
-        };
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "TypedCaptureMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let value_type = AlgebraicValueType::application("TypedCaptureMatch".into(), vec![]);
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let input = IntegerTerm::AlgebraicMatch {
             scrutinee: Box::new(AlgebraicTerm {
                 algebraic_type,
@@ -15853,7 +15774,7 @@ mod comparison_read_batch_tests {
         let input = crate::kernel::quantifiers::test_forall(
             BinderName::written("k"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
@@ -15902,7 +15823,7 @@ mod comparison_read_batch_tests {
         let scoped = crate::kernel::quantifiers::test_forall(
             BinderName::written("address"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(scoped_read.clone()),
         );
         assert_eq!(
@@ -15923,7 +15844,7 @@ mod comparison_read_batch_tests {
         let scoped_named = crate::kernel::quantifiers::test_forall(
             BinderName::written("address"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(scoped_name.clone()),
         );
         for written in [scoped_name, read(binder.0)] {
@@ -15975,7 +15896,7 @@ mod comparison_read_batch_tests {
         let shadowed = crate::kernel::quantifiers::test_exists(
             "read".into(),
             source,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(int32_var(source)),
         );
         assert_eq!(

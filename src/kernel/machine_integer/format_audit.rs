@@ -61,7 +61,7 @@ pub(in crate::kernel) fn record_word_operator(
     use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType as Ty};
     let kind = match ty {
         Ty::UInt32 => WordIdentity::UInt32OperatorAtInt32,
-        ty if ty.format().bits() < 32 => WordIdentity::NarrowValueAsWord,
+        ty if ty.bits() < 32 => WordIdentity::NarrowValueAsWord,
         _ => return,
     };
     if matches!(

@@ -179,11 +179,11 @@ pub(crate) fn application(click_type: &ClickType) -> Option<AlgebraicTypeApplica
         ClickType::Algebraic(application) => arity(&application.name).map(|_| application.clone()),
         ClickType::Program(InterfaceType::Parameter(parameter)) => {
             let algebraic_type = parameter.algebraic_type();
-            if algebraic_type.rigid || arity(&algebraic_type.name).is_none() {
+            if algebraic_type.is_rigid() || arity(algebraic_type.name()).is_none() {
                 return None;
             }
             let arguments = algebraic_type
-                .arguments
+                .arguments()
                 .iter()
                 .map(|argument| match argument {
                     crate::kernel::AlgebraicValueType::Program(program_type) => {
@@ -196,7 +196,7 @@ pub(crate) fn application(click_type: &ClickType) -> Option<AlgebraicTypeApplica
                 .collect::<Option<Vec<_>>>()?;
             Some(AlgebraicTypeApplication {
                 rigid: false,
-                name: algebraic_type.name,
+                name: algebraic_type.name().to_owned(),
                 arguments,
             })
         }

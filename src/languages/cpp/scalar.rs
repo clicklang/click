@@ -245,7 +245,7 @@ impl ScalarKind {
 
     pub fn parse_literal(self, value: &str) -> Option<ScalarLiteral> {
         let ty = MachineIntegerType::from_program_type(self.kernel_type())?;
-        let value = MachineIntegerConstant::parse_decimal(ty.format(), value)?;
+        let value = MachineIntegerConstant::parse_decimal(ty, value)?;
         Some(ScalarLiteral(value))
     }
 }

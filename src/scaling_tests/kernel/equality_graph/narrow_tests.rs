@@ -101,13 +101,13 @@ fn narrow_cast_chains_fold_a_late_constant_in_linear_work() {
             add_typed_equality(&mut state.terms, W::of_machine_type(last), &link, &chain);
             chain = cast(last, next, link);
             // The cast's bits: the source's value at the destination's width.
-            let source_bits = last.format().bits();
-            let value = if last.format().is_signed() && bits >> (source_bits - 1) & 1 == 1 {
+            let source_bits = last.bits();
+            let value = if last.is_signed() && bits >> (source_bits - 1) & 1 == 1 {
                 bits | !((1u128 << source_bits) - 1)
             } else {
                 bits
             };
-            bits = value & ((1u128 << next.format().bits()) - 1);
+            bits = value & ((1u128 << next.bits()) - 1);
             last = next;
         }
         let width = W::of_machine_type(last);

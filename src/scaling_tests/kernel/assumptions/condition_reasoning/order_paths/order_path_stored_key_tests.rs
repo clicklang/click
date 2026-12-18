@@ -18,13 +18,10 @@ fn order(
 /// A model of `depth` nested `Node`s around a variable.
 fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType,
     };
-    let nominal = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application("Tree".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -36,15 +33,7 @@ fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
         },
     ]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            nominal, variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(nominal, variants);
     (0..depth).fold(
         AlgebraicTerm {
             algebraic_type: ty.clone(),

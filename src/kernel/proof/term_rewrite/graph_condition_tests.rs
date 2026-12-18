@@ -243,19 +243,8 @@ fn check_binder_bodies(scalar: bool) {
         fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
     }]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "GraphScope".into(),
-        arguments: vec![],
-    };
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "GraphScope".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let value_type = AlgebraicValueType::application("GraphScope".into(), vec![]);
+    let algebraic_type = AlgebraicType::test_definition(value_type, variants);
     let scrutinee = AlgebraicTerm {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),
@@ -287,7 +276,7 @@ fn check_binder_bodies(scalar: bool) {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         Variable(51),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(guard(), true),
     );
     // Both cited facts and graph facts are from the enclosing scope.

@@ -1355,32 +1355,30 @@ pub(super) fn theorem_argument_bindings<'p>(
                     ) => expected.to_kernel_type() == *actual,
                     (
                         ClickType::Algebraic(expected),
-                        crate::kernel::AlgebraicValueType::Algebraic { name, arguments },
+                        crate::kernel::AlgebraicValueType::Application(app),
                     ) => {
                         !expected.rigid
-                            && expected.name == *name
-                            && expected.arguments.len() == arguments.len()
-                            && expected
-                                .arguments
-                                .iter()
-                                .zip(arguments)
-                                .all(|(expected, actual)| {
+                            && expected.name == app.name()
+                            && expected.arguments.len() == app.arguments().len()
+                            && expected.arguments.iter().zip(app.arguments()).all(
+                                |(expected, actual)| {
                                     click_type_matches_algebraic_value_type(expected, actual)
-                                })
+                                },
+                            )
                     }
                     _ => false,
                 }
             }
-            let primitive_matches = value.algebraic_type.rigid
-                && generics::is_primitive_instance(&value.algebraic_type.name, expected_type);
+            let primitive_matches = value.algebraic_type.is_rigid()
+                && generics::is_primitive_instance(value.algebraic_type.name(), expected_type);
             let type_matches = primitive_matches
-                || value.algebraic_type.rigid == expected_type.rigid
-                    && value.algebraic_type.name == expected_type.name
-                    && value.algebraic_type.arguments.len() == expected_type.arguments.len()
+                || value.algebraic_type.is_rigid() == expected_type.rigid
+                    && value.algebraic_type.name() == expected_type.name
+                    && value.algebraic_type.arguments().len() == expected_type.arguments.len()
                     && expected_type
                         .arguments
                         .iter()
-                        .zip(&value.algebraic_type.arguments)
+                        .zip(value.algebraic_type.arguments())
                         .all(|(expected, actual)| {
                             click_type_matches_algebraic_value_type(expected, actual)
                         });
@@ -1390,7 +1388,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                     theorem_name,
                     parameter.name(),
                     expected_type.name,
-                    value.algebraic_type.name
+                    value.algebraic_type.name()
                 ));
             }
             if collecting_bare_replay_requirements() {

@@ -895,19 +895,8 @@ fn keyed_maybe_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Maybe".to_string(),
-        arguments: arguments.clone(),
-    };
-    AlgebraicType {
-        rigid: false,
-        name: "Maybe".to_string(),
-        arguments,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 #[test]

@@ -107,7 +107,7 @@ impl EnumTypes {
                 }
                 let enum_type = EnumTypes::get(name)?.algebraic_type();
                 let value_type = enum_type.value_type();
-                nested.insert(value_type.clone(), enum_type.variants.clone());
+                nested.insert(value_type.clone(), enum_type.shared_variants());
                 Ok(Some(value_type))
             };
             let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
@@ -171,18 +171,11 @@ impl EnumTypes {
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let nominal = AlgebraicValueType::Algebraic {
-                name: spec_name.clone(),
-                arguments: arguments.clone(),
-            };
-            nested.insert(nominal, variants.clone());
-            let algebraic_type = AlgebraicType {
-                rigid: false,
-                name: spec_name.clone(),
-                arguments,
-                variants: variants.clone(),
-                schemas: std::sync::Arc::new(AlgebraicSchemas::new(nested)),
-            };
+            let nominal = AlgebraicValueType::application(spec_name.clone(), arguments);
+            nested.insert(nominal.clone(), variants);
+            let algebraic_type = std::sync::Arc::new(AlgebraicSchemas::new(nested))
+                .resolve(&nominal)
+                .ok_or_else(|| format!("ungrounded Rust enum `{spec_name}`"))?;
             let duplicate = ENUM_TYPES.with(|known| {
                 known
                     .borrow_mut()
@@ -220,15 +213,17 @@ fn nested_enum_field_type(
     index: usize,
 ) -> Result<Option<InterfaceType>, String> {
     let enum_type = EnumTypes::get(name)?.algebraic_type();
-    let Some(AlgebraicValueType::Algebraic { name: field, .. }) = enum_type
-        .variants
+    let Some(AlgebraicValueType::Application(field)) = enum_type
+        .variants()
         .iter()
         .find(|declared| declared.name == variant)
         .and_then(|declared| declared.fields.get(index))
     else {
         return Ok(None);
     };
-    Ok(Some(InterfaceType::Parameter(EnumTypes::get(field)?)))
+    Ok(Some(InterfaceType::Parameter(EnumTypes::get(
+        field.name(),
+    )?)))
 }
 
 fn enum_construct(
@@ -239,7 +234,7 @@ fn enum_construct(
     let enum_type = EnumTypes::get(name)?;
     let declared = enum_type
         .algebraic_type()
-        .variants
+        .variants()
         .iter()
         .find(|declared| declared.name == variant)
         .map(|declared| declared.fields.clone())

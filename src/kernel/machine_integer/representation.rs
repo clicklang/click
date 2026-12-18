@@ -34,8 +34,7 @@ enum Word {
 }
 
 fn word(ty: MachineIntegerType) -> Word {
-    let format = ty.format();
-    match (format.bits(), format.is_signed()) {
+    match (ty.bits(), ty.is_signed()) {
         (8 | 16, _) => Word::Narrow,
         (32, _) => Word::Bits32,
         (64, true) => Word::Signed64,
@@ -50,7 +49,7 @@ fn word(ty: MachineIntegerType) -> Word {
 /// has no operations.
 pub fn word_bits(ty: MachineIntegerType) -> Option<u32> {
     match word(ty) {
-        Word::Narrow => Some(ty.format().bits()),
+        Word::Narrow => Some(ty.bits()),
         Word::Bits32 => Some(32),
         Word::Signed64 | Word::Unsigned64 => Some(64),
         Word::Bits128 => None,
@@ -116,7 +115,7 @@ pub(crate) fn view_operation(
 ) -> Option<(Operation, [crate::kernel::MachineOperandView<'_>; 2])> {
     let (format, op, arguments) = value.binary()?;
     if Some(format) != operator_format(ty)
-        && !(ty.format().bits() == 32 && format == MachineIntegerType::UInt32)
+        && !(ty.bits() == 32 && format == MachineIntegerType::UInt32)
     {
         return None;
     }
@@ -247,7 +246,7 @@ pub(crate) fn view_division(
 /// `UInt32From64`, ...) spell, as `conversion::convert_value`
 /// builds them.
 pub(crate) fn has_legacy_conversions(ty: MachineIntegerType) -> bool {
-    matches!(word(ty), Word::Bits32 | Word::Signed64 | Word::Unsigned64) && ty.format().bits() >= 32
+    matches!(word(ty), Word::Bits32 | Word::Signed64 | Word::Unsigned64) && ty.bits() >= 32
 }
 
 /// The mask and, for a signed format, the sign bit that spell an 8- or
@@ -255,13 +254,12 @@ pub(crate) fn has_legacy_conversions(ty: MachineIntegerType) -> bool {
 /// [`narrow_cast_word`]): `(2^w - 1, None)` unsigned, `(2^w - 1, Some(2^(w-1)))`
 /// signed. `None` for a format of 32 bits or more.
 pub(crate) fn narrow_carrier_mask(ty: MachineIntegerType) -> Option<(u32, Option<u32>)> {
-    let format = ty.format();
-    let bits = format.bits();
+    let bits = ty.bits();
     if bits >= 32 {
         return None;
     }
     let mask = (1u32 << bits) - 1;
-    Some((mask, format.is_signed().then_some(1u32 << (bits - 1))))
+    Some((mask, ty.is_signed().then_some(1u32 << (bits - 1))))
 }
 
 /// Rule K7' (`design/machine-integers.md`, Decisions, 2026-10-26, restated
@@ -298,7 +296,7 @@ pub(crate) fn narrow_cast_word(
         test_terms::{folded_subtract, int32_literal},
     };
     let (mask, sign) = narrow_carrier_mask(destination)?;
-    let word = match source.format().bits() {
+    let word = match source.bits() {
         8 | 16 => KernelTerm::machine_cast_folded(
             MachineCastSpelling::Generic,
             source,

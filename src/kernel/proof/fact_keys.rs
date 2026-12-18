@@ -3389,7 +3389,7 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
                     alpha_machine_key::<ALLOW_LOADS>(right, bindings, next_binder)?,
                 ))
             }
-            BitvectorComparisonOp::Compare(format, relation) if format.format().bits() < 32 => {
+            BitvectorComparisonOp::Compare(format, relation) if format.bits() < 32 => {
                 alpha_narrow_comparison_key::<ALLOW_LOADS>(
                     format,
                     relation,
@@ -4562,11 +4562,11 @@ mod integer_alpha_scaling_tests {
             AlphaBitvectorKey::UInt64Constant(u64::MAX),
         );
         for format in [Int8, UInt128] {
-            let bits = format.format().mask();
+            let bits = format.mask();
             check(
                 KernelTerm::machine_word(format, bits),
                 AlphaBitvectorKey::MachineIntegerConstant(
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits),
+                    crate::kernel::MachineIntegerConstant::from_term_bits(format, bits),
                 ),
             );
         }
@@ -5578,7 +5578,7 @@ mod memory_state_alpha_tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 binder,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     root_condition::written_comparison(
                         MachineIntegerType::Int32,
@@ -6073,12 +6073,61 @@ mod machine_quantifier_identity_tests {
     }
 
     #[test]
+    fn machine_binders_agree_across_declarations_substitution_and_fact_keys() {
+        use crate::kernel::test_terms::{machine_variable, root_condition};
+        use crate::kernel::{VerificationSession, quantifiers};
+
+        let _session = VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
+            let body = |var| {
+                Proposition::condition_is(
+                    root_condition::written_comparison(
+                        format,
+                        CompareRelation::LessThan,
+                        [
+                            &machine_variable(format, var),
+                            &machine_variable(format, Variable(999)),
+                        ],
+                    ),
+                    true,
+                )
+            };
+            let close =
+                |sort, var| quantifiers::test_forall(Default::default(), var, sort, body(var));
+            let declared = close(
+                Sort::for_program_value(format.program_type()).unwrap(),
+                Variable(65),
+            );
+            let direct = close(Sort::ProgramInteger(format), Variable(66));
+            for term in [&declared, &direct] {
+                let Proposition::ForAll {
+                    var,
+                    body: bound,
+                    sort,
+                    ..
+                } = term
+                else {
+                    unreachable!()
+                };
+                let (witness, opened) = quantifiers::open_quantifier(*var, sort, bound).unwrap();
+                assert_eq!(opened, body(witness));
+            }
+            let key = |p| quantified_equivalence_index_key(p).unwrap();
+            assert!(propositions_are_alpha_equal(&declared, &direct));
+            assert!(key(&declared) == key(&direct));
+            let raw = close(Sort::Bitvector32, Variable(67));
+            assert!(!propositions_are_alpha_equal(&declared, &raw));
+            assert!(key(&declared) != key(&raw));
+        }
+    }
+
+    #[test]
     fn wide_quantified_keys_rename_binders_without_erasing_width_or_high_bits() {
         let quantified = |variable, wide, bound| {
             crate::kernel::quantifiers::test_exists(
                 "x".into(),
                 Variable(variable),
-                Sort::ProgramInt64,
+                Sort::INT64,
                 Proposition::condition_is(
                     if wide {
                         crate::kernel::test_terms::root_condition::written_comparison(

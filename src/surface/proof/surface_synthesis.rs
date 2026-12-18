@@ -1130,7 +1130,7 @@ fn synthesize_point_algebraic_read(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     synthesize_point_held_value(ty, point, pointer, state).or_else(|| {
-        if !ty.rigid {
+        if !ty.is_rigid() {
             return None;
         }
         synthesize_point_read(
@@ -2455,9 +2455,8 @@ fn raise_operand_word(
         MachineOperandView::Shared(root)
             if let Some(format) = format
                 && let crate::kernel::KernelType::Program(ty) = root.ty()
-                && MachineIntegerType::from_program_type(*ty).is_some_and(|own| {
-                    own != format && own.format().width() == format.format().width()
-                }) =>
+                && MachineIntegerType::from_program_type(*ty)
+                    .is_some_and(|own| own != format && own.width() == format.width()) =>
         {
             let root = root.with_machine_observation_type(format);
             raise_written_word(
@@ -4089,7 +4088,7 @@ fn raise_narrow_literal_comparison(
     [left, right]: [MachineOperandView<'_>; 2],
     truth: bool,
 ) -> Option<SyntaxProposition> {
-    if !matches!(format.format().bits(), 8 | 16) {
+    if !matches!(format.bits(), 8 | 16) {
         return None;
     }
     let operand = |term: MachineOperandView<'_>| {
@@ -5492,7 +5491,7 @@ fn comparison_observation_format(
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<(MachineIntegerType, ComparisonOperator)> {
-    if !matches!(format.format().bits(), 32 | 64) {
+    if !matches!(format.bits(), 32 | 64) {
         return None;
     }
     let operator = match relation {
@@ -7395,7 +7394,7 @@ fn raise_machine_shift(
     left: Box<SyntaxTerm>,
     right: Box<SyntaxTerm>,
 ) -> SyntaxTerm {
-    let narrow = format.format().bits() < 32;
+    let narrow = format.bits() < 32;
     match (operator, narrow) {
         (MachineBinaryOp::ShiftLeft, true) => SyntaxTerm::RustShiftLeft(left, right),
         (MachineBinaryOp::ShiftRight, true) => SyntaxTerm::RustShiftRight(left, right),
@@ -7458,7 +7457,7 @@ fn spell_bounded_arithmetic_operand(
                         Node::Variable(_),
                         Node::Variable(_) | Node::MachineLiteral(_)
                     ] | [Node::MachineLiteral(_), Node::Variable(_)]
-                ) && (!format.format().is_signed()
+                ) && (!format.is_signed()
                     || arguments
                         .iter()
                         .all(|child| matches!(child.node(), Node::Variable(_))))
@@ -7671,7 +7670,7 @@ fn raise_conditional(
             // Exact 64-bit storage refuses a wider literal, even if the
             // low bits would fit the sibling's format.
             let (written, _) = literal.written_bits();
-            if format.format().bits() == 64 && written.format().bits() > 64 {
+            if format.bits() == 64 && written.bits() > 64 {
                 return None;
             }
             return Some(raise_literal_at(term, format));
@@ -7757,7 +7756,7 @@ fn raise_kernel_term_dispatch(
         Node::Constructor(constructor) => {
             let schema = constructor
                 .algebraic_type
-                .variants
+                .variants()
                 .iter()
                 .find(|variant| variant.name == constructor.variant);
             SyntaxTerm::AlgebraicConstructor {
@@ -7829,7 +7828,7 @@ fn raise_kernel_term_dispatch(
             // unchanged declaration remains the supported spelling.
             if let KernelType::Program(ty) = term.ty()
                 && MachineIntegerType::from_program_type(*ty)
-                    .is_some_and(|format| format.format().bits() <= 64)
+                    .is_some_and(|format| format.bits() <= 64)
             {
                 let Some(declared) = term.declared_result().get() else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -7871,7 +7870,7 @@ fn raise_kernel_term_dispatch(
             // Wide equality reads unsigned literals as the same words. Keep
             // their payloads even beside a variable: signed casts change literals.
             use crate::kernel::MachineOperandView as V;
-            let wide_equality = *relation == CompareRelation::Equal && format.format().bits() == 64;
+            let wide_equality = *relation == CompareRelation::Equal && format.bits() == 64;
             let unsigned_literal = wide_equality && arguments.iter().any(unsigned_literal_term);
             let unsigned_cast = |operand: V<'_>| {
                 operand.cast().is_some_and(|(spelling, _, _, child)| {
@@ -8218,7 +8217,7 @@ fn raise_kernel_term_dispatch(
         node if node.written_word_slots().is_some()
             && matches!(term.ty(), KernelType::Program(ty)
                 if *ty != ProgramType::Bool && MachineIntegerType::from_program_type(*ty)
-                    .is_some_and(|format| format.format().bits() >= 32)) =>
+                    .is_some_and(|format| format.bits() >= 32)) =>
         {
             raise_machine_word_call(crate::kernel::MachineOperandView::Shared(term), inputs)?
         }
@@ -8239,9 +8238,7 @@ fn raise_kernel_term_dispatch(
         }
         Node::WrittenMachine(input) => {
             // A retained call keeps its arguments even when its result is a byte.
-            if input.format().format().bits() < 32
-                && term.node().written_word_mixed_call().is_none()
-            {
+            if input.format().bits() < 32 && term.node().written_word_mixed_call().is_none() {
                 if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
                     synthesize_observation_operand(
                         recurse(guard.root()?)?,
@@ -8373,7 +8370,7 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
-            } else if format.format().bits() < 32 {
+            } else if format.bits() < 32 {
                 return None.or_declined(|| {
                     format!("observation {format:?}: narrow and not a retained call")
                 });
@@ -9525,7 +9522,7 @@ fn synthesize_resource_argument(
     let retained = arguments.retained_program_slot(index);
     if let Some(value) = retained
         && MachineIntegerType::from_program_type(value.program_type())
-            .is_some_and(|format| format.format().bits() <= 64)
+            .is_some_and(|format| format.bits() <= 64)
         && let Some(root) = value.producer_root()
         && let Some(argument) = raise_written_word(
             MachineOperandView::Shared(&root),
@@ -17138,10 +17135,10 @@ pub(in crate::surface) fn surface_algebraic_type(
     algebraic_type: &crate::kernel::AlgebraicType,
 ) -> AlgebraicTypeApplication {
     AlgebraicTypeApplication {
-        rigid: algebraic_type.rigid,
-        name: algebraic_type.name.clone(),
+        rigid: algebraic_type.is_rigid(),
+        name: algebraic_type.name().to_owned(),
         arguments: algebraic_type
-            .arguments
+            .arguments()
             .iter()
             .map(crate::surface::generics::click_type_from_algebraic_value_type)
             .collect(),

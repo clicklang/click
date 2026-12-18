@@ -94,7 +94,7 @@ impl ScalarOperandKey {
         view: MachineOperandView<'_>,
     ) -> Self {
         // Normalize the key only. The fact keeps its own producer and spelling.
-        if ty.format().bits() == 32
+        if ty.bits() == 32
             && let Some((MachineIntegerType::UInt32, bits)) =
                 view.direct_literal().map(|literal| literal.written_bits())
         {

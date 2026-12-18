@@ -337,7 +337,7 @@ impl KernelConstructor {
         }
         let schema = self
             .algebraic_type
-            .variants
+            .variants()
             .iter()
             .find(|v| v.name == self.variant)?;
         (schema.fields.len() == self.fields.len()).then_some(schema)
@@ -378,24 +378,13 @@ impl KernelConstructor {
 mod tests {
     use super::*;
     fn datatype() -> AlgebraicType {
-        let key = AlgebraicValueType::Algebraic {
-            name: "Box".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("Box".into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Box".into(),
             fields: vec![AlgebraicValueType::Integer],
         }]
         .into();
-        AlgebraicType {
-            rigid: false,
-            name: "Box".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                key, variants,
-            )]))),
-        }
+        AlgebraicType::test_definition(key, variants)
     }
     pub(super) fn scrutinee() -> AlgebraicTerm {
         AlgebraicTerm {
@@ -439,7 +428,12 @@ mod tests {
         }
         cases.push(wrong_type);
         let mut wrong_schema = valid;
-        wrong_schema.algebraic_type.name = "Missing".into();
+        wrong_schema.algebraic_type = AlgebraicType::fixture(
+            "Missing".into(),
+            wrong_schema.algebraic_type.arguments().to_vec(),
+            wrong_schema.algebraic_type.shared_variants(),
+            wrong_schema.algebraic_type.schemas.clone(),
+        );
         cases.push(wrong_schema);
         for native in cases {
             let root = KernelTermImport::default().algebraic(&native);
@@ -1001,25 +995,14 @@ impl KernelMatch {
     }
 
     pub fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {
-        let key = AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("MatchScope".into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Arm".into(),
             fields,
         }]
         .into();
         AlgebraicTerm {
-            algebraic_type: AlgebraicType {
-                rigid: false,
-                name: "MatchScope".into(),
-                arguments: vec![],
-                variants: variants.clone(),
-                schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                    key, variants,
-                )]))),
-            },
+            algebraic_type: AlgebraicType::test_definition(key, variants),
             node: AlgebraicTermNode::Variable(Variable(991900)),
         }
     }

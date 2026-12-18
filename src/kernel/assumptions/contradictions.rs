@@ -236,7 +236,7 @@ impl Contradictions {
         [left, right]: [V<'_>; 2],
     ) {
         if matches!(relation, Relation::Equal | Relation::NotEqual) {
-            if format.format().bits() != 32 {
+            if format.bits() != 32 {
                 return;
             }
             let equal = relation == Relation::Equal;

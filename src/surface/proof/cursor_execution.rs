@@ -4228,7 +4228,7 @@ fn enum_switch_proof_match(
     let ProgramValue::Parameter(term) = native.as_ref() else {
         return None;
     };
-    if term.algebraic_type.rigid
+    if term.algebraic_type.is_rigid()
         || matches!(
             term.node,
             crate::kernel::AlgebraicTermNode::Constructor { .. }
@@ -4239,7 +4239,7 @@ fn enum_switch_proof_match(
     }
     let arms = term
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| {
             let mut used = BTreeSet::new();
@@ -4254,7 +4254,7 @@ fn enum_switch_proof_match(
                 })
                 .collect();
             ProofInductionArm {
-                type_name: term.algebraic_type.name.clone(),
+                type_name: term.algebraic_type.name().to_owned(),
                 variant: variant.name.clone(),
                 bindings,
                 tactics: Vec::new(),

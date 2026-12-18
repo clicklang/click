@@ -13,7 +13,7 @@
 //! `List<VarArg>` are the same type.
 
 use crate::kernel::{
-    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramExpression,
+    AlgebraicSchemas, AlgebraicValueType, AlgebraicVariantType, ProgramExpression,
     TypeParameterName,
 };
 use crate::languages::interface::InterfaceType;
@@ -42,10 +42,7 @@ const VARIANTS: [(&str, InterfaceType); 5] = [
 ];
 
 fn variable_argument_value_type() -> AlgebraicValueType {
-    AlgebraicValueType::Algebraic {
-        name: VARIABLE_ARGUMENT_TYPE.to_string(),
-        arguments: Vec::new(),
-    }
+    AlgebraicValueType::application(VARIABLE_ARGUMENT_TYPE.to_string(), Vec::new())
 }
 
 fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
@@ -58,47 +55,39 @@ fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
         .collect()
 }
 
-fn schemas() -> (
-    Arc<[AlgebraicVariantType]>,
-    Arc<[AlgebraicVariantType]>,
-    Arc<AlgebraicSchemas>,
-) {
-    let argument = variable_argument_value_type();
-    let list = AlgebraicValueType::Algebraic {
-        name: "List".to_string(),
-        arguments: vec![argument.clone()],
-    };
-    let argument_variants = variable_argument_variants();
-    let list_variants: Arc<[AlgebraicVariantType]> = vec![
-        AlgebraicVariantType {
-            name: "Nil".to_string(),
-            fields: Vec::new(),
-        },
-        AlgebraicVariantType {
-            name: "Cons".to_string(),
-            fields: vec![argument.clone(), list.clone()],
-        },
-    ]
-    .into();
-    let schemas = AlgebraicSchemas::new(BTreeMap::from([
-        (argument, argument_variants.clone()),
-        (list, list_variants.clone()),
-    ]));
-    (argument_variants, list_variants, Arc::new(schemas))
+fn schemas() -> &'static Arc<AlgebraicSchemas> {
+    static SCHEMAS: std::sync::OnceLock<Arc<AlgebraicSchemas>> = std::sync::OnceLock::new();
+    SCHEMAS.get_or_init(|| {
+        let argument = variable_argument_value_type();
+        let list = AlgebraicValueType::application("List".to_string(), vec![argument.clone()]);
+        let argument_variants = variable_argument_variants();
+        let list_variants: Arc<[AlgebraicVariantType]> = vec![
+            AlgebraicVariantType {
+                name: "Nil".to_string(),
+                fields: Vec::new(),
+            },
+            AlgebraicVariantType {
+                name: "Cons".to_string(),
+                fields: vec![argument.clone(), list.clone()],
+            },
+        ]
+        .into();
+        Arc::new(AlgebraicSchemas::new(BTreeMap::from([
+            (argument, argument_variants),
+            (list, list_variants),
+        ])))
+    })
 }
 
 /// The kernel type of one variable argument, `VarArg`.
 pub(crate) fn variable_argument_type() -> TypeParameterName {
     static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
     *TYPE.get_or_init(|| {
-        let (variants, _, schemas) = schemas();
-        TypeParameterName::of(&AlgebraicType {
-            rigid: false,
-            name: VARIABLE_ARGUMENT_TYPE.to_string(),
-            arguments: Vec::new(),
-            variants,
-            schemas,
-        })
+        TypeParameterName::of(
+            &schemas()
+                .resolve(&variable_argument_value_type())
+                .expect("VarArg definition"),
+        )
     })
 }
 
@@ -106,14 +95,9 @@ pub(crate) fn variable_argument_type() -> TypeParameterName {
 pub fn variable_arguments_type() -> TypeParameterName {
     static TYPE: std::sync::OnceLock<TypeParameterName> = std::sync::OnceLock::new();
     *TYPE.get_or_init(|| {
-        let (_, variants, schemas) = schemas();
-        TypeParameterName::of(&AlgebraicType {
-            rigid: false,
-            name: "List".to_string(),
-            arguments: vec![variable_argument_value_type()],
-            variants,
-            schemas,
-        })
+        let root =
+            AlgebraicValueType::application("List".into(), vec![variable_argument_value_type()]);
+        TypeParameterName::of(&schemas().resolve(&root).expect("List<VarArg> definition"))
     })
 }
 

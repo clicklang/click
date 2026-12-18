@@ -112,7 +112,7 @@ fn shape<'a>(
             Some((Head::LowWord, vec![(operand, Reading::Native)]))
         }
         (MachineCastSpelling::Generic, source, destination, operand)
-            if destination == T::Int32 && source.format().bits() < 32
+            if destination == T::Int32 && source.bits() < 32
                 || crate::kernel::is_sign_cast32(source, destination) =>
         {
             Some((Head::Cast(source, destination), child(operand)))
@@ -221,7 +221,7 @@ pub(super) fn from_operand(root: MachineOperandView<'_>) -> Option<SignedArithme
                     ),
                     Head::LowWord => (low_word(operands[0].key.clone()), true, all_parts),
                     Head::Cast(source, destination) => {
-                        let widening = destination == T::Int32 && source.format().bits() < 32;
+                        let widening = destination == T::Int32 && source.bits() < 32;
                         (
                             KernelTerm::machine_cast_shared(
                                 MachineCastSpelling::Generic,
@@ -323,7 +323,7 @@ pub(super) fn canonical_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
 }
 
 pub(super) fn from_observation(root: &KernelTerm, format: T) -> Option<SignedArithmeticAtom> {
-    if format != T::Int32 && format.format().bits() >= 32 {
+    if format != T::Int32 && format.bits() >= 32 {
         return None;
     }
     let mut value = canonical_arithmetic(root)?;

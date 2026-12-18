@@ -62,7 +62,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllInt32 { .. }),
             name,
             *variable,
-            Sort::ProgramInt32,
+            Sort::INT32,
             body,
         ),
         ForAllMachineInteger {
@@ -81,7 +81,7 @@ fn binder(proposition: &SpecProposition) -> Option<(Binder, &SpecProposition)> {
             matches!(proposition, ForAllMachineInteger { .. }),
             name,
             *variable,
-            Sort::machine_integer(*integer_type),
+            Sort::ProgramInteger(*integer_type),
             body,
         ),
         ForAllPointer {

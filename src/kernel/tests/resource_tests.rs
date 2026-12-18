@@ -894,10 +894,7 @@ fn recursive_child_fixture() -> (
     ExecutionState,
 ) {
     let (mut instance, mut definition, _) = instance_memory_fixture();
-    let tree = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let tree = AlgebraicValueType::application("Tree".into(), vec![]);
     let ty = resource_index_type(
         "Tree",
         vec![
@@ -949,7 +946,7 @@ fn recursive_child_fixture() -> (
             ResourceMatchArm {
                 variant: "Set".into(),
                 bindings: vec!["lp".into(), "lm".into(), "rp".into(), "rm".into()],
-                binding_types: ty.variants[1].fields.clone(),
+                binding_types: ty.variants()[1].fields.clone(),
                 binding_variables: vec![None, None, None, None],
                 contains: std::mem::take(&mut definition.contains),
                 facts: vec![],
@@ -2044,8 +2041,9 @@ fn resource_field_schemas_are_typed_shared_and_non_countable() {
                 .is_none()
         );
     }
-    let mut malformed = resource_index_type("Mark", vec![]);
-    malformed.name = "Wrong".into();
+    let ty = resource_index_type("Mark", vec![]);
+    let malformed =
+        AlgebraicType::fixture("Wrong".into(), vec![], ty.shared_variants(), ty.schemas);
     assert!(
         ResourceFieldSchema::new(vec![(
             "bad".into(),
@@ -2092,19 +2090,8 @@ fn resource_index_type(name: &str, fields: Vec<AlgebraicValueType>) -> Algebraic
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: name.into(),
-        arguments: vec![],
-    };
-    AlgebraicType {
-        rigid: false,
-        name: name.into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    let value_type = AlgebraicValueType::application(name.into(), vec![]);
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn resource_index_variable(ty: &AlgebraicType, id: u64) -> AlgebraicTerm {
@@ -2257,10 +2244,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
 fn symbolic_resource_indices_clone_recursive_models_by_sharing() {
     let ty = resource_index_type(
         "Chain",
-        vec![AlgebraicValueType::Algebraic {
-            name: "Chain".into(),
-            arguments: vec![],
-        }],
+        vec![AlgebraicValueType::application("Chain".into(), vec![])],
     );
     for size in [8, 16, 32, 64] {
         let mut model = AlgebraicTerm {
@@ -4319,19 +4303,8 @@ fn arm_selection_type(nullary: &[&str], payload: &str) -> AlgebraicType {
         }])
         .collect::<Vec<_>>()
         .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Slot".into(),
-        arguments: vec![],
-    };
-    AlgebraicType {
-        rigid: false,
-        name: "Slot".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    let value_type = AlgebraicValueType::application("Slot".into(), vec![]);
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn arm_selection_constructor(
@@ -4405,7 +4378,7 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
         PureFactContext::new().assume_proposition(crate::kernel::quantifiers::test_exists(
             "v".to_string(),
             Variable(77),
-            Sort::ProgramInt32,
+            Sort::INT32,
             equal(&model, &witness),
         ));
     assert_eq!(

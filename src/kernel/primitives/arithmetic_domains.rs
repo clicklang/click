@@ -23,7 +23,7 @@ fn signed_division_exception_constants(format: MachineIntegerType) -> [KernelTer
         matches!(format, Int8 | Int16 | Int32 | Int64),
         "unsupported signed division format"
     );
-    let signed = format.format();
+    let signed = format;
     [1u128 << (signed.bits() - 1), signed.mask()].map(|bits| KernelTerm::machine_word(format, bits))
 }
 
@@ -60,7 +60,7 @@ impl Proposition {
         // the root type, never its operand or any facts; ordinary written
         // comparisons and the machine operation itself remain structural.
         if let IntegerTerm::Machine(value) = &exact
-            && format.format().contains(value.ty().format())
+            && format.contains(value.ty())
         {
             return Self::condition_is(StoredConditionTerm::constant(true), true);
         }
@@ -180,7 +180,7 @@ impl StoredConditionTerm {
                 left.machine_constant_reading(),
                 right.machine_constant_reading(),
             ) {
-                if comparison_format.format().bits() == 32 {
+                if comparison_format.bits() == 32 {
                     KernelTerm::checked_word32_literal_binary(
                         comparison_format,
                         op,
@@ -204,7 +204,7 @@ impl StoredConditionTerm {
                 )
             }
         };
-        let bits = format.format().bits();
+        let bits = format.bits();
         let masked = operation(
             MachineBinaryOp::BitwiseAnd,
             KernelTerm::retained_machine_operand(comparison_format, count),
@@ -237,7 +237,7 @@ impl StoredConditionTerm {
             return Self::signed_shift_result_fits_views(format, left, count, true);
         }
         let constant = |n: u64| KernelTerm::machine_word(format, u128::from(n));
-        let bits = format.format().bits();
+        let bits = format.bits();
         let mask = constant((bits - 1).into());
         let masked = KernelTerm::machine_binary_folded(
             format,

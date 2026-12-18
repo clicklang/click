@@ -6998,7 +6998,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                     resource_environment.struct_layouts(),
                 )?;
                 let binding_types = algebraic_type
-                    .variants
+                    .variants()
                     .iter()
                     .find(|entry| entry.name == variant)
                     .ok_or_else(|| ClickError::new("unknown resource match constructor"))?
@@ -9385,7 +9385,7 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
                 format!("&[{element}]")
             }
             // A crate enum payload is spelled by its name.
-            crate::kernel::AlgebraicValueType::Algebraic { name, .. } => name.clone(),
+            crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
             crate::kernel::AlgebraicValueType::Program(interface_type) => match interface_type {
                 crate::kernel::ProgramType::Int8 => "i8",
                 crate::kernel::ProgramType::Int16 => "i16",
@@ -9412,20 +9412,20 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             _ => "?".into(),
         }
     };
-    if let Some((primitive, arguments)) = generics::primitive_instance_of(&algebraic_type.name)
+    if let Some((primitive, arguments)) = generics::primitive_instance_of(algebraic_type.name())
         && primitive == "Vec"
         && let [element] = arguments.as_slice()
     {
         return crate::languages::rust::names::vec_type_name(&spelling(element));
     }
-    match algebraic_type.arguments.as_slice() {
-        [argument] if algebraic_type.name == "Option" => {
+    match algebraic_type.arguments() {
+        [argument] if algebraic_type.name() == "Option" => {
             crate::languages::rust::names::option_type_name(&spelling(argument))
         }
-        [ok, err] if algebraic_type.name == "Result" => {
+        [ok, err] if algebraic_type.name() == "Result" => {
             crate::languages::rust::names::result_type_name(&spelling(ok), &spelling(err))
         }
-        _ => algebraic_type.name.clone(),
+        _ => algebraic_type.name().to_owned(),
     }
 }
 

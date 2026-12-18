@@ -211,7 +211,7 @@ fn float_to_integer_constant(
     bits: u64,
     target: MachineIntegerType,
 ) -> Option<MachineIntegerConstant> {
-    if target.format().bits() > 64 {
+    if target.bits() > 64 {
         return None;
     }
     let (negative, magnitude) = match format {
@@ -233,9 +233,9 @@ fn float_to_integer_constant(
         )?,
     };
     if negative {
-        MachineIntegerConstant::from_signed(target.format(), -i128::try_from(magnitude).ok()?)
+        MachineIntegerConstant::from_signed(target, -i128::try_from(magnitude).ok()?)
     } else {
-        MachineIntegerConstant::from_unsigned(target.format(), magnitude)
+        MachineIntegerConstant::from_unsigned(target, magnitude)
     }
 }
 
@@ -324,7 +324,7 @@ pub(in crate::kernel) fn folded_word_conversion(
         let format = MachineIntegerType::from_program_type(source)?;
         // A promoted 8- or 16-bit value and either spelling of a 32-bit
         // value can arrive as a 32-bit word. Wider carriers are distinct.
-        if carrier != format && !(carrier.format().bits() == 32 && format.format().bits() <= 32) {
+        if carrier != format && !(carrier.bits() == 32 && format.bits() <= 32) {
             return None;
         }
         KernelTerm::machine_word(format, bits)
@@ -387,7 +387,7 @@ fn folded_numeric_conversion(
         }
         (source, T::Float32 | T::Float64) => {
             let format = MachineIntegerType::from_program_type(source)?;
-            if format.format().bits() > 64 {
+            if format.bits() > 64 {
                 return None;
             }
             let value = MachineOperandView::Shared(operand)

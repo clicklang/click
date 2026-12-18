@@ -47,17 +47,17 @@ fn wide_casts_match_all_existing_integer_directions() {
     let _session = VerificationSession::enter();
     for source in FORMATS {
         for destination in FORMATS {
-            if source.format().bits() != 128 && destination.format().bits() != 128 {
+            if source.bits() != 128 && destination.bits() != 128 {
                 continue;
             }
-            let (min, max) = source.format().bounds();
+            let (min, max) = source.bounds();
             let mut leaves = vec![
                 roots::int32_var(Variable(995700)),
                 word(source, 0.into()),
                 word(source, min),
                 word(source, max),
             ];
-            if source.format().bits() <= 64 {
+            if source.bits() <= 64 {
                 leaves.push(opaque(source, "wide_cast", Variable(995701)));
             }
             leaves.push(roots::integer_to_machine(
@@ -129,7 +129,7 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
     let _session = VerificationSession::enter();
     for a in FORMATS {
         for b in FORMATS {
-            if a.format().bits() != 128 && b.format().bits() != 128 {
+            if a.bits() != 128 && b.bits() != 128 {
                 continue;
             }
             for op in [
@@ -145,10 +145,10 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                         let operand = |format: MachineIntegerType, id| match case {
                             0 => roots::int32_var(Variable(id)),
                             1 => word(format, 0.into()),
-                            2 => word(format, format.format().bounds().1),
-                            3 if id == 995710 => word(format, format.format().bounds().0),
-                            3 if format.format().is_signed() => word(format, (-1).into()),
-                            5 if format.format().bits() <= 64 => {
+                            2 => word(format, format.bounds().1),
+                            3 if id == 995710 => word(format, format.bounds().0),
+                            3 if format.is_signed() => word(format, (-1).into()),
+                            5 if format.bits() <= 64 => {
                                 opaque(format, "wide_operand", Variable(id))
                             }
                             5 => roots::read_word(

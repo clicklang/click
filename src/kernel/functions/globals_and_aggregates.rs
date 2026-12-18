@@ -581,7 +581,7 @@ pub(super) fn aggregate_zero_fields(
         let (element_type, element_count) = ty.array_elements().unwrap_or((ty, 1));
         let zero = if let Some(integer) = MachineIntegerType::from_program_type(element_type) {
             integer
-                .constant_value(MachineIntegerConstant::from_term_bits(integer.format(), 0))
+                .constant_value(MachineIntegerConstant::from_term_bits(integer, 0))
                 .expect("zero has the element format")
         } else {
             match ty {

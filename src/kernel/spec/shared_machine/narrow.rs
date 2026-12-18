@@ -17,12 +17,12 @@ fn operand(format: MachineIntegerType, value: &SpecValue) -> Option<KernelTerm> 
         return None;
     };
     let literal = crate::kernel::MachineIntegerConstant::from_term_bits(
-        source.format(),
+        source,
         u128::from(crate::kernel::constant_u32(bits)),
     );
     Some(KernelTerm::machine_word(
         format,
-        literal.checked_convert(format.format())?.bits(),
+        literal.checked_convert(format)?.bits(),
     ))
 }
 

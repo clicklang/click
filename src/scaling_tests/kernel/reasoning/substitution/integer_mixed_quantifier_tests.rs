@@ -73,7 +73,7 @@ fn integer_substitution_nested_carrier_scopes_scale_with_shared_body() {
                 crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     variable,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     body,
                 )
             } else {

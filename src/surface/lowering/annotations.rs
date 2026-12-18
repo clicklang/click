@@ -4602,7 +4602,7 @@ struct AnnotationLowerer<'a> {
     parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     quantified_values: BinderMap<ProgramValue>,
     algebraic_variables: BinderMap<SpecAlgebraicExpression>,
-    algebraic_types: BTreeMap<(String, Vec<AlgebraicValueType>), AlgebraicType>,
+    algebraic_types: BTreeMap<crate::kernel::TypeApplication, AlgebraicType>,
     loop_index: usize,
     statement_index: usize,
     next_quantifier_variable: u64,
@@ -7028,13 +7028,10 @@ impl AnnotationLowerer<'_> {
             return Ok(AlgebraicType::parameter(application.name.clone()));
         }
         let arguments = algebraic_kernel_type_arguments(application)?;
-        let key = (application.name.clone(), arguments);
-        if let Some(algebraic_type) = self.algebraic_types.get(&key) {
-            return Ok(algebraic_type.clone());
-        }
-        let algebraic_type = algebraic_kernel_type(self.spec_definitions.functions, application)?;
-        self.algebraic_types.insert(key, algebraic_type.clone());
-        Ok(algebraic_type)
+        self.cached_algebraic_kernel_type_from_value_type(&AlgebraicValueType::application(
+            application.name.clone(),
+            arguments,
+        ))
     }
 
     fn symbolic_match_scope(
@@ -7067,7 +7064,7 @@ impl AnnotationLowerer<'_> {
                     }
                     SpecAlgebraicValue::Program(value)
                 }
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     SpecAlgebraicValue::Algebraic(SpecAlgebraicExpression {
                         algebraic_type: self
                             .cached_algebraic_kernel_type_from_value_type(field_type)?,
@@ -7096,16 +7093,19 @@ impl AnnotationLowerer<'_> {
         if let AlgebraicValueType::Parameter(name) = value_type {
             return Ok(AlgebraicType::parameter(name.clone()));
         }
-        let AlgebraicValueType::Algebraic { name, arguments } = value_type else {
+        let AlgebraicValueType::Application(app) = value_type else {
             return Err("expected an algebraic value type".to_string());
         };
-        let key = (name.clone(), arguments.clone());
-        if let Some(algebraic_type) = self.algebraic_types.get(&key) {
+        if let Some(algebraic_type) = self.algebraic_types.get(app) {
             return Ok(algebraic_type.clone());
         }
-        let algebraic_type =
-            algebraic_kernel_type_from_parts(self.spec_definitions.functions, name, arguments)?;
-        self.algebraic_types.insert(key, algebraic_type.clone());
+        let algebraic_type = algebraic_kernel_type_from_parts(
+            self.spec_definitions.functions,
+            app.name(),
+            app.arguments(),
+        )?;
+        self.algebraic_types
+            .insert(app.clone(), algebraic_type.clone());
         Ok(algebraic_type)
     }
 
@@ -8863,10 +8863,10 @@ fn click_type_to_algebraic_value_type(
         ClickType::Algebraic(application) if application.rigid => {
             Ok(AlgebraicValueType::Parameter(application.name.clone()))
         }
-        ClickType::Algebraic(application) => Ok(AlgebraicValueType::Algebraic {
-            name: application.name.clone(),
-            arguments: algebraic_kernel_type_arguments(application)?,
-        }),
+        ClickType::Algebraic(application) => Ok(AlgebraicValueType::application(
+            application.name.clone(),
+            algebraic_kernel_type_arguments(application)?,
+        )),
     }
 }
 
@@ -8893,26 +8893,15 @@ fn algebraic_kernel_type_from_parts(
     {
         return Ok(generics::primitive_instance_type(name, arguments));
     }
-    let root_type = AlgebraicValueType::Algebraic {
-        name: name.to_string(),
-        arguments: arguments.to_vec(),
-    };
+    let root_type = AlgebraicValueType::application(name.to_string(), arguments.to_vec());
     let mut schemas = BTreeMap::new();
     let mut object_classes = BTreeMap::new();
     collect_algebraic_kernel_schemas(environment, &root_type, &mut schemas, &mut object_classes)?;
     let schemas =
         std::sync::Arc::new(AlgebraicSchemas::new(schemas).with_object_classes(object_classes));
-    let variants = schemas
-        .get(&root_type)
-        .cloned()
-        .ok_or_else(|| format!("missing algebraic datatype schema for `{name}`"))?;
-    Ok(AlgebraicType {
-        rigid: false,
-        name: name.to_string(),
-        arguments: arguments.to_vec(),
-        variants,
-        schemas,
-    })
+    schemas
+        .resolve(&root_type)
+        .ok_or_else(|| format!("missing algebraic datatype schema for `{name}`"))
 }
 
 /// Collects the schema of `value_type` and of every algebraic type its
@@ -8928,9 +8917,11 @@ fn collect_algebraic_kernel_schemas(
     if schemas.contains_key(value_type) {
         return Ok(());
     }
-    let AlgebraicValueType::Algebraic { name, arguments } = value_type else {
+    let AlgebraicValueType::Application(app) = value_type else {
         return Ok(());
     };
+    let name = app.name();
+    let arguments = app.arguments();
     let definition = environment
         .algebraic_type_definitions
         .get(name)
@@ -8981,7 +8972,7 @@ fn collect_algebraic_kernel_schemas(
     for nested in variants
         .iter()
         .flat_map(|variant| variant.fields.iter())
-        .filter(|field| matches!(field, AlgebraicValueType::Algebraic { .. }))
+        .filter(|field| matches!(field, AlgebraicValueType::Application(_)))
     {
         collect_algebraic_kernel_schemas(environment, nested, schemas, object_classes)?;
     }
@@ -9031,15 +9022,15 @@ fn instantiate_algebraic_kernel_field_type(
         AlgebraicFieldType::Algebraic {
             name,
             arguments: nested_arguments,
-        } => Ok(AlgebraicValueType::Algebraic {
-            name: name.clone(),
-            arguments: nested_arguments
+        } => Ok(AlgebraicValueType::application(
+            name.clone(),
+            nested_arguments
                 .iter()
                 .map(|argument| {
                     instantiate_algebraic_kernel_field_type(definition, arguments, argument)
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-        }),
+        )),
     }
 }
 

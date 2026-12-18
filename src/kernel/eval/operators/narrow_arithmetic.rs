@@ -40,12 +40,9 @@ pub(in crate::kernel) fn narrow_operand(
                 &MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits() =>
         {
             let value = num_bigint::BigInt::from(constant_u32(*bits) as i32);
-            let (low, high) = format.format().bounds();
+            let (low, high) = format.bounds();
             (value >= low && value <= high).then(|| {
-                KernelTerm::machine_word(
-                    format,
-                    u128::from(constant_u32(*bits)) & format.format().mask(),
-                )
+                KernelTerm::machine_word(format, u128::from(constant_u32(*bits)) & format.mask())
             })
         }
         _ => None,

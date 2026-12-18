@@ -13,7 +13,7 @@ pub(in crate::kernel) fn result_root(
     use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerConstant};
     if let Some(constant) = result
         .as_const()
-        .and_then(|constant| MachineIntegerConstant::from_integer(destination.format(), constant))
+        .and_then(|constant| MachineIntegerConstant::from_integer(destination, constant))
     {
         return KernelTerm::machine_word(destination, constant.bits());
     }
@@ -33,9 +33,7 @@ pub(in crate::kernel) fn result_type(
         {
             Some(T::Int128)
         }
-        MachineBinaryOp::Divide | MachineBinaryOp::Remainder
-            if a == b && a.format().bits() == 128 =>
-        {
+        MachineBinaryOp::Divide | MachineBinaryOp::Remainder if a == b && a.bits() == 128 => {
             Some(a)
         }
         _ => None,
@@ -60,7 +58,7 @@ pub(in crate::kernel) fn result_and_domain(
     };
     let result = if op == MachineBinaryOp::Multiply {
         let product = IntegerTerm::multiply(left, right);
-        let (min, max) = destination.format().bounds();
+        let (min, max) = destination.bounds();
         require(Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::GreaterEqual
                 .condition(product.clone(), IntegerTerm::constant(min)),

@@ -125,7 +125,7 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 let quantified = Proposition::ForAll {
                     name: BinderName::written("index"),
                     var: bound,
-                    sort: Sort::ProgramInt32,
+                    sort: Sort::INT32,
                     body: Proposition::condition_is(condition.clone(), true).into(),
                 };
                 let mut actual = BTreeSet::new();

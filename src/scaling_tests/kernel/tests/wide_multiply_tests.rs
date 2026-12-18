@@ -81,11 +81,8 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
                         .expect("widening to Int128"),
                     MachineIntegerType::Int128
                         .constant_value(
-                            MachineIntegerConstant::from_signed(
-                                MachineIntegerType::Int128.format(),
-                                2,
-                            )
-                            .unwrap(),
+                            MachineIntegerConstant::from_signed(MachineIntegerType::Int128, 2)
+                                .unwrap(),
                         )
                         .unwrap(),
                     Vec::new().into(),

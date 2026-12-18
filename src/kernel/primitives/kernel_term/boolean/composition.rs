@@ -29,10 +29,8 @@ impl KernelTerm {
 
     pub(in crate::kernel) fn nonzero_byte(word: Self) -> Self {
         let byte = MachineIntegerType::UInt8;
-        let zero = KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-            byte.format(),
-            0,
-        ));
+        let zero =
+            KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(byte, 0));
         let equal = KernelTerm::boolean_comparison_raw(byte, CompareRelation::Equal, [word, zero]);
         KernelTerm::boolean_if_raw([
             equal,
@@ -92,7 +90,7 @@ impl KernelTerm {
     pub fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
         if let Some(value) = BooleanOperandView::Shared(&operand).constant() {
             KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-                destination.format(),
+                destination,
                 u128::from(value),
             ))
         } else {

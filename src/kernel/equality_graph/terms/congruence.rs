@@ -342,7 +342,7 @@ impl TermClasses {
         crate::instrumentation::record_deterministic_work(1);
         *remaining = remaining.checked_sub(1)?;
         Some(match term.node() {
-            I::Machine(machine) if machine.ty().format().bits() == 32 => {
+            I::Machine(machine) if machine.ty().bits() == 32 => {
                 *observed = true;
                 self.intern_shared_machine(machine.arithmetic_root(), W::Bits32)
             }
@@ -1170,7 +1170,7 @@ impl TermClasses {
                 }
                 Work::Algebraic(term) => {
                     use crate::kernel::AlgebraicTermNode as N;
-                    let ty = self.algebraic_type_token(&term.algebraic_type);
+                    let ty = term.algebraic_type.clone();
                     match &term.node {
                         N::Variable(variable) => Node::AlgebraicVariable(ty, *variable),
                         N::Constructor { variant, fields } => {
@@ -1473,13 +1473,13 @@ impl TermClasses {
                             let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
                                 unreachable!("algebraic root")
                             };
-                            let ty = self.algebraic_type_token(ty);
+                            let ty = ty.clone();
                             let class = self.intern_node(Node::AlgebraicVariable(ty, *variable));
                             self.remember_algebraic_root(key, class);
                             values.push(class);
                         }
                         K::Constructor(constructor) => {
-                            let ty = self.algebraic_type_token(&constructor.algebraic_type);
+                            let ty = constructor.algebraic_type.clone();
                             let arity = constructor.fields.len();
                             let head = self.intern_node(Node::AlgebraicConstructor(
                                 ty,
@@ -1513,7 +1513,7 @@ impl TermClasses {
                             values.push(node);
                         }
                         K::AlgebraicCall(call) => {
-                            let ty = self.algebraic_type_token(&call.algebraic_type);
+                            let ty = call.algebraic_type.clone();
                             let arity = call.arguments.len();
                             let head = self.intern_node(Node::AlgebraicFunction(
                                 ty,
@@ -1549,7 +1549,7 @@ impl TermClasses {
                             let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
                                 unreachable!("algebraic read")
                             };
-                            let ty = self.algebraic_type_token(ty);
+                            let ty = ty.clone();
                             let (point, address) = read.parts();
                             let head = self.intern_node(Node::AlgebraicMemoryRead(
                                 ty,
@@ -1589,9 +1589,9 @@ impl TermClasses {
                     }
                     if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
                         .written_integer_operand()
-                        .filter(|(format, _)| matches!(format.format().bits(), 8 | 16 | 32 | 128))
+                        .filter(|(format, _)| matches!(format.bits(), 8 | 16 | 32 | 128))
                     {
-                        let width = match format.format().bits() {
+                        let width = match format.bits() {
                             8 => W::Bits8,
                             16 => W::Bits16,
                             32 => W::Bits32,
@@ -1704,7 +1704,7 @@ impl TermClasses {
         crate::instrumentation::record_deterministic_work(1);
         let (mask, sign) = representation::narrow_carrier_mask(destination)
             .expect("a narrow destination has a carrier mask");
-        let (node, word, word_format) = if source.format().bits() <= 32 {
+        let (node, word, word_format) = if source.bits() <= 32 {
             let node = self.intern_node(Node::Int32Unary(
                 Int32Unary::Cast(source, destination),
                 value,
@@ -1717,7 +1717,7 @@ impl TermClasses {
             // one, so a chain of `uint32` widenings adds no second widening
             // for the sibling relation to join through σ; its `int32`
             // widening otherwise.
-            let (word, word_format) = if source.format().bits() < 32 {
+            let (word, word_format) = if source.bits() < 32 {
                 let widening = |to| Node::Int32Unary(Int32Unary::Cast(source, to), value);
                 match (
                     self.nodes.get(&widening(MachineIntegerType::Int32)),
@@ -1791,74 +1791,12 @@ impl TermClasses {
         (node, [(widening, carrier)])
     }
 
-    fn algebraic_type_token(&mut self, ty: &crate::kernel::AlgebraicType) -> SharedPureApplication {
-        use crate::kernel::AlgebraicValueType as V;
-        enum Work<'a> {
-            Type(&'a V),
-            Call(u64, usize),
-        }
-        let head = self.intern_node(Node::TypeName(
-            ty.rigid,
-            ty.name.clone(),
-            ty.arguments.len(),
-        ));
-        let mut pending = vec![Work::Call(head, ty.arguments.len())];
-        pending.extend(ty.arguments.iter().rev().map(Work::Type));
-        let mut values = Vec::new();
-        while let Some(work) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            let node = match work {
-                Work::Type(V::Program(ty)) => Node::TypeC(*ty),
-                Work::Type(V::ObjectPointer(ty, class)) => {
-                    Node::TypeObjectPointer(*ty, class.clone())
-                }
-                Work::Type(V::Integer) => Node::TypeInteger,
-                Work::Type(V::Parameter(name)) => Node::TypeName(true, name.clone(), 0),
-                Work::Type(V::Algebraic { name, arguments }) => {
-                    let head =
-                        self.intern_node(Node::TypeName(false, name.clone(), arguments.len()));
-                    pending.push(Work::Call(head, arguments.len()));
-                    pending.extend(arguments.iter().rev().map(Work::Type));
-                    continue;
-                }
-                Work::Call(mut head, count) => {
-                    for argument in values.split_off(values.len() - count) {
-                        head = self.intern_node(Node::Apply(head, argument));
-                    }
-                    values.push(head);
-                    continue;
-                }
-            };
-            values.push(self.intern_node(node));
-        }
-        let nominal = values.pop().expect("nominal type");
-        let key = (ty.variants.as_ptr() as usize, nominal);
-        if let Some((_, token)) = self.algebraic_types.get(&key) {
-            return token.clone();
-        }
-        // Intern the full resolved root schema once per schema allocation and
-        // nominal instantiation. Independently resolved equal types share a
-        // token; identically named but different schemas do not.
-        let token = SharedPureApplication::intern(
-            "equality:algebraic-type".into(),
-            vec![A::algebraic(crate::kernel::AlgebraicTerm {
-                algebraic_type: ty.clone(),
-                node: crate::kernel::AlgebraicTermNode::Variable(Variable(0)),
-            })],
-        );
-        self.algebraic_types
-            .insert(key, (ty.variants.clone(), token.clone()));
-        token
-    }
-
     pub(super) fn algebraic_nodes(
         &mut self,
         a: AlgebraicOperand<'_>,
         b: AlgebraicOperand<'_>,
     ) -> Option<(u64, u64)> {
-        if self.algebraic_type_token(a.algebraic_type())
-            != self.algebraic_type_token(b.algebraic_type())
-        {
+        if a.algebraic_type() != b.algebraic_type() {
             return None;
         }
         let a = self.intern_algebraic_operand(a);
@@ -2312,7 +2250,7 @@ impl TermClasses {
         relation: CompareRelation,
         [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> W {
-        if relation == CompareRelation::Equal && format.format().bits() == 32 {
+        if relation == CompareRelation::Equal && format.bits() == 32 {
             match left.root_width().or_else(|| right.root_width()) {
                 Some(width @ (W::Bits8 | W::Bits16)) => width,
                 _ => W::Bits32,
@@ -3318,13 +3256,8 @@ mod root_bool_call_tests {
 
     /// `Mix = Leaf | Node(Int32, UInt64, Integer, Mix, Int32*)`.
     pub(super) fn mix_type() -> crate::kernel::AlgebraicType {
-        use crate::kernel::{
-            AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-        };
-        let nominal = AlgebraicValueType::Algebraic {
-            name: "Mix".into(),
-            arguments: vec![],
-        };
+        use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType};
+        let nominal = AlgebraicValueType::application("Mix".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
             AlgebraicVariantType {
                 name: "Leaf".into(),
@@ -3342,15 +3275,7 @@ mod root_bool_call_tests {
             },
         ]
         .into();
-        AlgebraicType {
-            rigid: false,
-            name: "Mix".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(nominal, variants)],
-            ))),
-        }
+        AlgebraicType::test_definition(nominal, variants)
     }
 
     /// A `Node` whose fields have every field kind, `depth` levels deep,

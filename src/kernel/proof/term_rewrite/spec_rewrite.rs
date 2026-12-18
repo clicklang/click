@@ -217,7 +217,7 @@ fn collect_spec_integer_carriers(
                             | AlgebraicValueType::ObjectPointer(_, _) => {
                                 variables.program_values.insert(*variable);
                             }
-                            AlgebraicValueType::Algebraic { .. }
+                            AlgebraicValueType::Application(_)
                             | AlgebraicValueType::Parameter(_) => {
                                 variables.algebraic.insert(*variable);
                             }

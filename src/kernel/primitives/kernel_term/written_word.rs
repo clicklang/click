@@ -668,7 +668,7 @@ fn written_constant(atom: &WrittenOperandLeaf) -> Option<KernelMachineLiteral> {
     let WrittenMachineLeaf::Literal(ty, bits) = atom.leaf() else {
         return None;
     };
-    if matches!(atom, WrittenOperandLeaf::Shared(_)) && ty.format().bits() == 32 {
+    if matches!(atom, WrittenOperandLeaf::Shared(_)) && ty.bits() == 32 {
         return None;
     }
     written_literal_constant(ty, bits)
@@ -961,9 +961,7 @@ impl WrittenWordSlot {
             // is the producer's descriptor.
             Self::Read(read, _) => {
                 let (_, _, kind) = read.written_read_parts();
-                if result.format().bits() == 128
-                    && LoadKind::of_type(result.program_type()) == Some(kind)
-                {
+                if result.bits() == 128 && LoadKind::of_type(result.program_type()) == Some(kind) {
                     KernelTerm::from_owned_machine_read(result, read.clone())
                 } else {
                     read.producer(result)

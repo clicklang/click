@@ -752,12 +752,12 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
         } else if let Some(variable) = term.variable() {
             variables.insert(*variable);
         } else if let Some((op, children)) = term.bitvector_binary() {
-            if !matches!(op, B::Machine(format, _) if format.format().bits() != 32) {
+            if !matches!(op, B::Machine(format, _) if format.bits() != 32) {
                 pending.extend(children);
             }
         } else if let Some((op, child)) = term.bitvector_unary() {
             match op {
-                U::Machine(format, MachineUnaryOp::BitwiseNot) if format.format().bits() == 32 => {
+                U::Machine(format, MachineUnaryOp::BitwiseNot) if format.bits() == 32 => {
                     pending.push(child)
                 }
                 U::Float32Negate | U::Float64Negate => pending.push(child),
@@ -773,7 +773,7 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
 /// assumed span.
 fn forall_loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Proposition) -> bool {
     let Proposition::ForAll {
-        sort: Sort::ProgramInt32 | Sort::Bitvector32,
+        sort: Sort::INT32 | Sort::Bitvector32,
         body,
         ..
     } = goal
@@ -853,7 +853,7 @@ pub(in crate::kernel) fn quantified_int32_fact_certifies_loadable_cell(
             }
             let Proposition::ForAll {
                 var: fact_var,
-                sort: Sort::ProgramInt32 | Sort::Bitvector32,
+                sort: Sort::INT32 | Sort::Bitvector32,
                 body,
                 ..
             } = fact
@@ -877,7 +877,7 @@ pub(in crate::kernel) fn quantified_int32_fact_certifies_loadable_cell(
                         body,
                         **fact_var,
                         target_var,
-                        &Sort::ProgramInt32,
+                        &Sort::INT32,
                     ) else {
                         return false;
                     };

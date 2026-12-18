@@ -59,7 +59,7 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
             assert_eq!(actual.outcome, ExpressionOutcome::Value(expected.value));
             assert_eq!(actual.facts, expected.facts);
             assert_eq!(actual.obligations, expected.obligations);
-            if format.format().is_signed() {
+            if format.is_signed() {
                 assert!(!actual.obligations.is_empty());
             }
         }

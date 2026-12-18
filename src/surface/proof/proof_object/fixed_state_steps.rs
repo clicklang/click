@@ -1587,9 +1587,7 @@ impl<'a> Proof<'a> {
                 } => self.apply_pure_algebraic_witness(witness),
                 Proposition::Exists {
                     sort:
-                        Sort::ProgramInt32
-                        | Sort::ProgramInt64
-                        | Sort::ProgramInteger(_)
+                        Sort::ProgramInteger(_)
                         | Sort::ProgramPointer(_)
                         | Sort::ProgramObjectPointer(_, _),
                     ..

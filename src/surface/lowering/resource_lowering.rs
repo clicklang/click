@@ -1142,7 +1142,7 @@ pub(in crate::surface) fn folded_matched_instance_note(
                 };
                 let possible = possible
                     .iter()
-                    .map(|variant| format!("{}::{variant}", model.algebraic_type.name))
+                    .map(|variant| format!("{}::{variant}", model.algebraic_type.name()))
                     .collect::<Vec<_>>();
                 Some((name, possible))
             })

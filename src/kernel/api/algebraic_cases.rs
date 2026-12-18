@@ -6,7 +6,7 @@ use super::*;
 /// Checked constructor exhaustion for a well-formed symbolic algebraic value.
 /// For `m: Maybe<int>`, this yields `m = None || exists x: int. m = Some(x)`.
 /// Rigid type parameters cannot be inspected as enum declarations.
-/// Payloads currently support signed 32/64-bit integers, pointers, and ADTs.
+/// Program fields bind at the domain selected by `Sort::for_program_field`.
 pub fn algebraic_constructor_cases(value: &AlgebraicTerm) -> Option<Theorem> {
     let equality = Proposition::Equal(
         Term::Algebraic(value.clone().into()),
@@ -44,7 +44,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
     reuse_concrete_pointers: bool,
     fresh: &mut impl FnMut() -> Variable,
 ) -> Option<Vec<(Proposition, Vec<(Variable, Sort)>)>> {
-    if value.algebraic_type.rigid || !value.is_well_formed() {
+    if value.algebraic_type.is_rigid() || !value.is_well_formed() {
         return None;
     }
     let equality = |constructor: AlgebraicTerm| {
@@ -53,9 +53,9 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
             Term::Algebraic(constructor.into()),
         )
     };
-    let mut alternatives = Vec::with_capacity(value.algebraic_type.variants.len());
+    let mut alternatives = Vec::with_capacity(value.algebraic_type.variants().len());
     let mut seen = BTreeSet::new();
-    for variant in value.algebraic_type.variants.iter() {
+    for variant in value.algebraic_type.variants().iter() {
         if !seen.insert(&variant.name) {
             return None;
         }
@@ -73,24 +73,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
             let (sort, field) = match field_type {
                 AlgebraicValueType::Program(program_type)
                 | AlgebraicValueType::ObjectPointer(program_type, _) => {
-                    let sort = match program_type {
-                        ProgramType::Int32 => Sort::ProgramInt32,
-                        ProgramType::Int64 => Sort::ProgramInt64,
-                        // A slice binder identifies both the data pointer and
-                        // the length, just as in a quantified slice value.
-                        ProgramType::SlicePointer(_) => Sort::ProgramPointer(*program_type),
-                        ty if ty.is_pointer() => match field_type.object_class() {
-                            Some(class) => Sort::ProgramObjectPointer(*ty, class),
-                            None => Sort::ProgramPointer(*ty),
-                        },
-                        // A Rust enum's narrower or unsigned integer field,
-                        // or its `bool`, a byte.
-                        ProgramType::Bool => Sort::ProgramInteger(MachineIntegerType::UInt8),
-                        // A value of a Rust type parameter, or of a crate
-                        // enum, is a term of its type.
-                        ProgramType::Parameter(name) => Sort::Algebraic(name.algebraic_type()),
-                        ty => Sort::ProgramInteger(MachineIntegerType::from_program_type(*ty)?),
-                    };
+                    let sort = Sort::for_program_field(*program_type, field_type.object_class())?;
                     // A match over a concrete model binds the pointer the
                     // constructor carries. Reserve the binder's ordinal as
                     // usual so later fields keep their identities.
@@ -114,7 +97,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
                     Sort::Integer,
                     AlgebraicValue::Integer(IntegerTerm::var(variable)),
                 ),
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     let algebraic_type = value.algebraic_type.resolve_nested_type(field_type)?;
                     if !algebraic_type.has_consistent_root_schema() {
                         return None;
@@ -152,25 +135,13 @@ mod tests {
     use super::*;
 
     fn datatype(name: &str, variants: Vec<AlgebraicVariantType>) -> AlgebraicType {
-        let key = AlgebraicValueType::Algebraic {
-            name: name.into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application(name.into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = variants.into();
-        AlgebraicType {
-            rigid: false,
-            name: name.into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        }
+        AlgebraicType::test_definition(key, variants)
     }
 
     fn tree_type() -> AlgebraicType {
-        let recursive = AlgebraicValueType::Algebraic {
-            name: "Tree".into(),
-            arguments: vec![],
-        };
+        let recursive = AlgebraicValueType::application("Tree".into(), vec![]);
         datatype(
             "Tree",
             vec![
@@ -237,7 +208,7 @@ mod tests {
         let mut ordered_binders = Vec::new();
         let expected_sorts = [
             Sort::ProgramPointer(ProgramType::Int32Pointer),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Sort::Algebraic(AlgebraicType::parameter("T".into())),
             Sort::Algebraic(value.algebraic_type.clone()),
             Sort::Algebraic(value.algebraic_type.clone()),
@@ -404,16 +375,18 @@ mod tests {
         };
         assert!(algebraic_constructor_cases(&malformed).is_none());
         let mut inconsistent = tree_type();
-        inconsistent.variants = vec![AlgebraicVariantType {
-            name: "Forged".into(),
-            fields: vec![],
-        }]
-        .into();
+        inconsistent = inconsistent.with_test_variants(
+            vec![AlgebraicVariantType {
+                name: "Forged".into(),
+                fields: vec![],
+            }]
+            .into(),
+        );
         assert!(algebraic_constructor_cases(&arbitrary(inconsistent)).is_none());
         // Keeping a legitimate constructor but dropping another reachable
         // constructor must not manufacture an exhaustive singleton theorem.
         let mut truncated = tree_type();
-        truncated.variants = vec![truncated.variants[0].clone()].into();
+        truncated = truncated.with_test_variants(vec![truncated.variants()[0].clone()].into());
         assert!(algebraic_constructor_cases(&arbitrary(truncated)).is_none());
     }
 
@@ -440,10 +413,7 @@ mod tests {
 
     #[test]
     fn constructor_cases_reject_unresolved_and_ungrounded_recursive_fields() {
-        let reference = |name: &str| AlgebraicValueType::Algebraic {
-            name: name.into(),
-            arguments: vec![],
-        };
+        let reference = |name: &str| AlgebraicValueType::application(name.into(), vec![]);
         let missing = datatype(
             "Bad",
             vec![
@@ -546,10 +516,7 @@ mod tests {
             AlgebraicValueType::Program(ProgramType::Int64),
             AlgebraicValueType::Program(ProgramType::VoidPointer),
         ] {
-            let key = AlgebraicValueType::Algebraic {
-                name: "List".into(),
-                arguments: vec![item.clone()],
-            };
+            let key = AlgebraicValueType::application("List".into(), vec![item.clone()]);
             let variants: Arc<[AlgebraicVariantType]> = vec![
                 AlgebraicVariantType {
                     name: "Nil".into(),
@@ -561,13 +528,7 @@ mod tests {
                 },
             ]
             .into();
-            let ty = AlgebraicType {
-                rigid: false,
-                name: "List".into(),
-                arguments: vec![item.clone()],
-                variants: variants.clone(),
-                schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-            };
+            let ty = AlgebraicType::test_definition(key, variants);
             let value = arbitrary(ty);
             let theorem = algebraic_constructor_cases(&value).unwrap();
             assert_eq!(theorem, algebraic_constructor_cases(&value).unwrap());
@@ -586,8 +547,8 @@ mod tests {
                 AlgebraicValueType::Parameter(name) => {
                     Sort::Algebraic(AlgebraicType::parameter(name))
                 }
-                AlgebraicValueType::Program(ProgramType::Int32) => Sort::ProgramInt32,
-                AlgebraicValueType::Program(ProgramType::Int64) => Sort::ProgramInt64,
+                AlgebraicValueType::Program(ProgramType::Int32) => Sort::INT32,
+                AlgebraicValueType::Program(ProgramType::Int64) => Sort::INT64,
                 AlgebraicValueType::Program(ProgramType::VoidPointer) => {
                     Sort::ProgramPointer(ProgramType::VoidPointer)
                 }

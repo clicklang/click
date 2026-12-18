@@ -126,7 +126,7 @@ impl MemoryLoadCollector<'_> {
                     )?;
                 }
                 KernelTermNode::MachineObservation { format, operand } => {
-                    pending.push((operand, Some(format.format().byte_width())));
+                    pending.push((operand, Some(format.byte_width())));
                 }
                 KernelTermNode::BoolCompare {
                     format, arguments, ..
@@ -196,7 +196,7 @@ impl MemoryLoadCollector<'_> {
                     destination,
                     operand,
                 } => {
-                    pending.push((operand, Some(destination.format().byte_width())));
+                    pending.push((operand, Some(destination.byte_width())));
                 }
                 KernelTermNode::MachineBinary {
                     format, arguments, ..
@@ -217,7 +217,7 @@ impl MemoryLoadCollector<'_> {
                     operand,
                     ..
                 } => {
-                    pending.push((operand, Some(source.format().byte_width())));
+                    pending.push((operand, Some(source.byte_width())));
                 }
                 KernelTermNode::FloatConvert { .. } => {
                     return Err("opaque pure function may hide a current memory load".into());

@@ -19,7 +19,7 @@ fn product_and_bounds(
         IntegerTerm::from_machine(right, view(&machine_variable(right, Variable(150_002))))
             .unwrap(),
     );
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     let bounds = [
         crate::kernel::IntegerComparisonOperator::GreaterEqual
             .condition(product.clone(), IntegerTerm::constant(min)),
@@ -47,7 +47,7 @@ fn wide_multiply_constants_match_exact_oracle_at_signed_boundaries() {
         i128::MAX - 1,
         i128::MAX,
     ];
-    let (min, max) = MachineIntegerType::Int128.format().bounds();
+    let (min, max) = MachineIntegerType::Int128.bounds();
     for left in samples {
         for right in samples {
             let product = BigInt::from(left) * BigInt::from(right);

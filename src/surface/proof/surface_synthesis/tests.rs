@@ -1604,7 +1604,7 @@ fn external_byte_range_requirement(
     crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -2278,7 +2278,7 @@ fn strlen_quantified_element_range_requirement_round_trips() {
     let requirement = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -2688,7 +2688,7 @@ fn exists_loadable_range_call_requirement_is_spellable() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         witness,
-        Sort::ProgramInt32,
+        Sort::INT32,
         external_byte_range_requirement(Variable(3_100_001), &int32_var(witness)),
     );
     let _budget = SurfaceSynthesisScope::enter();
@@ -3685,7 +3685,7 @@ fn strlen_existential_guard_round_trips_without_duplicate_guard() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         variable,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::And(
             Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
@@ -3728,7 +3728,7 @@ fn strlen_guard_is_retained_when_the_sibling_does_not_regenerate_it() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         variable,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::And(
             Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
@@ -3791,12 +3791,7 @@ fn strlen_guard_prefix_synthesis_scales_linearly_and_fails_closed() {
         for _ in 0..guard_count {
             body = Proposition::And(Box::new(guard.clone()), Box::new(body));
         }
-        crate::kernel::quantifiers::test_exists(
-            "len".to_string(),
-            variable,
-            Sort::ProgramInt32,
-            body,
-        )
+        crate::kernel::quantifiers::test_exists("len".to_string(), variable, Sort::INT32, body)
     }
 
     let samples = [1, 2, 4, 8].map(|guard_count| {
@@ -5745,7 +5740,7 @@ fn local_read_test_store(
                 format,
                 crate::kernel::test_terms::machine_literal(
                     format,
-                    u128::from(bits) & format.format().mask(),
+                    u128::from(bits) & format.mask(),
                 ),
             )
         }
@@ -5757,11 +5752,8 @@ fn local_read_test_store(
             let format = MachineIntegerType::from_program_type(value_type).unwrap();
             format
                 .constant_value(
-                    crate::kernel::MachineIntegerConstant::from_bits(
-                        format.format(),
-                        u128::from(bits),
-                    )
-                    .unwrap(),
+                    crate::kernel::MachineIntegerConstant::from_bits(format, u128::from(bits))
+                        .unwrap(),
                 )
                 .unwrap()
         }
@@ -6661,7 +6653,7 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
             ("outer(inner(x))", spelling),
             ("outer(inner(x + 1))", spelling),
         ];
-        if format.format().bits() <= 64 {
+        if format.bits() <= 64 {
             expressions.push(("outer(x) as int64", "int64"));
             expressions.push(("(outer(inner(x)) as uint64) + 1u64", "uint64"));
         }
@@ -10198,7 +10190,7 @@ fn narrow_comparison_literals_preserve_format_polarity_and_builtin_truth() {
         (T::Int16, "int16"),
         (T::UInt16, "uint16"),
     ] {
-        let (min, max) = format.format().bounds();
+        let (min, max) = format.bounds();
         for (left, right, less) in [(min.clone(), max.clone(), true), (max, min, false)] {
             for (operator, holds) in [("<", less), ("<=", less), (">", !less), (">=", !less)] {
                 let _session = crate::kernel::VerificationSession::enter();
@@ -10236,8 +10228,8 @@ fn retained_narrow_literal_comparisons_raise_without_filing_native_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-        let operands = [format.format().mask(), 0]
-            .map(|bits| crate::kernel::test_terms::machine_literal(format, bits));
+        let operands =
+            [format.mask(), 0].map(|bits| crate::kernel::test_terms::machine_literal(format, bits));
         let root = KernelTerm::boolean_comparison_raw(
             format,
             CompareRelation::LessEqual,
@@ -11187,7 +11179,7 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
                     .unwrap();
             // Same-format observations canonically use a native comparison.
             // A mixed-format observation pair must retain its Integer form.
-            let other_format = if format.format().bits() == 32 {
+            let other_format = if format.bits() == 32 {
                 T::Int64
             } else {
                 T::Int32

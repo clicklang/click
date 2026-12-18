@@ -22,7 +22,7 @@ impl KernelTerm {
     ) -> Option<Self> {
         let node = match leaf {
             WrittenMachineLeaf::Literal(format, bits) => {
-                if bits > format.format().mask() {
+                if bits > format.mask() {
                     return None;
                 }
                 KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(format, bits))
@@ -85,11 +85,8 @@ impl KernelTerm {
 
     /// The low bits of an arithmetic result at its written machine format.
     pub(in crate::kernel) fn machine_word(format: MachineIntegerType, bits: u128) -> Self {
-        let bits = bits & format.format().mask();
-        KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
-            format.format(),
-            bits,
-        ))
+        let bits = bits & format.mask();
+        KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(format, bits))
     }
 
     /// Preserve the supplied bits of an unsized word argument. A computed
@@ -160,7 +157,7 @@ impl KernelTerm {
         bits: u32,
     ) -> Self {
         use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
-        debug_assert_eq!(format.format().bits(), 32);
+        debug_assert_eq!(format.bits(), 32);
         format_audit::record(
             WordIdentity::UInt32ConstantPeeled,
             std::panic::Location::caller(),
@@ -318,7 +315,7 @@ impl KernelTerm {
         else {
             return None;
         };
-        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
+        let word_count = op.is_shift() && matches!(b.written_bits().0.bits(), 32 | 64);
         if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
             return a
                 .logical_result(format, op, b)
@@ -326,11 +323,11 @@ impl KernelTerm {
         }
         if ![a, b]
             .iter()
-            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
+            .all(|literal| matches!(literal.written_bits().0.bits(), 32 | 64))
         {
             return None;
         }
-        match format.format().bits() {
+        match format.bits() {
             64 => Some(Self::checked_wide_literal_binary(
                 format,
                 op,
@@ -481,7 +478,7 @@ impl KernelTerm {
             return None;
         };
         let source = MachineIntegerType::from_program_type(*program)?;
-        if source.format().bits() != 32 || self.plain_word_depth()? <= 1 {
+        if source.bits() != 32 || self.plain_word_depth()? <= 1 {
             return None;
         }
         let format = MachineIntegerType::Int32;
@@ -530,11 +527,11 @@ impl KernelTerm {
         // The two signednesses of a plain word have identical syntax. Keep both
         // directions so a numeric index can recover the original producer when
         // it reads an unsigned operand as a signed word (or vice versa).
-        if format.format().bits() == 32
+        if format.bits() == 32
             && self.plain_word_depth().is_some_and(|depth| depth > 1)
             && let KernelType::Program(program) = self.ty()
             && let Some(source) = MachineIntegerType::from_program_type(*program)
-            && source.format().width() == format.format().width()
+            && source.width() == format.width()
         {
             return MACHINE_OBSERVATION_READINGS.with(|cache| {
                 let mut cache = cache.borrow_mut();
@@ -665,10 +662,10 @@ impl KernelMachineLiteral {
             }
             (Self::Int64(value), MachineIntegerType::Int64) => u128::from(*value as u64),
             (Self::UInt64(value), MachineIntegerType::UInt64) => u128::from(*value),
-            (Self::Wide(value), _) if value.format() == ty.format() => return Some(*value),
+            (Self::Wide(value), _) if value.format() == ty => return Some(*value),
             _ => return None,
         };
-        Some(MachineIntegerConstant::from_term_bits(ty.format(), bits))
+        Some(MachineIntegerConstant::from_term_bits(ty, bits))
     }
 
     /// At a program value boundary the 32-bit word takes the carrier's
@@ -687,12 +684,12 @@ impl KernelMachineLiteral {
     fn value_literal(&self, carrier: MachineIntegerType) -> Self {
         use MachineIntegerType as T;
         match self.word32() {
-            Some(word) if carrier.format().bits() < 32 => {
-                let bits = u128::from(word) & carrier.format().mask();
-                let narrow = MachineIntegerConstant::from_term_bits(carrier.format(), bits);
+            Some(word) if carrier.bits() < 32 => {
+                let bits = u128::from(word) & carrier.mask();
+                let narrow = MachineIntegerConstant::from_term_bits(carrier, bits);
                 debug_assert_eq!(
                     narrow.to_i128(),
-                    Some(if carrier.format().is_signed() {
+                    Some(if carrier.is_signed() {
                         i128::from(word as i32)
                     } else {
                         i128::from(word)
@@ -713,7 +710,7 @@ impl KernelMachineLiteral {
         carrier: MachineIntegerType,
     ) -> (MachineIntegerType, u128) {
         let (format, bits) = self.written_bits();
-        if carrier.format().bits() < 32 && format.format().bits() == 32 {
+        if carrier.bits() < 32 && format.bits() == 32 {
             Self::Word32(bits as u32)
                 .value_literal(carrier)
                 .written_bits()
@@ -735,9 +732,7 @@ impl KernelMachineLiteral {
         source: MachineIntegerType,
         destination: MachineIntegerType,
     ) -> Option<KernelTerm> {
-        let value = self
-            .constant_at(source)?
-            .convert_modulo(destination.format());
+        let value = self.constant_at(source)?.convert_modulo(destination);
         Some(Self::constant_term(value))
     }
 
@@ -749,7 +744,7 @@ impl KernelMachineLiteral {
         } else {
             self.constant_at(format)?.bits()
         };
-        Some(!bits & format.format().mask())
+        Some(!bits & format.mask())
     }
 
     /// Fold a written operator over two literal roots. Signed left shift
@@ -812,7 +807,7 @@ impl KernelMachineLiteral {
     }
 
     pub(in crate::kernel) fn from_term_bits(format: MachineIntegerType, bits: u128) -> Self {
-        if bits > format.format().mask() {
+        if bits > format.mask() {
             return Self::Unmasked(format, bits);
         }
         match format {
@@ -820,15 +815,12 @@ impl KernelMachineLiteral {
             MachineIntegerType::UInt32 => Self::UInt32(bits as u32),
             MachineIntegerType::Int64 => Self::Int64(bits as i64),
             MachineIntegerType::UInt64 => Self::UInt64(bits as u64),
-            _ => Self::Wide(MachineIntegerConstant::from_term_bits(
-                format.format(),
-                bits,
-            )),
+            _ => Self::Wide(MachineIntegerConstant::from_term_bits(format, bits)),
         }
     }
 
     fn from_constant(value: MachineIntegerConstant) -> Self {
-        Self::from_term_bits(MachineIntegerType::of_format(value.format()), value.bits())
+        Self::from_term_bits(value.format(), value.bits())
     }
 
     /// The format a 64-bit or wide literal was written at. Either 32-bit
@@ -837,13 +829,13 @@ impl KernelMachineLiteral {
         match self {
             Self::Int64(_) => Some(MachineIntegerType::Int64),
             Self::UInt64(_) => Some(MachineIntegerType::UInt64),
-            Self::Wide(value) => Some(MachineIntegerType::of_format(value.format())),
+            Self::Wide(value) => Some(value.format()),
             Self::Word32(_) | Self::UInt32(_) | Self::Unmasked(..) => None,
         }
     }
 
     pub(in crate::kernel) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {
-        let destination = MachineIntegerType::of_format(value.format());
+        let destination = value.format();
         KernelTerm::intern(
             KernelType::Program(destination.program_type()),
             KernelTermNode::MachineLiteral(Self::from_constant(value)),
@@ -852,7 +844,7 @@ impl KernelMachineLiteral {
 
     /// Comparison and overflow constructors read a 32-bit literal as its word.
     pub(super) fn guard_operand(&self, format: MachineIntegerType) -> KernelTerm {
-        let literal = if format.format().bits() == 32
+        let literal = if format.bits() == 32
             && let Some(bits) = self.word32()
         {
             Self::Word32(bits)
@@ -878,7 +870,7 @@ impl KernelMachineLiteral {
     pub(crate) fn unsigned64(&self) -> Option<u64> {
         match self {
             Self::UInt64(bits) => Some(*bits),
-            Self::Wide(value) if value.format() == MachineIntegerType::UInt64.format() => {
+            Self::Wide(value) if value.format() == MachineIntegerType::UInt64 => {
                 Some(value.bits() as u64)
             }
             _ => None,
@@ -889,7 +881,7 @@ impl KernelMachineLiteral {
     pub(crate) fn signed64(&self) -> Option<i64> {
         match self {
             Self::Int64(value) => Some(*value),
-            Self::Wide(value) if value.format() == MachineIntegerType::Int64.format() => {
+            Self::Wide(value) if value.format() == MachineIntegerType::Int64 => {
                 Some(value.bits() as i64)
             }
             _ => self.unsigned64().map(|bits| bits as i64),
@@ -903,7 +895,7 @@ impl KernelMachineLiteral {
             Self::UInt32(v) => (T::UInt32, u128::from(*v)),
             Self::Int64(v) => (T::Int64, u128::from(*v as u64)),
             Self::UInt64(v) => (T::UInt64, u128::from(*v)),
-            Self::Wide(v) => (T::of_format(v.format()), v.bits()),
+            Self::Wide(v) => (v.format(), v.bits()),
             Self::Unmasked(format, bits) => (*format, *bits),
         }
     }
@@ -1813,7 +1805,7 @@ impl KernelTerm {
                     && source.carrier_bytes() == 4
                     && destination.carrier_bytes() == 4
                     && *intermediate == source
-                    && destination.format().bits() <= intermediate.format().bits()
+                    && destination.bits() <= intermediate.bits()
                     && !(preserve_sign_pairs
                         && *original == destination
                         && crate::kernel::is_sign_cast32(*original, *intermediate))
@@ -1991,7 +1983,7 @@ impl KernelTerm {
                 }
                 E::UInt32From64
             }
-            C::Reinterpret64 if destination.format().is_signed() => {
+            C::Reinterpret64 if destination.is_signed() => {
                 return self.with_machine_observation_type(destination);
             }
             C::Reinterpret64 => E::UInt64FromInt64,
@@ -2027,10 +2019,10 @@ impl KernelTerm {
             // reading. A narrower carrier can still hold a promoted word.
             let (written, _) = literal.written_bits();
             assert!(
-                source.format().bits() != 64 || written.format().bits() <= 64,
+                source.bits() != 64 || written.bits() <= 64,
                 "wide literal at 64-bit carrier"
             );
-            if source.format().bits() == 128 || destination.format().bits() == 128 {
+            if source.bits() == 128 || destination.bits() == 128 {
                 assert!(
                     MachineOperandView::Shared(&operand).accepts_cast_operand(source),
                     "wide conversion source"
@@ -2042,7 +2034,7 @@ impl KernelTerm {
             C::Identity => self.clone(),
             C::Cast | C::SignCast => self.checking_machine_cast(source, destination),
             C::LowWord => self.checking_low_word(),
-            C::Reinterpret64 if destination.format().is_signed() => self.clone(),
+            C::Reinterpret64 if destination.is_signed() => self.clone(),
             C::Reinterpret64 => match self.node() {
                 KernelTermNode::MachineCast {
                     encoding: E::Generic,
@@ -2059,10 +2051,7 @@ impl KernelTerm {
                 }
             },
             C::Extend64 => {
-                let encoding = match (
-                    source.format().is_signed(),
-                    destination.format().is_signed(),
-                ) {
+                let encoding = match (source.is_signed(), destination.is_signed()) {
                     (true, true) => E::Int64From32,
                     (false, true) => E::Int64FromUInt32,
                     (true, false) => E::UInt64FromInt32,

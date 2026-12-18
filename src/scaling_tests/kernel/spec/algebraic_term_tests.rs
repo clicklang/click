@@ -151,19 +151,10 @@ fn algebraic_integer_match_scales_with_nested_depth() {
         fields: vec![AlgebraicValueType::Integer],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Box".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Box".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Box".into(), vec![]),
+        variants,
+    );
     let mut previous = None;
     for depth in [8, 16, 32, 64] {
         let mut expression = SpecAlgebraicExpression {
@@ -562,7 +553,7 @@ fn algebraic_proposition_handoffs_keep_growing_scrutinees_without_export() {
                 &mut SpecEvaluation::logical(&mut execution),
             )
             .unwrap();
-            assert_eq!(cases.len(), ty.variants.len());
+            assert_eq!(cases.len(), ty.variants().len());
             for case in cases {
                 assert_eq!(case.facts.len(), 1);
                 let fact = &case.facts[0];

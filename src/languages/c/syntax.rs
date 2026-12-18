@@ -1094,7 +1094,7 @@ fn kernel_stored_literal_value(
         | InterfaceType::UInt32
         | InterfaceType::Char(_) => {
             let format = MachineIntegerType::from_program_type(interface_type.to_kernel_type())?;
-            let bits = u128::from(initializer_integer_bits(initializer)?) & format.format().mask();
+            let bits = u128::from(initializer_integer_bits(initializer)?) & format.mask();
             KernelTerm::written_machine_literal(format, bits)
         }
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) => {

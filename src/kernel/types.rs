@@ -1,10 +1,21 @@
 //! The outer constructor of a program type. See design/kernel-types.md.
 //! Children still use the compact program encoding. Inspecting one layer
 //! never opens a declaration or walks through a child.
-use super::{
-    CallbackSignature, KernelFloatType, MachineIntegerType, ProgramType, SliceElement,
-    TypeParameterName,
+mod application;
+mod intern;
+mod machine;
+pub use application::TypeApplication;
+pub use machine::{MachineIntegerType, MachineIntegerWidth};
+mod datatype;
+pub use datatype::{
+    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
 };
+mod names;
+pub use names::TypeParameterName;
+mod domains;
+pub use domains::{KernelType, Sort};
+
+use super::{CallbackSignature, KernelFloatType, ProgramType, SliceElement};
 
 /// A structural view, never a replacement for the original identity.
 /// In particular the source spelling of plain char lives on PointerArray.

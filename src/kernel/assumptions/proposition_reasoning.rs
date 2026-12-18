@@ -129,7 +129,7 @@ pub(crate) fn forall_loadable_range_parts(
     proposition: &Proposition,
 ) -> Option<(Vec<Proposition>, &Proposition)> {
     let Proposition::ForAll {
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body,
         ..
     } = proposition
@@ -876,10 +876,7 @@ impl PureFactContext {
         if alpha {
             return true;
         }
-        if !matches!(
-            sort,
-            Sort::ProgramInt32 | Sort::ProgramInt64 | Sort::ProgramInteger(_) | Sort::Bitvector32
-        ) {
+        if !matches!(sort, Sort::ProgramInteger(_) | Sort::Bitvector32) {
             return false;
         }
         let mut conjuncts = Vec::new();
@@ -896,13 +893,13 @@ impl PureFactContext {
             let matching_carrier = matches!(
                 (sort, format),
                 (
-                    Sort::ProgramInt64 | Sort::ProgramInteger(MachineIntegerType::UInt64),
+                    Sort::ProgramInteger(MachineIntegerType::Int64 | MachineIntegerType::UInt64),
                     MachineIntegerType::Int64
                 ) | (
-                    Sort::ProgramInt32
-                        | Sort::Bitvector32
+                    Sort::Bitvector32
                         | Sort::ProgramInteger(
-                            MachineIntegerType::Int8
+                            MachineIntegerType::Int32
+                                | MachineIntegerType::Int8
                                 | MachineIntegerType::Int16
                                 | MachineIntegerType::UInt8
                                 | MachineIntegerType::UInt16
@@ -980,7 +977,7 @@ impl PureFactContext {
         ) {
             let Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } = quantified
@@ -1947,7 +1944,7 @@ impl SelectedFacts<'_> {
         if let AtomicPropositionDerivationEvidence::ForallInt32Instantiation(selected) = evidence {
             let Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } = &selected.quantified
@@ -3087,7 +3084,7 @@ impl PureFactContext {
     pub(super) fn index_universal_equality(&mut self, proposition: &Proposition) {
         let Proposition::ForAll {
             var,
-            sort: Sort::ProgramInt32,
+            sort: Sort::INT32,
             body,
             ..
         } = proposition
@@ -3144,7 +3141,7 @@ impl PureFactContext {
         crate::kernel::quantifiers::forall_over(
             Default::default(),
             var,
-            Sort::ProgramInt32,
+            Sort::INT32,
             &Proposition::Implies(
                 Box::new(antecedent),
                 Box::new(Proposition::condition_is(
@@ -3541,7 +3538,7 @@ impl PureFactContext {
         if let Some((format, relation, operands)) = target.comparison() {
             // Orders can use intermediate bounds. For narrow and word32 equalities
             // only a bound occurrence in the conclusion supplies a witness.
-            if relation != CompareRelation::Equal || format.format().bits() > 32 {
+            if relation != CompareRelation::Equal || format.bits() > 32 {
                 let mut variables = BTreeSet::new();
                 for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
@@ -3651,7 +3648,7 @@ impl PureFactContext {
         if let Some((literal, other)) = literal_and_other
             && other
                 .comparison()
-                .is_some_and(|(format, _, _)| format.format().bits() < 32)
+                .is_some_and(|(format, _, _)| format.bits() < 32)
         {
             return crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(other)
                 .and_then(|field| field.producer_view().constant())
@@ -3669,9 +3666,7 @@ impl PureFactContext {
                 return true;
             }
             for (side, other) in [(view, target), (target, view)] {
-                if side
-                    .comparison()
-                    .is_some_and(|(ty, _, _)| ty.format().bits() < 32)
+                if side.comparison().is_some_and(|(ty, _, _)| ty.bits() < 32)
                     && let Some(widened) =
                         crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(side)
                 {
@@ -3681,8 +3676,8 @@ impl PureFactContext {
             if let (Some(a), Some(b)) = (
                 comparison_field_view(view, true),
                 comparison_field_view(target, true),
-            ) && a.format.format().bits() == 32
-                && b.format.format().bits() == 32
+            ) && a.format.bits() == 32
+                && b.format.bits() == 32
                 && a.relation == b.relation
             {
                 use crate::kernel::machine_integer::Relation;
@@ -3731,7 +3726,7 @@ impl PureFactContext {
                 (
                     Op::Compare(format, fact_relation),
                     Op::Compare(target_format, target_relation),
-                ) if format == target_format && format.format().bits() == 32 => {
+                ) if format == target_format && format.bits() == 32 => {
                     let (left, right) = if fact_relation == target_relation {
                         (target_left, target_right)
                     } else if matches!(
@@ -3974,7 +3969,7 @@ impl PureFactContext {
         }
         let sum_format = |v: V<'_>| {
             v.binary()
-                .and_then(|(ty, op, _)| (ty.format().bits() == 32 && op == Op::Add).then_some(ty))
+                .and_then(|(ty, op, _)| (ty.bits() == 32 && op == Op::Add).then_some(ty))
         };
         let sum = match (sum_format(left), sum_format(right)) {
             (Some(a), Some(b)) if a != b => None,
@@ -4022,7 +4017,7 @@ impl PureFactContext {
         {
             return af == bf
                 && ao == bo
-                && af.format().bits() == 32
+                && af.bits() == 32
                 && !(af == MachineIntegerType::UInt32 && matches!(ao, Op::Divide | Op::Remainder))
                 && self.transport_views_inner(al, bl, local)
                 && self.transport_views_inner(ar, br, local);
@@ -4030,7 +4025,7 @@ impl PureFactContext {
         if let (Some((af, ao, a)), Some((bf, bo, b))) = (left.unary(), right.unary()) {
             return af == bf
                 && ao == bo
-                && af.format().bits() == 32
+                && af.bits() == 32
                 && ao == crate::kernel::MachineUnaryOp::BitwiseNot
                 && self.transport_views_inner(a, b, local);
         }
@@ -4187,9 +4182,7 @@ impl PureFactContext {
         // Two sums, or a sum and a term, of one 32-bit format: the format
         // of whichever side is a sum.
         let sum_format = |view: MachineOperandView<'_>| match view.binary() {
-            Some((format, crate::kernel::MachineBinaryOp::Add, _))
-                if format.format().bits() == 32 =>
-            {
+            Some((format, crate::kernel::MachineBinaryOp::Add, _)) if format.bits() == 32 => {
                 Some(format)
             }
             _ => None,
@@ -4711,7 +4704,7 @@ mod guided_condition_instantiation_tests {
             let quantified = crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(998_100),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             );
             let context = PureFactContext::new().assume_proposition(quantified.clone());
@@ -4865,19 +4858,10 @@ mod guided_condition_instantiation_tests {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: name.into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: name.into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application(name.into(), vec![]),
+            variants,
+        );
         let node = AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Variable(Variable(998_102)),

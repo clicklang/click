@@ -103,7 +103,7 @@ pub(in crate::kernel) fn checked_value(
     let mut obligations = Vec::new();
     let value = if let Some((format, mask, reversed)) = mask {
         let (carrier, bits) = mask.written_bits();
-        if carrier.format().bits() > 64 {
+        if carrier.bits() > 64 {
             return None;
         }
         let root = KernelTerm::written_machine_literal(carrier, bits)

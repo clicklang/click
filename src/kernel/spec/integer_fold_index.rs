@@ -63,11 +63,7 @@ impl IntegerFoldIndexResult {
                     [V::Shared(&item), V::Shared(end)],
                 );
                 (
-                    if kind == KernelFoldIndex::Int32 {
-                        Sort::ProgramInt32
-                    } else {
-                        Sort::ProgramInteger(format)
-                    },
+                    Sort::ProgramInteger(format),
                     Proposition::And(
                         Box::new(Proposition::condition_is(lower, true)),
                         Box::new(Proposition::condition_is(upper, true)),
@@ -128,7 +124,7 @@ mod tests {
             (
                 KernelFoldIndex::Int32,
                 MachineIntegerType::Int32,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 R::GreaterEqual,
                 [item, start],
             ),

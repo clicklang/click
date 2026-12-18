@@ -700,7 +700,7 @@ fn normalize_condition_selection(
     if let Some((field, true)) = &stored_goal
         && let Some((format, CompareRelation::Equal, [left, right])) =
             field.producer_view().comparison_roots()
-        && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
+        && (format.bits() <= 32 || format == MachineIntegerType::Int64)
     {
         let recorded = if format == MachineIntegerType::Int64 {
             crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
@@ -1242,8 +1242,8 @@ enum OrderFamilies {
 impl OrderFamilies {
     fn includes(self, format: MachineIntegerType) -> bool {
         match self {
-            Self::Word32 => format.format().bits() == 32,
-            Self::All => format.format().bits() <= 64,
+            Self::Word32 => format.bits() == 32,
+            Self::All => format.bits() <= 64,
         }
     }
 }
@@ -1636,8 +1636,8 @@ fn shared_orders_match(left: &Proposition, right: &Proposition, word32_only: boo
                 format,
                 relation,
                 arguments,
-            } if matches!(format.format().bits(), 8 | 16 | 32 | 64)
-                && (!word32_only || format.format().bits() == 32) =>
+            } if matches!(format.bits(), 8 | 16 | 32 | 64)
+                && (!word32_only || format.bits() == 32) =>
             {
                 (
                     Some(*format),
@@ -1783,19 +1783,18 @@ fn retained_comparison_equivalent(
     if relation != integer.relation || machine_value != (integer_value ^ integer.negated) {
         return false;
     }
-    let format = if relation == CompareRelation::Equal
-        && machine_format.format().bits() == integer.format.format().bits()
-    {
-        match machine_format.format().bits() {
-            32 => MachineIntegerType::Int32,
-            64 => MachineIntegerType::Int64,
-            _ => return false,
-        }
-    } else if machine_format == integer.format {
-        machine_format
-    } else {
-        return false;
-    };
+    let format =
+        if relation == CompareRelation::Equal && machine_format.bits() == integer.format.bits() {
+            match machine_format.bits() {
+                32 => MachineIntegerType::Int32,
+                64 => MachineIntegerType::Int64,
+                _ => return false,
+            }
+        } else if machine_format == integer.format {
+            machine_format
+        } else {
+            return false;
+        };
     operands.into_iter().zip(&integer.operands).all(|(a, b)| {
         let retained;
         let a = match a {
@@ -3139,7 +3138,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(v),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             )
         };
@@ -3173,7 +3172,7 @@ mod tests {
         let exists = crate::kernel::quantifiers::test_exists(
             "witness".into(),
             Variable(2),
-            Sort::ProgramInt32,
+            Sort::INT32,
             eq(2, 2),
         );
         assert!(!quantified_binder_equivalent(&forall(1, eq(1, 1)), &exists));
@@ -3181,7 +3180,7 @@ mod tests {
         let wrong_sort = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(1),
-            Sort::ProgramInt64,
+            Sort::INT64,
             eq(1, 1),
         );
         assert!(!quantified_binder_equivalent(&reflexive, &wrong_sort));
@@ -3201,7 +3200,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 outer,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::And(
                     Box::new(Proposition::condition_is(
                         crate::kernel::test_terms::root_condition::written_comparison(
@@ -3217,7 +3216,7 @@ mod tests {
                     Box::new(crate::kernel::quantifiers::test_exists(
                         name.to_string(),
                         inner,
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         Proposition::condition_is(
                             crate::kernel::test_terms::root_condition::written_comparison(
                                 MachineIntegerType::Int32,
@@ -3286,7 +3285,7 @@ mod tests {
                 Box::new(crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     binder,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     Proposition::condition_is(
                         crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int32,
@@ -3399,7 +3398,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::written_comparison(
                         MachineIntegerType::Int32,
@@ -3444,7 +3443,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::int32_equal(fold, int32_literal(0)),
                     true,

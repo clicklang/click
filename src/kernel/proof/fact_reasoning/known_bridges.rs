@@ -59,7 +59,7 @@ fn trivial_fold_comparison(condition: BooleanOperandView<'_>) -> Option<StoredCo
 
 fn in_range(
     value: &SharedIntegerTerm,
-    format: crate::kernel::primitives::MachineIntegerFormat,
+    format: crate::kernel::primitives::MachineIntegerType,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     let (min, max) = format.bounds();
@@ -181,7 +181,7 @@ fn narrow_machine_arm(
     else {
         return false;
     };
-    if format.format().bits() >= 32 {
+    if format.bits() >= 32 {
         return false;
     }
     for (conditional, other) in [(left, right), (right, left)] {
@@ -244,13 +244,13 @@ fn identity(
     let value = IntegerTerm::Machine(machine.clone());
     if let Some((ty, exact)) = identity::explicit_mathematical(&value)
         && identity::same_exact_value_shared(&exact.into(), other)
-        && in_range(other, ty.format(), available)
+        && in_range(other, ty, available)
     {
         return true;
     }
     if let Some((operand, ty)) = conversion::integer_conversion(&value)
         && operand.same_node(other)
-        && in_range(other, ty.format(), available)
+        && in_range(other, ty, available)
     {
         return true;
     }
@@ -267,14 +267,14 @@ fn identity(
     else {
         return false;
     };
-    if ty.format().bits() != machine.ty().format().bits() {
+    if ty.bits() != machine.ty().bits() {
         return false;
     }
     let ty = machine.ty();
     let Some(count) = crate::kernel::machine_integer::bounds::constant_shift_count(count) else {
         return false;
     };
-    if count >= ty.format().bits() {
+    if count >= ty.bits() {
         return false;
     }
     let Some(operand) = operand.observe(ty) else {
@@ -285,9 +285,8 @@ fn identity(
     let exact: SharedIntegerTerm = IntegerTerm::Multiply(operand.clone(), scale.clone()).into();
     let commuted: SharedIntegerTerm = IntegerTerm::Multiply(scale, operand.clone()).into();
     (other.same_node(&exact) || other.same_node(&commuted))
-        && (!ty.format().is_signed()
-            || holds(&le(IntegerTerm::constant_i64(0), operand), available))
-        && in_range(other, ty.format(), available)
+        && (!ty.is_signed() || holds(&le(IntegerTerm::constant_i64(0), operand), available))
+        && in_range(other, ty, available)
 }
 
 /// A word AND with a nonnegative literal mask has this exact Integer range.
@@ -297,7 +296,7 @@ pub fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option<[Propo
         return None;
     };
     let ty = observed.ty();
-    if format.format().bits() != ty.format().bits() {
+    if format.bits() != ty.bits() {
         return None;
     }
     let mask = [left, right].into_iter().find_map(|operand| {
@@ -327,7 +326,7 @@ fn mask_bound(
     else {
         return false;
     };
-    if ty.format().bits() != observed.ty().format().bits() {
+    if ty.bits() != observed.ty().bits() {
         return false;
     }
     let ty = observed.ty();
@@ -369,7 +368,7 @@ fn unsigned_remainder_bound(
         return false;
     };
     if ty != remainder.ty()
-        || ty.format().is_signed()
+        || ty.is_signed()
         || !dividend
             .observe(ty)
             .is_some_and(|dividend| SharedIntegerTerm::from(dividend).same_node(upper))
@@ -1056,7 +1055,7 @@ mod tests {
         ))
     }
     fn bounds(value: &IntegerTerm, ty: MachineIntegerType) -> [Proposition; 2] {
-        let (min, max) = ty.format().bounds();
+        let (min, max) = ty.bounds();
         [
             le(IntegerTerm::Constant(min), value.clone()),
             le(value.clone(), IntegerTerm::Constant(max)),
@@ -1261,7 +1260,7 @@ mod tests {
         for ty in crate::kernel::machine_integer::FORMATS {
             for op in Operation::ALL {
                 let Some((observed, exact)) = operation(ty, op) else {
-                    assert!(ty.format().bits() == 128);
+                    assert!(ty.bits() == 128);
                     continue;
                 };
                 let goal = equality(observed.clone(), exact.clone());

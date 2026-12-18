@@ -94,9 +94,18 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
 #[test]
 fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() {
     let _session = crate::kernel::VerificationSession::enter();
-    let instance = |name: String| AlgebraicType {
-        arguments: vec![AlgebraicValueType::Integer],
-        ..AlgebraicType::parameter(name)
+    let instance = |name: String| {
+        let value = AlgebraicValueType::application(name, vec![AlgebraicValueType::Integer]);
+        let variants = Arc::from([AlgebraicVariantType {
+            name: "Only".to_string(),
+            fields: vec![],
+        }]);
+        Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
+            value.clone(),
+            variants,
+        )])))
+        .resolve(&value)
+        .unwrap()
     };
     let target = instance("scaling::structural_target".into());
     let target_name = TypeParameterName::of(&target);
@@ -133,12 +142,18 @@ fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() 
 #[test]
 fn same_name_structural_lookup_charge_is_flat() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variant = |name: String| AlgebraicType {
-        variants: std::sync::Arc::from(vec![AlgebraicVariantType {
+    let variant = |name: String| {
+        let value = AlgebraicValueType::application("scaling::same_name_enum".to_string(), vec![]);
+        let variants = Arc::from([AlgebraicVariantType {
             name,
-            fields: Vec::new(),
-        }]),
-        ..AlgebraicType::parameter("scaling::same_name_enum".to_string())
+            fields: vec![],
+        }]);
+        Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
+            value.clone(),
+            variants,
+        )])))
+        .resolve(&value)
+        .unwrap()
     };
     let target = variant("Target".into());
     let mut charges = Vec::new();

@@ -549,7 +549,7 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                         if alias {
                             selected = selected.assume_condition_field(
                                 crate::kernel::StoredConditionTerm::written_machine_comparison(
-                                    if format.format().bits() == 64 {
+                                    if format.bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format
@@ -720,7 +720,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         if alias {
                             selected = selected.assume_condition_field(
                                 crate::kernel::StoredConditionTerm::written_machine_comparison(
-                                    if format.format().bits() == 64 {
+                                    if format.bits() == 64 {
                                         MachineIntegerType::Int64
                                     } else {
                                         format

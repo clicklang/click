@@ -75,8 +75,7 @@ fn rigid_parameters_are_typed_values_not_empty_datatypes() {
     assert!(x.is_well_formed());
     assert_eq!(ty.value_type(), AlgebraicValueType::Parameter("T".into()));
     assert_ne!(ty, AlgebraicType::parameter("U".into()));
-    let mut nominal = ty.clone();
-    nominal.rigid = false;
+    let nominal = AlgebraicType::fixture("T".into(), vec![], vec![].into(), ty.schemas.clone());
     assert_ne!(ty, nominal);
     assert!(
         !AlgebraicTerm {
@@ -120,19 +119,8 @@ fn maybe_int32_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Maybe".to_string(),
-        arguments: arguments.clone(),
-    };
-    AlgebraicType {
-        rigid: false,
-        name: "Maybe".to_string(),
-        arguments,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn maybe_constructor(
@@ -277,26 +265,12 @@ fn algebraic_equality_lookup_descends_constructor_fields() {
         },
         AlgebraicVariantType {
             name: "Node".into(),
-            fields: vec![AlgebraicValueType::Algebraic {
-                name: "Tree".into(),
-                arguments: vec![],
-            }],
+            fields: vec![AlgebraicValueType::application("Tree".into(), vec![])],
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let value_type = AlgebraicValueType::application("Tree".into(), vec![]);
+    let algebraic_type = AlgebraicType::test_definition(value_type, variants);
     let value = AlgebraicTerm {
         algebraic_type: algebraic_type.clone(),
         node: AlgebraicTermNode::Variable(Variable(89_030)),
@@ -1067,12 +1041,7 @@ fn pure_theorem_completion_issues_universally_closed_authority() {
                 Proposition::Implies(Box::new(requirement.clone()), Box::new(body))
             }),
         |body, var| {
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                *var,
-                Sort::ProgramInt32,
-                body,
-            )
+            crate::kernel::quantifiers::test_forall(Default::default(), *var, Sort::INT32, body)
         },
     );
     assert_eq!(authority.theorem.proposition(), &expected);
@@ -3831,7 +3800,7 @@ fn finite_forall_order_fact_needs_an_explicit_instantiation() {
     let finite_order_fact = crate::kernel::quantifiers::test_forall(
         Default::default(),
         k,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -3924,7 +3893,7 @@ fn conditional_forall_instantiates_at_same_named_variable_in_order_path() {
     let induction_hypothesis = crate::kernel::quantifiers::test_forall(
         Default::default(),
         k,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::condition_is(
                 root_condition::signed_less_than(k_bits.clone(), j.clone()),
@@ -3974,7 +3943,7 @@ fn a_binder_name_never_distinguishes_two_universals() {
         crate::kernel::quantifiers::test_forall(
             crate::kernel::BinderName::written(name),
             Variable(530),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         )
     };
@@ -4005,7 +3974,7 @@ fn forall_int32_instantiation_concludes_the_exact_substituted_body() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(Box::new(premise), Box::new(conclusion)),
     );
     let value = int32_var(Variable(501));
@@ -4045,7 +4014,7 @@ fn forall_int32_instantiation_rejects_a_premise_that_does_not_give_its_guard() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::condition_is(
                 root_condition::signed_greater_equal(bound.clone(), int32_literal(0)),
@@ -4079,11 +4048,11 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         outer,
-        Sort::ProgramInt32,
+        Sort::INT32,
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             inner,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 root_condition::int32_equal(int32_var(outer), int32_var(inner)),
                 true,
@@ -4208,7 +4177,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
     let machine = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
     );
     for argument in [
@@ -4300,7 +4269,7 @@ fn forall_integer_instantiation_supports_nested_machine_sorts_and_refuses_unsupp
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(631),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::var(binder).into(),
@@ -4458,7 +4427,7 @@ fn alpha_equivalence_rejects_free_variable_capture() {
     let left = crate::kernel::quantifiers::test_forall(
         Default::default(),
         left_binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             root_condition::int32_equal(int32_var(free), int32_literal(5)),
             true,
@@ -4467,7 +4436,7 @@ fn alpha_equivalence_rejects_free_variable_capture() {
     let right = crate::kernel::quantifiers::test_forall(
         Default::default(),
         right_binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             root_condition::int32_equal(int32_var(free), int32_literal(5)),
             true,
@@ -8175,7 +8144,7 @@ fn universal_consequents_ignore_unrelated_propositions() {
     let universal = crate::kernel::quantifiers::test_forall(
         Default::default(),
         bound,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::condition_is(
                 root_condition::signed_less_than(int32_var(bound), int32_literal(0)),
@@ -8238,7 +8207,7 @@ fn universal_instantiation_ignores_universals_of_other_shapes() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
                     root_condition::signed_less_than(int32_var(bound), int32_literal(0)),
@@ -8260,7 +8229,7 @@ fn universal_instantiation_ignores_universals_of_other_shapes() {
     let universal_goal = crate::kernel::quantifiers::test_forall(
         Default::default(),
         bound,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             root_condition::int32_equal(int32_var(bound), cell.clone()),
             true,
@@ -8357,10 +8326,10 @@ fn existential_derivation_keeps_witness_conditions_local() {
     let source = crate::kernel::quantifiers::test_exists(
         "n".into(),
         n,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::And(Box::new(positive.clone()), Box::new(exact)),
     );
-    let goal = crate::kernel::quantifiers::test_exists("n".into(), n, Sort::ProgramInt32, positive);
+    let goal = crate::kernel::quantifiers::test_exists("n".into(), n, Sort::INT32, positive);
     let Proposition::Exists {
         var, sort, body, ..
     } = &goal
@@ -8393,7 +8362,7 @@ fn existential_replay_checks_free_variables_in_the_whole_machine_witness() {
     let goal = crate::kernel::quantifiers::test_exists(
         "index".into(),
         fresh,
-        Sort::ProgramInt32,
+        Sort::INT32,
         reflexive(t::int32_var(fresh)),
     );
     let Proposition::Exists { var, .. } = &goal else {
@@ -8441,7 +8410,7 @@ fn offset_and_existential_matches_ignore_unrelated_facts() {
     let existential = crate::kernel::quantifiers::test_exists(
         String::new(),
         Variable(97_000),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             root_condition::signed_less_than(
                 int32_var(Variable(97_000)),
@@ -8466,7 +8435,7 @@ fn offset_and_existential_matches_ignore_unrelated_facts() {
                     .assume_proposition(crate::kernel::quantifiers::test_exists(
                         String::new(),
                         Variable(97_000),
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         Proposition::condition_is(
                             root_condition::int32_equal(
                                 int32_var(Variable(97_000)),
@@ -8546,7 +8515,7 @@ fn selected_universal_equality_keeps_bounds_orientation_and_branch_context() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(bounds(bound, 0)),
                 Box::new(Proposition::condition_is(

@@ -65,7 +65,7 @@ pub(super) fn constant_view(domain: Domain, term: V<'_>) -> Option<i128> {
                     M::Int8 | M::UInt8 | M::Int16 | M::UInt16 | M::Int128 | M::UInt128
                 ) =>
         {
-            crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits).to_i128()
+            crate::kernel::MachineIntegerConstant::from_term_bits(format, bits).to_i128()
         }
         Domain::Narrow(_) => None,
     }
@@ -197,7 +197,7 @@ impl DifferenceGraph {
             return None;
         }
         let mut query = Query::new(self);
-        let domains = if format.format().bits() == 32 {
+        let domains = if format.bits() == 32 {
             [Domain::Int32, Domain::UInt32]
         } else {
             [Domain::Int64, Domain::UInt64]
@@ -231,7 +231,7 @@ impl DifferenceGraph {
                 return Some(false);
             }
         }
-        if format.format().bits() == 64 {
+        if format.bits() == 64 {
             self.residues.decide_equal_views(a, b)
         } else {
             None
@@ -901,7 +901,7 @@ mod tests {
 
     /// A literal of `format`: an `int32` one for both 32-bit formats.
     fn literal(format: MachineIntegerType, value: i64) -> KernelTerm {
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             KernelTerm::int32_literal(value as u32)
         } else {
             KernelTerm::machine_word(format, u128::from(value as u64))

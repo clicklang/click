@@ -110,7 +110,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             let value = ExecutionValue::Shared(root);
             let mut facts = ExecutionFacts::new();
             let outcome = if let Some((format, word)) = value.written_machine()
-                && format.format().bits() == 128
+                && format.bits() == 128
                 && !format.accepts_wide_operand(word.written_input_view())
             {
                 ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
@@ -399,7 +399,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         ..
     } = expression
         && MachineIntegerType::from_program_type(*target_type)
-            .is_some_and(|format| format.format().bits() <= 64)
+            .is_some_and(|format| format.bits() <= 64)
         && matches!(
             integer_mode,
             IntegerCastMode::Modulo
@@ -1267,7 +1267,7 @@ fn apply_retained_machine_operator(
             value.program_type() == ProgramType::Bool
                 || value
                     .machine()
-                    .is_some_and(|(format, _)| format.format().bits() <= 64)
+                    .is_some_and(|(format, _)| format.bits() <= 64)
         }) {
         operands.map(|value| {
             value.boolean().map(|truth| {
@@ -1283,7 +1283,7 @@ fn apply_retained_machine_operator(
         .machine()
         .zip(right_word.machine())
         .and_then(|(left, right)| {
-            if left.0 == right.0 && left.0.format().bits() >= 32 {
+            if left.0 == right.0 && left.0.bits() >= 32 {
                 return None;
             }
             let (_, operands) = crate::kernel::spec::promoted_machine_operands(left, right)?;
@@ -1551,7 +1551,7 @@ fn promoted_integer_operands(
             return None;
         }
         let (format, _) = value.machine()?;
-        (format.format().bits() <= 64).then_some(format)
+        (format.bits() <= 64).then_some(format)
     };
     let (left_format, right_format) = (format(left)?, format(right)?);
     let common = crate::kernel::machine_integer::conversion::usual_arithmetic_format(
@@ -2192,7 +2192,7 @@ fn scalar_arithmetic_operand(
         matches!(
             ty,
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
-        ) || MachineIntegerType::from_program_type(ty).is_some_and(|ty| ty.format().bits() <= 64)
+        ) || MachineIntegerType::from_program_type(ty).is_some_and(|ty| ty.bits() <= 64)
     };
     let prepare_read = |[base, index]: [&ProgramExpression; 2]| {
         if let E::Variable(name) = base
@@ -2839,7 +2839,7 @@ pub(super) fn c_shift_paths(
             obligations,
             assumptions,
             |facts, obligations| {
-                if op != Op::ShiftLeft || !operands.format.format().is_signed() {
+                if op != Op::ShiftLeft || !operands.format.is_signed() {
                     return vec![ExpressionPath {
                         outcome: ExpressionOutcome::Value(operands.execution_result(op)),
                         facts,
@@ -3196,7 +3196,7 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one cell read");
             };
-            if format.format().bits() == 128 {
+            if format.bits() == 128 {
                 assert!(matches!(
                     &path.outcome,
                     ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
@@ -3304,7 +3304,7 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("one constructor projection");
             };
-            if format.format().bits() == 128 {
+            if format.bits() == 128 {
                 assert_eq!(
                     path.outcome,
                     ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
@@ -4180,7 +4180,7 @@ mod tests {
         for format in [
             Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
         ] {
-            let bits = format.format().mask();
+            let bits = format.mask();
             for (value, expected) in [
                 (
                     crate::kernel::test_terms::machine_literal_value(format, bits),
@@ -4229,7 +4229,7 @@ mod tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let x = machine_variable(format, Variable(991101));
             let literal = |bits| KernelTerm::machine_word(format, bits);
-            let mask = format.format().mask();
+            let mask = format.mask();
             let raw = |op, a: &KernelTerm, b: &KernelTerm| {
                 KernelTerm::machine_binary_shared(format, op, [a.clone(), b.clone()])
             };
@@ -5099,7 +5099,7 @@ mod tests {
                 )
             };
             let variable = |id| ProgramExpression::value(format.symbolic_value(Variable(id)));
-            let bits = format.format().bits();
+            let bits = format.bits();
             for (left, right) in [
                 (word(1 << (bits - 1)), word((1 << bits) - 1)),
                 (word(7), word(0)),
@@ -5223,7 +5223,7 @@ mod tests {
                 ExecutionValue::Shared(count.clone()),
                 crate::kernel::test_terms::int32_literal_value(1).into(),
                 ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(u128::from(
-                    format.format().bits(),
+                    format.bits(),
                 )))
                 .into(),
                 ProgramValue::uint64_literal(1).into(),
@@ -5857,7 +5857,7 @@ mod tests {
             T::UInt64,
         ];
         for source in formats {
-            let sign_bit = 1u128 << (source.format().bits() - 1);
+            let sign_bit = 1u128 << (source.bits() - 1);
             for input in [
                 source.symbolic_value(Variable(998328)),
                 crate::kernel::test_terms::machine_literal_value(source, sign_bit),
@@ -5999,7 +5999,7 @@ mod tests {
             let guard = StoredConditionTerm::variable(Variable(998325));
             let root = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
             let word = KernelTerm::boolean_cast(format, guard.kernel_operand());
-            let width = format.format().bits();
+            let width = format.bits();
             let literal_format = if width == 32 { T::Int32 } else { format };
             let comparison_format = if width == 64 {
                 T::Int64
@@ -6008,7 +6008,7 @@ mod tests {
             };
             let compare = |relation, bits| {
                 let endpoint = crate::kernel::KernelMachineLiteral::constant_term(
-                    MachineIntegerConstant::from_term_bits(literal_format.format(), bits),
+                    MachineIntegerConstant::from_term_bits(literal_format, bits),
                 );
                 Proposition::condition_is(
                     StoredConditionTerm::machine_compare(

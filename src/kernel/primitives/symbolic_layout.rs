@@ -56,9 +56,7 @@ impl AccessExtent {
     /// `sizeof(T)`, for a type Click knows only by name, and the model's
     /// width for an algebraic value it lays out itself.
     pub fn of_algebraic(algebraic_type: &super::AlgebraicType) -> Self {
-        if algebraic_type.rigid
-            && algebraic_type.arguments.is_empty()
-            && algebraic_type.variants.is_empty()
+        if algebraic_type.is_rigid()
             && let parameter = TypeParameterName::of(algebraic_type)
             && parameter.has_abstract_size()
         {
@@ -583,7 +581,6 @@ fn content_key(
     prefix_end: u32,
 ) -> String {
     let content = format!("{name}|{fields:?}|{field_types:?}|{fixed_offsets:?}|{prefix_end}");
-    let content = with_type_term_names(&content);
     // FNV-1a: fixed, so the key does not depend on the build or the process.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in content.bytes() {
@@ -591,32 +588,6 @@ fn content_key(
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
-}
-
-/// `text` with each `TypeParameterName(N)` a type's derived `Debug` writes
-/// replaced by that type's term name.
-fn with_type_term_names(text: &str) -> String {
-    const MARK: &str = "TypeParameterName(";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(MARK) {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + MARK.len()..];
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        match after[..digits].parse::<u32>() {
-            Ok(id) if after[digits..].starts_with(')') => {
-                out.push_str("type ");
-                out.push_str(TypeParameterName::from_id(id).term_name());
-                rest = &after[digits + 1..];
-            }
-            _ => {
-                out.push_str(MARK);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

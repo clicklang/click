@@ -31,12 +31,12 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
     for a in FORMATS {
         for b in FORMATS {
             let terms = |f: MachineIntegerType| {
-                let (lo, hi) = f.format().bounds();
+                let (lo, hi) = f.bounds();
                 let mut v = vec![
                     roots::int32_var(Variable(995600)),
                     opaque(f, "bits", Variable(995601)),
                 ];
-                if f.format().bits() >= 32 {
+                if f.bits() >= 32 {
                     let one = constant_word(f, &1.into()).unwrap();
                     v.push(roots::binary(f, MachineBinaryOp::Add, one.clone(), one));
                 }
@@ -110,7 +110,7 @@ fn bitwise_not_and_annotated_narrow_match_native() {
                     expected.outcome
                 );
             }
-            if format.format().bits() < 32 {
+            if format.bits() < 32 {
                 let operand = SpecExpression::value(value_of(format, term));
                 for operation in [
                     SpecExpression::BitwiseNot(Box::new(operand.clone())),

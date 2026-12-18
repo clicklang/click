@@ -7,10 +7,7 @@ use crate::kernel::test_terms::{click_call, int32_literal, int32_var, root_condi
 
 #[test]
 fn algebraic_closure_nested_constructor_registration_scales_with_selected_model() {
-    let nominal = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application("Tree".into(), vec![]);
     let ty = model_type("Tree", nominal);
     let costs = [4, 8, 16, 32].map(|depth| {
         let mut a = variable(&ty, 40);

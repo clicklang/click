@@ -25,9 +25,7 @@ pub mod tuples {
     pub fn program_kernel_type(
         components: &[crate::kernel::ProgramType],
     ) -> crate::kernel::AlgebraicType {
-        use crate::kernel::{
-            AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-        };
+        use crate::kernel::{AlgebraicSchemas, AlgebraicValueType, AlgebraicVariantType};
         let name = type_name(components.len());
         let arguments = components
             .iter()
@@ -38,19 +36,13 @@ pub mod tuples {
             fields: arguments.clone(),
         }]
         .into();
-        let nominal = AlgebraicValueType::Algebraic {
-            name: name.clone(),
-            arguments: arguments.clone(),
-        };
-        AlgebraicType {
-            rigid: false,
-            name,
-            arguments,
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(nominal, variants)],
-            ))),
-        }
+        let nominal = AlgebraicValueType::application(name, arguments);
+        std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
+            nominal.clone(),
+            variants,
+        )])))
+        .resolve(&nominal)
+        .expect("a tuple has one constructor with program fields")
     }
 }
 
@@ -92,10 +84,10 @@ pub fn primitive_instance_type(
 fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> String {
     fn argument_name(argument: &AlgebraicValueType) -> String {
         match argument {
-            AlgebraicValueType::Algebraic { name, arguments } if !arguments.is_empty() => {
-                primitive_kernel_type_name(name, arguments)
+            AlgebraicValueType::Application(app) if !app.arguments().is_empty() => {
+                primitive_kernel_type_name(app.name(), app.arguments())
             }
-            AlgebraicValueType::Algebraic { name, .. } => name.clone(),
+            AlgebraicValueType::Application(app) => app.name().to_owned(),
             AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
             AlgebraicValueType::Integer => "Integer".to_string(),
             AlgebraicValueType::Program(interface_type) => {

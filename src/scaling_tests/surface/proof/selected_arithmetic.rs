@@ -266,7 +266,7 @@ fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
             let (accepted, work) = crate::instrumentation::measure_deterministic_work(|| {
                 is_rewrite_equality(&proposition)
             });
-            assert_eq!(accepted, format.format().bits() <= 64);
+            assert_eq!(accepted, format.bits() <= 64);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             if let Some(before) = previous {
                 assert_eq!(work, before);

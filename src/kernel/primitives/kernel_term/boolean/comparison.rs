@@ -12,7 +12,7 @@ impl KernelMachineLiteral {
             return Some(a.compare(relation, b));
         }
         // Equality reads either signedness as a 64-bit word.
-        if relation == CompareRelation::Equal && format.format().bits() == 64 {
+        if relation == CompareRelation::Equal && format.bits() == 64 {
             return Some(self.signed64()? == right.signed64()?);
         }
         None
@@ -58,7 +58,7 @@ impl KernelTerm {
                 left.guard_operand(stored_format),
                 right.guard_operand(stored_format),
             ];
-        } else if format.format().bits() == 32 {
+        } else if format.bits() == 32 {
             for (argument, literal) in arguments.iter_mut().zip(literals) {
                 if let Some(value) = literal {
                     *argument = value.guard_operand(format);
@@ -94,11 +94,11 @@ impl KernelTerm {
                 return Self::boolean_literal(value);
             }
         }
-        if relation == R::Equal && format.format().bits() >= 64 {
+        if relation == R::Equal && format.bits() >= 64 {
             if crate::kernel::machine_operand_syntax_cmp(views[0], views[1]).is_eq() {
                 return Self::boolean_literal(true);
             }
-            if format.format().bits() == 64 {
+            if format.bits() == 64 {
                 for (address, other) in [(views[0], views[1]), (views[1], views[0])] {
                     if other.uint64_constant() == Some(0)
                         && let Some(pointer) = address.integer_address()
@@ -166,7 +166,7 @@ mod tests {
             MachineIntegerType::UInt16,
         ] {
             let zero = terms::machine_literal(format, 0);
-            let high_bit = terms::machine_literal(format, 1 << (format.format().bits() - 1));
+            let high_bit = terms::machine_literal(format, 1 << (format.bits() - 1));
             let compare = |left, right| {
                 StoredConditionTerm::machine_compare(
                     format,
@@ -443,10 +443,10 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let mask = format.format().mask();
-            let high = 1u128 << (format.format().bits() - 1);
+            let mask = format.mask();
+            let high = 1u128 << (format.bits() - 1);
             let word = |bits| KernelTerm::machine_word(format, bits);
-            let signed = format.format().is_signed();
+            let signed = format.is_signed();
             for (a, b, less, equal) in [
                 (0, 1, true, false),
                 (1, 1, false, true),
@@ -659,7 +659,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let one = machine_literal(format, 1);
             let var = machine_variable(format, variable);
-            let term = if format.format().bits() == 128 {
+            let term = if format.bits() == 128 {
                 var
             } else {
                 machine_binary(
@@ -684,7 +684,7 @@ mod tests {
                     && format == MachineIntegerType::Int64
                 {
                     KernelTerm::boolean_comparison_raw(format, relation, [one.clone(), one.clone()])
-                } else if relation != CompareRelation::Equal && format.format().bits() <= 64 {
+                } else if relation != CompareRelation::Equal && format.bits() <= 64 {
                     crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
                         format, relation, operands,
                     )

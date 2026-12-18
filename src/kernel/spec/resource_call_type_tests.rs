@@ -110,19 +110,10 @@ fn constructor_clause(payload: ProgramValue) -> SpecProposition {
         )],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Ref".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Ref".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Ref".into(), vec![]),
+        variants,
+    );
     let constructor = SpecAlgebraicExpression {
         algebraic_type: ty,
         node: SpecAlgebraicExpressionNode::Constructor {

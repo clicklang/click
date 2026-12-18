@@ -1063,7 +1063,7 @@ impl PureFactContext {
         // Wide tagged-address reasoning reads the original retained operands.
         if let Some(view) =
             crate::kernel::machine_integer::comparison::native_comparison_view(condition, true)
-            && view.format.format().bits() == 64
+            && view.format.bits() == 64
             && matches!(
                 view.relation,
                 crate::kernel::machine_integer::Relation::Equal
@@ -1137,7 +1137,6 @@ impl PureFactContext {
                 let normalized = read.producer_view();
                 if comparison::structural_native_comparison_view(view, true)?
                     .format
-                    .format()
                     .bits()
                     == 32
                 {
@@ -1307,7 +1306,7 @@ impl PureFactContext {
             return None;
         }
         let known = self.known_stored_condition_value(&view.stored_field());
-        if format.format().bits() == 64 {
+        if format.bits() == 64 {
             return known
                 .or_else(|| {
                     (relation == CompareRelation::Equal
@@ -1744,7 +1743,7 @@ impl PureFactContext {
                 return Some(truth);
             }
         }
-        if format.format().bits() == 64 {
+        if format.bits() == 64 {
             return None;
         }
         let signed_literal = operands.map(|operand| {
@@ -2473,7 +2472,7 @@ impl PureFactContext {
                 .each_ref()
                 .map(|operand| operand.operand_root());
             let operands = roots.map(|root| {
-                if view.format.format().bits() == 64 {
+                if view.format.bits() == 64 {
                     crate::kernel::proof::term_rewrite::TermRewrite::checking_wide_syntax(root)
                 } else {
                     self.checking_word32_shared_root(root)

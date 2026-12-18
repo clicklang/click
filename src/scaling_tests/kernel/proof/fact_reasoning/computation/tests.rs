@@ -188,10 +188,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn algebraic_constructor_payload_check_scales_with_written_fields() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Color".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Color".into(), vec![]);
     let colors: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "Red".into(),
@@ -213,7 +210,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
         let outer = &mut scrutinee.algebraic_type;
         outer.schemas =
             std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.variants.clone()),
+                (outer.value_type(), outer.shared_variants()),
                 (field_type.clone(), colors.clone()),
             ])));
         let color = outer.resolve_nested_type(&field_type).unwrap();
@@ -291,10 +288,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn nested_constructor_selection_reuses_closed_payloads() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Chain".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "End".into(),
@@ -316,7 +310,7 @@ fn nested_constructor_selection_reuses_closed_payloads() {
         let outer = &mut scrutinee.algebraic_type;
         outer.schemas =
             std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.variants.clone()),
+                (outer.value_type(), outer.shared_variants()),
                 (field_type.clone(), variants.clone()),
             ])));
         let chain = outer.resolve_nested_type(&field_type).unwrap();
@@ -471,21 +465,10 @@ fn constructor_match_computation_visits_shared_terms_once() {
             fields: vec![AlgebraicValueType::Integer],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "Boxed".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(
-                    AlgebraicValueType::Algebraic {
-                        name: "Boxed".into(),
-                        arguments: vec![],
-                    },
-                    variants,
-                )],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Boxed".into(), vec![]),
+            variants,
+        );
         let field = IntegerTerm::var(Variable(970101));
         let binder = IntegerTerm::var(Variable(970102));
         let mut left: SharedIntegerTerm = IntegerTerm::AlgebraicMatch {

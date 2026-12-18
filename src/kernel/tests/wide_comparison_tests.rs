@@ -126,10 +126,8 @@ fn wide_comparison_constants_match_full_width_ordering_oracle() {
     ] {
         let literal = |value: &BigInt| {
             ProgramExpression::value(
-                ty.constant_value(
-                    MachineIntegerConstant::from_integer(ty.format(), value).unwrap(),
-                )
-                .unwrap(),
+                ty.constant_value(MachineIntegerConstant::from_integer(ty, value).unwrap())
+                    .unwrap(),
             )
         };
         for a in &values {

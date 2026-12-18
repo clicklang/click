@@ -63,7 +63,7 @@ fn loaded_fact_of_format(
     crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::machine_integer(format),
+        Sort::ProgramInteger(format),
         Proposition::Implies(
             Box::new(Proposition::condition_is(guard, true)),
             Box::new(Proposition::condition_is(
@@ -102,7 +102,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
             unreachable!()
         };
         if change == 0 {
-            *sort = Sort::ProgramInt64;
+            *sort = Sort::INT64;
         }
         let Proposition::Implies(guard, conclusion) = body.as_mut() else {
             unreachable!()
@@ -174,7 +174,7 @@ fn loaded_quantifier_guard_matching_preserves_machine_binder_width() {
             let Proposition::ForAll { sort, .. } = &mut wrong_sort else {
                 unreachable!()
             };
-            *sort = Sort::machine_integer(if format == MachineIntegerType::UInt64 {
+            *sort = Sort::ProgramInteger(if format == MachineIntegerType::UInt64 {
                 MachineIntegerType::Int32
             } else {
                 MachineIntegerType::UInt64

@@ -63,7 +63,7 @@ pub(in crate::kernel) fn integer_root_pointer_alignment(
         return None;
     };
     let (format, masked) = observed_word_view(word)?;
-    if format.format().bits() != 64 {
+    if format.bits() != 64 {
         return None;
     }
     written_alignment(masked)
@@ -219,8 +219,8 @@ fn checked_machine_div_rem_const(
     left: u128,
     right: u128,
 ) -> Option<(u128, u128)> {
-    let left = MachineIntegerConstant::from_bits(ty.format(), left)?;
-    let right = MachineIntegerConstant::from_bits(ty.format(), right)?;
+    let left = MachineIntegerConstant::from_bits(ty, left)?;
+    let right = MachineIntegerConstant::from_bits(ty, right)?;
     let (quotient, remainder) = left.truncating_div_rem(right).ok()?;
     Some((quotient.bits(), remainder.bits()))
 }
@@ -322,10 +322,10 @@ impl MachineBinaryOp {
             Self::BitwiseAnd => left & right,
             Self::BitwiseOr => left | right,
             Self::BitwiseXor => left ^ right,
-            Self::ShiftLeft if right < u128::from(format.format().bits()) => left << right,
+            Self::ShiftLeft if right < u128::from(format.bits()) => left << right,
             _ => return None,
         };
-        Some(bits & format.format().mask())
+        Some(bits & format.mask())
     }
 
     /// Evaluate two 32-bit word patterns. Signed left-shift overflow is a
@@ -1949,7 +1949,7 @@ impl ProgramType {
     }
 
     pub(crate) fn is_integer_up_to_64_bits(self) -> bool {
-        MachineIntegerType::from_program_type(self).is_some_and(|ty| ty.format().bits() <= 64)
+        MachineIntegerType::from_program_type(self).is_some_and(|ty| ty.bits() <= 64)
     }
 
     pub fn is_bool_or_numeric_up_to_64_bits(self) -> bool {
@@ -2241,7 +2241,7 @@ pub fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable
         return word.written_variable().copied();
     }
     let (carrier, root) = numeric.written_integer_root()?;
-    if carrier.format().bits() > 64 {
+    if carrier.bits() > 64 {
         return None;
     }
     MachineOperandView::Shared(root).variable().copied()
@@ -3838,9 +3838,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
     // The comparison operates on i128. Keep rejecting unsigned formats
     // whose upper endpoint cannot be represented there.
     fn bounds(ty: MachineIntegerType) -> Option<(i128, i128)> {
-        let format = ty.format();
-        let mask = format.mask();
-        if format.is_signed() {
+        let mask = ty.mask();
+        if ty.is_signed() {
             let upper = (mask >> 1) as i128;
             Some((-upper - 1, upper))
         } else {
@@ -3855,11 +3854,10 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
         match term.narrow_widening32_operand() {
             // A 32-bit comparison reads a widened narrow value as its source
             // value, except an `int8`/`int16` value read unsigned.
-            Some((source, _)) if format.format().bits() == 32 => (format.format().is_signed()
-                || !source.format().is_signed())
-            .then(|| bounds(source))
-            .flatten(),
-            _ if format.format().bits() < 32 && format.format().bits() > 0 => bounds(format),
+            Some((source, _)) if format.bits() == 32 => (format.is_signed() || !source.is_signed())
+                .then(|| bounds(source))
+                .flatten(),
+            _ if format.bits() < 32 && format.bits() > 0 => bounds(format),
             _ => None,
         }
     }
@@ -4411,7 +4409,7 @@ mod format_range_premise_tests {
             let machine = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
             assert!(!machine.has_boxed_operand());
             let observed: SharedIntegerTerm = IntegerTerm::Machine(machine).into();
-            let (lo, hi) = narrow.unwrap_or(format).format().bounds();
+            let (lo, hi) = narrow.unwrap_or(format).bounds();
             let (lo, hi) = (i128::try_from(lo).unwrap(), i128::try_from(hi).unwrap());
             let exports = KernelTermExport::machine_export_count();
             for bound in [lo - 1, lo, 1, hi, hi + 1] {
@@ -4778,7 +4776,7 @@ mod comparison_view_reader_tests {
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]),
             KernelTerm::machine_word(format, 0),
             KernelTerm::machine_word(format, 5),
-            KernelTerm::machine_word(format, format.format().mask()),
+            KernelTerm::machine_word(format, format.mask()),
         ]
     }
 
@@ -4808,7 +4806,7 @@ mod comparison_view_reader_tests {
             ) {
                 -1
             } else {
-                format.format().mask() as i128
+                format.mask() as i128
             };
             let literals = [None, None, None, Some(0i128), Some(5), Some(high)];
             let exports = KernelTermExport::machine_export_count();

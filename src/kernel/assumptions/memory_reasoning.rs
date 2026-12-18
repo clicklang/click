@@ -4516,7 +4516,7 @@ impl PureFactContext {
         match (left.binary(), right.binary()) {
             (Some((lf, lo, [la, lb])), Some((rf, ro, [ra, rb])))
                 if lf == rf
-                    && lf.format().bits() == 32
+                    && lf.bits() == 32
                     && lo == ro
                     && matches!(
                         lo,

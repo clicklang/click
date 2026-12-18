@@ -37,7 +37,7 @@ impl CarrierWidth {
     }
 
     pub(crate) fn of_machine_type(integer_type: MachineIntegerType) -> Self {
-        Self::of_bits(integer_type.format().bits())
+        Self::of_bits(integer_type.bits())
     }
 
     /// The width of a node of `format`: [`Self::of_machine_type`].
@@ -399,7 +399,7 @@ pub(in crate::kernel) fn retained_word64_width_mismatch(
                 MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
             ) =>
             {
-                let width = if format.format().bits() == 32 {
+                let width = if format.bits() == 32 {
                     Bits32
                 } else {
                     match machine_operator_width(
@@ -724,7 +724,7 @@ fn slot_width(slot: &crate::kernel::WrittenWordSlot) -> WidthResult {
 fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
     use CarrierWidth::{Bits32, Bits64};
     if let Some((format, op, [left, right])) = operand.binary() {
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             expect_operand("32-bit operator", Bits32, left)?;
             expect_operand("32-bit operator", Bits32, right)?;
             return Ok(Some(Bits32));
@@ -754,7 +754,7 @@ fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
         return Ok(Some(width));
     }
     let (format, op, child) = operand.unary().expect("unary operator");
-    let (width, site) = if format.format().bits() == 32 {
+    let (width, site) = if format.bits() == 32 {
         (Bits32, "32-bit operator")
     } else {
         let width = machine_operator_width(
@@ -810,7 +810,7 @@ fn predicate_operand_width_mismatch(
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<WidthMismatch> {
     use CarrierWidth::{Bits32, Bits64, Bits128};
-    let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {
+    let (width, site, shift_site) = match CarrierWidth::of_bits(format.bits()) {
         Bits32 => (Bits32, "32-bit comparison", "32-bit shift overflow"),
         Bits64 => (Bits64, "64-bit comparison", "64-bit shift overflow"),
         Bits128 => (Bits128, "128-bit comparison", "128-bit shift overflow"),

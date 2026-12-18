@@ -2,8 +2,7 @@
 //! each stated once over a format (`design/machine-integers.md`, "Rules
 //! stated once over a format").
 //!
-//! A format is a width and a signedness, named by `MachineIntegerType`
-//! (`MachineIntegerType::format`). Every rule here takes the format as a
+//! A format is a width and a signedness, named by `MachineIntegerType`. Every rule here takes the format as a
 //! parameter, and no caller lists the widths a rule supports:
 //!
 //! - [`comparison`]: exact comparison. `to_integer(a) R to_integer(b)`

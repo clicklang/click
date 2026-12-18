@@ -72,8 +72,8 @@ impl Domain {
             Domain::UInt64 => (0, i128::from(u64::MAX)),
             Domain::UInt32 => (0, i128::from(u32::MAX)),
             Domain::Narrow(format) => {
-                let bits = format.format().bits();
-                if format.format().is_signed() {
+                let bits = format.bits();
+                if format.is_signed() {
                     (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
                 } else {
                     (0, (1 << bits) - 1)
@@ -255,7 +255,7 @@ impl DifferenceGraph {
         let comparison = if let Some((format, relation, operands)) = producer.comparison() {
             // Use the same endpoints as decide_comparison_operands. An
             // observation can change the spelling of a read or pointer tag.
-            if format.format().bits() >= 32 {
+            if format.bits() >= 32 {
                 let (relation, operands) = directed_machine_comparison(relation, operands, value);
                 self.assume_comparison_operands(format, relation, operands);
                 return;
@@ -265,7 +265,7 @@ impl DifferenceGraph {
             native_comparison_view(producer, value)
         };
         if let Some(view) = comparison {
-            if view.format.format().bits() < 32
+            if view.format.bits() < 32
                 && view.relation == Relation::Equal
                 && self.alias_equality_views(
                     view.format,
@@ -333,7 +333,7 @@ impl DifferenceGraph {
         match relation {
             Relation::NotEqual => self.exclude_views(format, a, b),
             Relation::Equal => {
-                if format.format().bits() == 64 {
+                if format.bits() == 64 {
                     self.residues.assume_equal_views(a, b);
                 }
                 if self.alias_equality_views(format, a, b) {
@@ -1106,7 +1106,7 @@ impl DifferenceGraph {
         relation: CompareRelation,
         operands: [V<'_>; 2],
     ) -> Option<bool> {
-        if format.format().bits() < 32 {
+        if format.bits() < 32 {
             let condition =
                 crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format, relation, operands,
@@ -1154,9 +1154,9 @@ impl ContextDifferenceGraph {
             let eligible = if let Some((format, operation, operands)) = view.overflow() {
                 GraphOverflow::new(format, operation, operands).is_some()
             } else if let Some((format, _, _)) = view.comparison() {
-                order_domain(format).is_some() || format.format().bits() < 32
+                order_domain(format).is_some() || format.bits() < 32
             } else if let Some(view) = native_comparison_view(view, value) {
-                order_domain(view.format).is_some() || view.format.format().bits() < 32
+                order_domain(view.format).is_some() || view.format.bits() < 32
             } else {
                 !view.is_integer_comparison()
                     && condition

@@ -135,7 +135,7 @@ pub(super) fn apply_values(
     ) {
         return shifts::apply(operator, (a, left), (b, right));
     }
-    if a.format().bits() == 128 || b.format().bits() == 128 {
+    if a.bits() == 128 || b.bits() == 128 {
         return wide::apply(operator, a, left.into(), b, right.into(), budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
@@ -362,15 +362,15 @@ pub(super) fn apply(
                 domain.push(Proposition::condition_is(condition, false));
             }
         };
-        if format.format().is_signed() {
+        if format.is_signed() {
             require_false(compare(right_view, CompareRelation::LessThan, 0));
         }
         require_false(compare(
             right_view,
             CompareRelation::GreaterEqual,
-            u64::from(format.format().bits()),
+            u64::from(format.bits()),
         ));
-        if op == MachineBinaryOp::ShiftLeft && format.format().is_signed() {
+        if op == MachineBinaryOp::ShiftLeft && format.is_signed() {
             require_false(compare(left_view, CompareRelation::LessThan, 0));
             domain.push(Proposition::condition_is(
                 StoredConditionTerm::signed_shift_result_fits_views(
@@ -391,12 +391,12 @@ pub(super) fn apply(
                 false,
             ));
         }
-        if format.format().is_signed() {
+        if format.is_signed() {
             domain.push(Proposition::signed_division_exclusion_views(
                 format, left_view, right_view,
             ));
         }
-    } else if format.format().is_signed() {
+    } else if format.is_signed() {
         domain.push(Proposition::signed_arithmetic_domain_views(
             format, op, left_view, right_view,
         ));
@@ -423,7 +423,7 @@ fn logical_binary(
     right: KernelTerm,
 ) -> KernelTerm {
     let count_format = MachineOperandView::Shared(&right).binary_right_format(op, format);
-    let right_format = if op.is_shift() && count_format.format().bits() == format.format().bits() {
+    let right_format = if op.is_shift() && count_format.bits() == format.bits() {
         // The checked word operator normalizes 32-bit literals and supplies
         // the carrier for untyped words. A cast or compound count keeps the
         // format of its own written operation.
@@ -436,7 +436,7 @@ fn logical_binary(
             KernelTermNode::MemoryLoad { kind, .. } => {
                 kind.written_integer_format().unwrap_or(count_format)
             }
-            KernelTermNode::MachineLiteral(literal) if format.format().bits() != 32 => {
+            KernelTermNode::MachineLiteral(literal) if format.bits() != 32 => {
                 literal.written_bits().0
             }
             _ => format,
@@ -458,7 +458,7 @@ fn logical_binary_with_right_format(
         return folded;
     }
     let operand = |carrier: MachineIntegerType, root: KernelTerm| {
-        if carrier.format().bits() == 32
+        if carrier.bits() == 32
             && let KernelTermNode::MachineLiteral(literal) = root.node()
             && let Some(bits) = literal.word32()
         {
@@ -496,7 +496,7 @@ mod tests {
 
     /// The literal `value` of `format`, when the format holds it.
     fn constant_word(format: MachineIntegerType, value: &num_bigint::BigInt) -> Option<KernelTerm> {
-        let constant = crate::kernel::MachineIntegerConstant::from_integer(format.format(), value)?;
+        let constant = crate::kernel::MachineIntegerConstant::from_integer(format, value)?;
         Some(KernelTerm::machine_word(format, constant.bits()))
     }
 
@@ -584,14 +584,14 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS_32_64 {
             let constant = |n: i64| {
                 constant_word(format, &n.into()).unwrap_or_else(|| {
-                    if format.format().bits() == 32 {
+                    if format.bits() == 32 {
                         roots::int32_literal(n as u32)
                     } else {
                         roots::uint64_literal(n as u64)
                     }
                 })
             };
-            let min = if format.format().bits() == 32 {
+            let min = if format.bits() == 32 {
                 i32::MIN as i64
             } else {
                 i64::MIN
@@ -661,7 +661,7 @@ mod tests {
                 for (left, count) in [
                     (constant(1), constant(0)),
                     (constant(1), constant(1)),
-                    (constant(1), constant(u64::from(format.format().bits()))),
+                    (constant(1), constant(u64::from(format.bits()))),
                     (roots::int32_var(Variable(991902)), constant(1)),
                     (constant(1), roots::int32_var(Variable(991903))),
                     (

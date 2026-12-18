@@ -21,7 +21,7 @@ pub(super) fn raise_match(
             bound_variables,
         )?;
         let arms = raise_arms(
-            &ty.name,
+            ty.name(),
             matched
                 .arms
                 .iter()
@@ -280,10 +280,7 @@ mod tests {
                 )),
             ),
             (
-                AlgebraicValueType::Algebraic {
-                    name: "Payload".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Payload".into(), vec![]),
                 PureFunctionArgument::from(ProgramValue::Parameter(Box::new(algebraic.clone()))),
             ),
             (
@@ -320,10 +317,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::Variable(variable).into()),
             ),
             (
-                AlgebraicValueType::Algebraic {
-                    name: "Payload".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Payload".into(), vec![]),
                 PureFunctionArgument::algebraic(algebraic),
             ),
         ] {

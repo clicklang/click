@@ -173,17 +173,17 @@ fn machine_operand(format: MachineIntegerType, input: StoredMachineTerm) -> Stor
     }
     let view = input.operand_view();
     let root = if let Some(word) = view.written_word32_bits()
-        && (format.format().bits() < 32 || format == MachineIntegerType::UInt32)
+        && (format.bits() < 32 || format == MachineIntegerType::UInt32)
     {
         debug_assert!(
-            format.format().bits() == 32 || {
+            format.bits() == 32 || {
                 let word = constant_u32(word);
                 let value = MachineIntegerConstant::from_term_bits(
-                    format.format(),
-                    u128::from(word) & format.format().mask(),
+                    format,
+                    u128::from(word) & format.mask(),
                 );
                 value.to_i128()
-                    == Some(if format.format().is_signed() {
+                    == Some(if format.is_signed() {
                         i128::from(word as i32)
                     } else {
                         i128::from(word)
@@ -191,7 +191,7 @@ fn machine_operand(format: MachineIntegerType, input: StoredMachineTerm) -> Stor
             },
             "{word:#x} is not the word of a {format:?} value",
         );
-        KernelTerm::written_machine_literal(format, word & format.format().mask())
+        KernelTerm::written_machine_literal(format, word & format.mask())
     } else if let Some(root) = input.root()
         && let KernelTermNode::Variable(variable) = root.node()
     {
@@ -254,7 +254,7 @@ pub fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Prop
         return program_bool_cast_range_facts(native);
     }
     let (format, _) = value.written_machine()?;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
     bool_cast_range_facts(value.shared()?)
@@ -281,7 +281,7 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         ));
     }
     let (format, word) = numeric.written_integer_operand()?;
-    if format.format().bits() > 64 {
+    if format.bits() > 64 {
         return None;
     }
     let (destination, guard) = word.boolean_conversion()?;
@@ -293,7 +293,7 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
     let KernelTermNode::BoolCast { destination, .. } = cast.node() else {
         return None;
     };
-    let width = destination.format().bits();
+    let width = destination.bits();
     let literal_format = match width {
         8 | 16 | 64 => *destination,
         _ => T::Int32,
@@ -2540,7 +2540,7 @@ pub fn program_expression_has_bool_type(
             };
             value_type
                 .algebraic_type()
-                .variants
+                .variants()
                 .iter()
                 .find(|declared| declared.name == *variant)
                 .and_then(|declared| declared.fields.get(*index))
@@ -8364,7 +8364,7 @@ fn universally_close_pure_implication(
         });
     let binders = variables
         .into_iter()
-        .map(|var| (Default::default(), var, Sort::ProgramInt32))
+        .map(|var| (Default::default(), var, Sort::INT32))
         .collect::<Vec<_>>();
     let proposition = crate::kernel::quantifiers::close_foralls(&binders, &implication)?;
     Some(VerifiedPureTheorem {

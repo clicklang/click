@@ -124,8 +124,9 @@ normalization: `definedness_of_integer_bound` did not, and broke
 ### One format, one meaning
 
 A machine integer *format* is a width (8, 16, 32, 64, 128) and a signedness.
-`MachineIntegerFormat` becomes the one descriptor. `MachineIntegerType`
-becomes a name for a format, and `LoadKind` names a format plus a byte count
+[Kernel types](kernel-types.md) implements the one descriptor as
+`MachineIntegerType`. The old `MachineIntegerFormat` record has the same
+ten cases and has been retired. `LoadKind` names a format plus a byte count
 (floats get their own kind). `CarrierWidth` and `SignedDefinedWidth` are
 derived from the format. `IntegerRangeFoldIndex` takes any format.
 

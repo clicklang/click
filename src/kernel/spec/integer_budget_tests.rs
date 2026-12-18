@@ -293,7 +293,7 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
     };
     let Proposition::ForAll {
         var: bound_item,
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body,
         ..
     } = *body
@@ -361,7 +361,7 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
         item_body.as_ref(),
         Proposition::ForAll {
             var,
-            sort: Sort::ProgramInt32,
+            sort: Sort::INT32,
             ..
         } if var.is_bound()
     ));
@@ -381,7 +381,7 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
             .unwrap();
     let Proposition::ForAll {
         var,
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         ..
     } = wrapped
     else {
@@ -701,7 +701,7 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
     assert_eq!(checked.len(), 1);
     assert!(checked[0].obligations.iter().any(|obligation| {
         matches!(obligation.proposition(), Proposition::ForAll {
-                var, sort: Sort::ProgramInt32, body,
+                var, sort: Sort::INT32, body,
 .. } if var.is_bound() && matches!(body.as_ref(), Proposition::Implies(_, _)))
     }));
 }

@@ -1326,8 +1326,7 @@ mod tests {
         ] {
             let value = format
                 .constant_value(
-                    crate::kernel::MachineIntegerConstant::from_bits(format.format(), 1u128 << 127)
-                        .unwrap(),
+                    crate::kernel::MachineIntegerConstant::from_bits(format, 1u128 << 127).unwrap(),
                 )
                 .unwrap();
             check_indexed_preservation(kind, format, 16, value);
@@ -1425,7 +1424,7 @@ mod tests {
             typed_reads::record_at(&state.program_point(), &slot, &value);
             let (actual, root) = value.written_integer_root().unwrap();
             if load_kind == LoadKind::Bits64 {
-                assert_eq!(actual.format().bits(), 64);
+                assert_eq!(actual.bits(), 64);
             } else {
                 assert_eq!(actual, format);
             }

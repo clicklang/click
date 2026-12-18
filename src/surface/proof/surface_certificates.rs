@@ -351,7 +351,7 @@ pub(super) fn plan_explicit_forall_instantiation(
         else {
             continue;
         };
-        if *sort != Sort::ProgramInt32 {
+        if *sort != Sort::INT32 {
             continue;
         }
         let other_kernels = premise_pairs
@@ -421,7 +421,7 @@ pub(super) fn plan_explicit_forall_instantiation_transport(
         let Proposition::ForAll { sort, .. } = kernel else {
             continue;
         };
-        if *sort != Sort::ProgramInt32 {
+        if *sort != Sort::INT32 {
             continue;
         }
         let discharge_kernels = premise_pairs
@@ -484,7 +484,7 @@ fn plan_explicit_universal_conclusion_discharge(
 ) -> Option<UniversalConclusionPlan> {
     let Proposition::ForAll {
         var: premise_var,
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body: premise_body,
         ..
     } = premise_kernel
@@ -621,7 +621,7 @@ pub(super) fn plan_explicit_forall_goal_from_premises(
 ) -> Option<UniversalConclusionPlan> {
     let Proposition::ForAll {
         var: goal_var,
-        sort: sort @ Sort::ProgramInt32,
+        sort: sort @ Sort::INT32,
         body: goal_body,
         ..
     } = goal

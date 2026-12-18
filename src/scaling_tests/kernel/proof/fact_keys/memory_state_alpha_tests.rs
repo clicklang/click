@@ -210,14 +210,8 @@ fn narrow_machine_comparison_alpha_keys_read_operand_roots_without_export() {
 /// work does not grow with the state's unrelated cells.
 #[test]
 fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
-    use crate::kernel::{AlgebraicSchemas, AlgebraicType, SharedPureApplication};
-    let algebraic_type = AlgebraicType {
-        rigid: true,
-        name: "SliceIter<uint8>".into(),
-        arguments: vec![],
-        variants: std::sync::Arc::new([]),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::new())),
-    };
+    use crate::kernel::{AlgebraicType, SharedPureApplication};
+    let algebraic_type = AlgebraicType::parameter("SliceIter<uint8>".into());
     let fold = |memory: &SharedMemory| {
         let read = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),

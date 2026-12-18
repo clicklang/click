@@ -342,7 +342,7 @@ impl MemoryStateLabels {
             let numeric = value.retained().numeric_value();
             let float = numeric.value().float();
             let word = match numeric.value().written_machine() {
-                Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+                Some((format, word)) if format.bits() <= 64 => word.written_input_view(),
                 Some(_) => continue,
                 None if let Some(float) = float => float_label_operand(float),
                 None => match stored_bool_operand(&numeric) {
@@ -2429,9 +2429,16 @@ impl Renderer<'_> {
 
     fn sort(&mut self, sort: &Sort) {
         match sort {
+            // Preserve the established low-level trace spelling.
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::Int32) => {
+                self.push("ProgramInt32")
+            }
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::Int64) => {
+                self.push("ProgramInt64")
+            }
             Sort::Algebraic(ty) => {
-                self.push(&ty.name);
-                self.algebraic_type_arguments(&ty.arguments);
+                self.push(ty.name());
+                self.algebraic_type_arguments(ty.arguments());
             }
             _ => self.fmt(format_args!("{sort:?}")),
         }
@@ -2466,9 +2473,9 @@ impl Renderer<'_> {
             }
             AlgebraicValueType::Program(ty) => self.fmt(format_args!("{ty:?}")),
             AlgebraicValueType::Integer => self.push("Integer"),
-            AlgebraicValueType::Algebraic { name, arguments } => {
-                self.push(name);
-                self.algebraic_type_arguments(arguments);
+            AlgebraicValueType::Application(app) => {
+                self.push(app.name());
+                self.algebraic_type_arguments(app.arguments());
             }
         }
         self.depth -= 1;
@@ -2547,7 +2554,7 @@ impl Renderer<'_> {
                         .current_algebraic_field_name(*variable, term)
                         .unwrap_or_else(|| self.variable_name(*variable, "value"))
                 };
-                self.fmt(format_args!("{name}:{}", term.algebraic_type.name))
+                self.fmt(format_args!("{name}:{}", term.algebraic_type.name()))
             }
             AlgebraicTermNode::MemoryLoad {
                 point: memory,
@@ -2556,7 +2563,7 @@ impl Renderer<'_> {
                 &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
             )),
             AlgebraicTermNode::Constructor { variant, fields } => {
-                self.fmt(format_args!("{}::{variant}", term.algebraic_type.name));
+                self.fmt(format_args!("{}::{variant}", term.algebraic_type.name()));
                 if !fields.is_empty() {
                     self.push("(");
                     for (index, field) in fields.iter().enumerate() {
@@ -3412,10 +3419,9 @@ impl Renderer<'_> {
                 self.fmt(format_args!("{bits}"));
             }
             WrittenMachineLeaf::Literal(format, bits) => {
-                let value =
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits);
-                let width = format.format().bits();
-                if format.format().is_signed() {
+                let value = crate::kernel::MachineIntegerConstant::from_term_bits(format, bits);
+                let width = format.bits();
+                if format.is_signed() {
                     self.fmt(format_args!(
                         "{}i{width}",
                         value.to_i128().expect("signed literal")
@@ -4636,9 +4642,16 @@ mod tests {
 
     #[test]
     fn existential_algebraic_sort_omits_constructor_schema() {
-        let mut path = crate::kernel::AlgebraicType::parameter("Path".into());
-        path.rigid = false;
-        path.arguments = vec![AlgebraicValueType::Integer];
+        let path = crate::kernel::AlgebraicType::single(
+            "Path".into(),
+            vec![AlgebraicValueType::Integer],
+            vec![crate::kernel::AlgebraicVariantType {
+                name: "Empty".into(),
+                fields: vec![],
+            }]
+            .into(),
+        )
+        .unwrap();
         let proposition = crate::kernel::quantifiers::test_exists(
             "path".into(),
             Variable(7),

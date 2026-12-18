@@ -48,7 +48,7 @@ impl TermRewrite<'_> {
                     format,
                     operator,
                     arguments,
-                } if format.format().bits() == 64 => binary_read(
+                } if format.bits() == 64 => binary_read(
                     *format,
                     *operator,
                     get(&arguments[0]).unwrap(),
@@ -58,7 +58,7 @@ impl TermRewrite<'_> {
                     format,
                     operator,
                     operand,
-                } if format.format().bits() == 64 => {
+                } if format.bits() == 64 => {
                     let operand = get(operand).unwrap();
                     if let Some(bits) = operand
                         .machine_literal()

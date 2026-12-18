@@ -619,12 +619,12 @@ pub(super) fn algebraic_match_covers_each_variant_once(
     scrutinee: &SpecAlgebraicExpression,
     arms: &[SpecAlgebraicResultMatchArm],
 ) -> bool {
-    if arms.len() != scrutinee.algebraic_type.variants.len() {
+    if arms.len() != scrutinee.algebraic_type.variants().len() {
         return false;
     }
     let variants = scrutinee
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| (variant.name.as_str(), variant.fields.len()))
         .collect::<BTreeMap<_, _>>();
@@ -758,13 +758,13 @@ pub(super) fn spec_expression_constant(expression: &SpecExpression) -> Option<u3
         return None;
     };
     if let Some((format, word)) = value.value().written_machine() {
-        return (format.format().bits() <= 64)
+        return (format.bits() <= 64)
             .then(|| word.word32_constant())
             .flatten();
     }
     let value = value.old_form().numeric_value();
     if let Some((format, word)) = value.written_integer_operand() {
-        return (format.format().bits() <= 64)
+        return (format.bits() <= 64)
             .then(|| word.word32_constant())
             .flatten();
     }

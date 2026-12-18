@@ -55,7 +55,7 @@ impl Residue {
         }
         // Narrow native constructors fold literals only, unlike the word
         // comparison constructor (which also cancels x - x).
-        let root = if preserve_observation || format.format().bits() < 32 {
+        let root = if preserve_observation || format.bits() < 32 {
             KernelTerm::machine_binary_shared(format, operator, [left, right])
         } else if format == MachineIntegerType::UInt64 && op == Operation::Subtract && left == right
         {
@@ -108,7 +108,7 @@ pub(crate) fn wrapped_equality_at(
     let [left, right] = equality_operands(condition, value)?;
     // The operations reduce modulo their format's width; a 128-bit format
     // has none.
-    let width = modulus.format().bits();
+    let width = modulus.bits();
     if representation::word_bits(modulus) != Some(width) {
         return None;
     }
@@ -158,9 +158,9 @@ impl ResidueProjection {
     }
 
     fn constant(&self, constant: &BigInt) -> Option<Residue> {
-        let modulo = BigInt::from(1) << self.modulus.format().bits();
+        let modulo = BigInt::from(1) << self.modulus.bits();
         let residue = ((constant % &modulo) + &modulo) % &modulo;
-        let constant = MachineIntegerConstant::from_integer(self.modulus.format(), &residue)?;
+        let constant = MachineIntegerConstant::from_integer(self.modulus, &residue)?;
         Some(Residue(KernelTerm::machine_word(
             self.modulus,
             constant.bits(),
@@ -175,9 +175,7 @@ impl ResidueProjection {
         }
         let modulus = self.modulus;
         Some(match term.node() {
-            IntegerNode::Machine(machine)
-                if machine.ty().format().bits() == modulus.format().bits() =>
-            {
+            IntegerNode::Machine(machine) if machine.ty().bits() == modulus.bits() => {
                 self.observed = true;
                 let root = machine.producer();
                 if self.preserve_observation {
@@ -222,7 +220,7 @@ pub(crate) fn has_word_equality_projection(condition: BooleanOperandView<'_>, va
             return false;
         }
         match term.node() {
-            IntegerNode::Machine(machine) if machine.ty().format().bits() == 32 => observed = true,
+            IntegerNode::Machine(machine) if machine.ty().bits() == 32 => observed = true,
             IntegerNode::Constant(_) => {}
             IntegerNode::Negate(inner) => pending.push(inner),
             _ => {
@@ -293,10 +291,7 @@ mod tests {
                 (Operation::Multiply, MachineBinaryOp::Multiply),
             ] {
                 for (right, operand) in [
-                    (
-                        IntegerTerm::constant_i64(-3),
-                        literal(ty.format().mask() - 2),
-                    ),
+                    (IntegerTerm::constant_i64(-3), literal(ty.mask() - 2)),
                     (observe(half.clone()), half.clone()),
                     (observe(a.clone()), a.clone()),
                     {
@@ -335,14 +330,14 @@ mod tests {
                         for reversed in [false, true] {
                             for n in [-1, 1] {
                                 let other = IntegerTerm::constant_i64(n);
-                                let bits = literal(if n < 0 { ty.format().mask() } else { 1 });
+                                let bits = literal(if n < 0 { ty.mask() } else { 1 });
                                 let (left, right, roots) = if reversed {
                                     (other, expression.clone(), [&bits, &result])
                                 } else {
                                     (expression.clone(), other, [&result, &bits])
                                 };
-                                let refused = cancels
-                                    || (ty.format().is_signed() && (negative_constant || n < 0));
+                                let refused =
+                                    cancels || (ty.is_signed() && (negative_constant || n < 0));
                                 let expected = (!refused).then(|| {
                                     comparison::condition_for_operand_views(
                                         ty,

@@ -396,7 +396,7 @@ impl PureFactContext {
         use MachineOperandView as V;
         let sum_format = |v: V<'_>| {
             v.binary()
-                .and_then(|(ty, op, _)| (ty.format().bits() == 32 && op == Op::Add).then_some(ty))
+                .and_then(|(ty, op, _)| (ty.bits() == 32 && op == Op::Add).then_some(ty))
         };
         let format = match (sum_format(left), sum_format(right)) {
             (Some(a), Some(b)) if a != b => return false,
@@ -1987,7 +1987,7 @@ impl PureFactContext {
         let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
             condition.into(),
         )?;
-        if view.format.format().bits() != 64 || view.relation != CompareRelation::Equal {
+        if view.format.bits() != 64 || view.relation != CompareRelation::Equal {
             return None;
         }
         let [left, right] = view
@@ -2132,7 +2132,7 @@ impl PureFactContext {
     ) -> Option<bool> {
         use crate::kernel::machine_integer::{Relation, comparison::native_comparison_view};
         let view = native_comparison_view(condition.into(), true)?;
-        if view.format.format().bits() != 64
+        if view.format.bits() != 64
             || !matches!(view.relation, Relation::Equal | Relation::NotEqual)
         {
             return None;

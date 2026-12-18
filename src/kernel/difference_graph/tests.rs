@@ -1992,7 +1992,7 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
         let x = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993231));
         let root =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, [x.clone(), x]);
-        let seven = if format.format().bits() == 32 {
+        let seven = if format.bits() == 32 {
             KernelTerm::int32_literal(7)
         } else {
             KernelTerm::machine_word(format, 7)
@@ -2124,7 +2124,7 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
         let x = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993261));
         let root =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, [x.clone(), x]);
-        let five = if format.format().bits() == 32 {
+        let five = if format.bits() == 32 {
             KernelTerm::int32_literal(5)
         } else {
             KernelTerm::machine_word(format, 5)

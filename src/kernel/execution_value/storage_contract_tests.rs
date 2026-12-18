@@ -713,7 +713,7 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
 
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let literal = crate::kernel::MachineIntegerConstant::from_bits(format.format(), 19).unwrap();
+    let literal = crate::kernel::MachineIntegerConstant::from_bits(format, 19).unwrap();
     for (word, expected) in [
         (int32_literal(19), None),
         (uint64_literal(19), Some(literal)),

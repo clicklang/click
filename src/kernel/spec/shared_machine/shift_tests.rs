@@ -84,7 +84,7 @@ fn check_shift_parity(rust: bool) {
                     counts.push(word);
                 }
             }
-            let (low, high) = a.format().bounds();
+            let (low, high) = a.bounds();
             let mut operands = vec![
                 roots::machine_variable(a, Variable(995473)),
                 opaque(a, "shift_value", Variable(995474)),
@@ -241,7 +241,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             assert_eq!(native_results(paths), evaluate(&expression, true));
             let value = value_of(format, roots::machine_variable(format, Variable(995491))).into();
             let count = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(u64::from(
-                format.format().bits(),
+                format.bits(),
             )))
             .into();
             let result = shifts::rust(op, &value, &count).unwrap();
@@ -310,9 +310,9 @@ fn literal_operations_keep_signed_refusals_and_independent_count_widths() {
     use MachineIntegerType::*;
     let _session = VerificationSession::enter();
     for format in [Int32, UInt32, Int64, UInt64] {
-        let width = u128::from(format.format().bits());
+        let width = u128::from(format.bits());
         let high = 1u128 << (width - 1);
-        let mask = format.format().mask();
+        let mask = format.mask();
         let signed = matches!(format, Int32 | Int64);
         let literal = |bits| KernelTerm::machine_word(format, bits);
         let exports = KernelTermExport::machine_export_count();
@@ -376,7 +376,7 @@ fn shifts_keep_the_literal_count_root_when_its_width_has_no_word_evaluation() {
     for format in [Int32, UInt32, Int64, UInt64] {
         let left = KernelTerm::machine_word(format, 7);
         for count_format in [Int8, UInt16, UInt128] {
-            for bits in [1, count_format.format().mask()] {
+            for bits in [1, count_format.mask()] {
                 let count = KernelTerm::machine_word(count_format, bits);
                 for operator in [MachineBinaryOp::ShiftLeft, MachineBinaryOp::ShiftRight] {
                     let exports = KernelTermExport::machine_export_count();

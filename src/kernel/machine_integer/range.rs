@@ -27,7 +27,7 @@ pub(crate) fn format_range(ty: MachineIntegerType) -> &'static FormatRange {
     let table = TABLE.get_or_init(|| {
         crate::instrumentation::without_charging(|| {
             super::FORMATS.map(|format| {
-                let (minimum, maximum) = format.format().bounds();
+                let (minimum, maximum) = format.bounds();
                 FormatRange {
                     minimum_term: IntegerTerm::constant(minimum.clone()).into(),
                     maximum_term: IntegerTerm::constant(maximum.clone()).into(),

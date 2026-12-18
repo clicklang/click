@@ -1437,7 +1437,7 @@ theorem add3_adds_four() {
         let guarded = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(1),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(Box::new(atom.clone()), Box::new(atom.clone())),
         );
         assert_eq!(kind(&atom), "condition:Compare(int32 ==)");

@@ -43,7 +43,7 @@ fn call_domain(
     defined: bool,
 ) -> Vec<ProofObligation> {
     use MachineBinaryOp::*;
-    let signed = format.format().is_signed();
+    let signed = format.is_signed();
     let domain = if matches!(op, Divide | Remainder) {
         let differs = |operand: &KernelTerm, bits| {
             Proposition::condition_is(
@@ -62,8 +62,8 @@ fn call_domain(
         // A literal numerator of one cannot overflow on division by -1.
         let representable = (signed && left != &roots::int32_literal(1)).then(|| {
             Proposition::Or(
-                Box::new(differs(left, 1u128 << (format.format().bits() - 1))),
-                Box::new(differs(right, format.format().mask())),
+                Box::new(differs(left, 1u128 << (format.bits() - 1))),
+                Box::new(differs(right, format.mask())),
             )
         });
         match (nonzero, representable) {
@@ -226,13 +226,13 @@ fn common_call_root_readings_keep_wide_refusals_and_borrow_arguments() {
         assert_eq!(MachineOperandView::Shared(&root).root_width(), None);
         assert_eq!(
             MachineOperandView::Shared(&root).accepts_cast_operand(format),
-            format.format().bits() != 128
+            format.bits() != 128
         );
         assert_eq!(
             MachineOperandView::Shared(&root).observe(format).is_some(),
-            format.format().bits() != 128
+            format.bits() != 128
         );
-        if format.format().bits() == 128 {
+        if format.bits() == 128 {
             assert!(cast(&root.clone().into(), ProgramType::Int32).is_none());
             let mut execution = ExecutionBudget::new();
             let budget = SpecEvaluation::logical(&mut execution);
@@ -804,7 +804,7 @@ fn actual_call_results_keep_deferred_bindings_and_wide_cast_refusals() {
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(produced_paths(&bound, false), produced_paths(&call, false));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        if format.format().bits() == 128 {
+        if format.bits() == 128 {
             for target in [
                 ProgramType::Int128,
                 ProgramType::UInt128,
@@ -964,7 +964,7 @@ fn actual_call_comparisons_preserve_operand_order_and_polarity() {
             }
             // These four comparisons each carry one zero-argument call.
             // A wide predicate can materialize that leaf during fact comparison.
-            let budget = if format.format().bits() == 64 { 4 } else { 0 };
+            let budget = if format.bits() == 64 { 4 } else { 0 };
             assert!(
                 KernelTermExport::machine_export_count() - exports <= budget,
                 "{format:?} {op:?}"

@@ -783,13 +783,12 @@ impl Printer<'_> {
     fn sort(&self, sort: &Sort) -> String {
         match sort {
             Sort::Condition => "bool".into(),
-            Sort::Bitvector32 | Sort::ProgramInt32 => "int32".into(),
-            Sort::ProgramInt64 => "int64".into(),
+            Sort::Bitvector32 => "int32".into(),
             Sort::Integer => "Integer".into(),
             Sort::ProgramInteger(ty) => ty.name().into(),
             Sort::ProgramObjectPointer(_, class) => format!("{}*", class.spelling()),
             Sort::ProgramPointer(ty) => crate::kernel::program_type_spelling(*ty).into(),
-            Sort::Algebraic(ty) => algebraic_type_spelling(&ty.name, &ty.arguments),
+            Sort::Algebraic(ty) => algebraic_type_spelling(ty.name(), ty.arguments()),
         }
     }
 
@@ -1769,7 +1768,7 @@ impl Printer<'_> {
             }
             let ty = &constructor.algebraic_type;
             let variant = &constructor.variant;
-            if ty.name.len() + variant.len() > 256 {
+            if ty.name().len() + variant.len() > 256 {
                 return None;
             }
             let mut fields = Vec::new();
@@ -2089,18 +2088,13 @@ impl Printer<'_> {
                 self.constant(bits as u32, Some(Hint::Unsigned32))
             }
             WrittenMachineLeaf::Literal(format, bits) => {
-                let value =
-                    crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits)
-                        .to_integer();
-                let width = format.format().bits();
+                let value = crate::kernel::MachineIntegerConstant::from_term_bits(format, bits)
+                    .to_integer();
+                let width = format.bits();
                 if width < 32 {
                     Some(atom(value.to_string()))
                 } else {
-                    let sign = if format.format().is_signed() {
-                        'i'
-                    } else {
-                        'u'
-                    };
+                    let sign = if format.is_signed() { 'i' } else { 'u' };
                     Some(atom(format!("{value}{sign}{width}")))
                 }
             }
@@ -3504,7 +3498,7 @@ impl Printer<'_> {
         let WrittenMachineLeaf::Literal(format, bits) = leaf else {
             return self.machine_leaf(leaf, Hint::of_machine(carrier), depth);
         };
-        let format = if format.format().bits() == 32 {
+        let format = if format.bits() == 32 {
             match carrier {
                 M::Int64 | M::UInt64 | M::Int128 | M::UInt128 => M::Int32,
                 other => other,
@@ -3515,7 +3509,7 @@ impl Printer<'_> {
         if !self.source_mode() && format == M::Int32 && carrier == M::Int32 {
             return Some(atom((bits as u32 as i32).to_string()));
         }
-        let literal = WrittenMachineLeaf::Literal(format, bits & format.format().mask());
+        let literal = WrittenMachineLeaf::Literal(format, bits & format.mask());
         let spelling = self.machine_leaf(literal, Hint::of_machine(carrier), depth)?;
         Some(match carrier {
             M::Int8 => atom(typed_literal(spelling.text, "i8")),
@@ -3667,16 +3661,16 @@ impl Printer<'_> {
         variant: &str,
         fields: &[String],
     ) -> Spelled {
-        if ty.name == variant
-            && ty.arguments.is_empty()
-            && let Some(spelled) = crate::surface::struct_values::spell(&ty.name, fields)
+        if ty.name() == variant
+            && ty.arguments().is_empty()
+            && let Some(spelled) = crate::surface::struct_values::spell(ty.name(), fields)
         {
             return atom(spelled);
         }
         if crate::surface::tuples::arity(variant).is_some() {
             return atom(crate::surface::tuples::spell(fields));
         }
-        let name = format!("{}::{variant}", ty.name);
+        let name = format!("{}::{variant}", ty.name());
         atom(if fields.is_empty() {
             name
         } else {
@@ -3719,7 +3713,7 @@ impl Printer<'_> {
                 depth + 1,
             ),
             AlgebraicTermNode::Constructor { variant, fields } => {
-                if value.algebraic_type.name.len() + variant.len() > 256 {
+                if value.algebraic_type.name().len() + variant.len() > 256 {
                     return None;
                 }
                 let mut spelled_fields = Vec::new();
@@ -4064,8 +4058,8 @@ fn algebraic_type_spelling(name: &str, arguments: &[AlgebraicValueType]) -> Stri
             AlgebraicValueType::ObjectPointer(_, class) => format!("{}*", class.spelling()),
             AlgebraicValueType::Program(ty) => crate::kernel::program_type_spelling(*ty).to_owned(),
             AlgebraicValueType::Integer => "Integer".to_owned(),
-            AlgebraicValueType::Algebraic { name, arguments } => {
-                algebraic_type_spelling(name, arguments)
+            AlgebraicValueType::Application(app) => {
+                algebraic_type_spelling(app.name(), app.arguments())
             }
         })
         .collect::<Vec<_>>();
@@ -4200,11 +4194,9 @@ mod tests {
                 .with_machine_observation_type(carrier);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
             let shared = PureFunctionArgument::from(word.clone());
-            let native =
-                PureFunctionArgument::from(crate::kernel::test_terms::machine_literal_value(
-                    carrier,
-                    bits & carrier.format().mask(),
-                ));
+            let native = PureFunctionArgument::from(
+                crate::kernel::test_terms::machine_literal_value(carrier, bits & carrier.mask()),
+            );
             for mode in [Mode::Source, Mode::Exact, Mode::ExactIdentity] {
                 let mut labels = MemoryStateLabels::default();
                 let mut printer = printer(&mut labels, mode);
@@ -4384,8 +4376,8 @@ mod tests {
     #[test]
     fn a_tuple_arm_that_yields_a_binding_prints_as_its_projection() {
         use crate::kernel::{
-            AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-            BindingNames, KernelMatch, KernelMatchArm, KernelTermImport, KernelType,
+            AlgebraicType, AlgebraicValueType, AlgebraicVariantType, BindingNames, KernelMatch,
+            KernelMatchArm, KernelTermImport, KernelType,
         };
         let name = crate::surface::tuples::type_name(2);
         let arguments = vec![AlgebraicValueType::Program(ProgramType::Int32); 2];
@@ -4394,21 +4386,10 @@ mod tests {
             fields: arguments.clone(),
         }]
         .into();
-        let tuple_type = AlgebraicType {
-            rigid: false,
-            name: name.clone(),
-            arguments: arguments.clone(),
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(
-                    AlgebraicValueType::Algebraic {
-                        name: name.clone(),
-                        arguments,
-                    },
-                    variants,
-                )],
-            ))),
-        };
+        let tuple_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application(name.clone(), arguments),
+            variants,
+        );
         let tuple = AlgebraicTerm {
             algebraic_type: tuple_type,
             node: AlgebraicTermNode::Variable(Variable(1)),

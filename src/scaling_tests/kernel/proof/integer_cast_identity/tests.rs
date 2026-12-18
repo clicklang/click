@@ -39,10 +39,10 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
                 le(original.clone(), IntegerTerm::constant(hi)),
             ]
         };
-        let (lo, hi) = source.format().bounds();
-        let mask = (1u32 << source.format().bits()) - 1;
+        let (lo, hi) = source.bounds();
+        let mask = (1u32 << source.bits()) - 1;
         for destination in [Ty::Int32, Ty::UInt32] {
-            if !destination.format().contains(source.format()) {
+            if !destination.contains(source) {
                 continue;
             }
             let widened = KernelTerm::machine_cast_shared(
@@ -121,7 +121,7 @@ fn integer_conversion_identity_ignores_unrelated_premises_and_operand_size() {
         )
     };
     for destination in [Ty::Int8, Ty::UInt64, Ty::UInt128] {
-        let (lo, hi) = destination.format().bounds();
+        let (lo, hi) = destination.bounds();
         let mut costs = Vec::new();
         for (ambient, depth) in [(0usize, 1usize), (16, 4), (256, 16), (1024, 64)] {
             let mut z = IntegerTerm::Variable(Variable(168_201));

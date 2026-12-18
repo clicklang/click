@@ -410,7 +410,7 @@ fn legacy_cast_literal(
     }
     let bits = literal
         .constant_at(source)?
-        .convert_modulo(destination.format())
+        .convert_modulo(destination)
         .bits();
     Some(KernelTerm::machine_word(destination, bits))
 }
@@ -2170,7 +2170,7 @@ mod tests {
         ] {
             let (source, destination) = encoding.legacy_formats().unwrap();
             for format in [T::UInt8, T::Int16, T::UInt128] {
-                for bits in [0, 1, format.format().mask()] {
+                for bits in [0, 1, format.mask()] {
                     let input = KernelTerm::machine_word(format, bits);
                     let expected = KernelTerm::machine_cast_shared(
                         encoding,

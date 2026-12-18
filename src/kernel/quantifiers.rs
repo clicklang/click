@@ -431,12 +431,7 @@ pub(crate) fn close_foralls(
     body: &Proposition,
 ) -> Option<Proposition> {
     let base = quantifier_height_over(body);
-    let machine = |sort: &Sort| {
-        matches!(
-            sort,
-            Sort::ProgramInt32 | Sort::Bitvector32 | Sort::ProgramInt64 | Sort::ProgramInteger(_)
-        )
-    };
+    let machine = |sort: &Sort| matches!(sort, Sort::Bitvector32 | Sort::ProgramInteger(_));
     if binders.len() < 2 || !binders.iter().all(|(_, _, sort)| machine(sort)) {
         let mut proposition = body.clone();
         for (name, var, sort) in binders.iter().rev() {
@@ -489,12 +484,7 @@ pub(crate) fn close_guarded_foralls(
     let one_pass = |sort: &Sort| {
         matches!(
             sort,
-            Sort::Integer
-                | Sort::Condition
-                | Sort::ProgramInt32
-                | Sort::Bitvector32
-                | Sort::ProgramInt64
-                | Sort::ProgramInteger(_)
+            Sort::Integer | Sort::Condition | Sort::Bitvector32 | Sort::ProgramInteger(_)
         )
     };
     if !binders.iter().all(|(_, _, sort, _)| one_pass(sort)) {

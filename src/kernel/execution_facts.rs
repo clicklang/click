@@ -366,7 +366,7 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
         return None;
     };
     let view = comparison_field_view(condition.producer_view(), *truth)?;
-    if !matches!(view.format.format().bits(), 32 | 64) {
+    if !matches!(view.format.bits(), 32 | 64) {
         return None;
     }
     let strict = match view.relation {

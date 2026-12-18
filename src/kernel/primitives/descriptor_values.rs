@@ -786,7 +786,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
 
     fn accepts_exact_leaf(leaf: WrittenMachineLeaf) -> bool {
         match leaf {
-            WrittenMachineLeaf::Literal(carrier, _) => carrier.format().bits() <= 64,
+            WrittenMachineLeaf::Literal(carrier, _) => carrier.bits() <= 64,
             WrittenMachineLeaf::Variable(variable) => !crate::kernel::is_load_variable(&variable),
             WrittenMachineLeaf::ThreadHandle(_) => true,
         }
@@ -803,7 +803,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             return destination == source;
         }
         if child.integer_address().is_some() {
-            return source.format().bits() == 64;
+            return source.bits() == 64;
         }
         if let Some((point, _, kind)) = child.written_read_parts() {
             return point.read_version_id().is_some()
@@ -821,7 +821,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         else {
             return false;
         };
-        source.format().bits() == format.format().bits()
+        source.bits() == format.bits()
             && RetainedArithmeticWord::from_cast_source(KernelTerm::written_machine_operand_view(
                 format, child,
             ))
@@ -837,7 +837,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             root = argument.producer();
         }
         if let KernelTermNode::MachineLiteral(literal) = root.node()
-            && literal.written_bits().0.format().bits() > 64
+            && literal.written_bits().0.bits() > 64
         {
             return None;
         }
@@ -2932,7 +2932,7 @@ impl StoredConditionTerm {
             operands,
             MachineOperandView::written_word32,
         );
-        if format.format().bits() >= 32 {
+        if format.bits() >= 32 {
             return None;
         }
         // The fact identity admits a literal only in the promoted source's

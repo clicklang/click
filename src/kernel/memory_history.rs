@@ -4173,7 +4173,7 @@ fn shown_cell_value(
     let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let narrow = kind
         .written_integer_format()
-        .filter(|carrier| carrier.format().bits() <= 32);
+        .filter(|carrier| carrier.bits() <= 32);
     crate::kernel::eval::with_memory_shown_cell(
         point,
         pointer,
@@ -4247,8 +4247,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
                     kind.read_cell(&shown.native())
                         .and_then(|resolved| {
                             let (format, operand) = resolved.written_integer_operand()?;
-                            (format.format().bits() <= 32)
-                                .then(|| operand.retain(MachineIntegerType::Int32))
+                            (format.bits() <= 32).then(|| operand.retain(MachineIntegerType::Int32))
                         })
                         .is_some_and(|resolved| resolved == value.retain(MachineIntegerType::Int32))
                 },
@@ -4593,7 +4592,7 @@ fn memory_materializes_atomic_load(
     let Some((format, operand)) = value.written_integer_operand() else {
         return false;
     };
-    if format.format().bits() > 32 {
+    if format.bits() > 32 {
         return false;
     }
     operand
@@ -5050,7 +5049,7 @@ fn plain_canonical_read_operand(
     operand: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<StoredMachineTerm> {
     let (carrier, MachineOperandView::Shared(root)) = operand?;
-    if carrier.format().bits() > 64 {
+    if carrier.bits() > 64 {
         return None;
     }
     root.plain_word_depth()?;
@@ -5068,7 +5067,7 @@ fn canonicalize_stored_integer_expression(
     operand: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<StoredMachineTerm> {
     let (carrier, MachineOperandView::Shared(root)) = operand?;
-    if carrier.format().bits() > 64 || !root.has_machine_reads() {
+    if carrier.bits() > 64 || !root.has_machine_reads() {
         return None;
     }
     let resolve = |read: &WrittenMachineRead, carrier, _| {
@@ -6018,7 +6017,7 @@ pub(crate) fn narrow_read_has_recorded_value(
                 let Some((format, operand)) = value.written_integer_operand() else {
                     return false;
                 };
-                if format.format().bits() > 32 {
+                if format.bits() > 32 {
                     return false;
                 }
                 operand
@@ -6036,7 +6035,7 @@ pub(crate) fn narrow_read_has_recorded_value(
                 {
                     KernelTerm::written_machine_literal(
                         destination,
-                        constant.convert_modulo(destination.format()).bits(),
+                        constant.convert_modulo(destination).bits(),
                     )
                 } else {
                     KernelTerm::machine_cast_shared(

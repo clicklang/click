@@ -2240,7 +2240,7 @@ impl<'a> Planner<'a> {
                     source,
                     crate::kernel::MachineIntegerType::Int32,
                     value,
-                )) if source.format().bits() < 32 => {
+                )) if source.bits() < 32 => {
                     pending.push(value);
                     continue;
                 }
@@ -2453,7 +2453,7 @@ impl<'a> Planner<'a> {
             {
                 let operand = right_index?;
                 let interval = self.interval_at(operand)?;
-                let (lo, hi) = destination.format().bounds();
+                let (lo, hi) = destination.bounds();
                 let (lo, hi) = (i64::try_from(lo).ok()?, i64::try_from(hi).ok()?);
                 let floor = if source == crate::kernel::MachineIntegerType::UInt32 {
                     lo.max(0)

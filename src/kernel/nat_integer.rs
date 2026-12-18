@@ -6,22 +6,18 @@ use super::prelude::*;
 use crate::kernel::IntegerComparisonOperator as Comparison;
 
 pub fn is_conversion_nat_type(ty: &AlgebraicType) -> bool {
-    !ty.rigid
-        && ty.name == "Nat"
-        && ty.arguments.is_empty()
+    !ty.is_rigid()
+        && ty.name() == "Nat"
+        && ty.arguments().is_empty()
         && ty.has_consistent_root_schema()
-        && ty.variants.len() == 2
+        && ty.variants().len() == 2
         && ty
-            .variants
+            .variants()
             .iter()
             .any(|v| v.name == "Zero" && v.fields.is_empty())
-        && ty.variants.iter().any(|v| {
+        && ty.variants().iter().any(|v| {
             v.name == "Succ"
-                && v.fields
-                    == [AlgebraicValueType::Algebraic {
-                        name: "Nat".into(),
-                        arguments: Vec::new(),
-                    }]
+                && v.fields == [AlgebraicValueType::application("Nat".into(), Vec::new())]
         })
 }
 
@@ -126,26 +122,14 @@ mod tests {
             },
             AlgebraicVariantType {
                 name: "Succ".into(),
-                fields: vec![AlgebraicValueType::Algebraic {
-                    name: "Nat".into(),
-                    arguments: vec![],
-                }],
+                fields: vec![AlgebraicValueType::application("Nat".into(), vec![])],
             },
         ]
         .into();
-        AlgebraicType {
-            rigid: false,
-            name: "Nat".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Nat".into(),
-                    arguments: vec![],
-                },
-                variants,
-            )]))),
-        }
+        AlgebraicType::test_definition(
+            AlgebraicValueType::application("Nat".into(), vec![]),
+            variants,
+        )
     }
     fn nat(n: u32) -> AlgebraicTerm {
         AlgebraicTerm {
@@ -305,11 +289,13 @@ mod tests {
             .is_none()
         );
         let mut malformed = nat(0);
-        malformed.algebraic_type.variants = vec![AlgebraicVariantType {
-            name: "Zero".into(),
-            fields: vec![],
-        }]
-        .into();
+        malformed.algebraic_type = malformed.algebraic_type.with_test_variants(
+            vec![AlgebraicVariantType {
+                name: "Zero".into(),
+                fields: vec![],
+            }]
+            .into(),
+        );
         assert!(
             check_nat_integer_law(
                 "click::nat::to_integer_zero",

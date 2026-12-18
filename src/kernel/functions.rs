@@ -16624,7 +16624,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                         return Err("resource match Integer bindings reuse an identity".into());
                     }
                 }
-                (AlgebraicValueType::Algebraic { .. }, None, AlgebraicValue::Algebraic(value)) => {
+                (AlgebraicValueType::Application(_), None, AlgebraicValue::Algebraic(value)) => {
                     algebraic_bindings.insert(name.clone().into(), value.clone());
                 }
                 _ => return Err("resource match constructor binding type mismatch".into()),
@@ -20370,7 +20370,7 @@ fn instance_arm_refutation_facts(
     // two readings of "every other arm" the same.
     let variants = model
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| variant.name.as_str())
         .collect::<BTreeSet<_>>();

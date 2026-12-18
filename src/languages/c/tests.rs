@@ -692,7 +692,7 @@ fn assert_retained_integer_initializer(
     format: MachineIntegerType,
     bits: u128,
 ) {
-    let expected = MachineIntegerConstant::from_bits(format.format(), bits).unwrap();
+    let expected = MachineIntegerConstant::from_bits(format, bits).unwrap();
     let output_was_cached = initializer.retained().has_written_machine_output();
     assert_eq!(initializer.program_type(), format.program_type());
     assert_eq!(initializer.machine_literal(), Some(expected));

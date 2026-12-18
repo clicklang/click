@@ -456,7 +456,7 @@ fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(760_000),
-            crate::kernel::Sort::ProgramInt32,
+            crate::kernel::Sort::INT32,
             Proposition::Implies(Box::new(premise.clone()), Box::new(conclusion)),
         )
     };

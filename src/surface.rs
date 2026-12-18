@@ -1298,7 +1298,7 @@ impl AlgebraicTypeApplication {
                 name: enum_type.name().to_string(),
                 arguments: enum_type
                     .algebraic_type()
-                    .arguments
+                    .arguments()
                     .iter()
                     .map(generics::click_type_from_algebraic_value_type)
                     .collect(),
@@ -9858,7 +9858,7 @@ impl ParameterNaming {
                 && value.program_type() == parameter.interface_type().to_kernel_type()
                 && let Some(format) =
                     crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                && format.format().bits() <= 64
+                && format.bits() <= 64
                 && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
             {
                 predicate_sources
@@ -9875,7 +9875,7 @@ impl ParameterNaming {
             match argument {
                 ProgramExpression::Value(value)
                     if let Some((format, word)) = value.value().written_machine()
-                        && format.format().bits() <= 64
+                        && format.bits() <= 64
                         && parameters.get(index).is_some_and(|parameter| {
                             parameter.interface_type().to_kernel_type() == format.program_type()
                         }) =>
@@ -12400,14 +12400,14 @@ impl FunctionSignature {
     pub fn has_abstract_types(&self) -> bool {
         fn abstract_type(name: crate::kernel::TypeParameterName) -> bool {
             let ty = name.algebraic_type();
-            ty.rigid || ty.arguments.iter().any(abstract_value_type)
+            ty.is_rigid() || ty.arguments().iter().any(abstract_value_type)
         }
         fn abstract_value_type(ty: &crate::kernel::AlgebraicValueType) -> bool {
             use crate::kernel::AlgebraicValueType as V;
             match ty {
                 V::Parameter(_) => true,
                 V::Program(crate::kernel::ProgramType::Parameter(name)) => abstract_type(*name),
-                V::Algebraic { arguments, .. } => arguments.iter().any(abstract_value_type),
+                V::Application(app) => app.arguments().iter().any(abstract_value_type),
                 _ => false,
             }
         }

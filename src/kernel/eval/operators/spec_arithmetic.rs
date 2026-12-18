@@ -97,14 +97,14 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
                 false,
             ));
         }
-        if format.format().is_signed() {
+        if format.is_signed() {
             domain.push(Proposition::signed_division_exclusion_views(
                 format,
                 MachineOperandView::Shared(&left),
                 MachineOperandView::Shared(&right),
             ));
         }
-    } else if format.format().is_signed() {
+    } else if format.is_signed() {
         domain.push(Proposition::signed_arithmetic_domain_views(
             format,
             op,

@@ -65,21 +65,21 @@ fn check_as_written(
                         *destination,
                     )
                 })
-                .map(|(_, _, destination, _)| destination.format()),
+                .map(|(_, _, destination, _)| destination),
             _ => None,
         };
         let destination = extension(a)
             .or_else(|| extension(b))
-            .unwrap_or(machine.ty().format());
+            .unwrap_or(machine.ty());
         (a, destination)
     } else if let Some(destination) = cast(a, b) {
         (b, destination)
     } else if let Some(destination) = cast(b, a) {
         (a, destination)
     } else if let Some((_, destination)) = integer_conversion(a).filter(|(z, _)| z == b) {
-        (b, destination.format())
+        (b, destination)
     } else if let Some((_, destination)) = integer_conversion(b).filter(|(z, _)| z == a) {
-        (a, destination.format())
+        (a, destination)
     } else {
         return Err(invalid());
     };
@@ -163,7 +163,7 @@ mod tests {
             crate::kernel::MachineOperandView::Shared(&cast),
         )
         .unwrap();
-        let (lo, hi) = destination.format().bounds();
+        let (lo, hi) = destination.bounds();
         (
             vec![
                 le(IntegerTerm::constant(lo), original.clone()),
@@ -191,7 +191,7 @@ mod tests {
             ] {
                 let (premises, goal) = inputs(source, destination);
                 assert!(check_rule(vec![0, 1], &goal, &premises).is_ok());
-                let (min, max) = destination.format().bounds();
+                let (min, max) = destination.bounds();
                 for number in [
                     min.clone() - 1,
                     min.clone(),
@@ -199,20 +199,15 @@ mod tests {
                     max.clone(),
                     max.clone() + 1,
                 ] {
-                    let Some(value) =
-                        MachineIntegerConstant::from_integer(source.format(), &number)
-                    else {
+                    let Some(value) = MachineIntegerConstant::from_integer(source, &number) else {
                         continue;
                     };
-                    let bits = BigInt::from(1u8) << destination.format().bits();
+                    let bits = BigInt::from(1u8) << destination.bits();
                     let mut expected = ((&number % &bits) + &bits) % &bits;
-                    if destination.format().is_signed() && expected > max {
+                    if destination.is_signed() && expected > max {
                         expected -= bits;
                     }
-                    assert_eq!(
-                        value.convert_modulo(destination.format()).to_integer(),
-                        expected
-                    );
+                    assert_eq!(value.convert_modulo(destination).to_integer(), expected);
                     assert_eq!(expected == number, min <= number && number <= max);
                 }
                 let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
@@ -322,7 +317,7 @@ mod tests {
         )
         .unwrap();
         for destination in [Ty::UInt8, Ty::UInt16] {
-            let mask = (1u32 << destination.format().bits()) - 1;
+            let mask = (1u32 << destination.bits()) - 1;
             let goal_with_mask = |mask: u32| {
                 let narrowed = crate::kernel::test_terms::machine_binary(
                     Ty::Int32,
@@ -403,7 +398,7 @@ mod tests {
             )),
         )
         .unwrap();
-        let (lo, hi) = Ty::Int64.format().bounds();
+        let (lo, hi) = Ty::Int64.bounds();
         for altered in [
             vec![
                 le(IntegerTerm::constant(lo.clone() - 1), original.clone()),

@@ -30,7 +30,7 @@ pub(in crate::kernel) fn memory_range_still_available(
 
 #[cfg(test)]
 pub(in crate::kernel) fn forall_int32(var: Variable, body: Proposition) -> Proposition {
-    crate::kernel::quantifiers::test_forall(Default::default(), var, Sort::ProgramInt32, body)
+    crate::kernel::quantifiers::test_forall(Default::default(), var, Sort::INT32, body)
 }
 
 pub(in crate::kernel) fn wrap_proof_facts(
@@ -517,7 +517,7 @@ fn stored_program_values_definitely_distinct(
 ) -> bool {
     left.program_type() == right.program_type()
         && crate::kernel::MachineIntegerType::from_program_type(left.program_type())
-            .is_some_and(|format| format.format().bits() <= 64)
+            .is_some_and(|format| format.bits() <= 64)
         && matches!(
             (left.machine_literal(), right.machine_literal()),
             (Some(left), Some(right)) if left != right
@@ -534,7 +534,7 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
     ) else {
         return false;
     };
-    if format != other_format || format.format().bits() > 64 {
+    if format != other_format || format.bits() > 64 {
         return false;
     }
     let constant = |word: crate::kernel::MachineOperandView<'_>| match word

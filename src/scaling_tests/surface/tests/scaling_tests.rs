@@ -5372,8 +5372,8 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
 #[test]
 fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType, Proposition, PureFactContext, Term, Variable,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
+        Proposition, PureFactContext, Term, Variable,
     };
 
     let variants: std::sync::Arc<[AlgebraicVariantType]> = ["Red", "Black"]
@@ -5384,19 +5384,10 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
         })
         .collect::<Vec<_>>()
         .into();
-    let color = AlgebraicType {
-        rigid: false,
-        name: "Color".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Color".into(),
-                arguments: vec![],
-            },
-            variants,
-        )]))),
-    };
+    let color = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Color".into(), vec![]),
+        variants,
+    );
     let term = |node| {
         Term::Algebraic(
             AlgebraicTerm {
@@ -8003,7 +7994,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         index,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(less(variable(480_000), variable(480_001), true)),
             Box::new(equal(

@@ -55,20 +55,13 @@ fn retained_signedness_casts_match_native_terms_and_boundary_constants() {
                     .unwrap(),
                 ],
             );
-            let maximum = source.format().mask() >> u32::from(source.format().is_signed());
+            let maximum = source.mask() >> u32::from(source.is_signed());
             for root in [
                 variable,
                 opaque,
                 roots::machine_literal(source, 0),
                 roots::machine_literal(source, maximum),
-                roots::machine_literal(
-                    source,
-                    if source.format().is_signed() {
-                        maximum + 1
-                    } else {
-                        1
-                    },
-                ),
+                roots::machine_literal(source, if source.is_signed() { maximum + 1 } else { 1 }),
             ] {
                 check_native_parity(root.clone(), destination);
                 let intermediate = shared_machine::cast_signedness(

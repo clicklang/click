@@ -274,7 +274,7 @@ pub(super) fn is_int32_add_sub_obligation(goal: &Proposition) -> bool {
 fn bounded_observation_shape(
     goal: &Proposition,
 ) -> Option<(
-    crate::kernel::MachineIntegerFormat,
+    crate::kernel::MachineIntegerType,
     bool,
     crate::kernel::SharedIntegerTerm,
 )> {
@@ -297,12 +297,12 @@ fn bounded_observation_shape(
             .filter(|(_, value)| {
                 identity::same_exact_value_shared(&SharedIntegerTerm::from(value.clone()), exact)
             })
-            .map(|(ty, _)| ty.format())
+            .map(|(ty, _)| ty)
             .or_else(|| conversion::cast(native.as_ref()?, &observation(exact)?))
             .or_else(|| {
                 conversion::integer_conversion(native.as_ref()?)
                     .filter(|(operand, _)| operand == exact)
-                    .map(|(_, ty)| ty.format())
+                    .map(|(_, ty)| ty)
             });
         if let Some(format) = format {
             return Some((format, exact_on_left, exact.clone()));
@@ -655,7 +655,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     return Ok(None);
                 };
                 let identity = eq(result.clone(), source.clone());
-                let (min, max) = MachineIntegerType::UInt32.format().bounds();
+                let (min, max) = MachineIntegerType::UInt32.bounds();
                 for (source_bound, result_bound) in [
                     (
                         le(integer_literal(&min), source.clone()),

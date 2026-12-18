@@ -10,11 +10,11 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
     let _session = VerificationSession::enter();
     for source in FORMATS {
         for destination in FORMATS {
-            if source.format().bits() >= destination.format().bits() {
+            if source.bits() >= destination.bits() {
                 continue;
             }
             let variable = roots::machine_variable(source, Variable(995430));
-            let maximum = source.format().mask() >> u32::from(source.format().is_signed());
+            let maximum = source.mask() >> u32::from(source.is_signed());
             let mut operands = vec![
                 variable.clone(),
                 KernelTerm::written_word_call(
@@ -33,14 +33,7 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
                 ),
                 roots::machine_literal(source, 0),
                 roots::machine_literal(source, maximum),
-                roots::machine_literal(
-                    source,
-                    if source.format().is_signed() {
-                        maximum + 1
-                    } else {
-                        1
-                    },
-                ),
+                roots::machine_literal(source, if source.is_signed() { maximum + 1 } else { 1 }),
             ];
             // Widen an existing conversion, including a narrowing or a sign
             // pair: preserve the native constructor's exact composition rule.

@@ -778,11 +778,11 @@ fn machine_match_with_literal<'a>(
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
-            && match format.format().bits() {
+            && match format.bits() {
                 32 => literal.written_word32().is_some(),
                 64 => literal
                     .written_literal_bits()
-                    .is_some_and(|(carrier, _)| carrier.format().bits() == 64),
+                    .is_some_and(|(carrier, _)| carrier.bits() == 64),
                 _ => false,
             }
         {
@@ -862,10 +862,10 @@ fn machine_comparison_match_key(
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<crate::kernel::primitives::ConditionMatchKey> {
-    if format.format().bits() > 32 {
+    if format.bits() > 32 {
         return None;
     }
-    if format.format().bits() == 32 {
+    if format.bits() == 32 {
         return Some(word_comparison_match_key_views(format, relation, operands));
     }
     // Narrow comparisons and the signed order of their widened operands
@@ -2696,7 +2696,7 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
                 OperandFingerprintPolicy::MemoryState(frame) => {
                     OperandFingerprintPolicy::MemoryState(
                         frame
-                            && format.format().bits() == 32
+                            && format.bits() == 32
                             && matches!(
                                 op,
                                 crate::kernel::MachineBinaryOp::Add
@@ -2984,7 +2984,7 @@ impl<'a> MemoryLoadCollector<'a> {
                     && let Some(format) =
                         MachineIntegerType::from_program_type(value.program_type())
                 {
-                    self.shared_machine_root(root, Some(format.format().byte_width()))
+                    self.shared_machine_root(root, Some(format.byte_width()))
                 } else {
                     self.program_value(value.old_form())
                 }
@@ -3082,7 +3082,7 @@ impl<'a> MemoryLoadCollector<'a> {
     fn program_value(&mut self, value: &ProgramValue) -> Result<(), String> {
         let value = value.numeric_value();
         if let Some((format, root)) = value.written_integer_root() {
-            return self.shared_machine_root(root, Some(format.format().byte_width()));
+            return self.shared_machine_root(root, Some(format.byte_width()));
         }
         match value {
             ProgramValue::Parameter(term) => self.algebraic(term),
@@ -3177,7 +3177,7 @@ impl<'a> MemoryLoadCollector<'a> {
         match term.node() {
             IntegerNode::Constant(_) | IntegerNode::Variable(_) => Ok(()),
             IntegerNode::Machine(value) => {
-                self.shared_machine(&value, Some(value.ty().format().byte_width()))
+                self.shared_machine(&value, Some(value.ty().byte_width()))
             }
             IntegerNode::Negate(value) => self.shared_integer(&value, width),
             IntegerNode::Binary(_, left, right) => {
@@ -3230,7 +3230,7 @@ impl<'a> MemoryLoadCollector<'a> {
             Slot::Read(read, _) => self.memory_read_descriptor(read.written_read_parts(), width),
             Slot::Address(address, ..) => self.pointer_offset(&address.offset),
             Slot::IntegerConversion(value, destination, _) => {
-                self.shared_integer(value, Some(destination.format().byte_width()))
+                self.shared_integer(value, Some(destination.byte_width()))
             }
             Slot::BoolCast(_, guard, _) => self.condition_operand(guard.producer_view()),
             Slot::Float(root) => self.common(vec![(root, width)]),
@@ -3277,7 +3277,7 @@ impl<'a> MemoryLoadCollector<'a> {
                 } => {
                     self.shared_integer(
                         &SharedIntegerTerm::from_root(operand.clone()),
-                        Some(destination.format().byte_width()),
+                        Some(destination.byte_width()),
                     )?;
                 }
                 Node::BoolCast { operand, .. } => {
@@ -3322,7 +3322,7 @@ impl<'a> MemoryLoadCollector<'a> {
         match term {
             IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => Ok(()),
             IntegerTerm::Machine(value) => {
-                self.shared_machine(value, Some(value.ty().format().byte_width()))
+                self.shared_machine(value, Some(value.ty().byte_width()))
             }
             IntegerTerm::Negate(value) => self.shared_integer(value, width),
             crate::kernel::binary_integer_term!(left, right) => {
@@ -9074,7 +9074,7 @@ impl PureFactContext {
                 .filter(|(fact, value)| {
                     *value
                         && crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(fact.producer_view()).is_some_and(|view| {
-                            !view.negated && view.relation == CompareRelation::Equal && view.format.format().bits() == 32
+                            !view.negated && view.relation == CompareRelation::Equal && view.format.bits() == 32
                         })
                 })
                 .map(|(fact, _)| Proposition::condition_is(fact.clone(), true)),
@@ -10927,7 +10927,7 @@ impl ProofObligation {
                 crate::instrumentation::record_deterministic_work(1);
                 match goal {
                     Proposition::ForAll {
-                        sort: Sort::ProgramInt32,
+                        sort: Sort::INT32,
                         body,
                         ..
                     } => pending.push(body),
@@ -15690,7 +15690,7 @@ mod pointer_index_walk_tests {
     use crate::kernel::{KernelTermExport, KernelTermImport, VerificationSession};
 
     fn offset(machine: SharedMachineIntegerTerm) -> AddressOffset {
-        if machine.ty().format().bits() == 32 {
+        if machine.ty().bits() == 32 {
             AddressOffset::int32_scaled(machine, 4)
         } else {
             let unsigned = machine.ty() == MachineIntegerType::UInt64;

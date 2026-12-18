@@ -119,19 +119,8 @@ pub(super) fn matched_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "BoxModel".into(),
-        arguments: vec![],
-    };
-    AlgebraicType {
-        rigid: false,
-        name: "BoxModel".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    let value_type = AlgebraicValueType::application("BoxModel".into(), vec![]);
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 pub(super) fn constructor(pointer: Address) -> AlgebraicTerm {

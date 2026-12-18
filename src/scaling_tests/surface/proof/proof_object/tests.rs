@@ -2299,7 +2299,7 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(0),
-                Sort::machine_integer(MachineIntegerType::UInt8),
+                Sort::ProgramInteger(MachineIntegerType::UInt8),
                 truth.clone(),
             ),
             SyntaxProposition::ForAll {
@@ -2985,6 +2985,9 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
             ProgramType::Int32Pointer,
         )))
     };
+    // Measure changes to the binding indexes. The rigid type belongs to
+    // the surrounding declaration and is selected once for all bindings.
+    let model_type = crate::kernel::AlgebraicType::parameter("T".into());
     let mut samples = Vec::new();
     for size in [8_u64, 32, 128, 512] {
         let mut locals = ProofLocals::default();
@@ -3011,7 +3014,7 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
                     locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                         format!("model{index:05}"),
                         crate::kernel::SpecAlgebraicExpression {
-                            algebraic_type: crate::kernel::AlgebraicType::parameter("T".into()),
+                            algebraic_type: model_type.clone(),
                             node: crate::kernel::SpecAlgebraicExpressionNode::Variable(Variable(
                                 9_850_000 + index,
                             )),

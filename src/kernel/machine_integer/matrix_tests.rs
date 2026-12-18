@@ -74,14 +74,14 @@ fn samples(ty: Ty) -> Vec<BigInt> {
 fn constant(ty: Ty, value: &BigInt) -> KernelTerm {
     KernelTerm::machine_word(
         ty,
-        MachineIntegerConstant::from_integer(ty.format(), value)
+        MachineIntegerConstant::from_integer(ty, value)
             .unwrap()
             .bits(),
     )
 }
 
 fn value(ty: Ty, variable: u64) -> KernelTerm {
-    if ty.format().bits() < 32 {
+    if ty.bits() < 32 {
         terms::machine_cast(Ty::Int32, ty, terms::int32_variable(variable))
     } else {
         terms::machine_variable(ty, Variable(variable))
@@ -173,7 +173,7 @@ fn exact(operation: Operation, x: &BigInt, y: &BigInt) -> BigInt {
 fn the_matrix_names_every_format_once() {
     let mut seen = std::collections::HashSet::new();
     for ty in FORMATS {
-        assert!(seen.insert(ty.format()), "{ty:?} is listed twice");
+        assert!(seen.insert(ty), "{ty:?} is listed twice");
     }
     // Every width and signedness the format descriptor admits.
     for width in [8, 16, 32, 64, 128] {
@@ -181,7 +181,7 @@ fn the_matrix_names_every_format_once() {
             assert!(
                 FORMATS
                     .iter()
-                    .any(|ty| ty.format().bits() == width && ty.format().is_signed() == signed),
+                    .any(|ty| ty.bits() == width && ty.is_signed() == signed),
                 "no format of {width} bits, signed {signed}"
             );
         }
@@ -192,8 +192,8 @@ fn the_matrix_names_every_format_once() {
 fn every_format_has_its_range_and_spells_its_constants() {
     for ty in FORMATS {
         let (min, max) = range::range(ty);
-        let width = ty.format().bits();
-        let expected = if ty.format().is_signed() {
+        let width = ty.bits();
+        let expected = if ty.is_signed() {
             (
                 -(BigInt::one() << (width - 1)),
                 (BigInt::one() << (width - 1)) - 1,
@@ -210,8 +210,8 @@ fn every_format_has_its_range_and_spells_its_constants() {
                 "{ty:?} {value}"
             );
         }
-        assert!(MachineIntegerConstant::from_integer(ty.format(), &(&max + 1)).is_none());
-        assert!(MachineIntegerConstant::from_integer(ty.format(), &(&min - 1)).is_none());
+        assert!(MachineIntegerConstant::from_integer(ty, &(&max + 1)).is_none());
+        assert!(MachineIntegerConstant::from_integer(ty, &(&min - 1)).is_none());
         // The range fact of a symbolic value names its format's endpoints.
         let IntegerTerm::Machine(machine) = observe(ty, value(ty, 172_001)) else {
             panic!("{ty:?} observes a variable as a machine value");
@@ -611,7 +611,7 @@ fn operation_bounds_hold_at_every_format() {
             let IntegerTerm::Machine(machine) = observe(ty, word) else {
                 panic!("{ty:?} observes a division as a machine value");
             };
-            let signed = ty.format().is_signed();
+            let signed = ty.is_signed();
             for upper in [false, true] {
                 let bound = bounds::operation_bound(&machine, upper);
                 // An unsigned remainder's lower bound is its range's.
@@ -671,9 +671,7 @@ fn modular_equality_reduces_at_every_width() {
         // the observations of formats of that width.
         let modulus = FORMATS
             .into_iter()
-            .find(|candidate| {
-                candidate.format().bits() == ty.format().bits() && !candidate.format().is_signed()
-            })
+            .find(|candidate| candidate.bits() == ty.bits() && !candidate.is_signed())
             .unwrap();
         let wrapped = modular::wrapped_equality_at(modulus, condition.producer_view(), true);
         // 128 bits has no ring operations. A narrow format's are native
@@ -701,7 +699,7 @@ fn modular_equality_reduces_at_every_width() {
         .0;
         assert_eq!(wrapped.map(native_spelling), Some(expected), "{ty:?}");
         // On constants, reduction modulo 2^w respects each operation.
-        let modulo = BigInt::one() << ty.format().bits();
+        let modulo = BigInt::one() << ty.bits();
         let reduce = |value: &BigInt| ((value % &modulo) + &modulo) % &modulo;
         for x in samples(ty) {
             for y in samples(ty) {
@@ -780,16 +778,16 @@ fn conversion_preserves_every_value_its_destination_holds() {
             // Modular conversion keeps exactly the values the destination
             // holds, so widening keeps every value.
             for x in samples(source) {
-                let converted = MachineIntegerConstant::from_integer(source.format(), &x)
+                let converted = MachineIntegerConstant::from_integer(source, &x)
                     .unwrap()
-                    .convert_modulo(destination.format())
+                    .convert_modulo(destination)
                     .to_integer();
                 assert_eq!(
                     converted == x,
                     contains(destination, &x),
                     "{source:?} -> {destination:?}: {x}"
                 );
-                if destination.format().contains(source.format()) {
+                if destination.contains(source) {
                     assert_eq!(converted, x, "{source:?} -> {destination:?} widens");
                 }
             }
@@ -807,14 +805,14 @@ fn conversion_preserves_every_value_its_destination_holds() {
             if observed.value_read() == original.value_read() {
                 assert_ne!(observed, original, "{source:?} -> {destination:?}");
                 assert!(
-                    destination.format().contains(source.format()),
+                    destination.contains(source),
                     "{source:?} -> {destination:?}"
                 );
                 continue;
             }
             assert_eq!(
                 conversion::cast(&observed, &original),
-                Some(destination.format()),
+                Some(destination),
                 "{source:?} -> {destination:?}"
             );
         }
@@ -823,13 +821,13 @@ fn conversion_preserves_every_value_its_destination_holds() {
 
 /// The value `bits` denotes at `ty`: its low `ty`-width bits read in `ty`.
 fn reading(ty: Ty, bits: u128) -> BigInt {
-    let width = ty.format().bits();
+    let width = ty.bits();
     let low = if width == 128 {
         bits
     } else {
         bits & ((1u128 << width) - 1)
     };
-    MachineIntegerConstant::from_bits(ty.format(), low)
+    MachineIntegerConstant::from_bits(ty, low)
         .expect("the low bits fit")
         .to_integer()
 }
@@ -860,11 +858,11 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
     ];
     let mut checked = 0usize;
     for destination in FORMATS {
-        if destination.format().bits() >= 32 {
+        if destination.bits() >= 32 {
             assert!(representation::narrow_carrier_mask(destination).is_none());
             continue;
         }
-        let low: Vec<u128> = if destination.format().bits() == 8 {
+        let low: Vec<u128> = if destination.bits() == 8 {
             (0..=255).collect()
         } else {
             (0..=0xffffu128)
@@ -873,7 +871,7 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
                 .collect()
         };
         for source in FORMATS {
-            if source.format().bits() > 64 {
+            if source.bits() > 64 {
                 assert!(
                     representation::narrow_cast_word(
                         source,
@@ -887,8 +885,7 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
             for high in HIGH {
                 for low in &low {
                     let n = reading(source, high | low);
-                    let operand =
-                        KernelTerm::machine_word(source, (high | low) & source.format().mask());
+                    let operand = KernelTerm::machine_word(source, (high | low) & source.mask());
                     // `n mod 2^w` read in the destination, from `n` itself.
                     let n_bits = {
                         use num_traits::ToPrimitive;
@@ -914,7 +911,7 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
                         destination,
                         V::Shared(&operand),
                     );
-                    let mask = (1u128 << destination.format().bits()) - 1;
+                    let mask = (1u128 << destination.bits()) - 1;
                     assert_eq!(
                         V::Shared(&cast)
                             .written_literal_bits()
@@ -939,12 +936,12 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
     use num_traits::ToPrimitive;
     let mut checked = 0usize;
     for source in FORMATS {
-        if source.format().bits() >= 32 {
+        if source.bits() >= 32 {
             continue;
         }
         let (min, max) = range::range(source);
         let (min, max) = (min.to_i64().unwrap(), max.to_i64().unwrap());
-        let step = if source.format().bits() == 8 { 1 } else { 251 };
+        let step = if source.bits() == 8 { 1 } else { 251 };
         let values = (min..=max)
             .step_by(step)
             .chain([min, -1, 0, 1, max])
@@ -953,10 +950,10 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
             let n = BigInt::from(n);
             let carrier = carrier_bits(&n);
             for destination in [Ty::Int32, Ty::UInt32] {
-                let widened = MachineIntegerConstant::from_integer(source.format(), &n)
+                let widened = MachineIntegerConstant::from_integer(source, &n)
                     .unwrap()
-                    .convert_modulo(destination.format());
-                if destination.format().contains(source.format()) {
+                    .convert_modulo(destination);
+                if destination.contains(source) {
                     assert_eq!(
                         widened.to_integer(),
                         n,
@@ -1012,12 +1009,12 @@ fn a_narrow_widening_into_32_bits_has_its_operand_word_at_every_narrow_format() 
             assert!(
                 !View::Shared(&converted)
                     .cast()
-                    .is_some_and(|(_, from, to, _)| from.format().bits() == 32
-                        && to.format().bits() == 32
+                    .is_some_and(|(_, from, to, _)| from.bits() == 32
+                        && to.bits() == 32
                         && from != to),
                 "{source:?} -> {destination:?}"
             );
-            if destination != source && destination.format().bits() < 32 {
+            if destination != source && destination.bits() < 32 {
                 assert_ne!(&converted, &operand, "{source:?} -> {destination:?}");
             }
         }
@@ -1034,7 +1031,7 @@ fn the_usual_arithmetic_conversions_rank_every_pair_of_formats() {
     for left in FORMATS {
         for right in FORMATS {
             let actual = conversion::usual_arithmetic_format(left, right);
-            if left.format().bits() == 128 || right.format().bits() == 128 {
+            if left.bits() == 128 || right.bits() == 128 {
                 assert_eq!(actual, None, "{left:?}, {right:?}");
                 continue;
             }
@@ -1074,19 +1071,17 @@ fn the_conversion_table_has_one_term_per_pair_of_formats() {
                 "{source:?} -> {destination:?}"
             );
             assert!(!modular.owes_range, "{source:?} -> {destination:?}");
-            if destination.format().contains(source.format()) {
+            if destination.contains(source) {
                 assert!(!checked.owes_range, "{source:?} -> {destination:?} widens");
             }
             if source == destination {
                 assert_eq!(modular.lowering, L::Identity);
-            } else if destination.format().bits() < 32 {
+            } else if destination.bits() < 32 {
                 assert_eq!(modular.lowering, L::Cast, "{source:?} -> {destination:?}");
                 let operand = value(source, 172_081);
                 let term = cast_word(source, destination, operand.clone());
                 // A second truncation can bypass the intermediate narrow cast.
-                let expected = if source.format().bits() < 32
-                    && destination.format().bits() <= source.format().bits()
-                {
+                let expected = if source.bits() < 32 && destination.bits() <= source.bits() {
                     terms::machine_cast(Ty::Int32, destination, terms::int32_variable(172_081))
                 } else {
                     terms::machine_cast(source, destination, operand)
@@ -1094,14 +1089,14 @@ fn the_conversion_table_has_one_term_per_pair_of_formats() {
                 assert_eq!(term, expected, "{source:?} -> {destination:?}");
             }
             for x in samples(source) {
-                let Some(input) = source.constant_value(
-                    MachineIntegerConstant::from_integer(source.format(), &x).unwrap(),
-                ) else {
+                let Some(input) = source
+                    .constant_value(MachineIntegerConstant::from_integer(source, &x).unwrap())
+                else {
                     panic!("{x} is a {source:?} constant");
                 };
-                let expected = MachineIntegerConstant::from_integer(source.format(), &x)
+                let expected = MachineIntegerConstant::from_integer(source, &x)
                     .unwrap()
-                    .convert_modulo(destination.format());
+                    .convert_modulo(destination);
                 assert_eq!(
                     conversion::convert_value(input, destination),
                     destination.constant_value(expected),

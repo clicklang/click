@@ -310,8 +310,8 @@ fn literal_machine_comparison(
         return Some(relation.holds(0, 0));
     }
     if relation == CompareRelation::Equal
-        && a.format().width() == format.format().width()
-        && b.format().width() == format.format().width()
+        && a.width() == format.width()
+        && b.width() == format.width()
     {
         return Some(x == y);
     }
@@ -424,7 +424,7 @@ fn stored_uint8_literal(
         seen_memory
             .memory()
             .indexed_integer_constant(pointer, MachineIntegerType::UInt8, true)?;
-    MachineIntegerConstant::from_unsigned(format.format(), value.bits())
+    MachineIntegerConstant::from_unsigned(format, value.bits())
 }
 
 /// Retained native comparisons may read the operands as exact Integers.
@@ -435,7 +435,7 @@ fn stored_uint8_observation(term: &SharedIntegerTerm) -> Option<num_bigint::BigI
 
 fn literal_word_bits(operand: MachineOperandView<'_>, width: u32) -> Option<u128> {
     let (format, bits) = operand.written_literal()?.written_bits();
-    (format.format().bits() == width).then_some(bits)
+    (format.bits() == width).then_some(bits)
 }
 
 /// A same-width OR preserves every set bit of either operand. Only the root
@@ -444,7 +444,7 @@ fn bitwise_or_has_set_bit(value: MachineOperandView<'_>, width: u32) -> bool {
     let Some((format, MachineBinaryOp::BitwiseOr, operands)) = value.binary() else {
         return false;
     };
-    format.format().bits() == width
+    format.bits() == width
         && operands
             .into_iter()
             .any(|operand| literal_word_bits(operand, width).is_some_and(|bits| bits != 0))
@@ -454,7 +454,7 @@ fn observed_bitwise_or_has_set_bit(value: &SharedIntegerTerm) -> bool {
     let Some(value) = value.root().exact_shared_integer_observation() else {
         return false;
     };
-    bitwise_or_has_set_bit(value.operand_view(), value.ty().format().bits())
+    bitwise_or_has_set_bit(value.operand_view(), value.ty().bits())
 }
 
 /// A literal peer can be compared directly with the selected literal arm or
@@ -521,7 +521,7 @@ fn written_wide_peer(operand: MachineOperandView<'_>) -> bool {
     if let Some((encoding, _, _, child)) = operand.cast() {
         return encoding
             .legacy_formats()
-            .is_some_and(|(_, destination)| destination.format().bits() == 64)
+            .is_some_and(|(_, destination)| destination.bits() == 64)
             && child.written_literal().is_some();
     }
     if let Some((guard, arms)) = operand.conditional_view() {
@@ -633,7 +633,7 @@ fn operand_comparison_value(
     relation: CompareRelation,
     [a, b]: [MachineOperandView<'_>; 2],
 ) -> Option<bool> {
-    let width = format.format().bits();
+    let width = format.bits();
     if relation == CompareRelation::Equal
         && ((literal_word_bits(a, width) == Some(0) && bitwise_or_has_set_bit(b, width))
             || (literal_word_bits(b, width) == Some(0) && bitwise_or_has_set_bit(a, width)))
@@ -710,7 +710,7 @@ fn operand_comparison_value(
     ) {
         // Native comparisons retain their format rather than changing
         // lowering to an Integer condition. Its exact extrema are local.
-        let (min, max) = format.format().bounds();
+        let (min, max) = format.bounds();
         let left = literal_at(format, a).map(|n| n.to_integer());
         let right = literal_at(format, b).map(|n| n.to_integer());
         if matches!(relation, CompareRelation::LessEqual)
@@ -2110,13 +2110,13 @@ mod tests {
                 KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]),
                 KernelTerm::machine_word(format, 0),
                 KernelTerm::machine_word(format, 5),
-                KernelTerm::machine_word(format, format.format().mask()),
+                KernelTerm::machine_word(format, format.mask()),
             ];
             // All ones is -1 for signed carriers and the maximum for unsigned ones.
-            let high = if format.format().is_signed() {
+            let high = if format.is_signed() {
                 -1
             } else {
-                format.format().mask() as i128
+                format.mask() as i128
             };
             let values = [None, None, None, Some(0), Some(5), Some(high)];
             for (i, left) in roots.iter().enumerate() {
@@ -2396,7 +2396,7 @@ mod tests {
                     .unwrap();
             let literal = crate::kernel::test_terms::machine_literal(
                 format,
-                comparison as u128 & format.format().mask(),
+                comparison as u128 & format.mask(),
             );
             let field = StoredConditionTerm::written_machine_comparison(
                 format,

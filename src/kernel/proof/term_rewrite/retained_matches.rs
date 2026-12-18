@@ -96,7 +96,7 @@ fn retained_match_replacements(
             }
         } else if let (
             KernelTermNode::Variable(variable),
-            AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_),
+            AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_),
             KernelType::Algebraic(ty),
         ) = (binding.node(), expected, binding.ty())
             && ty.value_type() == *expected
@@ -277,7 +277,7 @@ impl TermRewrite<'_> {
         };
         if (renaming() && matches!(matched.result_type, KernelType::Program(_)))
             || (self.preserves_algebraic_matches()
-                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
+                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.is_rigid()))
             || (retain_integer_match && matched.retains_known_integer_comparison())
         {
             return Some(matched.into_term());
@@ -1353,22 +1353,13 @@ mod tests {
             original, replacement,
             "value equality intentionally omits pointer evidence"
         );
-        let key = AlgebraicValueType::Algebraic {
-            name: "PointerBox".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("PointerBox".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Box".into(),
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "PointerBox".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        };
+        let ty = AlgebraicType::test_definition(key, variants);
         let native = AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Match {

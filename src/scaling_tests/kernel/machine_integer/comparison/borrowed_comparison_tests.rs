@@ -327,11 +327,11 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
             let shifts = [O::ShiftRight, O::ShiftLeft];
             let shift_cases = shifts
                 .into_iter()
-                .filter(|op| *op == O::ShiftRight || !format.format().is_signed())
+                .filter(|op| *op == O::ShiftRight || !format.is_signed())
                 .flat_map(|op| {
                     let shift =
                         |left, count| KernelTerm::machine_binary_shared(format, op, [left, count]);
-                    let width = u64::from(format.format().bits());
+                    let width = u64::from(format.bits());
                     let variable_shift = shift(variable.clone(), other.clone());
                     assert!(
                         bounded_comparison_operand(
@@ -361,7 +361,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ]
                 })
                 .collect::<Vec<_>>();
-            if format.format().is_signed() {
+            if format.is_signed() {
                 for count in [literal(1), other.clone()] {
                     let signed_left_shift = KernelTerm::machine_binary_shared(
                         format,
@@ -406,7 +406,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ),
                 ]
             });
-            let signed = format.format().is_signed();
+            let signed = format.is_signed();
             if signed {
                 for [literal, _] in &wrapping_cases {
                     assert!(
@@ -422,9 +422,9 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 assert!(
                     bounded_comparison_operand(format, format, V::Shared(&zero), true).is_none()
                 );
-                if format.format().is_signed() {
+                if format.is_signed() {
                     let minus_one =
-                        crate::kernel::test_terms::machine_literal(format, format.format().mask());
+                        crate::kernel::test_terms::machine_literal(format, format.mask());
                     let exceptional = operation(variable.clone(), minus_one);
                     assert!(
                         bounded_comparison_operand(format, format, V::Shared(&exceptional), true)
@@ -454,7 +454,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     operation(variable.clone(), arithmetic.clone()),
                 )
             });
-            let variable_divisor_hits = if format.format().is_signed() {
+            let variable_divisor_hits = if format.is_signed() {
                 for (signed, ..) in &variable_divisors {
                     assert!(
                         bounded_comparison_operand(format, format, V::Shared(signed), true)

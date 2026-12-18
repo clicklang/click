@@ -122,7 +122,7 @@ fn intern(node: Node) -> MemoryErasedBitvectorKey {
 /// The fact identity holds the signed value of a 32-bit equality, even
 /// for an unsigned spelling. The index stores just the bits at that width.
 pub(super) fn fact_literal(format: MachineIntegerType, value: i128) -> MemoryErasedBitvectorKey {
-    let bits = value as u128 & format.format().mask();
+    let bits = value as u128 & format.mask();
     intern(Node::Leaf(crate::kernel::WrittenMachineLeaf::Literal(
         format, bits,
     )))
@@ -441,7 +441,7 @@ mod tests {
             (F::Float32, T::UInt32, BitvectorUnaryOp::Float32Negate),
             (F::Float64, T::UInt64, BitvectorUnaryOp::Float64Negate),
         ] {
-            let bits = 1u128 << (carrier.format().bits() - 1);
+            let bits = 1u128 << (carrier.bits() - 1);
             let zero = format.literal_at(carrier, bits).unwrap();
             let id = Variable(998654);
             let variable = KernelTerm::variable(KernelType::Program(format.program_type()), id);

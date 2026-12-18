@@ -66,15 +66,6 @@ pub use pointers::{Pointer, SubobjectBounds};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, Weak};
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum KernelType {
-    Bool,
-    Integer,
-    Program(ProgramType),
-    Algebraic(AlgebraicType),
-    ArrayRef(ProgramType),
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum KernelIntegerOperator {
     Negate,
@@ -804,8 +795,7 @@ fn assert_declared_machine_call(
     declared: &crate::kernel::DeclaredResultType,
 ) {
     if let KernelTermNode::Call { name, .. } = node
-        && let KernelType::Program(program) = ty
-        && MachineIntegerType::from_program_type(*program).is_some()
+        && ty.machine_integer_type().is_some()
     {
         assert!(
             declared.get().is_some(),
@@ -990,10 +980,10 @@ impl NodeKey {
         // This migration fragment has exact structural identities all the way
         // to its leaves, including explicit conversion roots. Opaque payloads
         // keep their old storage; inspect immediate children only.
-        let machine_result = matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some());
+        let machine_result = ty.machine_integer_type().is_some();
         let shared_machine_operand = match &node {
             KernelTermNode::Match(matched) => {
-                matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
+                machine_result
                     && matched.arguments[1..]
                         .iter()
                         .all(KernelTerm::is_shared_machine_operand)
@@ -1005,9 +995,9 @@ impl NodeKey {
                         .iter()
                         .all(KernelTerm::is_shared_machine_operand)
             }
-            KernelTermNode::Call { .. } | KernelTermNode::MachineWordCall { .. } => {
-                matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
-            }
+            KernelTermNode::Call { .. }
+            | KernelTermNode::MachineWordCall { .. }
+            | KernelTermNode::Variable(_) => machine_result,
             KernelTermNode::MachineLiteral(_)
             | KernelTermNode::ThreadHandle(_)
             | KernelTermNode::MemoryLoad { .. }
@@ -1020,9 +1010,6 @@ impl NodeKey {
             | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::MachineObservationInput { .. }
             | KernelTermNode::WrittenMachine(_) => true,
-            KernelTermNode::Variable(_) => {
-                matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
-            }
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().all(KernelTerm::is_shared_machine_operand)
             }
@@ -2205,10 +2192,7 @@ impl KernelTerm {
     /// retype their arms), and an address observation (whose key carries the
     /// arena its reading is interned in).
     pub(crate) fn erased_root(&self) -> Option<ErasedRoot> {
-        let KernelType::Program(program) = self.ty() else {
-            return None;
-        };
-        let format = MachineIntegerType::from_program_type(*program)?;
+        let format = self.ty().machine_integer_type()?;
         if matches!(
             self.node(),
             KernelTermNode::If { .. }
@@ -4139,9 +4123,7 @@ impl KernelTermExport {
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn argument(&mut self, term: &KernelTerm) -> Result<PureFunctionArgument, &'static str> {
-        if let KernelType::Program(ty) = term.ty()
-            && let Some(format) = MachineIntegerType::from_program_type(*ty)
-        {
+        if let Some(format) = term.ty().machine_integer_type() {
             // Boolean calls retain opaque words on their descriptors.
             // Export the original carrier even when it has no call slot.
             // A request for a typed argument can borrow the selected slot.

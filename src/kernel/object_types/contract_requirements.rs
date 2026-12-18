@@ -58,9 +58,9 @@ impl<'a> Analysis<'a> {
 
     fn fields(&mut self, ty: &'a AlgebraicType, name: &str) -> Option<&'a [AlgebraicValueType]> {
         self.variants
-            .entry(ty.variants.as_ptr() as usize)
+            .entry(ty.variants().as_ptr() as usize)
             .or_insert_with(|| {
-                ty.variants
+                ty.variants()
                     .iter()
                     .map(|variant| {
                         crate::instrumentation::record_deterministic_work(1);

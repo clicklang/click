@@ -426,13 +426,10 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
 
 fn pure_match_value(variants_count: usize) -> crate::kernel::AlgebraicTerm {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType, ProgramType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
+        ProgramType,
     };
-    let key = AlgebraicValueType::Algebraic {
-        name: "PureMatchScaling".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("PureMatchScaling".into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = (0..variants_count)
         .map(|index| AlgebraicVariantType {
             name: format!("Case{index}"),
@@ -441,15 +438,7 @@ fn pure_match_value(variants_count: usize) -> crate::kernel::AlgebraicTerm {
         .collect::<Vec<_>>()
         .into();
     AlgebraicTerm {
-        algebraic_type: AlgebraicType {
-            rigid: false,
-            name: "PureMatchScaling".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                key, variants,
-            )]))),
-        },
+        algebraic_type: AlgebraicType::test_definition(key, variants),
         node: AlgebraicTermNode::Variable(Variable(2)),
     }
 }
@@ -562,7 +551,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
     let goal = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::machine_integer(MachineIntegerType::UInt8),
+        Sort::ProgramInteger(MachineIntegerType::UInt8),
         body,
     );
     let sample = |size: u64, related: bool| {
@@ -688,8 +677,8 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn literal_constructor_field_known_work_scales_with_the_goal() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ProgramType, VerificationSession,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ProgramType, VerificationSession,
     };
     let mut costs = Vec::new();
     for count in [4, 16, 64] {
@@ -699,21 +688,10 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32); count],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "LiteralFields".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(
-                    AlgebraicValueType::Algebraic {
-                        name: "LiteralFields".into(),
-                        arguments: vec![],
-                    },
-                    variants,
-                )],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application("LiteralFields".into(), vec![]),
+            variants,
+        );
         let field = |value| AlgebraicValue::Program(roots::int32_value(value));
         let constructor = |last| {
             let mut fields = vec![field(roots::int32_literal(0)); count - 1];
@@ -1319,7 +1297,7 @@ fn known_quantified_identity_uses_selected_keys() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(binder),
-            crate::kernel::Sort::ProgramInt32,
+            crate::kernel::Sort::INT32,
             Proposition::Predicate {
                 name: "quantified_identity".into(),
                 arguments: vec![
@@ -1397,7 +1375,7 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
         crate::kernel::quantifiers::test_exists(
             Default::default(),
             Variable(binder),
-            crate::kernel::Sort::ProgramInt32,
+            crate::kernel::Sort::INT32,
             Proposition::Predicate {
                 name: "selected_body".into(),
                 arguments: vec![

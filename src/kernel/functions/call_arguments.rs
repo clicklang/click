@@ -37,7 +37,7 @@ pub trait ContractArgumentValue {
             && value.shared().is_some()
             && let Some((format, word)) = value.written_machine()
             && format.program_type() == parameter.program_type()
-            && format.format().bits() <= 64
+            && format.bits() <= 64
         {
             // The identity conversion can retag a literal supplied in a
             // different written format. Let that literal use the converter.

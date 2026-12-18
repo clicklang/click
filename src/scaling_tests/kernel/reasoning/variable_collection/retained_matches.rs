@@ -59,7 +59,9 @@ fn match_scope_readers_merge_only_changed_binding_paths() {
             .collect::<Vec<_>>()
             .into();
         let key = scrutinee.algebraic_type.value_type();
-        scrutinee.algebraic_type.variants = variants.clone();
+        scrutinee.algebraic_type = scrutinee
+            .algebraic_type
+            .with_test_variants(variants.clone());
         scrutinee.algebraic_type.schemas =
             std::sync::Arc::new(crate::kernel::AlgebraicSchemas::new(
                 std::collections::BTreeMap::from([(key, variants)]),

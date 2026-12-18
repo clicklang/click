@@ -87,12 +87,12 @@ fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
             format,
             operator,
             arguments,
-        } if format.format().bits() < 32 && crate::kernel::is_native_narrow_operator(*operator) => {
+        } if format.bits() < 32 && crate::kernel::is_native_narrow_operator(*operator) => {
             Some(arguments)
         }
         KernelTermNode::MachineUnary {
             format, operand, ..
-        } if format.format().bits() < 32 => Some(std::slice::from_ref(operand)),
+        } if format.bits() < 32 => Some(std::slice::from_ref(operand)),
         _ => None,
     }
 }
@@ -136,7 +136,7 @@ fn normalize_narrow_operator(term: &KernelTerm, children: &[KernelTerm]) -> Kern
             [operand],
         ) => {
             if let Some(bits) = literal(*format, operand) {
-                KernelTerm::written_machine_literal(*format, !bits & format.format().mask())
+                KernelTerm::written_machine_literal(*format, !bits & format.mask())
             } else {
                 KernelTerm::machine_unary_shared(*format, *operator, operand.clone())
             }
@@ -328,7 +328,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 let result = if matches!(
                     term.node(),
                     N::MachineBinary { format, .. } | N::MachineUnary { format, .. }
-                    if format.format().bits() < 32
+                    if format.bits() < 32
                 ) {
                     normalize_narrow_operator(term, &children)
                 } else {

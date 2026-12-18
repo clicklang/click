@@ -162,7 +162,7 @@ impl KernelTerm {
         if operands.into_iter().all(literal) {
             return Self::machine_binary_folded(format, op, operands);
         }
-        if format.format().bits() == 32 {
+        if format.bits() == 32 {
             let [left, right] = operands.map(|operand| operand32(format, operand));
             return Self::written_node(
                 format,
@@ -406,7 +406,7 @@ impl KernelTerm {
         let folded =
             narrow(left).and_then(|a| op.evaluate_narrow(format, a, narrow(right).or_else(count)?));
         match folded {
-            Some(bits) => Self::machine_word(format, bits & format.format().mask()),
+            Some(bits) => Self::machine_word(format, bits & format.mask()),
             None => Self::written_node(format, op, operands),
         }
     }
@@ -451,7 +451,7 @@ impl KernelTerm {
             },
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 => match operand.written_literal_bits() {
                 Some((found, bits)) if found == format => {
-                    Self::machine_word(format, !bits & format.format().mask())
+                    Self::machine_word(format, !bits & format.mask())
                 }
                 _ => written(Self::written_machine_operand_view(format, operand)),
             },
@@ -561,10 +561,7 @@ impl KernelTerm {
             .written_literal()
             .and_then(|literal| literal.constant_at(source))
         {
-            return Self::machine_word(
-                destination,
-                constant.convert_modulo(destination.format()).bits(),
-            );
+            return Self::machine_word(destination, constant.convert_modulo(destination).bits());
         }
         if let Some(encoding) = extension_encoding(source, destination) {
             return Self::machine_cast_folded(encoding, source, destination, operand);
@@ -576,7 +573,7 @@ impl KernelTerm {
             && source.carrier_bytes() == 4
             && destination.carrier_bytes() == 4
             && intermediate == source
-            && destination.format().bits() <= intermediate.format().bits()
+            && destination.bits() <= intermediate.bits()
             && !(original == destination
                 && crate::kernel::primitives::machine_integer::is_sign_cast32(
                     original,
@@ -703,7 +700,7 @@ mod tests {
         for format in [Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64] {
             let literal = |bits| KernelTerm::machine_word(format, bits);
             let [x, y] = [1_018_001, 1_018_002].map(|id| machine_variable(format, Variable(id)));
-            let narrow = format.format().bits() < 32;
+            let narrow = format.bits() < 32;
             for (op, answer) in [
                 (Add, 5),
                 (Subtract, 1),
@@ -731,7 +728,7 @@ mod tests {
                 );
             }
             if format != Int64 {
-                let mask = format.format().mask();
+                let mask = format.mask();
                 for (op, a, b, expected) in [
                     (Add, mask, 2, 1),
                     (Subtract, 0, 1, mask),
@@ -753,9 +750,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [Int32, UInt32, Int64, UInt64] {
             let signed = matches!(format, Int32 | Int64);
-            let mask = format.format().mask();
+            let mask = format.mask();
             let high = (mask >> 1) + 1;
-            let width = u128::from(format.format().bits());
+            let width = u128::from(format.bits());
             let literal = |bits| KernelTerm::machine_word(format, bits);
             let folded = |op, a, b| fold_binary(format, op, &literal(a), &literal(b));
             let residual = |op, a, b| {
@@ -810,7 +807,7 @@ mod tests {
                 fold_binary(format, ShiftLeft, &one, &count(3)),
                 KernelTerm::machine_word(format, 8)
             );
-            let invalid = count(u128::from(format.format().bits()));
+            let invalid = count(u128::from(format.bits()));
             assert_eq!(
                 fold_binary(format, ShiftLeft, &one, &invalid),
                 KernelTerm::machine_binary_shared(format, ShiftLeft, [one, invalid]),
@@ -829,7 +826,7 @@ mod tests {
             let fold = |root: &KernelTerm| {
                 KernelTerm::machine_unary_folded(format, op, MachineOperandView::Shared(root))
             };
-            let mask = format.format().mask();
+            let mask = format.mask();
             for bits in [0, 1, 0x80, mask / 2, mask] {
                 let input = KernelTerm::machine_word(format, bits);
                 let complement = fold(&input);
@@ -842,7 +839,7 @@ mod tests {
                 complement,
                 KernelTerm::machine_unary_shared(format, op, x.clone())
             );
-            let expected = if format.format().bits() == 32 {
+            let expected = if format.bits() == 32 {
                 x
             } else {
                 KernelTerm::machine_unary_shared(format, op, complement.clone())
@@ -898,7 +895,7 @@ mod tests {
             // An existing conversion observed as a source word must not acquire a second cast.
             let source_word = cast.with_machine_observation_type(source);
             assert_eq!(fold(&source_word), source_word);
-            if source.format().bits() == 32 {
+            if source.bits() == 32 {
                 let low = KernelTerm::machine_cast_folded(
                     E::UInt32From64,
                     UInt64,

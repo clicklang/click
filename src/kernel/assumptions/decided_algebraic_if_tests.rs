@@ -9,10 +9,7 @@ use crate::kernel::test_terms::{
 };
 
 pub(super) fn option_type() -> AlgebraicType {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Option".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Option".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "None".into(),
@@ -24,13 +21,7 @@ pub(super) fn option_type() -> AlgebraicType {
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: "Option".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    }
+    AlgebraicType::test_definition(key, variants)
 }
 fn term(node: AlgebraicTermNode) -> AlgebraicTerm {
     AlgebraicTerm {

@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(word_binaries, binary_ops()[..13].to_vec());
         let word_unaries = unary_ops()
             .into_iter()
-            .filter(|op| matches!(op,BitvectorUnaryOp::Machine(format,_) if format.format().bits() == 32))
+            .filter(|op| matches!(op,BitvectorUnaryOp::Machine(format,_) if format.bits() == 32))
             .collect::<Vec<_>>();
         assert_eq!(
             word_unaries,

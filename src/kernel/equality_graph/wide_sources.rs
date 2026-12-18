@@ -368,7 +368,7 @@ impl WideEqualitySources {
         let Some(view) = comparison_field_view(condition.producer_view(), truth) else {
             return;
         };
-        if view.relation != Relation::Equal || view.format.format().bits() != 64 {
+        if view.relation != Relation::Equal || view.format.bits() != 64 {
             return;
         }
         let keys = view

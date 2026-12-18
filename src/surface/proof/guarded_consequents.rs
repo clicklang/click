@@ -118,7 +118,7 @@ impl<'a> Proof<'a> {
                     .filter_map(|(name, binding)| match binding {
                         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
                             if let Some((format, word)) = value.value().written_machine()
-                                && format.format().bits() <= 64
+                                && format.bits() <= 64
                                 && let Some(variable) = word.written_input_view().variable() =>
                         {
                             Some((*variable, name.clone()))
@@ -358,7 +358,7 @@ impl GuardedTermRaiser<'_, '_> {
             let Some((format, held)) = value.written_machine() else {
                 return false;
             };
-            if format.format().bits() > 64 {
+            if format.bits() > 64 {
                 return false;
             }
             // An execution field holding a call exposes its selected argument
@@ -376,7 +376,7 @@ impl GuardedTermRaiser<'_, '_> {
         value
             .written_integer_operand()
             .is_some_and(|(format, held)| {
-                format.format().bits() <= 64 && operand.same_predicate_operand(held)
+                format.bits() <= 64 && operand.same_predicate_operand(held)
             })
     }
 

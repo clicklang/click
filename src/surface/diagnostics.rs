@@ -3733,7 +3733,7 @@ fn unresolved_load(
     use crate::kernel::{MachineCastSpelling, MachineIntegerType as T};
     let numeric = value.retained().numeric_value();
     let mut word = match numeric.value().written_machine() {
-        Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+        Some((format, word)) if format.bits() <= 64 => word.written_input_view(),
         _ => written_program_bool(numeric.value())?,
     };
     let signed_byte = if numeric.program_type() == ProgramType::Int8
@@ -6654,8 +6654,7 @@ pub(super) fn describe_execution_value(
 
 fn describe_written_machine_literal(format: MachineIntegerType, bits: u128) -> String {
     use MachineIntegerType as T;
-    let value =
-        crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits).to_integer();
+    let value = crate::kernel::MachineIntegerConstant::from_term_bits(format, bits).to_integer();
     match format {
         T::Int8 | T::UInt8 | T::Int16 | T::UInt16 | T::Int32 => value.to_string(),
         T::UInt32 => format!("{value}u32"),
@@ -6677,7 +6676,7 @@ fn describe_machine_word(
     if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) = written.written_leaf() {
         return describe_written_machine_literal(format, bits);
     }
-    if format.format().bits() <= 64 {
+    if format.bits() <= 64 {
         let name = if let Some(naming) = names.naming {
             naming.machine_source(format, word)
         } else {
@@ -9631,7 +9630,7 @@ fn first_matching_parameter<'p>(
         if let ProgramExpression::Value(value) = argument
             && value.program_type() == parameter.interface_type().to_kernel_type()
             && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
-            && format.format().bits() <= 64
+            && format.bits() <= 64
         {
             let numeric = value.retained().numeric_value();
             if let Some((_, word)) = numeric.value().written_machine()

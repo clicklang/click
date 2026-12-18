@@ -186,7 +186,7 @@ fn incompatible_machine_offsets(
     };
     a_format == b_format
         && a_base == b_base
-        && !((a_delta - b_delta) % (BigInt::one() << a_format.format().bits())).is_zero()
+        && !((a_delta - b_delta) % (BigInt::one() << a_format.bits())).is_zero()
 }
 
 fn is_reflexive_pointer_equality(mut proposition: &Proposition) -> bool {
@@ -313,7 +313,7 @@ fn int32_widening_spelling(
     let widening = matches!(
         term.cast(),
         Some((MachineCastSpelling::Generic, source, crate::kernel::MachineIntegerType::Int32, _))
-            if source.format().bits() < 32
+            if source.bits() < 32
     );
     let already_cast = matches!(
         &candidate,
@@ -1284,7 +1284,7 @@ fn operation_identities(
         std::collections::HashMap::<crate::kernel::SharedMachineIntegerTerm, Vec<_>>::new();
     for observation in &observations {
         if let crate::kernel::IntegerTerm::Machine(machine) = observation
-            && machine.ty().format().bits() < 32
+            && machine.ty().bits() < 32
         {
             narrow_by_word
                 .entry(
@@ -2853,10 +2853,7 @@ impl<'a> Proof<'a> {
         // through: the observation the planner reads a native narrow
         // comparison by.
         let read = term.observation_value_reading()?;
-        if !read
-            .machine()
-            .is_some_and(|narrow| narrow.ty().format().bits() < 32)
-        {
+        if !read.machine().is_some_and(|narrow| narrow.ty().bits() < 32) {
             return None;
         }
         observed
@@ -4066,8 +4063,7 @@ fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bo
     ) else {
         return false;
     };
-    if a.format.format().bits() != 32 || b.format.format().bits() != 32 || a.relation != b.relation
-    {
+    if a.format.bits() != 32 || b.format.bits() != 32 || a.relation != b.relation {
         return false;
     }
     let equality = matches!(a.relation, Relation::Equal | Relation::NotEqual);
@@ -5731,7 +5727,7 @@ fn rewrite_equality_sides(
     else {
         return None;
     };
-    (format.format().bits() < 32
+    (format.bits() < 32
         || matches!(
             format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
@@ -5779,7 +5775,7 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
         assert!(!incompatible_machine_offsets(&other, &plus_three));
         let modulo_three: SharedIntegerTerm = IntegerTerm::add(
             observe(&base),
-            IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.format().bits())),
+            IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.bits())),
         )
         .into();
         assert!(
