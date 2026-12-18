@@ -500,14 +500,26 @@ pub(crate) fn load_unit(
     let config = unit_config(unit, ConfigUse::Load).map_err(bounded_error)?;
     let entry = Entry::parse(LANGUAGE, &unit.unit_name, lock)?;
     let lock = entry_lock(&entry)?;
-    let mut prepared = load_locked(&config, &lock).map_err(bounded_error)?;
-    for import in &mut prepared {
-        let identity = entry.checked_identity(LANGUAGE, &import.inner.logical_source)?;
-        Arc::get_mut(&mut import.inner)
-            .expect("a freshly loaded import is not shared")
-            .identity = identity;
-    }
-    Ok(prepared)
+    load_locked(&config, &lock)
+        .map_err(bounded_error)?
+        .into_iter()
+        .map(|(logical_source, clean, map)| {
+            Ok(PreparedCImport {
+                inner: Arc::new(PreparedInner {
+                    target: unit.target,
+                    identity: entry.checked_identity(LANGUAGE, &logical_source)?,
+                    logical_source,
+                    source: clean,
+                    source_map: map,
+                    promises: if unit.optimization.optimizes() {
+                        PromiseAttributes::Refuse
+                    } else {
+                        PromiseAttributes::Accept
+                    },
+                }),
+            })
+        })
+        .collect()
 }
 
 fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config<'_>, String> {
@@ -552,7 +564,10 @@ fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config<'_>, Stri
     Ok(config)
 }
 
-fn load_locked(config: &Config<'_>, lock: &Lock) -> Result<Vec<PreparedCImport>, String> {
+fn load_locked(
+    config: &Config<'_>,
+    lock: &Lock,
+) -> Result<Vec<(String, String, CSourceMap)>, String> {
     let locked_by_name = validate_lock_shape(lock, config)?;
     if lock.option_profile != config.unit.option_profile {
         return Err("import lock option profile does not match the import config".into());
@@ -635,20 +650,7 @@ fn load_locked(config: &Config<'_>, lock: &Lock) -> Result<Vec<PreparedCImport>,
             })?
             .text;
         }
-        prepared.push(PreparedCImport {
-            inner: Arc::new(PreparedInner {
-                target: config.unit.target,
-                logical_source: source.path.clone(),
-                source: clean,
-                source_map: map,
-                identity: String::new(),
-                promises: if config.unit.optimization.optimizes() {
-                    PromiseAttributes::Refuse
-                } else {
-                    PromiseAttributes::Accept
-                },
-            }),
-        });
+        prepared.push((source.path.clone(), clean, map));
     }
     Ok(prepared)
 }

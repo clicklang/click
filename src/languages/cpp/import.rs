@@ -91,37 +91,21 @@ impl PreparedCppImport {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Config {
-    interfaces: std::collections::BTreeSet<String>,
-    exceptions: bool,
-    exception_behavior: CppExceptionBehavior,
-    rtti: bool,
-    source: String,
-    logical_source: String,
-    dependencies: Vec<String>,
-    library_assertions: Vec<CppLibraryAssertion>,
-    /// The class templates verified once for every type argument, with
-    /// their type parameters' names: `Stack<T>`.
-    templates: Vec<String>,
-    artifact: String,
-    directory: PathBuf,
-    functions: Vec<String>,
+#[derive(Clone, Copy)]
+struct Config<'a> {
+    unit: &'a UnitConfig,
+    source: &'a UnitSource,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Lock {
     schema: u32,
-    config_sha256: String,
-    frontend_identity: String,
     compilation_database_sha256: String,
     source_sha256: String,
     logical_source_sha256: String,
     dependencies: BTreeMap<String, String>,
     preprocessor_files: BTreeMap<String, LockedPreprocessorFile>,
-    artifact_sha256: String,
-    artifact_bytes: usize,
     profile: CppProfile,
     /// A project unit's roots at preparation, absolute: the unit root, then
     /// the project root. Preprocessor inputs under them are rechecked
@@ -166,80 +150,62 @@ struct SectionSource {
 
 const LANGUAGE_NAME: &str = "c++";
 
-/// The envelope entry recording `locks`, keyed by logical source, whose
-/// artifacts are at `artifacts`, relative to the project. A source's inputs
-/// are the preprocessor inputs the exporter read.
+/// Each logical source contributes its lock and project-relative artifact.
+/// The capture digest and pinned frontend are shared by the entire unit.
 fn lock_entry(
-    locks: &BTreeMap<String, Lock>,
-    artifacts: &BTreeMap<String, String>,
+    unit: &UnitConfig,
+    locks: BTreeMap<String, (Lock, envelope::Artifact)>,
 ) -> Result<Entry, String> {
-    let first = locks.values().next().ok_or("a C++ unit lists a source")?;
-    if locks.values().any(|lock| {
-        lock.config_sha256 != first.config_sha256
-            || lock.frontend_identity != first.frontend_identity
-    }) {
-        return Err(
-            "the sources of a C++ unit were prepared from different descriptions or exporters"
-                .into(),
-        );
+    if locks.is_empty() {
+        return Err("a C++ unit lists a source".into());
     }
     let mut sources = BTreeMap::new();
     let mut section = Section {
         sources: BTreeMap::new(),
     };
-    for (logical, lock) in locks {
+    for (logical, (lock, artifact)) in locks {
         let inputs = lock
             .preprocessor_files
             .iter()
             .map(|(accessed, file)| (accessed.clone(), file.sha256.clone()))
             .collect();
-        let artifact = artifacts
-            .get(logical)
-            .ok_or_else(|| format!("C++ source `{logical}` has no artifact"))?;
-        sources.insert(
-            logical.clone(),
-            SourceParts {
-                inputs,
-                artifact: envelope::Artifact {
-                    path: artifact.clone(),
-                    sha256: lock.artifact_sha256.clone(),
-                    bytes: lock.artifact_bytes,
-                },
-            },
-        );
+        sources.insert(logical.clone(), SourceParts { inputs, artifact });
         section.sources.insert(
-            logical.clone(),
+            logical,
             SectionSource {
                 schema: lock.schema,
-                source_sha256: lock.source_sha256.clone(),
-                logical_source_sha256: lock.logical_source_sha256.clone(),
-                compilation_database_sha256: lock.compilation_database_sha256.clone(),
-                dependencies: lock.dependencies.clone(),
+                source_sha256: lock.source_sha256,
+                logical_source_sha256: lock.logical_source_sha256,
+                compilation_database_sha256: lock.compilation_database_sha256,
+                dependencies: lock.dependencies,
                 canonical_paths: lock
                     .preprocessor_files
                     .iter()
                     .filter(|(accessed, file)| **accessed != file.canonical_path)
                     .map(|(accessed, file)| (accessed.clone(), file.canonical_path.clone()))
                     .collect(),
-                profile: lock.profile.clone(),
-                prepared_roots: lock.prepared_roots.clone(),
+                profile: lock.profile,
+                prepared_roots: lock.prepared_roots,
             },
         );
     }
     Ok(Entry::new(
         LANGUAGE_NAME,
-        first.config_sha256.clone(),
+        unit.capture_digest(),
         envelope::Frontend {
             name: "clang".into(),
-            identity: first.frontend_identity.clone(),
+            identity: super::schema::frontend_profile_identity(),
         },
         sources,
         serde_json::to_value(section).expect("a C++ lock section serializes"),
     ))
 }
 
-/// The lock of `logical` that `entry` records.
-fn entry_lock(entry: &Entry, logical: &str) -> Result<Lock, String> {
+/// The lock and artifact recorded for `logical`.
+fn entry_lock<'a>(
+    entry: &'a Entry,
+    logical: &str,
+) -> Result<(Lock, &'a envelope::Artifact), String> {
     let mut section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
         .map_err(|error| format!("parse the C++ lock section: {error}"))?;
     let part = section.sources.remove(logical).ok_or_else(|| {
@@ -248,10 +214,8 @@ fn entry_lock(entry: &Entry, logical: &str) -> Result<Lock, String> {
     let recorded = entry.sources.get(logical).ok_or_else(|| {
         format!("the project lock has no source `{logical}`; run `click capture`")
     })?;
-    Ok(Lock {
+    let lock = Lock {
         schema: part.schema,
-        config_sha256: entry.unit.clone(),
-        frontend_identity: entry.frontend.identity.clone(),
         compilation_database_sha256: part.compilation_database_sha256,
         source_sha256: part.source_sha256,
         logical_source_sha256: part.logical_source_sha256,
@@ -273,11 +237,10 @@ fn entry_lock(entry: &Entry, logical: &str) -> Result<Lock, String> {
                 )
             })
             .collect(),
-        artifact_sha256: recorded.artifact.sha256.clone(),
-        artifact_bytes: recorded.artifact.bytes,
         profile: part.profile,
         prepared_roots: part.prepared_roots,
-    })
+    };
+    Ok((lock, &recorded.artifact))
 }
 
 /// The resolved inputs and outputs of one export.
@@ -291,11 +254,7 @@ struct ExportInputs<'a> {
 
 /// Runs the exporter twice on `config` and returns the lock and the
 /// artifact, without writing either.
-fn export(
-    config: &Config,
-    config_sha256: String,
-    inputs: &ExportInputs<'_>,
-) -> Result<(Lock, Vec<u8>), String> {
+fn export(config: Config<'_>, inputs: &ExportInputs<'_>) -> Result<(Lock, Vec<u8>), String> {
     let ExportInputs {
         exporter,
         compilation_database,
@@ -323,20 +282,20 @@ fn export(
     let logical_source_before =
         read_stable(&logical_source, MAX_SOURCE_BYTES, "C++ logical source")?;
     let dependency_bytes_before = read_dependencies(&dependencies)?;
-    validate_library_pins(config, &dependency_bytes_before)?;
+    let dependency_digests = dependency_digests(config, &dependency_bytes_before)?;
     let mut arguments = vec![
         "--logical-source".into(),
-        config.logical_source.clone(),
+        config.source.logical_source.clone(),
         "--logical-source-path".into(),
         logical_source.to_string_lossy().into_owned(),
     ];
-    for function in &config.functions {
+    for function in &config.source.functions {
         arguments.extend(["--function".into(), function.clone()]);
     }
-    for name in &config.interfaces {
+    for name in &config.unit.interfaces {
         arguments.extend(["--interface".into(), name.clone()]);
     }
-    for template in &config.templates {
+    for template in &config.source.templates {
         arguments.extend(["--generic-template".into(), template.clone()]);
     }
     for record in super::standard_library::LAYOUT_FREE_RECORDS {
@@ -350,9 +309,9 @@ fn export(
         "--compilation-database".into(),
         compilation_database.to_string_lossy().into_owned(),
         "--exception-behavior".into(),
-        config.exception_behavior.as_str().into(),
+        config.source.exception_behavior.as_str().into(),
         "--library-assertions".into(),
-        serde_json::to_string(&config.library_assertions)
+        serde_json::to_string(&config.source.library_assertions)
             .map_err(|error| format!("encode C++ library contracts: {error}"))?,
     ]);
     let check_inputs = || -> Result<(), String> {
@@ -385,7 +344,7 @@ fn export(
         exporter,
         &arguments,
         working_directory,
-        &config.logical_source,
+        &config.source.logical_source,
     )?;
     check_inputs()?;
     let export = decode_artifact(&artifact, config, &dependencies)?;
@@ -395,7 +354,7 @@ fn export(
         exporter,
         &arguments,
         working_directory,
-        &config.logical_source,
+        &config.source.logical_source,
     )?;
     check_inputs()?;
     if repeated != artifact {
@@ -416,29 +375,16 @@ fn export(
             .values()
             .map(|file| ("preprocessor", Path::new(&file.canonical_path))),
     )?;
-    // The pinned front end, not this build of it: every exporter that passed
-    // the identity handshake exports for the same profile, so equal inputs
-    // give equal locks on every machine.
-    let frontend_identity = super::schema::frontend_profile_identity();
     let compilation_database_sha256 = hex_digest(&compilation_database_before);
     let source_sha256 = hex_digest(&source_before);
     let logical_source_sha256 = hex_digest(&logical_source_before);
-    let dependency_digests = dependency_bytes_before
-        .iter()
-        .map(|(path, bytes)| (path.clone(), hex_digest(bytes)))
-        .collect::<BTreeMap<_, _>>();
-    let artifact_sha256 = hex_digest(&artifact);
     let lock = Lock {
         schema: CONFIG_SCHEMA,
-        config_sha256,
-        frontend_identity,
         compilation_database_sha256,
         source_sha256,
         logical_source_sha256,
         dependencies: dependency_digests,
         preprocessor_files: preprocessor_files_after,
-        artifact_sha256,
-        artifact_bytes: artifact.len(),
         profile: export.profile,
         prepared_roots: Vec::new(),
     };
@@ -504,16 +450,14 @@ fn run_cpp_exporter(
 
 /// Checks a lock against `config`'s current inputs and loads `artifact`.
 /// `current_roots` are the current locations of a project unit's
-/// `prepared_roots`; without them, every preprocessor input is re-read at its
-/// recorded path. The import's identity is the lock entry's, which the
-/// caller sets.
+/// `prepared_roots`.
 fn load_locked(
-    config: &Config,
+    config: Config<'_>,
     lock: Lock,
     working_directory: &Path,
     artifact: Vec<u8>,
-    current_roots: &[PathBuf],
-) -> Result<PreparedCppImport, String> {
+    current_roots: &[PathBuf; 2],
+) -> Result<CppExport, String> {
     if lock.schema != CONFIG_SCHEMA {
         return Err(format!(
             "unsupported C++ import lock schema {}; expected {CONFIG_SCHEMA}",
@@ -542,53 +486,28 @@ fn load_locked(
     }
     let dependencies = resolve_dependencies(config, working_directory)?;
     let dependency_bytes = read_dependencies(&dependencies)?;
-    validate_library_pins(config, &dependency_bytes)?;
-    let dependency_digests = dependency_bytes
-        .into_iter()
-        .map(|(path, bytes)| (path, hex_digest(&bytes)))
-        .collect::<BTreeMap<_, _>>();
+    let dependency_digests = dependency_digests(config, &dependency_bytes)?;
     if lock.dependencies != dependency_digests {
         return Err("C++ dependency inventory differs from the import lock; refresh it".into());
-    }
-    if lock.artifact_bytes != artifact.len() || lock.artifact_sha256 != hex_digest(&artifact) {
-        return Err("C++ semantic artifact differs from the import lock; refresh it".into());
     }
     let export = decode_artifact(&artifact, config, &dependencies)?;
     if lock.profile != export.profile {
         return Err("C++ semantic artifact profile differs from the import lock".into());
     }
-    let preprocessor_files = if current_roots.is_empty() {
-        let files = read_preprocessor_files(&export.preprocessor_files)?;
-        if lock.preprocessor_files != files {
-            return Err(
-                "C++ preprocessor input inventory differs from the import lock; refresh it".into(),
-            );
-        }
-        files
-    } else {
-        let roots = lock
-            .prepared_roots
-            .iter()
-            .map(PathBuf::from)
-            .zip(current_roots.iter().cloned())
-            .collect::<Vec<_>>();
-        check_rooted_preprocessor_files(
-            &export.preprocessor_files,
-            &lock.preprocessor_files,
-            &roots,
-        )?
-    };
+    let roots = lock
+        .prepared_roots
+        .iter()
+        .map(PathBuf::from)
+        .zip(current_roots.iter().cloned())
+        .collect::<Vec<_>>();
+    let preprocessor_files = check_rooted_preprocessor_files(
+        &export.preprocessor_files,
+        &lock.preprocessor_files,
+        &roots,
+    )?;
     validate_library_headers(config, &dependencies, &preprocessor_files)?;
 
-    Ok(PreparedCppImport {
-        inner: Arc::new(PreparedInner {
-            logical_source: config.logical_source.clone(),
-            identity: String::new(),
-            export,
-            interfaces: config.interfaces.clone(),
-            execution: Default::default(),
-        }),
-    })
+    Ok(export)
 }
 
 /// Checks a project unit's preprocessor inputs: each one under a prepared
@@ -665,7 +584,7 @@ fn check_rooted_preprocessor_files(
 
 fn decode_artifact(
     bytes: &[u8],
-    config: &Config,
+    config: Config<'_>,
     dependencies: &[(String, PathBuf)],
 ) -> Result<CppExport, String> {
     super::budget::check_serialized(bytes)?;
@@ -688,21 +607,22 @@ fn decode_artifact(
         }
     }
     for function in &export.functions {
-        if function.external && !config.interfaces.contains(&function.path.join("::")) {
+        if function.external && !config.unit.interfaces.contains(&function.path.join("::")) {
             return Err("the selected C++ function must be defined in its source".into());
         }
     }
     export.validate(
-        &config.logical_source,
-        &config.functions,
-        config.exceptions,
-        config.exception_behavior,
-        config.rtti,
-        &config.dependencies,
+        &config.source.logical_source,
+        &config.source.functions,
+        config.unit.exceptions,
+        config.source.exception_behavior,
+        config.unit.rtti,
+        &config.source.dependencies,
     )?;
     validate_standard_byte_declarations(&export, config, dependencies)?;
     // One explicit statement walk; contract lookup never scans the inventory per site.
     let contracts: BTreeMap<_, _> = config
+        .source
         .library_assertions
         .iter()
         .map(|contract| (contract.function.as_str(), contract))
@@ -778,7 +698,7 @@ fn decode_artifact(
 /// metadata walk covers types in nested calls, conversions and expressions.
 fn validate_standard_byte_declarations(
     export: &CppExport,
-    config: &Config,
+    config: Config<'_>,
     dependencies: &[(String, PathBuf)],
 ) -> Result<(), String> {
     use super::schema::CppType;
@@ -847,7 +767,8 @@ fn validate_standard_byte_declarations(
         check(ty, &paths, &checked, &preprocessor_paths)
     };
     let sources = std::collections::BTreeSet::from_iter(
-        std::iter::once(config.logical_source.clone()).chain(config.dependencies.iter().cloned()),
+        std::iter::once(config.source.logical_source.clone())
+            .chain(config.source.dependencies.iter().cloned()),
     );
     for function in export.functions.iter().chain(&export.reachable_functions) {
         // An axiom has an interface and no source of its own: its types are
@@ -880,20 +801,23 @@ fn validate_standard_byte_declarations(
     Ok(())
 }
 
-fn validate_library_pins(
-    config: &Config,
+fn dependency_digests(
+    config: Config<'_>,
     dependencies: &BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let mut digests = BTreeMap::new();
+) -> Result<BTreeMap<String, String>, String> {
+    let digests: BTreeMap<_, _> = dependencies
+        .iter()
+        .map(|(path, bytes)| (path.clone(), hex_digest(bytes)))
+        .collect();
     for (function, header, sha256) in config
+        .source
         .library_assertions
         .iter()
         .flat_map(CppLibraryAssertion::pins)
     {
-        let bytes = dependencies
+        let digest = digests
             .get(header)
             .ok_or("C++ assumed library assertion header is missing from dependencies")?;
-        let digest = digests.entry(header).or_insert_with(|| hex_digest(bytes));
         if digest.as_str() != sha256 {
             return Err(format!(
                 "C++ assumed library contract `{}` header hash differs from its explicit pin",
@@ -901,15 +825,15 @@ fn validate_library_pins(
             ));
         }
     }
-    Ok(())
+    Ok(digests)
 }
 
 fn validate_library_headers(
-    config: &Config,
+    config: Config<'_>,
     dependencies: &[(String, PathBuf)],
     files: &BTreeMap<String, LockedPreprocessorFile>,
 ) -> Result<(), String> {
-    if config.library_assertions.is_empty() {
+    if config.source.library_assertions.is_empty() {
         return Ok(());
     }
     let dependencies: BTreeMap<_, _> = dependencies
@@ -921,6 +845,7 @@ fn validate_library_headers(
         .map(|file| (file.canonical_path.as_str(), file.sha256.as_str()))
         .collect();
     for (_, header, sha256) in config
+        .source
         .library_assertions
         .iter()
         .flat_map(CppLibraryAssertion::pins)
@@ -939,8 +864,7 @@ fn validate_library_headers(
 /// Replaces each label in `lock` and `artifact`, which `labels` names, by
 /// its root, or each root by its label when `portable`. The artifact's
 /// preprocessor inventory is sorted again under the new spelling, so a
-/// portable artifact is the same from every checkout. The artifact digest
-/// follows the replaced text.
+/// portable artifact is the same from every checkout.
 fn relabel(
     labels: &PathLabels,
     lock: &Lock,
@@ -971,10 +895,8 @@ fn relabel(
     let mut artifact = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
     artifact.push(b'\n');
     let text = serde_json::to_string(lock).map_err(|error| error.to_string())?;
-    let mut lock: Lock = serde_json::from_str(&replace(&text))
+    let lock: Lock = serde_json::from_str(&replace(&text))
         .map_err(|error| format!("parse C++ import lock: {error}"))?;
-    lock.artifact_sha256 = hex_digest(&artifact);
-    lock.artifact_bytes = artifact.len();
     Ok((lock, artifact))
 }
 
@@ -1006,33 +928,32 @@ fn exporter_resource_directory(
     Ok(PathBuf::from(text.trim()))
 }
 
-fn validate_config(config: &Config) -> Result<(), String> {
-    if !matches!(config.exception_behavior, CppExceptionBehavior::NormalOnly) && !config.exceptions
-    {
+fn validate_config(Config { unit, source }: Config<'_>) -> Result<(), String> {
+    if !matches!(source.exception_behavior, CppExceptionBehavior::NormalOnly) && !unit.exceptions {
         return Err("exception import requires C++ exceptions enabled".into());
     }
     for (label, value) in [
-        ("source", config.source.as_str()),
-        ("logical source", config.logical_source.as_str()),
+        ("source", source.translation_unit.as_str()),
+        ("logical source", source.logical_source.as_str()),
         (
             "function",
-            config
+            source
                 .functions
                 .first()
                 .map(String::as_str)
                 .unwrap_or_default(),
         ),
-        ("artifact", config.artifact.as_str()),
+        ("artifact", source.artifact.as_str()),
     ] {
         if value.is_empty() || value.as_bytes().contains(&0) {
             return Err(format!("C++ import config has invalid {label}"));
         }
     }
-    validate_relative_path(&config.source, "source")?;
-    validate_relative_path(&config.logical_source, "logical source")?;
-    validate_relative_path(&config.artifact, "artifact")?;
+    validate_relative_path(&source.translation_unit, "source")?;
+    validate_relative_path(&source.logical_source, "logical source")?;
+    validate_relative_path(&source.artifact, "artifact")?;
     let mut previous_dependency: Option<&str> = None;
-    for dependency in &config.dependencies {
+    for dependency in &source.dependencies {
         validate_relative_path(dependency, "dependency")?;
         if dependency.is_empty()
             || dependency.as_bytes().contains(&0)
@@ -1042,11 +963,11 @@ fn validate_config(config: &Config) -> Result<(), String> {
         }
         previous_dependency = Some(dependency);
     }
-    if config.library_assertions.len() > 64 {
+    if source.library_assertions.len() > 64 {
         return Err("C++ assumed library assertion inventory exceeds its size limit".into());
     }
     let mut previous_contract: Option<&str> = None;
-    for contract in &config.library_assertions {
+    for contract in &source.library_assertions {
         contract.validate()?;
         if previous_contract.is_some_and(|previous| previous >= contract.function.as_str()) {
             return Err(
@@ -1054,7 +975,7 @@ fn validate_config(config: &Config) -> Result<(), String> {
             );
         }
         if contract.pins().any(|(_, header, _)| {
-            config
+            source
                 .dependencies
                 .binary_search_by(|name| name.as_str().cmp(header))
                 .is_err()
@@ -1065,7 +986,7 @@ fn validate_config(config: &Config) -> Result<(), String> {
         }
         previous_contract = Some(&contract.function);
     }
-    if Path::new(&config.source)
+    if Path::new(&source.translation_unit)
         .extension()
         .and_then(|value| value.to_str())
         != Some("cpp")
@@ -1073,17 +994,17 @@ fn validate_config(config: &Config) -> Result<(), String> {
         return Err("the first C++ import slice requires a `.cpp` translation unit".into());
     }
     if !matches!(
-        Path::new(&config.logical_source)
+        Path::new(&source.logical_source)
             .extension()
             .and_then(|value| value.to_str()),
         Some("cpp" | "h")
     ) {
         return Err("the first C++ import slice requires a `.cpp` or `.h` logical source".into());
     }
-    if config.functions.is_empty() || config.functions.len() > 64 {
+    if source.functions.is_empty() || source.functions.len() > 64 {
         return Err("a C++ import selects 1 to 64 functions".into());
     }
-    for (index, function) in config.functions.iter().enumerate() {
+    for (index, function) in source.functions.iter().enumerate() {
         let mut components = function.rsplit("::");
         let member = components.next().unwrap_or_default();
         let valid_selector = (is_identifier(member)
@@ -1095,11 +1016,11 @@ fn validate_config(config: &Config) -> Result<(), String> {
         if !valid_selector {
             return Err("C++ function selector requires a function name or Class::method (including operator=, operator+=, operator-= and operator[])".into());
         }
-        if config.functions[..index].contains(function) {
+        if source.functions[..index].contains(function) {
             return Err(format!("C++ function `{function}` is selected twice"));
         }
     }
-    if config.source == config.artifact || config.logical_source == config.artifact {
+    if source.translation_unit == source.artifact || source.logical_source == source.artifact {
         return Err("C++ source and semantic artifact paths must differ".into());
     }
     Ok(())
@@ -1131,37 +1052,37 @@ fn validate_relative_path(path: &str, label: &str) -> Result<(), String> {
 }
 
 fn resolve_input(base: &Path, path: &str, label: &str) -> Result<PathBuf, String> {
-    let path = Path::new(path);
-    let joined = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    };
+    let joined = base.join(path);
     joined
         .canonicalize()
         .map_err(|error| format!("resolve {label} `{}`: {error}", joined.display()))
 }
 
-fn resolve_source(config: &Config, working_directory: &Path) -> Result<PathBuf, String> {
-    resolve_input(working_directory, &config.source, "C++ source")
-}
-
-fn resolve_logical_source(config: &Config, working_directory: &Path) -> Result<PathBuf, String> {
+fn resolve_source(config: Config<'_>, working_directory: &Path) -> Result<PathBuf, String> {
     resolve_input(
         working_directory,
-        &config.logical_source,
+        &config.source.translation_unit,
+        "C++ source",
+    )
+}
+
+fn resolve_logical_source(config: Config<'_>, working_directory: &Path) -> Result<PathBuf, String> {
+    resolve_input(
+        working_directory,
+        &config.source.logical_source,
         "C++ logical source",
     )
 }
 
 fn resolve_dependencies(
-    config: &Config,
+    config: Config<'_>,
     working_directory: &Path,
 ) -> Result<Vec<(String, PathBuf)>, String> {
-    if config.dependencies.len() > MAX_DEPENDENCIES {
+    if config.source.dependencies.len() > MAX_DEPENDENCIES {
         return Err("C++ dependency inventory exceeds its bound".into());
     }
     config
+        .source
         .dependencies
         .iter()
         .map(|dependency| {
@@ -1240,9 +1161,8 @@ fn read_preprocessor_files(
     Ok(result)
 }
 
-fn artifact_path(config: &Config) -> Result<PathBuf, String> {
-    validate_relative_path(&config.artifact, "artifact")?;
-    Ok(config.directory.join(&config.artifact))
+fn artifact_path(config: Config<'_>) -> PathBuf {
+    config.unit.project_root.join(&config.source.artifact)
 }
 
 fn reject_output_collisions(
@@ -1335,7 +1255,7 @@ impl UnitConfig {
         hex_digest(&serde_json::to_vec(&(&self.unit_digest, &self.interfaces)).unwrap())
     }
 
-    fn config(&self, source: &UnitSource) -> Result<Config, String> {
+    fn config<'a>(&'a self, source: &'a UnitSource) -> Result<Config<'a>, String> {
         crate::languages::compiler_process::check_operand(&source.translation_unit)?;
         validate_unit_args(&self.args, self.optimization)
             .map_err(|error| format!("unit `{}`: {error}", self.unit_name))?;
@@ -1345,21 +1265,8 @@ impl UnitConfig {
                 self.unit_name, source.logical_source
             )
         })?;
-        let config = Config {
-            interfaces: self.interfaces.clone(),
-            exceptions: self.exceptions,
-            exception_behavior: source.exception_behavior,
-            rtti: self.rtti,
-            source: source.translation_unit.clone(),
-            logical_source: source.logical_source.clone(),
-            dependencies: source.dependencies.clone(),
-            library_assertions: source.library_assertions.clone(),
-            templates: source.templates.clone(),
-            artifact: source.artifact.clone(),
-            directory: self.project_root.clone(),
-            functions: source.functions.clone(),
-        };
-        validate_config(&config)?;
+        let config = Config { unit: self, source };
+        validate_config(config)?;
         Ok(config)
     }
 
@@ -1375,8 +1282,8 @@ impl UnitConfig {
 
     /// The roots whose files are rechecked when loading: the unit root, then
     /// the project root.
-    fn roots(&self) -> Result<Vec<PathBuf>, String> {
-        Ok(vec![self.working_directory()?, self.project_root.clone()])
+    fn roots(&self) -> Result<[PathBuf; 2], String> {
+        Ok([self.working_directory()?, self.project_root.clone()])
     }
 
     /// The compilation database Click synthesizes for one source from the
@@ -1592,16 +1499,15 @@ pub(crate) fn prepare_unit(
     )?;
     let result = (|| {
         let mut locks = BTreeMap::new();
-        let mut artifact_paths = BTreeMap::new();
         let mut artifacts = Vec::new();
-        for (index, (source, config)) in sources.iter().zip(configs).enumerate() {
+        for (index, config) in configs.into_iter().enumerate() {
+            let source = config.source;
             let database = scratch.join(format!("{index}/compile_commands.json"));
             let database_bytes = unit.compilation_database(source, &working_directory)?;
             write_file_atomically(&database, &database_bytes)?;
-            let outputs = [artifact_path(&config)?, unit.lock_path.clone()];
+            let outputs = [artifact_path(config), unit.lock_path.clone()];
             let (lock, artifact) = export(
-                &config,
-                unit.capture_digest(),
+                config,
                 &ExportInputs {
                     exporter: &exporter,
                     compilation_database: &database,
@@ -1619,11 +1525,20 @@ pub(crate) fn prepare_unit(
                     .to_portable(&String::from_utf8_lossy(&database_bytes))
                     .as_bytes(),
             );
-            locks.insert(source.logical_source.clone(), lock);
-            artifact_paths.insert(source.logical_source.clone(), source.artifact.clone());
+            locks.insert(
+                source.logical_source.clone(),
+                (
+                    lock,
+                    envelope::Artifact {
+                        path: source.artifact.clone(),
+                        sha256: hex_digest(&artifact),
+                        bytes: artifact.len(),
+                    },
+                ),
+            );
             artifacts.push((outputs[0].clone(), artifact));
         }
-        let entry = lock_entry(&locks, &artifact_paths)?;
+        let entry = lock_entry(unit, locks)?;
         Ok((
             serde_json::to_value(entry).map_err(|error| error.to_string())?,
             artifacts,
@@ -1641,19 +1556,19 @@ pub(crate) fn load_unit(
 ) -> Result<PreparedCppImport, String> {
     let config = unit.config(source)?;
     let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
-    let lock = entry_lock(&entry, &source.logical_source)?;
-    if lock.config_sha256 != unit.unit_digest && lock.config_sha256 != unit.capture_digest() {
+    let (lock, recorded) = entry_lock(&entry, &source.logical_source)?;
+    if entry.unit != unit.unit_digest && entry.unit != unit.capture_digest() {
         return Err(format!(
             "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
             unit.unit_name
         ));
     }
     let artifact = read_stable(
-        &artifact_path(&config)?,
+        &artifact_path(config),
         MAX_ARTIFACT_BYTES,
         "C++ semantic artifact",
     )?;
-    if lock.artifact_bytes != artifact.len() || lock.artifact_sha256 != hex_digest(&artifact) {
+    if recorded.bytes != artifact.len() || recorded.sha256 != hex_digest(&artifact) {
         return Err("C++ semantic artifact differs from the import lock; refresh it".into());
     }
     // Checked as recorded, the lock and artifact are then read with each
@@ -1667,18 +1582,23 @@ pub(crate) fn load_unit(
     let (current, artifact) = relabel(&labels, &lock, &artifact, false)?;
     // The identity is checked after the inputs and artifact, so a changed
     // input is named before a mismatched identity.
-    let mut import = load_locked(
-        &config,
+    let export = load_locked(
+        config,
         current,
         &unit.working_directory()?,
         artifact,
         &roots,
     )
     .map_err(bounded_error)?;
-    Arc::get_mut(&mut import.inner)
-        .expect("a freshly loaded import is not shared")
-        .identity = entry.checked_identity(LANGUAGE_NAME, &source.logical_source)?;
-    Ok(import)
+    Ok(PreparedCppImport {
+        inner: Arc::new(PreparedInner {
+            logical_source: source.logical_source.clone(),
+            identity: entry.checked_identity(LANGUAGE_NAME, &source.logical_source)?,
+            export,
+            interfaces: unit.interfaces.clone(),
+            execution: Default::default(),
+        }),
+    })
 }
 
 #[cfg(test)]
