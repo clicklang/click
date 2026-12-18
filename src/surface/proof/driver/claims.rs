@@ -1,5 +1,6 @@
 use super::driver::branching::{
-    ArmResult, ScopeExit, SequenceEvent, SequenceStack, interpret_arms, interpret_block,
+    ArmDestination, ArmResult, ScopeExit, SequenceEvent, SequenceStack, interpret_arms,
+    interpret_block,
 };
 use super::proof_object::ProofCheckpoint;
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -208,17 +209,18 @@ enum ReturnScopeAction {
     Exit(ScopeExit<Box<ReturnRestoration>>),
 }
 
-enum ReturnBoundary<'a> {
-    EndPropositionArm {
-        continuation: Option<usize>,
-        choice: usize,
-        outer_joining: bool,
+struct ReturnBoundary<'a> {
+    destination: ArmDestination,
+    choice: usize,
+    outer_joining: bool,
+    locals: ArmLocals<'a>,
+}
+
+enum ArmLocals<'a> {
+    Proposition {
         bindings_before_arm: usize,
-        finishes: bool,
     },
-    EndMatchArm {
-        choice: usize,
-        outer_joining: bool,
+    Match {
         outer_scope: PersistentBinderMap<SyntaxTerm>,
         outer_integers: Option<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
         source_index: usize,
@@ -1127,9 +1129,9 @@ fn next_checked_post_execution_tactic<'a>(
 ) -> Result<Option<(&'a DeferredPostExecutionTactic, ReturnScopeAction)>, ClickError> {
     let mut goal = None;
     while let Some(event) = pending.next_with_interface(|boundary, step| {
-        let assertions = match boundary {
-            ReturnBoundary::EndMatchArm { assertions, .. } => *assertions,
-            ReturnBoundary::EndPropositionArm { choice, .. } => match &choices[*choice].selector {
+        let assertions = match &boundary.locals {
+            ArmLocals::Match { assertions, .. } => *assertions,
+            ArmLocals::Proposition { .. } => match &choices[boundary.choice].selector {
                 SurfacePathSelector::IfEnsuring(_, items)
                 | SurfacePathSelector::Disjunction(_, Some(items)) => Some(items.as_ref()),
                 _ => None,
@@ -1157,10 +1159,8 @@ fn next_checked_post_execution_tactic<'a>(
         }
 
         let mut restoration = None;
-        let mut has_continuation = false;
         let (deferred, frame) = match event {
-            SequenceEvent::Step(step, frame, has_suffix) => {
-                has_continuation = has_suffix;
+            SequenceEvent::Step(step, frame) => {
                 if matches!(
                     step.tactic,
                     PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
@@ -1174,59 +1174,42 @@ fn next_checked_post_execution_tactic<'a>(
                 restoration = exit;
                 (step, frame)
             }
-            SequenceEvent::End(
-                ReturnBoundary::EndPropositionArm {
-                    continuation,
-                    choice,
-                    outer_joining,
-                    bindings_before_arm,
-                    finishes,
-                },
-                departed,
-            ) => {
-                // A refuted path owns its implicit contract closer too.
-                let finishes =
-                    finishes || departed || proof.as_ref().is_some_and(|p| p.facts().holds_false());
-                if let Some(site) = continuation {
-                    continuations.record(site, !finishes);
-                }
-                locals.joining_without_goal = outer_joining;
-                let arm_end = SurfaceScopeEnd {
-                    step_offset: surface_tactics.len(),
-                    nested_choices: choices.len() - choice - 1,
-                    keep_scope: locals.checked_bindings != bindings_before_arm,
-                    finishes,
+            SequenceEvent::End(boundary, departed) => {
+                let finishes = continuations.complete(
+                    boundary.destination,
+                    departed,
+                    proof.as_ref().is_some_and(|p| p.facts().holds_false()),
+                );
+                locals.joining_without_goal = boundary.outer_joining;
+                let keep_scope = match boundary.locals {
+                    ArmLocals::Proposition {
+                        bindings_before_arm,
+                    } => locals.checked_bindings != bindings_before_arm,
+                    ArmLocals::Match {
+                        outer_scope,
+                        outer_integers,
+                        source_index,
+                        assertions,
+                    } => {
+                        locals.enter(proof, usize::MAX, Some(&outer_scope));
+                        if let Some(integers) = outer_integers {
+                            *proof =
+                                Some(required_outcome(proof)?.with_integer_local_scope(integers));
+                        }
+                        if !finishes && let Some(assertions) = assertions {
+                            let root = required_outcome(proof)?
+                                .clone()
+                                .at_source_tactic(source_index);
+                            *proof = Some(root.check_sole_arm_interface(assertions)?);
+                        }
+                        true
+                    }
                 };
-                choices[choice].scope_end = Some(arm_end);
-                continue;
-            }
-            SequenceEvent::End(
-                ReturnBoundary::EndMatchArm {
-                    choice,
-                    outer_joining,
-                    outer_scope,
-                    outer_integers,
-                    source_index,
-                    assertions,
-                },
-                finishes,
-            ) => {
-                let finishes = finishes || proof.as_ref().is_some_and(|p| p.facts().holds_false());
-                locals.joining_without_goal = outer_joining;
-                locals.enter(proof, usize::MAX, Some(&outer_scope));
-                if let Some(integers) = outer_integers {
-                    *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
-                }
-                if !finishes && let Some(assertions) = assertions {
-                    let root = required_outcome(proof)?
-                        .clone()
-                        .at_source_tactic(source_index);
-                    *proof = Some(root.check_sole_arm_interface(assertions)?);
-                }
+                let choice = boundary.choice;
                 choices[choice].scope_end = Some(SurfaceScopeEnd {
                     step_offset: surface_tactics.len(),
                     nested_choices: choices.len() - choice - 1,
-                    keep_scope: true,
+                    keep_scope,
                     finishes,
                 });
                 continue;
@@ -1260,7 +1243,7 @@ fn next_checked_post_execution_tactic<'a>(
             if let SurfacePathSelector::Joined(routes) = &selector {
                 for (_, edges) in routes.iter() {
                     for edge in edges {
-                        continuations.record(edge.occurrence, true);
+                        continuations.reached(edge.occurrence);
                     }
                 }
             }
@@ -1305,16 +1288,19 @@ fn next_checked_post_execution_tactic<'a>(
                     (arm, bindings)
                 };
 
-            let boundary = ReturnBoundary::EndMatchArm {
+            let boundary = ReturnBoundary {
+                destination: pending.destination(deferred.source_index, "match"),
                 choice: choices.len(),
                 outer_joining: std::mem::replace(
                     &mut locals.joining_without_goal,
                     source.ensuring.is_none(),
                 ),
-                outer_scope,
-                outer_integers: restore_integers,
-                source_index: deferred.source_index,
-                assertions: source.ensuring.as_deref(),
+                locals: ArmLocals::Match {
+                    outer_scope,
+                    outer_integers: restore_integers,
+                    source_index: deferred.source_index,
+                    assertions: source.ensuring.as_deref(),
+                },
             };
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
@@ -1489,11 +1475,17 @@ fn next_checked_post_execution_tactic<'a>(
                 | SurfacePathSelector::IfEnsuring(..)
                 | SurfacePathSelector::Disjunction(..)
         )
-        .then(|| ReturnBoundary::EndPropositionArm {
-            continuation: (has_continuation
-                && !terminal_route
-                && !matches!(selector, SurfacePathSelector::Disjunction(..)))
-            .then_some(deferred.source_index),
+        .then(|| ReturnBoundary {
+            destination: if terminal_route {
+                ArmDestination::Contract
+            } else {
+                let tactic = if matches!(selector, SurfacePathSelector::Disjunction(..)) {
+                    "cases"
+                } else {
+                    "if"
+                };
+                pending.destination(deferred.source_index, tactic)
+            },
             choice: choices.len(),
             outer_joining: std::mem::replace(
                 &mut locals.joining_without_goal,
@@ -1506,8 +1498,9 @@ fn next_checked_post_execution_tactic<'a>(
                     }
                 ),
             ),
-            bindings_before_arm: locals.checked_bindings,
-            finishes: terminal_route,
+            locals: ArmLocals::Proposition {
+                bindings_before_arm: locals.checked_bindings,
+            },
         });
         choices.push(SurfacePathChoice {
             occurrence: deferred.source_index,
@@ -7315,11 +7308,11 @@ pub(super) fn finish_ordered_proof<'a>(
                 Ok(())
             },
         )?;
-        if let Some(site) = continuations.unreached() {
+        if let Some((site, tactic)) = continuations.unreached() {
             return Err(outcome_substrate
                 .clone()
                 .at_source_tactic(site)
-                .no_split_continuation("if"));
+                .no_split_continuation(tactic));
         }
         if !outcome_substrate.is_complete() {
             return Err(ClickError::new(format!(
