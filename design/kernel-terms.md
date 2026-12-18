@@ -158,6 +158,15 @@ datatype and variant. Conditional applications put their guard first,
 then the two arms. Captured applications, roots and written word slots
 supply inputs to the same worklist.
 
+For example, take a fresh function `f` with a pointer parameter. A
+term `f(if c then p else q)` has one argument even when neither branch
+has been selected. The argument key retains the guard and both typed
+producers. Knowing `p == r` justifies replacing `p` by `r` in this call.
+The guard remains undecided. A reader that requires one live pointer
+still needs a selection. The graph admits Boolean call facts through the
+same operand reader used on replay. An Integer call's exact identity can
+be read from its arguments without materializing a native application.
+
 ### 3. Machine values and observations
 
 `Bits(width, atom)` represents a machine input at one of 8, 16, 32, 64
@@ -235,7 +244,18 @@ occurrence. A fold binds only in its body. A match binds each arm
 independently, including floating-point arms. Program, Integer and
 datatype variables have separate namespaces. A change of signedness
 preserves the program binding and changes the observation. A symbolic
-slice binds its element count with its address.
+slice binds its element count with its address. A callback has its own
+function address. A generic program parameter uses the underlying
+algebraic binding.
+
+A [pointer in a body](../src/kernel/equality_graph/terms/congruence/scopes/addresses.rs)
+can depend on a local name through its subobject width as well as its
+displacement. For example, when the width is the fold index `i`, renaming
+that index to `j` preserves the body. An equation `i == 4` in the enclosing
+context says nothing about that local width. If the width instead uses
+a free `n`, an equation `n == 4` applies normally. The same distinction
+matters when the pointer is an argument of a slice-producing call and
+the body uses only the call's count.
 
 A read with a bound base or index retains the version, decoding, base,
 scale and interpretation of its byte displacement. A four-byte scalar
