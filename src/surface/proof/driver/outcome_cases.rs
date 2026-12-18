@@ -46,7 +46,7 @@ fn advance_return_sequence<'a>(
                     .insert(step.source_index, template);
                 return Ok((opened, None));
             }
-            let (checked, certificate) = check_return_operation(state, step)?;
+            let (checked, certificate) = check_return_operation(state, step, None)?;
             let retained = ReturnStepEvidence::new(&checked, certificate);
             Ok((checked, Some(retained)))
         })?;
@@ -170,10 +170,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             PostExecutionTactic::If {
                 execution_route: None,
                 ..
-            } | PostExecutionTactic::Match {
-                exclusions: None,
-                ..
-            }
+            } | PostExecutionTactic::Match { .. }
         );
         let resumed = sole.as_ref().is_some_and(|ev| {
             if logical_split
@@ -356,6 +353,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 base: base_len,
                 leaves: Vec::new(),
                 coverage: Default::default(),
+                bind: &|step, facts, ev, bindings| {
+                    let mut entry = match &sequence_end {
+                        Some(entry) => entry.clone(),
+                        None => driver_proof.open_continuing_outcome(path_index)?,
+                    };
+                    let start = if let Some(previous) = &ev.branch_decisions.partition_binding {
+                        entry = entry.with_kernel_state(previous.checked.state.clone());
+                        previous.next_fact
+                    } else {
+                        base_len
+                    };
+                    entry = entry.with_surface_local_scope(&outcome_bindings(bindings.values));
+                    if let Some(integers) = bindings.integers {
+                        entry = entry.with_integer_local_scope(integers.clone());
+                    }
+                    let entry = entry.with_claim_lowering_facts(driver_proof, &facts[start..])?;
+                    PreparedReturnBinding::check(entry.at_source_tactic(step.source_index), step)
+                },
                 lower: &|condition, facts, bindings| {
                     let mut scoped =
                         driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
@@ -439,7 +454,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                         let kernel =
                             fixed.lower_surface_proposition(surface, "`cases` obligation")?;
-                        let proved = if let Some(source) = written {
+                        let (proved, prepared) = if let Some(source) = written {
                             let have = source
                                 .tactic
                                 .have()
@@ -462,11 +477,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                     true,
                                 )
                             })?;
-                            closed.join()?
+                            let prepared = PreparedReturnHave::capture(&closed);
+                            (closed.join()?, Some(prepared))
                         } else {
-                            fixed.driver().prove_cases_disjunction(surface)?
+                            (fixed.driver().prove_cases_disjunction(surface)?, None)
                         };
-                        Ok((kernel, proved.certificate()))
+                        Ok((kernel, proved.certificate(), prepared))
                     })();
                     if result.is_err() {
                         obligation_failed.set(true);

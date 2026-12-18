@@ -680,6 +680,7 @@ pub(in crate::surface::proof) fn try_interpret_sequence<S, T, E, X>(
 pub(in crate::surface::proof) enum PartitionStep {
     Skip,
     Defer,
+    Bind,
     Finish,
     Fork { shared: bool, needs_prefix: bool },
 }
@@ -702,6 +703,7 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
     ) -> Result<ArmResult<(), E>, ClickError>,
 ) -> Result<ArmResult<(), Option<E>>, ClickError> {
     let mut prefix = Vec::new();
+    let mut through_binding = 0;
     try_interpret_sequence(
         Some(cursor),
         None,
@@ -725,6 +727,10 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
             match classify(domain, step, &scope, !prefix.is_empty())? {
                 PartitionStep::Skip => {}
                 PartitionStep::Defer => prefix.push((scope, step)),
+                PartitionStep::Bind => {
+                    prefix.push((scope, step));
+                    through_binding = prefix.len();
+                }
                 PartitionStep::Finish => {
                     cursor.finish();
                 }
@@ -741,8 +747,9 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                     let count = if needs_prefix || private {
                         prefix.len()
                     } else {
-                        0
+                        through_binding
                     };
+                    through_binding = 0;
                     let (resume, transfer) = if shared && !private {
                         (Some(cursor), None)
                     } else {

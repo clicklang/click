@@ -14,38 +14,6 @@ impl<'a> Proof<'a> {
                 proof.close_outcome_resource_scope(resource, restoration, false, true)
             })
     }
-
-    pub(in crate::surface::proof) fn check_return_scope(
-        &self,
-        resource: &Arc<OpenTarget>,
-        body: &DeferredArm,
-    ) -> Result<Self, ClickError> {
-        use crate::surface::proof::driver::branching::interpret_linear_sequence;
-        let (opened, restoration) = self.open_outcome_resource_scope(resource)?;
-        let (end, steps) = interpret_linear_sequence(
-            opened,
-            body.iter(),
-            crate::surface::proof::claim_proofs::check_return_operation,
-        )?;
-        let (closed, tail) = end.close_return_scope(resource, &restoration)?;
-        let steps = steps
-            .into_iter()
-            .chain(tail)
-            .flat_map(|proof| proof.steps().to_vec())
-            .collect();
-        Ok(Self {
-            node: ProofNode::step_child(
-                &self.node,
-                closed.focused_branch_id(),
-                Arc::new(ProofStep::Open {
-                    resource: resource.as_ref().clone(),
-                    proof: Box::new(ProofCertificate::from_validated_steps(steps)),
-                    deferred_tail: None,
-                }),
-            ),
-            ..closed.with_surface_local_scope(&self.surface_local_scope())
-        })
-    }
 }
 
 impl<'a> ProofScope<'a> {

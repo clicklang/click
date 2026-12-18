@@ -1156,6 +1156,153 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
         .map_err(|_| ClickError::new("terminal execution route identities exhausted"))
 }
 
+/// A completed `have` whose proof was needed to lower a later fork.
+/// Retain the checked proposition judgment as well as its written steps.
+pub(in crate::surface::proof) struct PreparedReturnHave {
+    structure: Box<ProofScopeStructure>,
+    state: KernelProofHandle,
+    node: Arc<ProofNode>,
+}
+impl PreparedReturnHave {
+    fn capture(scope: &ProofScope<'_>) -> Self {
+        Self {
+            structure: scope.structure.clone(),
+            state: scope.body.state.clone(),
+            node: scope.body.node.clone(),
+        }
+    }
+
+    pub(in crate::surface::proof) fn publish<'a>(
+        &self,
+        root: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let body = Proof {
+            state: self.state.clone(),
+            node: self.node.clone(),
+            ..root.clone()
+        };
+        ProofScope {
+            root,
+            body,
+            structure: self.structure.clone(),
+            introduced_facts: Vec::new(),
+            loop_entry_goal: None,
+        }
+        .join()
+    }
+}
+
+struct PreparedOpening {
+    opened: Vec<(Proposition, Variable, Sort)>,
+    opening: crate::kernel::proof::CheckedOpening,
+}
+
+enum BindingEvidence {
+    Obtain(PreparedOpening),
+    Unfold(Arc<OutcomeProofData>),
+}
+
+#[derive(Clone)]
+struct PartitionBinding {
+    scope: Option<usize>,
+    // The saved state already contains the path facts up to this offset.
+    next_fact: usize,
+    checked: Arc<PreparedReturnBinding>,
+}
+
+/// The partitioner needs the binding to lower the fork. The arm consumes
+/// the same checked evidence in its own lexical and resource scope.
+pub(in crate::surface::proof) struct PreparedReturnBinding {
+    state: KernelProofHandle,
+    delta: Vec<Proposition>,
+    certificate: ProofCertificate,
+    evidence: BindingEvidence,
+}
+impl PreparedReturnBinding {
+    fn check(entry: Proof<'_>, step: &DeferredPostExecutionTactic) -> Result<Self, ClickError> {
+        let (checked, certificate, evidence) =
+            if let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic {
+                let prepared = entry.prepare_opening(binding)?;
+                let state =
+                    entry.publish_checked_transition(entry.attach_opening(binding, &prepared)?)?;
+                let certificate =
+                    ProofCertificate::from_validated_steps(vec![ProofStep::LetSatisfy(
+                        binding.clone(),
+                    )]);
+                (
+                    entry.with_kernel_state(state),
+                    certificate,
+                    BindingEvidence::Obtain(prepared),
+                )
+            } else {
+                let before = entry
+                    .focused_outcome_data()
+                    .ok_or_else(|| entry.step_error("unfold requires a focused outcome"))?
+                    .clone();
+                let (checked, certificate) =
+                    crate::surface::proof::claim_proofs::check_return_operation(
+                        entry.clone(),
+                        step,
+                        None,
+                    )?;
+                (checked, certificate, BindingEvidence::Unfold(before))
+            };
+        let delta = checked
+            .facts()
+            .introduced_since(entry.facts())
+            .ok_or_else(|| entry.step_error("binding lost its outcome facts"))?;
+        Ok(Self {
+            state: checked.state,
+            delta,
+            certificate,
+            evidence,
+        })
+    }
+
+    pub(in crate::surface::proof) fn resume<'a>(
+        &self,
+        arm: Proof<'a>,
+        step: &DeferredPostExecutionTactic,
+    ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
+        match &self.evidence {
+            BindingEvidence::Obtain(prepared) => {
+                let PostExecutionTactic::Leaf(ProofTactic::LetSatisfy(binding)) = &step.tactic
+                else {
+                    unreachable!("opening belongs to its source occurrence")
+                };
+                let state =
+                    arm.publish_checked_transition(arm.attach_opening(binding, prepared)?)?;
+                return Ok((arm.with_kernel_state(state), self.certificate.clone()));
+            }
+            BindingEvidence::Unfold(before) => {
+                if !arm.focused_outcome_data().is_some_and(|data| {
+                    data.core
+                        .state
+                        .resources()
+                        .shares_storage_with(before.core.state.resources())
+                }) {
+                    return Err(arm
+                        .step_error("the resources available to unfold changed before the split"));
+                }
+            }
+        }
+        let end = arm.with_kernel_state(self.state.clone());
+        let facts = self.delta.iter().fold(arm.facts().clone(), |facts, fact| {
+            facts.with_kernel_checked_fact(fact.clone())
+        });
+        let state = end
+            .state
+            .replace_focused_obligation_and_facts(
+                end.focused_obligation()
+                    .expect("binding keeps its goal")
+                    .clone(),
+                facts,
+            )
+            .map_err(|_| arm.step_error("a checked binding lost its outcome"))?;
+        Ok((end.with_kernel_state(state), self.certificate.clone()))
+    }
+}
+
 pub(in crate::surface::proof) struct ReturnStepEvidence {
     pub(in crate::surface::proof) certificate: ProofCertificate,
     locals: Arc<ProofLocals>,
@@ -1183,6 +1330,10 @@ struct ExecutionBranchDecisions {
     opened_scopes: PersistentMap<usize, OpenResourceRestoration>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
+    // Only lives during descent. Cleared before a leaf is published.
+    partition_binding: Option<PartitionBinding>,
+    // Identical guard syntax may refer to distinct local witnesses.
+    bound_guards: PersistentMap<usize, bool>,
     departed: bool,
     ordered: PersistentSequence<ExecutionBranchDecision>,
     /// The arm each terminal route's split took, recorded when the arm

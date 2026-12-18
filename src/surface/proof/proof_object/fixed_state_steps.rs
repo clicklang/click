@@ -25,9 +25,19 @@ impl OutcomeEvidence {
         lexical_values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     ) -> OutcomeBindings<'a> {
         let arm = scope.and_then(|scope| self.match_arms.get(&scope));
+        let bound = self
+            .branch_decisions
+            .partition_binding
+            .as_ref()
+            .filter(|binding| binding.scope == scope)
+            .map(|binding| binding.checked.state.locals());
         OutcomeBindings {
-            values: lexical_values.or_else(|| arm.map(|arm| &arm.values)),
-            integers: arm.map(|arm| &arm.integers),
+            values: lexical_values
+                .or_else(|| bound.map(|l| &l.values))
+                .or_else(|| arm.map(|arm| &arm.values)),
+            integers: bound
+                .map(|l| &l.integer_values)
+                .or_else(|| arm.map(|arm| &arm.integers)),
         }
     }
 }
@@ -62,6 +72,7 @@ struct OutcomeCase<'a> {
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
+    bound_guard: bool,
     fingerprint: u64,
     condition: &'a SyntaxProposition,
     /// `condition` is a `cases` disjunction whose two sides the arms take,
@@ -117,6 +128,12 @@ struct OutcomePartitioner<'a> {
     base: usize,
     leaves: Vec<OutcomeLeaf>,
     coverage: crate::surface::proof::claim_proofs::ReturnCoverage,
+    bind: &'a dyn Fn(
+        &DeferredPostExecutionTactic,
+        &[Proposition],
+        &OutcomeEvidence,
+        OutcomeBindings<'_>,
+    ) -> Result<PreparedReturnBinding, ClickError>,
     lower: &'a dyn Fn(
         &SyntaxProposition,
         &[Proposition],
@@ -129,7 +146,10 @@ struct OutcomePartitioner<'a> {
         &PureFactStore,
         &OutcomeEvidence,
         OutcomeBindings<'_>,
-    ) -> Result<(Proposition, ProofCertificate), ClickError>,
+    ) -> Result<
+        (Proposition, ProofCertificate, Option<PreparedReturnHave>),
+        ClickError,
+    >,
     emit: &'a mut dyn FnMut(&[Proposition], OutcomeEvidence, OutcomeVisit),
 }
 
@@ -276,12 +296,19 @@ fn descend_outcome_case(
         .branch_decisions
         .return_sites
         .push((node.occurrence, usize::from(!take_then)));
-    child.branch_decisions.push(ExecutionBranchDecision {
-        disjunction_arm: None,
-        fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
-        condition: arm_case.surface.clone(),
-        value: arm_case.value,
-    });
+    if node.bound_guard {
+        child
+            .branch_decisions
+            .bound_guards
+            .insert(node.occurrence, take_then);
+    } else {
+        child.branch_decisions.push(ExecutionBranchDecision {
+            disjunction_arm: None,
+            fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
+            condition: arm_case.surface.clone(),
+            value: arm_case.value,
+        });
+    }
     child
         .surface_propositions
         .record_lowering(arm_case.surface, arm_case.lowered)?;
@@ -314,7 +341,8 @@ fn partition_outcome_cases(
     evidence: OutcomeEvidence,
 ) -> Result<ArmResult<(), OutcomeEvidenceFork>, ClickError> {
     let fork = partition_outcome_block(partitioner, cursor, authority, query, facts, evidence)?;
-    for leaf in partitioner.leaves.drain(..) {
+    for mut leaf in partitioner.leaves.drain(..) {
+        leaf.evidence.branch_decisions.partition_binding = None;
         facts.truncate(partitioner.base);
         facts.extend(leaf.facts);
         (partitioner.emit)(facts, leaf.evidence, leaf.visit);
@@ -349,17 +377,26 @@ impl OutcomeBlock<'_, '_> {
         let partitioner = &self.partitioner;
         Ok(match &step.tactic {
             PostExecutionTactic::Leaf(ProofTactic::Finish) => PartitionStep::Finish,
-            _ if step.reads_deferred_binding => PartitionStep::Skip,
+            PostExecutionTactic::Leaf(tactic)
+                if deferred_value_binders(tactic).next().is_some() =>
+            {
+                PartitionStep::Bind
+            }
             PostExecutionTactic::Have(_) => PartitionStep::Defer,
-            PostExecutionTactic::If { .. }
-            | PostExecutionTactic::Match {
-                exclusions: None, ..
-            } => {
+            PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. } => {
                 // While routing a shared block, leave written haves to the
                 // ordered checker. They may use facts exported by an earlier
                 // join that are not available in this partition context.
                 // Only a disjunction missing its coverage needs the prefix.
-                let needs_prefix = if !partitioner.joining {
+                let needs_prefix = if !partitioner.joining
+                    || (step.reads_deferred_binding
+                        && matches!(
+                            step.tactic,
+                            PostExecutionTactic::If {
+                                disjunction: true,
+                                ..
+                            }
+                        )) {
                     true
                 } else if has_prefix
                     && let PostExecutionTactic::If {
@@ -396,7 +433,9 @@ impl OutcomeBlock<'_, '_> {
         if let Some(leaf) = survivor {
             self.authority = leaf.authority;
             self.query = leaf.query;
+            let enclosing = self.evidence.branch_decisions.partition_binding.take();
             self.evidence = leaf.evidence;
+            self.evidence.branch_decisions.partition_binding = enclosing;
             self.facts.truncate(self.partitioner.base);
             self.facts.extend(leaf.facts);
         }
@@ -420,17 +459,36 @@ impl OutcomeBlock<'_, '_> {
         } = self;
         for (scope, source) in prefix {
             let occurrence = source.source_index;
+            if let PostExecutionTactic::Leaf(_) = &source.tactic {
+                let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
+                let checked = Arc::new((partitioner.bind)(source, facts, evidence, bindings)?);
+                for fact in &checked.delta {
+                    facts.push(fact.clone());
+                    *authority = authority.with_kernel_checked_fact(fact.clone());
+                    *query = query.with_kernel_checked_fact(fact.clone());
+                }
+                evidence.branch_decisions.partition_binding = Some(PartitionBinding {
+                    scope,
+                    next_fact: facts.len(),
+                    checked: checked.clone(),
+                });
+                partitioner.coverage.bindings.insert(occurrence, checked);
+                continue;
+            }
             if evidence.checked_haves.contains_key(&occurrence) {
                 continue;
             }
             let have = source.tactic.have().expect("deferred fact");
             let bindings = evidence.bindings_at(scope, source.lexical_bindings.as_ref());
-            let (kernel, checked) =
+            let (kernel, checked, prepared) =
                 (partitioner.prove)(&have.proposition, Some(source), query, evidence, bindings)?;
             evidence
                 .surface_propositions
                 .record_lowering(&have.proposition, &kernel)?;
             evidence.checked_haves.insert(occurrence, Arc::new(checked));
+            if let Some(prepared) = prepared {
+                partitioner.coverage.haves.insert(occurrence, prepared);
+            }
             let fact = kernel;
             facts.push(fact.clone());
             *authority = authority.with_kernel_checked_fact(fact.clone());
@@ -478,6 +536,7 @@ impl OutcomeBlock<'_, '_> {
                     scope,
                     lexical_bindings,
                     occurrence,
+                    bound_guard: step.reads_deferred_binding,
                     fingerprint: ExecutionBranchDecisions::key(condition),
                     condition,
                     disjunction: *disjunction,
@@ -620,6 +679,11 @@ fn partition_outcome_if(
                 .branch_decisions
                 .value_for_route(position)?,
         ),
+        (None, _) if node.bound_guard => outcome_evidence
+            .branch_decisions
+            .bound_guards
+            .get(&node.occurrence)
+            .copied(),
         (None, None) => outcome_evidence
             .branch_decisions
             .value_for_key(node.condition, node.fingerprint)?,
@@ -796,7 +860,7 @@ fn prepare_outcome_coverage(
     let mut proved_query = None;
     let authority = if node.disjunction && existing_partition.is_none() {
         let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
-        let (kernel, have) =
+        let (kernel, have, _) =
             (partitioner.prove)(node.condition, None, query, outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
@@ -1246,6 +1310,13 @@ impl<'a> Proof<'a> {
         &self,
         binding: &ProofLetSatisfy,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        self.attach_opening(binding, &self.prepare_opening(binding)?)
+    }
+
+    pub(super) fn prepare_opening(
+        &self,
+        binding: &ProofLetSatisfy,
+    ) -> Result<PreparedOpening, ClickError> {
         if binding.bindings.is_empty() {
             return Err(self.step_error("`obtain (...)` needs at least one binding"));
         }
@@ -1304,12 +1375,23 @@ impl<'a> Proof<'a> {
                 }
                 _ => self.step_error("could not open the stated existential"),
             })?;
+        Ok(PreparedOpening { opened, opening })
+    }
+
+    pub(super) fn attach_opening(
+        &self,
+        binding: &ProofLetSatisfy,
+        prepared: &PreparedOpening,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let PreparedOpening { opened, opening } = prepared;
         let mut locals = self.state().locals().clone();
         let mut facts = self.facts().clone();
         let mut added = Vec::new();
         let mut checked = Vec::new();
         let first_opened = opened.first().cloned();
-        for ((name, _), (fact, variable, sort)) in binding.bindings.iter().zip(opened) {
+        for ((name, _), (fact, variable, sort)) in
+            binding.bindings.iter().zip(opened.iter().cloned())
+        {
             match sort {
                 Sort::Integer => {
                     locals.set_integer_values(locals.integer_values.with_inserted(
@@ -1448,7 +1530,7 @@ impl<'a> Proof<'a> {
         {
             Arc::make_mut(execution)
                 .core
-                .record_return_opening(outcome.path_index, opening);
+                .record_return_opening(outcome.path_index, opening.clone());
         }
         // Every machine-integer witness projects as `int32` does: a C string's
         // `size_t` length is chosen the same way as an `int32` index.
@@ -2989,6 +3071,14 @@ impl<'a> Proof<'a> {
     /// choose which source arm to visit, but it cannot manufacture a fact or
     /// successor: both alternatives are lowered and the kernel assumptions
     /// must establish exactly one of them on this `Proof` path.
+    pub(in crate::surface::proof) fn checked_bound_guard(&self, occurrence: usize) -> Option<bool> {
+        self.focused_outcome_data()?
+            .branch_decisions
+            .bound_guards
+            .get(&occurrence)
+            .copied()
+    }
+
     pub(in crate::surface::proof) fn checked_outcome_if_value(
         &self,
         condition: &SyntaxProposition,
@@ -3347,6 +3437,7 @@ mod outcome_case_tests {
                     base: 0,
                     leaves: vec![],
                     coverage: Default::default(),
+                    bind: &|_, _, _, _| unreachable!(),
                     lower: &|condition, _, _| {
                         visits.set(visits.get() + 1);
                         let SyntaxProposition::PredicateCall { name, .. } = condition else {

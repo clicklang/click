@@ -194,16 +194,15 @@ fn defer_post_execution_case_split<'a>(
     };
     let deferred = DeferredPostExecutionTactic {
         lexical_bindings: None,
-        reads_deferred_binding: tactic.reads_deferred_binding(bindings)
-            && !proof.resumes_return_join(),
+        reads_deferred_binding: tactic.reads_deferred_binding(bindings),
         tactic_index: index,
         source_index,
         tactic,
     };
     // A recorded decision still enters an arm. Let the partitioner follow
     // that edge so a nested exit has the same owner as an undecided split.
-    let split =
-        (!deferred.reads_deferred_binding).then(|| proof.driver().split_outcome_paths(&deferred));
+    let split = (!deferred.reads_deferred_binding || proof.resumes_return_join())
+        .then(|| proof.driver().split_outcome_paths(&deferred));
     let mut terminal = false;
     if let Some(split) = split {
         match split {
@@ -276,7 +275,7 @@ fn defer_post_execution_match<'a>(
         bindings
     )));
     let mut terminal = false;
-    let proof = if deferred.reads_deferred_binding {
+    let proof = if deferred.reads_deferred_binding && !proof.resumes_return_join() {
         proof
     } else {
         match proof.driver().split_outcome_paths(&deferred) {
@@ -666,10 +665,19 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
                 ..
+            }
+            | InternalProofNode::Cases {
+                index,
+                source_index,
+                disjunction: condition,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
             } => {
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
-                    disjunction: false,
+                    disjunction: matches!(node, InternalProofNode::Cases { .. }),
                     execution_route: None,
                     ensuring: DeferredPostExecutionTactic::interface_check(
                         ensuring.as_deref(),
@@ -688,34 +696,6 @@ fn deferred_region_with_bindings(
                 continuation
             }
             InternalProofNode::CallOutcomes { .. } => return Err(Decline::OutcomesAfterExit),
-            InternalProofNode::Cases {
-                index,
-                source_index,
-                disjunction,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-            } => {
-                deferred.push(DeferredPostExecutionTactic {
-                    lexical_bindings: None,
-                    reads_deferred_binding: false,
-                    tactic_index: *index,
-                    source_index: *source_index,
-                    tactic: PostExecutionTactic::If {
-                        condition: disjunction.clone(),
-                        disjunction: true,
-                        execution_route: None,
-                        ensuring: DeferredPostExecutionTactic::interface_check(
-                            ensuring.as_deref(),
-                            *index,
-                        ),
-                        then_tactics: deferred_region_with_bindings(then_branch, &bindings)?,
-                        else_tactics: deferred_region_with_bindings(else_branch, &bindings)?,
-                    },
-                });
-                continuation
-            }
             InternalProofNode::Match {
                 index,
                 source_index,
@@ -822,13 +802,12 @@ fn schedule_return_scope<'a>(
             None,
         );
     }
-    let mut step = step.clone();
+    let step = step.clone();
     if matches!(
         step.tactic,
         PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
     ) && (!step.reads_deferred_binding || proof.resumes_return_join())
     {
-        step.reads_deferred_binding = false;
         let result = proof
             .driver()
             .split_outcome_paths(&step)
@@ -892,7 +871,6 @@ fn deferred_post_execution_match(
 ) -> Result<DeferredPostExecutionTactic, Decline> {
     let tactic = PostExecutionTactic::Match {
         source: Arc::clone(proof_match),
-        exclusions: None,
         arms: arms
             .iter()
             .map(|arm| deferred_region_with_bindings(arm, bindings))
@@ -3612,7 +3590,6 @@ fn advance_execution_match<'a>(
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
-    index: usize,
     source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
@@ -3626,8 +3603,6 @@ fn advance_execution_match<'a>(
         enclosing_arm,
         proof,
         source,
-        index,
-        source_index,
         arms,
         function_continuation,
         expansion_capture,
@@ -3682,8 +3657,6 @@ fn advance_prepared_execution_match<'a>(
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
-    tactic_index: usize,
-    source_index: usize,
     arms: &[InternalProofNode],
     function_continuation: Option<&InternalProofNode>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
@@ -3763,37 +3736,6 @@ fn advance_prepared_execution_match<'a>(
         let proof =
             proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
         return Ok(Ok((proof, PartitionProgress::Complete)));
-    }
-    // These arms share one returned state. Keep the checked exclusions
-    // and let the outcome checker join the remaining constructor proofs.
-    if starts_at_exit && live.len() > 1 && source.ensuring.is_some() {
-        let bindings = &proof
-            .execution()
-            .expect("returned match")
-            .presentation
-            .deferred_value_bindings;
-        let empty = Arc::new(Vec::new());
-        let mut deferred = vec![empty; arms.len()];
-        for index in live {
-            deferred[index] = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
-                &arms[index],
-                bindings
-            )));
-        }
-        let tactic = PostExecutionTactic::Match {
-            source: Arc::clone(source),
-            arms: deferred,
-            exclusions: Some(certificates.into()),
-        };
-        return Ok(Ok((
-            proof.defer_post_execution_source_tactic(
-                tactic_index,
-                source_index,
-                tactic,
-                expansion_capture,
-            )?,
-            PartitionProgress::Joined,
-        )));
     }
     if !starts_at_exit {
         let CheckedPartition {
@@ -4373,7 +4315,6 @@ fn advance_live_region<'a, 'n>(
                     enclosing_arm,
                     at_match,
                     proof_match,
-                    *index,
                     *source_index,
                     arms,
                     function_continuation,
@@ -6395,8 +6336,6 @@ fn advance_open_node<'a>(
                 None,
                 proof,
                 proof_match,
-                *index,
-                *source_index,
                 arms,
                 function_continuation,
                 expansion_capture.as_deref_mut(),

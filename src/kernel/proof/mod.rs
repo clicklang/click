@@ -82,9 +82,9 @@ pub(crate) use facts::restore_range_span_spelling;
 pub use facts::take_fact_entry_counts;
 pub use facts::{PropositionSource, PureFactStore, is_definedness_guard};
 pub use object::{
-    ExecutionUpdateError, FrontierSplitError, PreparedLoopInvariantEdge, ProofFocusError,
-    ProofJoinError, ProofObject, ProofState, PropositionCloseError, PropositionIntroduction,
-    PropositionKnownContext, PropositionMatchSplit, PropositionSplitError,
+    CheckedOpening, ExecutionUpdateError, FrontierSplitError, PreparedLoopInvariantEdge,
+    ProofFocusError, ProofJoinError, ProofObject, ProofState, PropositionCloseError,
+    PropositionIntroduction, PropositionKnownContext, PropositionMatchSplit, PropositionSplitError,
 };
 pub use obligations::{
     CheckedProposition, ClaimGoalError, ClaimGoalEvidence, ClaimResourceReceipt,

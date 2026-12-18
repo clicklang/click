@@ -49,6 +49,7 @@ fn nested_case_partition_reuses_decisions_without_relowering_or_forking() {
                     base: 0,
                     leaves: vec![],
                     coverage: Default::default(),
+                    bind: &|_, _, _, _| unreachable!(),
                     lower: &|_, _, _| panic!("a recorded case must not be lowered again"),
                     match_cases: &|_, _, _, _| unreachable!("the partition has no `match`"),
                     prove: &|_, _, _, _, _| unreachable!("recorded decisions need no proof"),
@@ -187,6 +188,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
                     base: 0,
                     leaves: vec![],
                     coverage: Default::default(),
+                    bind: &|_, _, _, _| unreachable!(),
                     lower: &|_, _, _| unreachable!(),
                     match_cases: &|_, _, _, _| unreachable!(),
                     prove: &|_, written, _, _, _| {
@@ -198,6 +200,7 @@ fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
                                 true,
                             ),
                             ProofCertificate::from_steps(vec![]).unwrap(),
+                            None,
                         ))
                     },
                     emit: &mut |facts, outcome_evidence, _| {
