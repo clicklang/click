@@ -1496,6 +1496,7 @@ mod tests {
                 root.clone(),
                 ProgramType::Int32,
             )
+            .unwrap()
         };
         let a = shared(&memory);
         for (memory, expected) in [(&memory, true), (&changed, false)] {

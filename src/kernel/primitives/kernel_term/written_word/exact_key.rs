@@ -223,16 +223,11 @@ impl ExactMixedCallKey {
                 pointer.export().ok()?,
             )));
         }
-        if let KernelTermNode::ArrayReference {
-            point,
-            pointer,
-            element_type,
-        } = root.node()
-        {
+        if let KernelTermNode::ArrayReference { point, pointer } = root.node() {
             return Some(PureFunctionArgument::ArrayRef {
                 point: point.clone(),
                 pointer: ProgramValue::Pointer(pointer.pointer_payload()?.export().ok()?),
-                element_type: *element_type,
+                element_type: root.ty().array_reference_element()?,
             });
         }
         if let KernelTermNode::ProgramParameter { operand } = root.node()
@@ -1035,8 +1030,9 @@ mod tests {
         let point = crate::kernel::ExecutionState::new()
             .begin_function_entry_memory()
             .program_point();
-        let array =
-            |point| KernelTerm::shared_array_reference(point, base.clone(), ProgramType::Int32);
+        let array = |point| {
+            KernelTerm::shared_array_reference(point, base.clone(), ProgramType::Int32).unwrap()
+        };
         let at_entry = array(Some(point));
         let timeless = array(None);
         let number: SharedIntegerTerm = IntegerTerm::constant_i64(13).into();

@@ -10343,17 +10343,55 @@ impl PredicateEnvironment {
     }
 }
 
+/// Only a value call has a kernel signature. A generic definition must
+/// first acquire its type arguments. A higher-order or proposition-valued
+/// call specializes its body instead.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum FunctionEntry {
+    Template(Box<ClickFunctionDefinition>),
+    Value(std::sync::Arc<SurfaceFunction>),
+}
+
+/// The selected source carries pointer classes and written parameter
+/// information. Keep a formation error until the call is lowered so that
+/// the caller supplies its source location.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct SurfaceFunction {
+    source: ClickFunctionDefinition,
+    signature: Result<crate::kernel::PureFunctionSignature, String>,
+}
+
+impl FunctionEntry {
+    fn new(
+        source: ClickFunctionDefinition,
+        datatypes: &Result<crate::kernel::DatatypeDeclarations, String>,
+    ) -> Self {
+        if !source.type_parameters().is_empty() || lambdas::requires_specialization(&source) {
+            return Self::Template(Box::new(source));
+        }
+        let signature = lowering::click_function_signature(&source, datatypes);
+        Self::Value(std::sync::Arc::new(SurfaceFunction { source, signature }))
+    }
+
+    fn source(&self) -> &ClickFunctionDefinition {
+        match self {
+            Self::Template(source) => source,
+            Self::Value(function) => &function.source,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
     datatypes: std::sync::Arc<Result<crate::kernel::DatatypeDeclarations, String>>,
-    definitions: std::sync::Arc<BTreeMap<String, ClickFunctionDefinition>>,
+    definitions: std::sync::Arc<BTreeMap<String, FunctionEntry>>,
     algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
     /// Functions whose value provably cannot depend on C memory contents.
     /// See [`memory_independent_click_functions`].
     memory_independent: std::sync::Arc<BTreeSet<String>>,
     pointer_results:
         std::sync::Arc<BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>>,
-    theorem_callbacks: BTreeMap<String, ClickFunctionDefinition>,
+    theorem_callbacks: BTreeMap<String, FunctionEntry>,
     pointer_type_error: Option<(String, String)>,
 }
 
@@ -10372,15 +10410,20 @@ impl ClickFunctionEnvironment {
     ) -> Self {
         let (pointer_results, pointer_type_error) =
             pointer_result_types::pointer_result_types(definitions, algebraic_type_definitions);
+        let datatypes =
+            std::sync::Arc::new(datatype_declarations::compile(algebraic_type_definitions));
         Self {
             definitions: definitions
                 .iter()
-                .map(|definition| (definition.name().to_string(), definition.clone()))
+                .map(|definition| {
+                    (
+                        definition.name().to_string(),
+                        FunctionEntry::new(definition.clone(), &datatypes),
+                    )
+                })
                 .collect::<BTreeMap<_, _>>()
                 .into(),
-            datatypes: std::sync::Arc::new(datatype_declarations::compile(
-                algebraic_type_definitions,
-            )),
+            datatypes,
             algebraic_type_definitions: algebraic_type_definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
@@ -10398,6 +10441,14 @@ impl ClickFunctionEnvironment {
     }
 
     fn get(&self, name: &str) -> Option<&ClickFunctionDefinition> {
+        self.entry(name).map(FunctionEntry::source)
+    }
+
+    fn global_definitions(&self) -> impl Iterator<Item = &ClickFunctionDefinition> {
+        self.definitions.values().map(FunctionEntry::source)
+    }
+
+    fn entry(&self, name: &str) -> Option<&FunctionEntry> {
         self.theorem_callbacks
             .get(name)
             .or_else(|| self.definitions.get(name))

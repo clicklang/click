@@ -701,11 +701,7 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
             {
                 let matches = match source {
                     ResourceChildField::Constructor(index) => {
-                        let expected = match field_type {
-                            ResourceFieldType::Integer => AlgebraicValueType::Integer,
-                            ResourceFieldType::Program(ty) => AlgebraicValueType::Program(*ty),
-                            ResourceFieldType::Algebraic(ty) => ty.value_type(),
-                        };
+                        let expected = field_type.constructor_field();
                         arm.binding_types.get(*index) == Some(&expected)
                     }
                     ResourceChildField::Parent(index) => {

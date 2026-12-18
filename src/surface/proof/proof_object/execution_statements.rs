@@ -1684,28 +1684,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Every requirement's Surface spelling must lower back to that
-    /// requirement, so that the expanded `requires` entry matches it.
-    fn debug_assert_spelling_relowers(
-        &self,
-        requirement: &UnresolvedRequirement,
-        surface: &SyntaxProposition,
-    ) {
-        if !cfg!(debug_assertions) {
-            return;
-        }
-        let lowered = self.lower_surface_goal(surface, "requirement spelling");
-        debug_assert!(
-            lowered
-                .as_ref()
-                .is_ok_and(|lowered| self.written_states_requirement(lowered, requirement)),
-            "the spelling `{}` of requirement {:?} lowers to {:?}",
-            crate::surface::printing::source_click_proposition(surface),
-            requirement.proposition,
-            lowered.map_err(|error| error.to_string())
-        );
-    }
-
     /// This Proof advanced by `stepped`'s checked step, recorded as one
     /// `StepProved` node so the obligation proofs expand with the step.
     fn step_proved_successor(

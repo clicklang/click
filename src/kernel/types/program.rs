@@ -135,6 +135,10 @@ numeric_names! {
 }
 
 impl MachineIntegerType {
+    pub const fn name(self) -> &'static str {
+        NumericType::Integer(self).name()
+    }
+
     pub const fn program_type(self) -> ProgramType {
         ProgramType::Number(NumericType::Integer(self))
     }

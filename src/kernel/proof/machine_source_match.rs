@@ -871,7 +871,8 @@ mod tests {
                 Some(point),
                 pointer.clone(),
                 ProgramType::Int32,
-            );
+            )
+            .unwrap();
             let call = KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
                 name.into(),

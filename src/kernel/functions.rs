@@ -15458,7 +15458,7 @@ pub(super) fn bind_composite_witnesses_with_held(
 pub(super) struct AnonymousResourceWitness {
     pub(super) name: String,
     pub(super) variable: Variable,
-    pub(super) program_type: ProgramType,
+    pub(super) sort: crate::kernel::Sort,
 }
 
 impl AnonymousResourceWitness {
@@ -15466,10 +15466,11 @@ impl AnonymousResourceWitness {
         let AddressBase::Symbolic(variable) = &pointer.base else {
             return None;
         };
+        let sort = crate::kernel::Sort::for_pointer(program_type, None)?;
         (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
             name: name.to_owned(),
             variable: *variable,
-            program_type,
+            sort,
         })
     }
 }

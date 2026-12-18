@@ -189,7 +189,7 @@ impl PrivateResourceWitnesses {
                 && let Some(closed) = crate::kernel::quantifiers::close_exists(
                     witness.name.clone(),
                     witness.variable,
-                    crate::kernel::Sort::ProgramPointer(witness.program_type),
+                    witness.sort.clone(),
                     &fact,
                 )
             {

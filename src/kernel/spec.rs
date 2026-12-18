@@ -1320,8 +1320,6 @@ struct SpecUniversalBinder {
     name: BindingName,
     variable: Variable,
     sort: Sort,
-    pointer: bool,
-    integer: bool,
     range: bool,
 }
 
@@ -1334,8 +1332,8 @@ fn wrap_spec_universal_path(
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
         name: binder.name.clone(),
         variable: binder.variable,
-        pointer: binder.pointer,
-        integer: binder.integer,
+        pointer: matches!(binder.sort, Sort::Pointer(_)),
+        integer: matches!(binder.sort, Sort::Integer),
         range: binder.range,
     }];
     introductions.extend(guards);
@@ -3841,18 +3839,11 @@ fn symbolic_algebraic_fields(
         .map(|(index, value_type)| {
             let variable = allocate()?;
             match value_type {
-                AlgebraicValueType::Program(program_type)
-                | AlgebraicValueType::ObjectPointer(program_type, _) => {
-                    Ok(AlgebraicValue::Program(
-                        algebraic_type
-                            .symbolic_program_field_value(
-                                &variant.name,
-                                index,
-                                *program_type,
-                                variable,
-                            )
-                            .with_pointer_object_class(value_type.object_class()),
-                    ))
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    algebraic_type
+                        .symbolic_program_field_value(variant, index, variable)
+                        .map(AlgebraicValue::Program)
+                        .ok_or(ExecutionLimit::Paths)
                 }
                 AlgebraicValueType::Integer => {
                     Ok(AlgebraicValue::Integer(IntegerTerm::var(variable)))
@@ -4059,26 +4050,16 @@ fn guard_match_arm_proposition(
         let sort = match binding {
             AlgebraicValue::Integer(_) => Sort::Integer,
             AlgebraicValue::Algebraic(value) => Sort::Algebraic(value.algebraic_type.clone()),
+            AlgebraicValue::Program(ProgramValue::Parameter(value)) => {
+                Sort::Algebraic(value.algebraic_type.clone())
+            }
             AlgebraicValue::Program(value) => {
                 let ty = value.program_type();
-                if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-                    Sort::ProgramInteger(integer)
-                } else if ty == ProgramType::Bool {
-                    Sort::Condition
-                } else if let ProgramValue::Parameter(value) = value {
-                    Sort::Algebraic(value.algebraic_type.clone())
-                } else if ty.is_pointer() {
-                    match arm.binding_types[index].object_class() {
-                        Some(class) => Sort::ProgramObjectPointer(ty, class),
-                        None => Sort::ProgramPointer(ty),
-                    }
-                } else if ty.is_slice_pointer() {
-                    // A slice binder closes with its count
-                    // (`design/rust-slice-values.md`, step 2b-iii-b-i).
-                    Sort::ProgramPointer(ty)
-                } else {
-                    return Err(ExecutionLimit::Paths);
+                match arm.binding_types[index].object_class() {
+                    Some(class) => Sort::for_pointer(ty, Some(class)),
+                    None => Sort::for_program_value(ty),
                 }
+                .ok_or(ExecutionLimit::Paths)?
             }
         };
         let closed = crate::kernel::quantifiers::close_forall(
@@ -8689,7 +8670,7 @@ fn evaluate_spec_pure_function_argument_paths_in(
                 }
                 Some(SpecPoint::At(point)) => Some(point.clone()),
             };
-            Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
+            evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
                 pointer,
                 assumptions,
@@ -8709,19 +8690,22 @@ fn evaluate_spec_pure_function_argument_paths_in(
                         element_type: *element_type,
                     })
                 } else {
-                    SpecCallArgument::Shared(KernelTerm::shared_array_reference(
-                        version,
-                        path.value.common_operand(),
-                        *element_type,
-                    ))
+                    SpecCallArgument::Shared(
+                        KernelTerm::shared_array_reference(
+                            version,
+                            path.value.common_operand(),
+                            *element_type,
+                        )
+                        .ok_or(ExecutionLimit::Paths)?,
+                    )
                 };
-                SpecPureFunctionArgumentPath {
+                Ok(SpecPureFunctionArgumentPath {
                     value,
                     facts: path.facts,
                     obligations: path.obligations,
-                }
+                })
             })
-            .collect())
+            .collect()
         }
     }
 }

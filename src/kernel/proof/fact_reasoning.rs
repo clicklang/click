@@ -1066,16 +1066,7 @@ pub(crate) fn instantiate_universal(
             )
             .map_err(|error| ForallInstantiationError::SubstitutionRefused(error.to_string()))
         }
-        (Sort::ProgramPointer(program_type), InstanceArgument::Pointer(pointer))
-            if program_type.accepts(&ProgramValue::Pointer(pointer.clone())) =>
-        {
-            crate::kernel::substitute_pointer_value_in_proposition(body, **var, pointer)
-                .map_err(ForallInstantiationError::SubstitutionRefused)
-        }
-        (Sort::ProgramObjectPointer(program_type, class), InstanceArgument::Pointer(pointer))
-            if crate::kernel::AlgebraicValueType::ObjectPointer(*program_type, class.clone())
-                .accepts_program_value(&ProgramValue::Pointer(pointer.clone())) =>
-        {
+        (Sort::Pointer(domain), InstanceArgument::Pointer(pointer)) if domain.accepts(pointer) => {
             crate::kernel::substitute_pointer_value_in_proposition(body, **var, pointer)
                 .map_err(ForallInstantiationError::SubstitutionRefused)
         }
@@ -4320,7 +4311,7 @@ mod integer_reflexivity_tests {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(96_110),
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
             normalization_pointer_equality(&a, &b),
         );
         assert!(normalize_using_conditions(&quantified, &[], &facts).is_err());

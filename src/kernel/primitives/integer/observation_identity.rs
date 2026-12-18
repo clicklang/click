@@ -317,10 +317,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     call.arguments = call.arguments.iter().map(&get).collect();
                     call.into_term()
                 }
-                KernelTermNode::Constructor(constructor) => {
-                    constructor.with_fields(constructor.fields.iter().map(&get).collect())
-                        .expect("typed constructor observation").into_term()
-                }
+                KernelTermNode::Constructor(constructor) => constructor.observation_identity(get),
                 KernelTermNode::BoolCast {
                     destination,
                     operand,

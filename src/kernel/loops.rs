@@ -3270,63 +3270,23 @@ fn fresh_loop_local_value(
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<ProgramValue>> {
-    // An array object is never assigned by name (C forbids it) and binds as
-    // an array object rather than a scalar one, and `void` has no value, so
-    // neither type takes an identity from the counter at all.
-    if program_type == ProgramType::Void || program_type.is_non_pointer_array() {
+    // Do not spend an identity on void or an array object.
+    if !program_type.is_value() {
         return Ok(None);
     }
     let variable = variables.next_in(budget)?;
-    Ok(Some(match program_type {
-        ProgramType::Bool => {
-            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable))
-        }
-        ProgramType::Int8 => int8(crate::kernel::StoredMachineTerm::variable(
-            crate::kernel::MachineIntegerType::Int8,
-            variable,
+    // A loop exit forgets the stored byte of a Bool. A 64-bit C word
+    // retains an identity with no pointer authority. All other locals
+    // use the ordinary symbolic value of their declared type.
+    Ok(match program_type {
+        ProgramType::Bool => Some(ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(variable),
         )),
-        ProgramType::Int16 => int16(crate::kernel::StoredMachineTerm::variable(
-            crate::kernel::MachineIntegerType::Int16,
-            variable,
-        )),
-        ProgramType::Int32 => ProgramValue::int32_variable(variable),
-        ProgramType::UInt8 => uint8(crate::kernel::StoredMachineTerm::variable(
-            crate::kernel::MachineIntegerType::UInt8,
-            variable,
-        )),
-        ProgramType::UInt16 => uint16(crate::kernel::StoredMachineTerm::variable(
-            crate::kernel::MachineIntegerType::UInt16,
-            variable,
-        )),
-        ProgramType::UInt32 => uint32(crate::kernel::StoredMachineTerm::variable(
-            crate::kernel::MachineIntegerType::UInt32,
-            variable,
-        )),
-        ProgramType::Int64 => MachineIntegerType::Int64
-            .symbolic_value(variable)
-            .complete_word(Address::symbolic(variable)),
-        ProgramType::UInt64 => MachineIntegerType::UInt64
-            .symbolic_value(variable)
-            .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => crate::kernel::float32(variable),
-        ProgramType::Float64 => crate::kernel::float64(variable),
-        ProgramType::FunctionPointer(_) => {
-            ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
-        }
-        // A local holding a spec value, a Rust enum, a `Vec` or a library
-        // iterator, takes a fresh value of its own type.
-        ProgramType::Parameter(parameter) => ProgramValue::Parameter(Box::new(AlgebraicTerm {
-            algebraic_type: parameter.algebraic_type(),
-            node: AlgebraicTermNode::Variable(variable),
-        })),
-        // A slice local reassigned in the body is a fresh slice, its data
-        // pointer and count named by the one variable.
-        ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(program_type, variable),
-        // A pointer local reassigned in the body (`p = p + 1`) must not keep
-        // its entry value across the abstract iteration, exactly as the join
-        // abstraction treats it; an invariant must relate it.
-        _ => ProgramValue::typed_pointer(Address::symbolic(variable), program_type),
-    }))
+        ProgramType::Int64 | ProgramType::UInt64 => program_type
+            .symbolic_binding(variable)
+            .map(|value| value.complete_word(Address::symbolic(variable))),
+        _ => program_type.symbolic_binding(variable),
+    })
 }
 
 /// What an abstracted successor and one exit still disagree about once the

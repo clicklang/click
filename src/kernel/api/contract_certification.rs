@@ -2928,17 +2928,8 @@ fn freshen_proposition_bodies(
     right_body: &Proposition,
 ) -> (Proposition, Proposition) {
     let fresh = fresh_alpha_comparison_variable(left_body, right_body, left_binder, right_binder);
-    if matches!(
-        sort,
-        Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
-    ) {
-        let pointer = match sort {
-            Sort::ProgramPointer(ProgramType::FunctionPointer(_)) => {
-                Address::symbolic_function(fresh)
-            }
-            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => Address::symbolic(fresh),
-            _ => unreachable!("pointer freshening only handles pointer sorts"),
-        };
+    if let Sort::Pointer(domain) = sort {
+        let pointer = domain.symbolic_address(fresh);
         let left_body =
             crate::kernel::quantifiers::rename_slice_count(left_body, left_binder, fresh, sort);
         let right_body =
@@ -2993,30 +2984,17 @@ pub(crate) fn substitute_quantified_body_capture_free(
     {
         return None;
     }
-    Some(
-        if matches!(
-            sort,
-            Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
-        ) {
-            let pointer = match sort {
-                Sort::ProgramPointer(ProgramType::FunctionPointer(_)) => {
-                    Address::symbolic_function(target)
-                }
-                Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => {
-                    Address::symbolic(target)
-                }
-                _ => unreachable!("pointer substitution only handles pointer sorts"),
-            };
-            let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
-            substitute_pointer_variable_in_proposition(&body, binder, &pointer)
-        } else {
-            substitute_bitvector_variable_in_proposition(
-                body,
-                binder,
-                &crate::kernel::proof::term_rewrite::machine_variable_root(target),
-            )
-        },
-    )
+    Some(if let Sort::Pointer(domain) = sort {
+        let pointer = domain.symbolic_address(target);
+        let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
+        substitute_pointer_variable_in_proposition(&body, binder, &pointer)
+    } else {
+        substitute_bitvector_variable_in_proposition(
+            body,
+            binder,
+            &crate::kernel::proof::term_rewrite::machine_variable_root(target),
+        )
+    })
 }
 
 pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposition) -> bool {

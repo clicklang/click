@@ -12,7 +12,7 @@ fn bytes() -> ProgramType {
 }
 
 fn slice_sort() -> Sort {
-    Sort::ProgramPointer(bytes())
+    Sort::for_pointer(bytes(), None).unwrap()
 }
 
 /// The slice the variable `v` names.
@@ -94,7 +94,7 @@ fn renaming_a_slice_binder_renames_its_count() {
     let renamed = rename_quantified_variable(&body, from, to, &slice_sort()).expect("renames");
     assert_eq!(renamed, body_over(&named(to), other));
 
-    let thin = Sort::ProgramPointer(ProgramType::UInt8Pointer);
+    let thin = Sort::for_pointer(ProgramType::UInt8Pointer, None).unwrap();
     let count_only = Proposition::condition_is(
         root_condition::uint64_equal(count_of(from), uint64_literal(7)),
         true,

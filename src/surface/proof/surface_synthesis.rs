@@ -2293,7 +2293,9 @@ fn synthesize_surface_quantified_proposition(
                 _ => {
                     let binder_type = match (sort, slice_element) {
                         (_, Some(element)) => ProgramType::SlicePointer(element),
-                        (Sort::ProgramPointer(pointer_type), None) => *pointer_type,
+                        (Sort::Pointer(domain), None) if domain.object_class().is_none() => {
+                            domain.program_type()
+                        }
                         _ => sort.machine_integer_type()?.program_type(),
                     };
                     (
@@ -3800,7 +3802,7 @@ fn synthesize_load_defining_equation(
         // to another epoch while the defining equation is presented.
         let loaded = load.integer_operand()?;
         let left = raise_kernel_term(
-            &KernelTerm::variable(loaded.ty().clone(), *variable),
+            &KernelTerm::try_variable(loaded.ty().clone(), *variable)?,
             parameter_binding,
             retained_state,
             bound_variables,
@@ -8140,11 +8142,7 @@ fn raise_kernel_term_dispatch(
         {
             SyntaxTerm::IntegerLiteral("0".into())
         }
-        Node::ArrayReference {
-            point,
-            pointer,
-            element_type,
-        } => {
+        Node::ArrayReference { point, pointer } => {
             let raise = |selected: &ExecutionState| {
                 let expression = match raise_call_argument(
                     pointer,
@@ -8160,7 +8158,7 @@ fn raise_kernel_term_dispatch(
                     }
                     expression => expression,
                 };
-                raise_array_argument_pointer(expression, *element_type)
+                raise_array_argument_pointer(expression, term.ty().array_reference_element()?)
             };
             match point {
                 Some(point) => {

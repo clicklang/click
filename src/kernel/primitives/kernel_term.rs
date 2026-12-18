@@ -195,7 +195,6 @@ pub enum KernelTermNode {
     ArrayReference {
         point: Option<ProgramPoint>,
         pointer: KernelTerm,
-        element_type: ProgramType,
     },
     /// Generic call structure plus the complete checked pointer result.
     PointerCall {
@@ -753,10 +752,10 @@ impl PartialEq for NodeKey {
                         },
                     ) => m.read_key() == n.read_key() && a == b && p == q,
                     (
-                        KernelTermNode::ArrayReference { point: a, pointer: p, element_type: x },
-                        KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
+                        KernelTermNode::ArrayReference { point: a, pointer: p },
+                        KernelTermNode::ArrayReference { point: b, pointer: q },
                     ) => a.as_ref().map(ProgramPoint::written_read_key)
-                        == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
+                        == b.as_ref().map(ProgramPoint::written_read_key) && p == q,
                     (
                         KernelTermNode::MachineObservationInput {
                             format: a_format, observation: a, exact: true,
@@ -2275,8 +2274,16 @@ impl KernelTerm {
     pub fn integer_literal(value: BigInt) -> Self {
         Self::intern(KernelType::Integer, KernelTermNode::IntegerLiteral(value))
     }
+    /// Form a variable when the candidate type comes from a general
+    /// descriptor, which may also describe a slot or a non-value.
+    pub fn try_variable(ty: KernelType, variable: Variable) -> Option<Self> {
+        ty.is_term_result()
+            .then(|| Self::intern(ty, KernelTermNode::Variable(variable)))
+    }
+
+    /// A variable in a previously selected expression domain.
     pub fn variable(ty: KernelType, variable: Variable) -> Self {
-        Self::intern(ty, KernelTermNode::Variable(variable))
+        Self::try_variable(ty, variable).expect("variable requires an expression type")
     }
     pub fn integer_operation(
         operator: KernelIntegerOperator,
@@ -2551,7 +2558,7 @@ impl KernelTerm {
             ApplicationArgumentView::Scalar(producer) => {
                 KernelType::Program(producer.program_type())
             }
-            ApplicationArgumentView::Descriptor(argument) => Self::native_argument_type(argument),
+            ApplicationArgumentView::Descriptor(argument) => argument.value_type(),
         };
         Self::intern(ty, KernelTermNode::CallArgument(slot))
     }
@@ -2678,28 +2685,12 @@ impl KernelTerm {
 
     fn native_descriptor(descriptor: PureFunctionArgument) -> Self {
         Self::intern(
-            Self::native_argument_type(&descriptor),
+            descriptor.value_type(),
             KernelTermNode::NativeDescriptor(KernelNativeDescriptor(
                 Arc::new(descriptor),
                 crate::kernel::creation_sequence::next(),
             )),
         )
-    }
-
-    fn native_argument_type(argument: &PureFunctionArgument) -> KernelType {
-        match argument {
-            PureFunctionArgument::Integer(_) => KernelType::Integer,
-            crate::kernel::program_argument!(value) => KernelType::Program(value.program_type()),
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
-                KernelType::Program(value.ty().program_type())
-            }
-            PureFunctionArgument::Algebraic(value) => {
-                KernelType::Algebraic(value.algebraic_type.clone())
-            }
-            PureFunctionArgument::ArrayRef { element_type, .. } => {
-                KernelType::ArrayRef(*element_type)
-            }
-        }
     }
 }
 
@@ -2813,7 +2804,7 @@ impl KernelTermImport {
                     point.clone(),
                     KernelTerm::shared_pointer_value(pointer.shared().clone()),
                     *element_type,
-                ),
+                )?,
                 // Preserve the existing refusal boundary for a non-pointer
                 // descriptor rather than inventing an address for it.
                 _ => return None,

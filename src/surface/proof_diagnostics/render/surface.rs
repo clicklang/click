@@ -786,8 +786,10 @@ impl Printer<'_> {
             Sort::Bitvector32 => "int32".into(),
             Sort::Integer => "Integer".into(),
             Sort::ProgramInteger(ty) => ty.name().into(),
-            Sort::ProgramObjectPointer(_, class) => format!("{}*", class.spelling()),
-            Sort::ProgramPointer(ty) => crate::kernel::program_type_spelling(*ty).into(),
+            Sort::Pointer(domain) => match domain.object_class() {
+                Some(class) => format!("{}*", class.spelling()),
+                None => crate::kernel::program_type_spelling(domain.program_type()).into(),
+            },
             Sort::Algebraic(ty) => algebraic_type_spelling(ty.name(), ty.arguments()),
         }
     }

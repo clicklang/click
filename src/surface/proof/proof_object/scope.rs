@@ -327,8 +327,7 @@ impl<'a> ProofScope<'a> {
                         crate::kernel::Sort::Integer => (false, true),
                         crate::kernel::Sort::ProgramInteger(_)
                         | crate::kernel::Sort::Algebraic(_) => (false, false),
-                        crate::kernel::Sort::ProgramPointer(_)
-                        | crate::kernel::Sort::ProgramObjectPointer(_, _) => (true, false),
+                        crate::kernel::Sort::Pointer(_) => (true, false),
                         _ => {
                             return Err(self.root.step_error(
                                 "reported introductions use an unsupported `have` binder sort",

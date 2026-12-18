@@ -503,18 +503,13 @@ impl KernelTerm {
         if let KernelTermNode::ObservedPointer(value) = self.node() {
             return value.source().old_pointer_argument();
         }
-        if let KernelTermNode::ArrayReference {
-            point,
-            pointer,
-            element_type,
-        } = self.node()
-        {
+        if let KernelTermNode::ArrayReference { point, pointer } = self.node() {
             return Some(self.0.argument_leaf.get_or_init(|| {
                 let _conversion = crate::omt_census::enter("old_array_reference");
                 Box::new(PureFunctionArgument::ArrayRef {
                     point: point.clone(),
                     pointer: pointer.old_pointer_value().expect("array pointer").clone(),
-                    element_type: *element_type,
+                    element_type: self.ty().array_reference_element().expect("array argument"),
                 })
             }));
         }
@@ -527,28 +522,38 @@ impl KernelTerm {
         }))
     }
 
+    /// Form the reference from an address and the element selected at the
+    /// function boundary. Null views have no point. A typed non-null
+    /// address must already be converted to the selected cell domain.
     pub fn shared_array_reference(
         point: Option<ProgramPoint>,
         pointer: KernelTerm,
         element_type: ProgramType,
-    ) -> Self {
+    ) -> Option<Self> {
+        let ty = KernelType::array_reference(element_type)?;
+        let KernelType::Program(source) = pointer.ty() else {
+            return None;
+        };
+        if !source.is_object_pointer() {
+            return None;
+        }
         // A null array views no memory, so the state it was formed at would
         // only tell otherwise equal arguments apart. It is formed at no state.
         // Read the retained address in place; no native copy is made.
-        let null = pointer.pointer_payload().is_some_and(|value| {
-            let address = &value.node().address;
-            matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
-                && matches!(address.offset().node(), KernelAddressOffset::Constant(0))
-        });
+        let address = &pointer.pointer_payload()?.node().address;
+        let null = matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
+            && matches!(address.offset().node(), KernelAddressOffset::Constant(0));
+        if !null
+            && source.pointee_type() != Some(element_type)
+            && !source.pointer_types_compatible(element_type.pointer_to()?)
+        {
+            return None;
+        }
         let point = point.filter(|_| !null);
-        Self::intern(
-            KernelType::ArrayRef(element_type),
-            KernelTermNode::ArrayReference {
-                point,
-                pointer,
-                element_type,
-            },
-        )
+        Some(Self::intern(
+            ty,
+            KernelTermNode::ArrayReference { point, pointer },
+        ))
     }
 
     /// Keep the producer structure when existing object-argument checking
@@ -557,14 +562,14 @@ impl KernelTerm {
         if let KernelTermNode::ArrayReference {
             point,
             pointer: source,
-            element_type,
         } = self.node()
         {
             return Self::shared_array_reference(
                 point.clone(),
                 source.refined_pointer_argument(pointer),
-                *element_type,
-            );
+                self.ty().array_reference_element().expect("array argument"),
+            )
+            .expect("refinement preserves an array reference");
         }
         self.with_pointer_payload(pointer.shared().clone())
     }

@@ -4780,7 +4780,7 @@ fn reject_pure_bodies_reading_c_objects(
         ))
         .with_kind(ClickErrorKind::Type)
     }
-    for definition in spec_definitions.functions.definitions.values() {
+    for definition in spec_definitions.functions.global_definitions() {
         let Some(body) = definition.body() else {
             continue;
         };

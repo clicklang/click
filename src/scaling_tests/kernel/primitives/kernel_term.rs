@@ -1026,6 +1026,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
                     root.clone(),
                     ProgramType::Int32,
                 )
+                .unwrap()
             });
             let KernelTermNode::ArrayReference { pointer, .. } = reference.node() else {
                 panic!("array argument")

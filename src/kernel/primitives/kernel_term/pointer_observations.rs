@@ -40,7 +40,7 @@ impl Hash for KernelObservedPointer {
 impl KernelTerm {
     pub(in crate::kernel::primitives) fn observe_pointer_argument(source: &KernelTerm) -> Self {
         let identity = match source.node() {
-            KernelTermNode::ArrayReference { point, pointer, .. } => {
+            KernelTermNode::ArrayReference { point, pointer } => {
                 PointerObservationIdentity::Array {
                     pointer: pointer_for_root(pointer),
                     point: point.as_ref().map(ArrayReadStateKey::of),
@@ -232,6 +232,7 @@ mod tests {
         );
         let array = |point| {
             KernelTerm::shared_array_reference(Some(point), first.clone(), ProgramType::Int32)
+                .unwrap()
         };
         let first_array = array(a);
         let second_array = array(b);

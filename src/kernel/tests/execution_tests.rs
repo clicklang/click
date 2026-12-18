@@ -601,6 +601,24 @@ fn join_state_forgets_changed_scalars_and_memory() {
 }
 
 #[test]
+fn join_state_keeps_wide_integer_and_algebraic_locals_in_their_own_domain() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for ty in [
+        ProgramType::Int128,
+        ProgramType::UInt128,
+        ProgramType::Parameter(crate::kernel::TypeParameterName::intern("JoinT")),
+    ] {
+        let held = ty.symbolic_binding(Variable(79)).unwrap();
+        let state = ExecutionState::new().with_local("changed", held.clone());
+        let joined = abstract_execution_state_for_join(&state, &BTreeMap::new(), 0).unwrap();
+        let fresh = joined.state.locals().get_native("changed").unwrap();
+        assert!(ty.accepts(&fresh), "{ty:?} produced {fresh:?}");
+        assert_ne!(*fresh, held);
+        assert_eq!(fresh.program_type(), ty);
+    }
+}
+
+#[test]
 fn join_state_abstracts_changed_pointer_locals() {
     let left = Address::new("left".into(), AddressOffset::constant(0));
     let right = Address::new("right".into(), AddressOffset::constant(0));

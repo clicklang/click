@@ -2296,7 +2296,7 @@ mod resource_frame_substitution_tests {
                 let renamed = crate::kernel::quantifiers::close_forall(
                     BinderName::written("p"),
                     from,
-                    Sort::ProgramPointer(ProgramType::Int32Pointer),
+                    Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
                     &body,
                 )
                 .unwrap();
@@ -5050,11 +5050,7 @@ fn validate_integer_pure_proposition(
         } => {
             if !matches!(
                 sort,
-                Sort::Integer
-                    | Sort::Algebraic(_)
-                    | Sort::ProgramInteger(_)
-                    | Sort::ProgramPointer(_)
-                    | Sort::ProgramObjectPointer(_, _)
+                Sort::Integer | Sort::Algebraic(_) | Sort::ProgramInteger(_) | Sort::Pointer(_)
             ) {
                 return Err(IntegerPureSubstitutionError::UnsupportedSort);
             }
@@ -5066,11 +5062,7 @@ fn validate_integer_pure_proposition(
         } => {
             if !matches!(
                 sort,
-                Sort::Integer
-                    | Sort::Algebraic(_)
-                    | Sort::ProgramInteger(_)
-                    | Sort::ProgramPointer(_)
-                    | Sort::ProgramObjectPointer(_, _)
+                Sort::Integer | Sort::Algebraic(_) | Sort::ProgramInteger(_) | Sort::Pointer(_)
             ) {
                 return Err(IntegerPureSubstitutionError::UnsupportedSort);
             }
@@ -5385,10 +5377,7 @@ fn queue_integer_quantifier_rewrite<'a>(
 ) -> Result<(), IntegerPureSubstitutionError> {
     let is_integer = *sort == Sort::Integer;
     let is_algebraic = matches!(sort, Sort::Algebraic(_));
-    let is_c = matches!(
-        sort,
-        Sort::ProgramInteger(_) | Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
-    );
+    let is_c = matches!(sort, Sort::ProgramInteger(_) | Sort::Pointer(_));
     if !is_integer && !is_c && !is_algebraic {
         return Err(IntegerPureSubstitutionError::UnsupportedSort);
     }
@@ -10266,7 +10255,7 @@ mod integer_mixed_quantifier_tests {
                 crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     inner_pointer,
-                    Sort::ProgramPointer(ProgramType::Int32Pointer),
+                    Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
                     Proposition::And(
                         Box::new(Proposition::Equal(
                             Term::Integer(IntegerTerm::var(source).into()),
@@ -11071,7 +11060,7 @@ mod checked_singleton_substitution_tests {
         let source = crate::kernel::quantifiers::test_forall(
             Default::default(),
             captured,
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
             leaf.clone(),
         );
         let Proposition::ForAll { var, body, .. } =
@@ -11089,7 +11078,7 @@ mod checked_singleton_substitution_tests {
         let shadowed = crate::kernel::quantifiers::test_exists(
             "shadowed".into(),
             from,
-            Sort::ProgramPointer(ProgramType::Int32Pointer),
+            Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
             leaf,
         );
         assert_eq!(

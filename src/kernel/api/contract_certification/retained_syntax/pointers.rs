@@ -211,17 +211,12 @@ impl<'a> Array<'a> {
                 pointer: Value::Native(pointer),
             }),
             CallArgument::Shared(root) => {
-                let N::ArrayReference {
-                    point,
-                    pointer,
-                    element_type,
-                } = root.node()
-                else {
+                let N::ArrayReference { point, pointer } = root.node() else {
                     return None;
                 };
                 Some(Self {
                     memory: point.as_ref().map(ProgramPoint::read_key),
-                    element_type: *element_type,
+                    element_type: root.ty().array_reference_element()?,
                     pointer: Value::Shared(pointer.pointer_payload()?),
                 })
             }

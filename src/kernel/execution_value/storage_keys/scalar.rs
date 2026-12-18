@@ -217,14 +217,10 @@ impl ArgumentKey {
         }
         match root.node() {
             KernelTermNode::ObservedPointer(value) => Self::shared(value.source()),
-            KernelTermNode::ArrayReference {
-                point,
-                pointer,
-                element_type,
-            } => Self::Array(ArrayArgumentKey {
+            KernelTermNode::ArrayReference { point, pointer } => Self::Array(ArrayArgumentKey {
                 state: point.as_ref().map(ArrayReadStateKey::of),
                 pointer: ProgramStorageKey::shared(pointer),
-                element_type: *element_type,
+                element_type: root.ty().array_reference_element().expect("array argument"),
             }),
             _ => match root.ty() {
                 KernelType::Integer => Self::Integer(SharedIntegerTerm::from_root(root.clone())),

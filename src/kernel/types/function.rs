@@ -47,9 +47,8 @@ impl PureFunctionSignature {
         }
         for (i, ty) in parameters.iter().enumerate() {
             let valid = match ty {
-                KernelType::Program(ProgramType::Void) | KernelType::Sequence(_) => false,
-                KernelType::ArrayRef(element) => element.pointer_to().is_some(),
-                _ => true,
+                KernelType::ArrayRef(element) => KernelType::array_reference(*element).is_some(),
+                _ => ty.is_term_result(),
             };
             if !valid {
                 return Err(format!(
@@ -212,16 +211,6 @@ impl crate::kernel::SpecExpression {
 }
 
 impl KernelType {
-    /// The source has distinct storage and logical Boolean producers.
-    /// Passing a truth value to a Bool parameter is the one implicit bridge.
-    pub(in crate::kernel) fn accepts_operand(&self, actual: &Self) -> bool {
-        self == actual
-            || matches!(
-                (self, actual),
-                (Self::Program(ProgramType::Bool), Self::Bool)
-            )
-    }
-
     fn accepts_spec_argument(&self, argument: &SpecPureFunctionArgument) -> bool {
         use SpecPureFunctionArgument as A;
         match (self, argument) {

@@ -15,16 +15,29 @@ pub(super) fn compile(
             definition.type_parameters(),
         )
         .map_err(|error| error.message().to_owned())?;
-        declarations.push(DatatypeDeclaration {
-            name: definition.name(),
-            parameters: definition.type_parameters(),
-            variants: (!definition.is_primitive()).then(|| {
+        let name = definition.name();
+        let parameters = definition.type_parameters();
+        declarations.push(if definition.struct_value().is_some() {
+            // Only the program's struct-value projection introduces a record.
+            // Its single constructor lists the fields in declaration order.
+            let [constructor] = definition.variants() else {
+                return Err(format!(
+                    "struct value `{name}` needs exactly one constructor"
+                ));
+            };
+            DatatypeDeclaration::record(name, constructor.fields())
+        } else if definition.is_primitive() {
+            DatatypeDeclaration::primitive(name, parameters)
+        } else {
+            DatatypeDeclaration::model(
+                name,
+                parameters,
                 definition
                     .variants()
                     .iter()
                     .map(|variant| (variant.name(), variant.fields()))
-                    .collect()
-            }),
+                    .collect(),
+            )
         });
     }
     DatatypeDeclarations::new(declarations)

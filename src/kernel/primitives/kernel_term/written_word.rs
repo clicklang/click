@@ -1719,12 +1719,14 @@ mod tests {
                 let KernelTermNode::ArrayReference {
                     point: Some(selected_point),
                     pointer: selected_pointer,
-                    element_type,
                 } = selected.node()
                 else {
                     panic!("selected array reference slot");
                 };
-                assert_eq!(*element_type, ProgramType::Int32);
+                assert_eq!(
+                    selected.ty().array_reference_element(),
+                    Some(ProgramType::Int32)
+                );
                 assert_eq!(selected_point.is_exact_read(), exact);
                 assert_eq!(selected_pointer.old_pointer_value(), Some(&pointer));
                 assert!(!call.has_native_output());

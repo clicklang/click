@@ -1287,7 +1287,7 @@ impl AnnotationLowerer<'_> {
             } => {
                 let arguments =
                     self.lower_click_function_call(definition, arguments, environment)?;
-                Ok(self.native_function_application(definition, arguments))
+                Ok(self.native_function_application(&definition.source, arguments))
             }
             // Converts an Integer to a machine
             // integer.
@@ -2092,7 +2092,7 @@ impl AnnotationLowerer<'_> {
         if let SurfaceTerm::ToNat { operand } = term {
             let value = self.lower_surface_integer(operand, environment)?;
             let algebraic_type =
-                self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+                self.resolve_algebraic_type(&AlgebraicTypeApplication::concrete("Nat"))?;
             let call = crate::kernel::PureFunctionSignature::new(
                 "to_nat".into(),
                 vec![crate::kernel::KernelType::Integer],
@@ -2207,7 +2207,6 @@ impl AnnotationLowerer<'_> {
         else {
             unreachable!("an algebraic operand elaborates to an algebraic form: {term:?}");
         };
-        let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
         let fields = fields
             .iter()
             .map(|field| match field {
@@ -2239,7 +2238,7 @@ impl AnnotationLowerer<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(SpecAlgebraicExpression {
-            algebraic_type,
+            algebraic_type: algebraic_type.clone(),
             node: SpecAlgebraicExpressionNode::Constructor {
                 variant: variant.clone(),
                 fields,
@@ -2809,9 +2808,9 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments, typing);
             return SurfaceTerm::Apply {
-                definition: Box::new(definition),
+                definition,
                 arguments,
             };
         }
@@ -3361,9 +3360,9 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments, typing);
             return SurfaceTerm::NativeApply {
-                definition: Box::new(definition),
+                definition,
                 arguments,
             };
         }
@@ -4957,6 +4956,34 @@ impl Elaborator<'_> {
             .collect()
     }
 
+    /// Select a concrete header before inspecting any operand for lowering.
+    /// Generic inference is the only path that needs to form a new header.
+    fn value_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<Arc<SurfaceFunction>> {
+        let functions = self.definitions.functions;
+        let entry = functions.entry(name)?;
+        if entry.source().parameters().len() != arguments.len() {
+            return None;
+        }
+        match entry {
+            FunctionEntry::Value(function) => Some(Arc::clone(function)),
+            FunctionEntry::Template(source) if !source.type_parameters().is_empty() => {
+                let definition = self
+                    .instantiate_click_function_for_call(source, arguments, typing)
+                    .ok()?;
+                match FunctionEntry::new(definition, &functions.datatypes) {
+                    FunctionEntry::Value(function) => Some(function),
+                    FunctionEntry::Template(_) => None,
+                }
+            }
+            FunctionEntry::Template(_) => None,
+        }
+    }
+
     /// The definition `name(arguments)` applies, instantiated for its
     /// arguments as lowering instantiates it, when lowering reads the call
     /// as a plain C-valued application: a declared function returning a C
@@ -4969,20 +4996,15 @@ impl Elaborator<'_> {
         name: &str,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<ClickFunctionDefinition> {
+    ) -> Option<Arc<SurfaceFunction>> {
         if integer_conversion_target(name).is_some() {
             return None;
         }
-        let definition = self.definitions.functions.get(name)?;
-        let definition = self
-            .instantiate_click_function_for_call(definition, arguments, typing)
-            .ok()?;
+        let function = self.value_application(name, arguments, typing)?;
+        let definition = &function.source;
         (!AnnotationLowerer::is_slice_operation(definition.name())
-            && !lambdas::has_function_parameters(&definition)
-            && definition.return_type() != &ClickType::Proposition
-            && definition.parameters().len() == arguments.len()
             && definition.return_type().interface_type().is_some())
-        .then_some(definition)
+        .then_some(function)
     }
 
     /// The body lowering inlines for `name(arguments)`: the call of a
@@ -5000,9 +5022,7 @@ impl Elaborator<'_> {
             return None;
         }
         let definition = self.definitions.functions.get(name)?;
-        if !lambdas::has_function_parameters(definition)
-            && definition.return_type() != &ClickType::Proposition
-        {
+        if !lambdas::requires_specialization(definition) {
             return None;
         }
         let definition = self
@@ -5022,20 +5042,13 @@ impl Elaborator<'_> {
         name: &str,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<ClickFunctionDefinition> {
+    ) -> Option<Arc<SurfaceFunction>> {
         if name == "to_integer" || is_integer_truncation(name) {
             return None;
         }
-        let definition = self.definitions.functions.get(name)?;
-        if lambdas::has_function_parameters(definition)
-            || definition.parameters().len() != arguments.len()
-        {
-            return None;
-        }
-        let definition = self
-            .instantiate_click_function_for_call(definition, arguments, typing)
-            .ok()?;
-        (definition.return_type() == &ClickType::Integer).then_some(definition)
+        let function = self.value_application(name, arguments, typing)?;
+        let definition = &function.source;
+        (definition.return_type() == &ClickType::Integer).then_some(function)
     }
 
     /// The array reference `term` reads, decided from types: a name at its
@@ -5997,18 +6010,13 @@ impl Elaborator<'_> {
         name: &str,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<ClickFunctionDefinition> {
+    ) -> Option<Arc<SurfaceFunction>> {
         if name == "to_nat" {
             return None;
         }
-        let definition = self.definitions.functions.get(name)?;
-        let definition = self
-            .instantiate_click_function_for_call(definition, arguments, typing)
-            .ok()?;
-        (matches!(lambdas::specialize_call(&definition, arguments), Ok(None))
-            && matches!(definition.return_type(), ClickType::Algebraic(_))
-            && definition.parameters().len() == arguments.len())
-        .then_some(definition)
+        let function = self.value_application(name, arguments, typing)?;
+        let definition = &function.source;
+        matches!(definition.return_type(), ClickType::Algebraic(_)).then_some(function)
     }
 
     /// The algebraic Surface form of an operand of an algebraic comparison:
@@ -6270,9 +6278,9 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = self.surface_arguments(&definition, arguments, typing);
+            let arguments = self.surface_arguments(&definition.source, arguments, typing);
             return SurfaceTerm::AlgebraicApply {
-                definition: Box::new(definition),
+                definition,
                 arguments,
             };
         }
@@ -6352,18 +6360,20 @@ impl Elaborator<'_> {
                 ),
             };
         }
-        let schema = (!algebraic_type.rigid)
+        let Some(kernel) = (!algebraic_type.rigid)
             .then(|| super::algebraic_kernel_type(self.definitions.functions, algebraic_type).ok())
             .flatten()
-            .and_then(|kernel| kernel.variant(variant).map(|schema| schema.fields.clone()))
-            .filter(|fields| fields.len() == arguments.len());
-        let Some(field_types) = schema else {
+        else {
+            return unelaborated("constructor");
+        };
+        let Some(schema) = kernel
+            .variant(variant)
+            .filter(|s| s.fields.len() == arguments.len())
+        else {
             return unelaborated("constructor");
         };
         let SyntaxTerm::AlgebraicConstructor {
-            algebraic_type,
-            variant,
-            arguments,
+            variant, arguments, ..
         } = term
         else {
             unreachable!("matched above");
@@ -6373,7 +6383,7 @@ impl Elaborator<'_> {
         if let Some(message) =
             arguments
                 .iter()
-                .zip(&field_types)
+                .zip(&schema.fields)
                 .find_map(|(argument, field_type)| {
                     let AlgebraicValueType::Program(interface_type) = field_type else {
                         return None;
@@ -6396,7 +6406,7 @@ impl Elaborator<'_> {
         // A C-valued field with no typed form refuses the constructor.
         let program_fields = arguments
             .iter()
-            .zip(&field_types)
+            .zip(&schema.fields)
             .map(|(argument, field_type)| match field_type {
                 AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
                     self.program_field(argument, field_type, typing).map(Some)
@@ -6409,7 +6419,7 @@ impl Elaborator<'_> {
         };
         let fields = arguments
             .into_iter()
-            .zip(&field_types)
+            .zip(&schema.fields)
             .zip(program_fields)
             .map(|((argument, field_type), program_field)| match field_type {
                 AlgebraicValueType::Integer => crate::surface::SurfaceField::Integer(
@@ -6426,7 +6436,7 @@ impl Elaborator<'_> {
             })
             .collect();
         SurfaceTerm::AlgebraicConstructor {
-            algebraic_type,
+            algebraic_type: kernel,
             variant,
             fields,
         }

@@ -4339,7 +4339,7 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramPointer(ProgramType::Int32Pointer),
+        Sort::for_pointer(ProgramType::Int32Pointer, None).unwrap(),
         Proposition::Equal(pointer_term(binder), pointer_term(binder)),
     );
     let argument = InstanceArgument::Pointer(pointer(Variable(641), ProgramType::Int32Pointer));

@@ -6960,11 +6960,11 @@ fn common_pointer_calls_round_trip_nested_source_calls() {
                         point: memory,
                         pointer: ProgramValue::Pointer(pointer),
                         element_type,
-                    } => Some(KernelTerm::shared_array_reference(
+                    } => KernelTerm::shared_array_reference(
                         memory.clone(),
                         common(pointer),
                         *element_type,
-                    )),
+                    ),
                     _ => None,
                 })
                 .collect();

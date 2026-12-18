@@ -7,16 +7,73 @@ use super::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, Pointee,
     ProgramType, TypeApplication, TypeParameterName, ground::FiniteConstructors,
 };
-use crate::instrumentation::record_deterministic_work;
+use crate::instrumentation::{MemoCharge, record_deterministic_work};
 use crate::kernel::{AlgebraicValueType as Value, effective_type::CAccessClass};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Borrowed input. A primitive has no constructor vocabulary.
+/// Borrowed input. Only a record describes the fields of program storage.
+/// A model can be generic and a primitive has no constructors.
 pub struct DatatypeDeclaration<'a, F> {
-    pub name: &'a str,
-    pub parameters: &'a [String],
-    pub variants: Option<Vec<(&'a str, &'a [F])>>,
+    name: &'a str,
+    parameters: &'a [String],
+    variants: Vec<(&'a str, &'a [F])>,
+    kind: DeclarationKind,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum DeclarationKind {
+    Model,
+    Record,
+    Primitive,
+}
+
+impl DeclarationKind {
+    fn admits_program_field(self, ty: ProgramType) -> bool {
+        match self {
+            // A record can describe a callback slot or an inline array.
+            // Neither becomes a first-class model value by being stored.
+            Self::Record => ty != ProgramType::Void,
+            Self::Model => ty.is_model_value(),
+            Self::Primitive => false,
+        }
+    }
+}
+
+impl<'a, F> DatatypeDeclaration<'a, F> {
+    pub fn model(
+        name: &'a str,
+        parameters: &'a [String],
+        variants: Vec<(&'a str, &'a [F])>,
+    ) -> Self {
+        Self {
+            name,
+            parameters,
+            variants,
+            kind: DeclarationKind::Model,
+        }
+    }
+
+    /// A concrete program struct has one constructor in field order.
+    pub fn record(name: &'a str, fields: &'a [F]) -> Self {
+        Self {
+            name,
+            parameters: &[],
+            variants: vec![(name, fields)],
+            kind: DeclarationKind::Record,
+        }
+    }
+
+    pub fn primitive(name: &'a str, parameters: &'a [String]) -> Self {
+        Self {
+            name,
+            parameters,
+            variants: Vec::new(),
+            kind: DeclarationKind::Primitive,
+        }
+    }
 }
 
 /// The parts of a written field needed during declaration formation.
@@ -38,9 +95,38 @@ pub trait DatatypeField: Sized {
     fn form(&self) -> FieldForm<'_, Self>;
 }
 
-#[derive(Debug, Eq, PartialEq)]
 pub struct DatatypeDeclarations {
     declarations: BTreeMap<String, Declaration>,
+    // Only a lookup key for this particular compiled environment. It never
+    // enters type identity, structural equality, printing or proof order.
+    scope: u64,
+}
+
+impl PartialEq for DatatypeDeclarations {
+    fn eq(&self, other: &Self) -> bool {
+        self.declarations == other.declarations
+    }
+}
+impl Eq for DatatypeDeclarations {}
+
+impl std::fmt::Debug for DatatypeDeclarations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatatypeDeclarations")
+            .field("declarations", &self.declarations)
+            .finish()
+    }
+}
+
+// The weak pools share *finished* types, but looking one up there already
+// requires computing its fields. Resolve a selected application once per
+// scope instead. A later function pays for its first use independently.
+type Instances = HashMap<(u64, TypeApplication), (AlgebraicType, Rc<MemoCharge>)>;
+thread_local! {
+    static INSTANCES: std::cell::RefCell<Instances> = Default::default();
+}
+
+pub(in crate::kernel) fn clear_instances() {
+    INSTANCES.with(|memo| memo.borrow_mut().clear());
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -68,11 +154,12 @@ enum Operation {
 struct Header {
     id: usize,
     arity: usize,
-    primitive: bool,
+    kind: DeclarationKind,
 }
 
 struct Compiler<'a> {
     owner: &'a str,
+    kind: DeclarationKind,
     headers: &'a BTreeMap<&'a str, Header>,
     parameters: BTreeMap<&'a str, usize>,
     slots: HashMap<Operation, usize>,
@@ -99,6 +186,12 @@ impl<'a> Compiler<'a> {
         record_deterministic_work(1);
         let mut class = None;
         let operation = match field.form() {
+            FieldForm::Integer if self.kind == DeclarationKind::Record => {
+                return Err(format!(
+                    "record `{}` cannot store a mathematical integer",
+                    self.owner
+                ));
+            }
             FieldForm::Integer => Operation::Fixed(Value::Integer),
             FieldForm::Program {
                 ty,
@@ -108,6 +201,12 @@ impl<'a> Compiler<'a> {
                 if (required.is_some() || declared.is_some()) && !ty.is_object_pointer() {
                     return Err(format!(
                         "variant `{}::{variant}` declares an object class on a non-pointer field",
+                        self.owner
+                    ));
+                }
+                if !self.kind.admits_program_field(ty) {
+                    return Err(format!(
+                        "variant `{}::{variant}` cannot store a field of type {ty:?}",
                         self.owner
                     ));
                 }
@@ -121,17 +220,15 @@ impl<'a> Compiler<'a> {
             FieldForm::ParameterPointer(name) => Operation::Pointer(self.parameter(name, variant)?),
             FieldForm::Application(name, arguments) => {
                 let owner = self.owner;
-                let Some(&Header {
-                    id,
-                    arity,
-                    primitive,
-                }) = self.headers.get(name)
-                else {
+                let Some(&Header { id, arity, kind }) = self.headers.get(name) else {
                     return Err(format!(
                         "variant `{owner}::{variant}` uses unknown algebraic datatype `{name}`"
                     ));
                 };
-                if primitive {
+                if self.kind == DeclarationKind::Record && kind != DeclarationKind::Record {
+                    return Err(format!("record `{owner}` cannot embed model type `{name}`"));
+                }
+                if kind == DeclarationKind::Primitive {
                     return Err(format!(
                         "variant `{owner}::{variant}` holds the Click library primitive type `{name}`, which a `spec enum` field cannot hold yet"
                     ));
@@ -192,12 +289,12 @@ impl DatatypeDeclarations {
             let header = Header {
                 id,
                 arity: source.parameters.len(),
-                primitive: source.variants.is_none(),
+                kind: source.kind,
             };
             if headers.insert(name, header).is_some() {
                 return Err(format!("duplicate algebraic datatype definition `{name}`"));
             }
-            if source.variants.as_ref().is_some_and(Vec::is_empty) {
+            if source.kind == DeclarationKind::Model && source.variants.is_empty() {
                 return Err(format!(
                     "algebraic datatype `{name}` must declare at least one variant"
                 ));
@@ -219,6 +316,7 @@ impl DatatypeDeclarations {
             }
             let mut compiler = Compiler {
                 owner,
+                kind: source.kind,
                 headers: &headers,
                 parameters,
                 slots: HashMap::new(),
@@ -227,10 +325,10 @@ impl DatatypeDeclarations {
                 changed_arguments: vec![],
             };
             let mut classes = BTreeMap::new();
-            let variants = if let Some(variants) = source.variants {
+            let variants = if source.kind != DeclarationKind::Primitive {
                 let mut names = BTreeSet::new();
                 let mut constructors = vec![];
-                for (name, fields) in variants {
+                for (name, fields) in source.variants {
                     if !names.insert(name) {
                         return Err(format!(
                             "algebraic datatype `{owner}` repeats variant `{name}`"
@@ -298,7 +396,14 @@ impl DatatypeDeclarations {
                 "recursive algebraic datatype `{name}` has no finite constructor value"
             ));
         }
-        Ok(Self { declarations })
+        static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
+        let scope = NEXT_SCOPE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .expect("datatype scope exhausted");
+        Ok(Self {
+            declarations,
+            scope,
+        })
     }
 
     fn lookup(&self, name: &str, arity: usize) -> Result<&Declaration, String> {
@@ -321,6 +426,49 @@ impl DatatypeDeclarations {
     /// come from outside the declaration environment.
     pub fn instantiate(&self, name: &str, arguments: &[Value]) -> Result<AlgebraicType, String> {
         let selected = self.lookup(name, arguments.len())?;
+        self.instance(
+            selected,
+            TypeApplication::new(name.to_owned(), arguments.to_vec()),
+        )
+    }
+
+    /// Resolve a key the caller already holds, without reconstructing it.
+    pub fn resolve(&self, application: &TypeApplication) -> Result<AlgebraicType, String> {
+        let selected = self.lookup(application.name(), application.arguments().len())?;
+        self.instance(selected, application.clone())
+    }
+
+    fn instance(
+        &self,
+        selected: &Declaration,
+        root: TypeApplication,
+    ) -> Result<AlgebraicType, String> {
+        if !crate::kernel::VerificationSession::is_active() {
+            return self.build_instance(selected, &root);
+        }
+        let key = (self.scope, root);
+        if let Some((ty, charge)) = INSTANCES.with(|memo| memo.borrow().get(&key).cloned()) {
+            if crate::instrumentation::charging_work() {
+                MemoCharge::hit(&charge);
+            }
+            return Ok(ty);
+        }
+        if !crate::instrumentation::charging_work() {
+            return self.build_instance(selected, &key.1);
+        }
+        let (result, charge) = MemoCharge::compute([], || self.build_instance(selected, &key.1));
+        let ty = result?;
+        INSTANCES.with(|memo| memo.borrow_mut().insert(key, (ty.clone(), charge)));
+        Ok(ty)
+    }
+
+    fn build_instance(
+        &self,
+        selected: &Declaration,
+        root: &TypeApplication,
+    ) -> Result<AlgebraicType, String> {
+        let name = root.name();
+        let arguments = root.arguments();
         let mut seen = std::collections::HashSet::new();
         let mut inputs: Vec<_> = arguments.iter().collect();
         while let Some(input) = inputs.pop() {
@@ -330,15 +478,17 @@ impl DatatypeDeclarations {
                     self.lookup(app.name(), app.arguments().len())?;
                     inputs.extend(app.arguments());
                 }
+                Value::Program(ty) if !ty.is_model_value() => {
+                    return Err(format!("invalid type argument {ty:?} of `{name}`"));
+                }
                 Value::ObjectPointer(ty, _) if !ty.is_object_pointer() => {
                     return Err(format!("invalid pointer type argument of `{name}`"));
                 }
                 _ => {}
             }
         }
-        let root = TypeApplication::new(name.to_owned(), arguments.to_vec());
         if selected.variants.is_none() {
-            return Ok(AlgebraicType::primitive(root));
+            return Ok(AlgebraicType::primitive(root.clone()));
         }
 
         let mut pending = vec![root.clone()];
@@ -383,7 +533,7 @@ impl DatatypeDeclarations {
             }
             instances.insert(value, constructors);
         }
-        let key = Value::Application(root);
+        let key = Value::Application(root.clone());
         AlgebraicSchemas::instantiate(instances, classes)
             .get(&key)
             .and_then(|scope| scope.resolve(&key))
@@ -436,6 +586,7 @@ mod tests {
     enum Field {
         Name(&'static str),
         Pointer(&'static str),
+        Program(ProgramType),
         App(&'static str, Vec<Field>),
         Integer,
     }
@@ -446,9 +597,43 @@ mod tests {
                 Self::Name(name) => FieldForm::Parameter(name),
                 Self::Pointer(name) => FieldForm::ParameterPointer(name),
                 Self::App(name, args) => FieldForm::Application(name, args),
+                Self::Program(ty) => FieldForm::Program {
+                    ty: *ty,
+                    required: None,
+                    declared: None,
+                },
                 Self::Integer => FieldForm::Integer,
             }
         }
+    }
+
+    #[test]
+    fn the_same_application_selects_only_the_current_declaration() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameters = ["T".to_string()];
+        let declare = |field| {
+            DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+                "Pair",
+                &parameters,
+                vec![("Pair", &[Field::Name("T"), field])],
+            )])
+            .unwrap()
+        };
+        let first = declare(Field::Integer);
+        let other = declare(Field::Program(ProgramType::UInt32));
+        let byte = Value::Program(ProgramType::UInt8);
+        let key = TypeApplication::new("Pair".into(), vec![byte.clone()]);
+        let left = first.resolve(&key).unwrap();
+        let right = other.resolve(&key).unwrap();
+        assert_eq!(left.value_type(), right.value_type());
+        assert_ne!(left, right);
+        assert_eq!(left.variants()[0].fields, [byte.clone(), Value::Integer]);
+        assert_eq!(
+            right.variants()[0].fields,
+            [byte.clone(), Value::Program(ProgramType::UInt32)]
+        );
+        assert_eq!(first.instantiate("Pair", &[byte]).unwrap(), left);
+        assert_ne!(first.instantiate("Pair", &[Value::Integer]).unwrap(), left);
     }
 
     #[test]
@@ -462,16 +647,8 @@ mod tests {
         ];
         let inner = [Name("T"), Name("U")];
         let declarations = DatatypeDeclarations::new(vec![
-            DatatypeDeclaration {
-                name: "Outer",
-                parameters: &parameters,
-                variants: Some(vec![("Make", &outer)]),
-            },
-            DatatypeDeclaration {
-                name: "Pair",
-                parameters: &parameters,
-                variants: Some(vec![("Pair", &inner)]),
-            },
+            DatatypeDeclaration::model("Outer", &parameters, vec![("Make", &outer)]),
+            DatatypeDeclaration::model("Pair", &parameters, vec![("Pair", &inner)]),
         ])
         .unwrap();
         let t = Value::Parameter("U".into());
@@ -505,14 +682,95 @@ mod tests {
     }
 
     #[test]
+    fn datatype_fields_and_arguments_require_model_values() {
+        use crate::kernel::{ArrayCell, CallbackSignature};
+        let parameters = ["T".to_owned()];
+        let fields = [Field::Name("T")];
+        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+            "Box",
+            &parameters,
+            vec![("Value", &fields)],
+        )])
+        .unwrap();
+        for ty in [
+            ProgramType::Void,
+            ProgramType::Array(ArrayCell::Int32, 3),
+            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ] {
+            let fixed = [Field::Program(ty)];
+            assert!(
+                DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+                    "Fixed",
+                    &[],
+                    vec![("Value", &fixed)]
+                )])
+                .is_err(),
+                "{ty:?}"
+            );
+            let argument = Value::Program(ty);
+            assert!(
+                environment
+                    .instantiate("Box", std::slice::from_ref(&argument))
+                    .is_err()
+            );
+            let nested = Value::application("Box".into(), vec![argument]);
+            assert!(environment.instantiate("Box", &[nested]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_program_record_preserves_storage_without_widening_model_fields() {
+        use crate::kernel::{ArrayCell, CallbackSignature};
+        let array = ProgramType::Array(ArrayCell::Int32, 3);
+        let callback = ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED);
+        let cell = [Field::Program(callback)];
+        let outer = [Field::App("Cell", vec![]), Field::Program(array)];
+        let env = DatatypeDeclarations::new(vec![
+            DatatypeDeclaration::record("Cell", &cell),
+            DatatypeDeclaration::record("Outer", &outer),
+        ])
+        .unwrap();
+        let record = env.instantiate("Outer", &[]).unwrap();
+        let variant = record.variant("Outer").unwrap();
+        assert_eq!(variant.fields[1], Value::Program(array));
+        let inner = record.resolve_nested_type(&variant.fields[0]).unwrap();
+        assert_eq!(
+            inner.variant("Cell").unwrap().fields,
+            [Value::Program(callback)]
+        );
+        // A spelling supplies no authority to use the storage domain.
+        assert!(
+            DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+                "struct Cell",
+                &[],
+                vec![("struct Cell", &cell)],
+            )])
+            .is_err()
+        );
+        for bad in [Field::Integer, Field::Program(ProgramType::Void)] {
+            assert!(
+                DatatypeDeclarations::new(vec![DatatypeDeclaration::record("Bad", &[bad])])
+                    .is_err()
+            );
+        }
+        assert!(
+            DatatypeDeclarations::new(vec![
+                DatatypeDeclaration::model("Cell", &[], vec![("Unit", &[])]),
+                DatatypeDeclaration::record("Outer", &outer),
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn pointer_substitution_uses_the_program_formation_rule() {
         let parameters = ["T".to_string()];
         let fields = [Field::Pointer("T")];
-        let declarations = DatatypeDeclarations::new(vec![DatatypeDeclaration {
-            name: "Ref",
-            parameters: &parameters,
-            variants: Some(vec![("R", &fields)]),
-        }])
+        let declarations = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+            "Ref",
+            &parameters,
+            vec![("R", &fields)],
+        )])
         .unwrap();
         let instance = |t| {
             declarations
@@ -528,9 +786,20 @@ mod tests {
             instance(Value::Parameter("S".into())).unwrap(),
             Value::Program(ProgramType::Parameter(rigid).pointer_to().unwrap())
         );
+        // Void is already refused as a model argument. The pointer
+        // operation itself also refuses to construct a pointer to it.
+        assert_eq!(
+            instance(Value::Program(ProgramType::Void)).unwrap_err(),
+            "invalid type argument Void of `Ref`"
+        );
+        assert_eq!(
+            declarations.declarations["Ref"]
+                .substitute(&[Value::Program(ProgramType::Void)])
+                .unwrap_err(),
+            "`T*` needs `T` to be a C scalar type"
+        );
         for bad in [
             Value::Integer,
-            Value::Program(ProgramType::Void),
             Value::Program(ProgramType::UInt8PointerPointer),
         ] {
             assert_eq!(
@@ -547,21 +816,21 @@ mod tests {
             "List",
             vec![Field::App("List", vec![Field::Name("T")])],
         )];
-        let bad = DatatypeDeclarations::new(vec![DatatypeDeclaration {
-            name: "List",
-            parameters: &parameters,
-            variants: Some(vec![("Nil", &[]), ("Cons", &recurse)]),
-        }]);
+        let bad = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+            "List",
+            &parameters,
+            vec![("Nil", &[]), ("Cons", &recurse)],
+        )]);
         assert!(
             bad.unwrap_err()
                 .contains("must preserve type parameters exactly")
         );
         let list = [Field::Name("T"), Field::App("List", vec![Field::Name("T")])];
-        let good = DatatypeDeclarations::new(vec![DatatypeDeclaration {
-            name: "List",
-            parameters: &parameters,
-            variants: Some(vec![("Nil", &[]), ("Cons", &list)]),
-        }])
+        let good = DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+            "List",
+            &parameters,
+            vec![("Nil", &[]), ("Cons", &list)],
+        )])
         .unwrap();
         let list = good.instantiate("List", &[Value::Integer]).unwrap();
         let tail = &list.variants()[1].fields[1];
@@ -575,16 +844,8 @@ mod tests {
         let fields = [Field::Name("T")];
         let recursive = [Field::App("Box", vec![Field::App("A", vec![])])];
         let env = DatatypeDeclarations::new(vec![
-            DatatypeDeclaration {
-                name: "Box",
-                parameters: &parameters,
-                variants: Some(vec![("Box", &fields)]),
-            },
-            DatatypeDeclaration {
-                name: "A",
-                parameters: &[],
-                variants: Some(vec![("A", &recursive)]),
-            },
+            DatatypeDeclaration::model("Box", &parameters, vec![("Box", &fields)]),
+            DatatypeDeclaration::model("A", &[], vec![("A", &recursive)]),
         ])
         .unwrap();
         assert!(
@@ -598,11 +859,10 @@ mod tests {
     #[test]
     fn a_selected_primitive_retains_its_checked_application() {
         let parameters = ["T".to_owned()];
-        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::<Field> {
-            name: "Opaque",
-            parameters: &parameters,
-            variants: None,
-        }])
+        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration::<Field>::primitive(
+            "Opaque",
+            &parameters,
+        )])
         .unwrap();
         assert!(environment.instantiate("Opaque", &[]).is_err());
         let value = environment

@@ -111,7 +111,7 @@ impl AlgebraicValueType {
             _ => return None,
         };
         Some(
-            crate::kernel::symbolic_call_result(ty, variable)
+            ty.symbolic_binding(variable)?
                 .with_pointer_object_class(self.object_class()),
         )
     }

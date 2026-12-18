@@ -786,7 +786,8 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
-        let array = KernelTerm::shared_array_reference(None, root.clone(), ProgramType::Int32);
+        let array =
+            KernelTerm::shared_array_reference(None, root.clone(), ProgramType::Int32).unwrap();
         let expected = click_function_atom_key(
             "from_array",
             &[

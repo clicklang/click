@@ -5539,7 +5539,8 @@ mod boolean_cast_dependency_tests {
             )
         });
         let array =
-            KernelTerm::shared_array_reference(None, array_pointer.clone(), ProgramType::Int32);
+            KernelTerm::shared_array_reference(None, array_pointer.clone(), ProgramType::Int32)
+                .unwrap();
         let call = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "reads_two_cells".into(),
