@@ -52,6 +52,28 @@ pub(super) struct ChunkOptionFields {
     pub(super) slice: BindingName,
 }
 
+fn declare_fields<'a>(
+    bindings: impl IntoIterator<Item = &'a BindingName>,
+    missing_type: &str,
+) -> ProgramStatement {
+    let mut result = program_skip();
+    for binding in bindings {
+        let ty = binding.program_type().expect(missing_type);
+        result = program_seq(
+            result,
+            program_declare_with_all_qualifiers(
+                binding.clone(),
+                ty,
+                false,
+                false,
+                false,
+                ty.is_pointer() || ty.is_slice_pointer(),
+            ),
+        );
+    }
+    result
+}
+
 impl Context<'_> {
     pub(super) fn chunk_iterator(&self, name: &MirLocalId) -> Result<&ChunkIteratorFields, String> {
         self.mir_chunk_iterators
@@ -84,21 +106,7 @@ impl Context<'_> {
                 remainder,
                 size,
             };
-            let mut result = program_skip();
-            for binding in fields.bindings() {
-                let ty = binding.program_type().expect("chunk field type");
-                result = program_seq(
-                    result,
-                    program_declare_with_all_qualifiers(
-                        binding.clone(),
-                        ty,
-                        false,
-                        false,
-                        false,
-                        ty.is_pointer() || ty.is_slice_pointer(),
-                    ),
-                );
-            }
+            let result = declare_fields(fields.bindings(), "chunk field type");
             self.mir_chunk_iterators.insert(name.clone(), fields);
             return Ok(result);
         }
@@ -107,21 +115,7 @@ impl Context<'_> {
         let slice = BindingName::from(LocalBindingId::iterator_option_slice(
             owner, ordinal, BYTE_SLICE,
         ));
-        let mut result = program_skip();
-        for binding in [&tag, &slice] {
-            let ty = binding.program_type().expect("chunk Option field type");
-            result = program_seq(
-                result,
-                program_declare_with_all_qualifiers(
-                    binding.clone(),
-                    ty,
-                    false,
-                    false,
-                    false,
-                    ty.is_pointer() || ty.is_slice_pointer(),
-                ),
-            );
-        }
+        let mut result = declare_fields([&tag, &slice], "chunk Option field type");
         result = program_seq(
             result,
             program_assign(
