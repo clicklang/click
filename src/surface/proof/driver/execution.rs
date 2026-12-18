@@ -5084,9 +5084,17 @@ fn advance_live_region<'a, 'n>(
                 if ensuring.is_some() {
                     proof_at_if = proof_at_if.prepare_entry_interface()?;
                 }
+                // A nested throwing call needs the C branch's continuation
+                // to advance its surviving arm after the other arm exits.
+                let enters_outcomes = |arm: &InternalProofNode| {
+                    matches!(arm, InternalProofNode::Linear { continuation, .. }
+                        if matches!(continuation.as_ref(), InternalProofNode::CallOutcomes { .. }))
+                };
                 let branch_prefix =
                     expanded_execution_if_has_branch_prefix(then_branch, else_branch)
-                        && ends_after_split(continuation);
+                        && (ends_after_split(continuation)
+                            || enters_outcomes(then_branch)
+                            || enters_outcomes(else_branch));
                 let expanded_steps = if branch_prefix || ensuring.is_none() {
                     match expanded_execution_if_steps(then_branch, else_branch) {
                         Ok(steps) => steps,
