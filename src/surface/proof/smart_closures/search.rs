@@ -4084,16 +4084,25 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_element_address_disequality");
-        /// The base of a written element address `&p[i]`.
+        /// Raising an element address can spell it as either &p[i] or
+        /// p + i. The kernel checks the actual displacements below.
         fn element_address_base(expression: &SyntaxTerm) -> Option<&ProgramExpression> {
-            let SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target)) = expression
-            else {
-                return None;
-            };
-            let ProgramExpression::Index(base, _) = target.as_ref() else {
-                return None;
-            };
-            Some(base)
+            match expression {
+                SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
+                    if let ProgramExpression::Index(base, _) = target.as_ref() =>
+                {
+                    Some(base)
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => Some(base),
+                SyntaxTerm::Add(base, _)
+                    if let SyntaxTerm::ProgramExpression(base) = base.as_ref() =>
+                {
+                    Some(base)
+                }
+                // The address of element zero raises as the base itself.
+                SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(_)) => Some(base),
+                _ => None,
+            }
         }
         let goal_spelling = search_input.goal_spelling();
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {

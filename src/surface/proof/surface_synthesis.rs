@@ -9192,6 +9192,19 @@ fn synthesize_observation_operand(
             *expression,
             format,
         )?)),
+        // A literal displacement has no state of its own. Put the entire
+        // cast inside old so it parses as an entry-state computation.
+        SyntaxTerm::Add(base, index)
+            if matches!(base.as_ref(), SyntaxTerm::Old(_))
+                && matches!(index.as_ref(), SyntaxTerm::IntegerLiteral(_)
+                    | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))) =>
+        {
+            let SyntaxTerm::Old(base) = *base else { unreachable!() };
+            SyntaxTerm::Old(Box::new(synthesize_observation_operand(
+                SyntaxTerm::Add(base, index),
+                format,
+            )?))
+        }
         // An operand already converted to `format` reads at it; converting
         // again would only restate the cast.
         expression @ SyntaxTerm::CUnary {
