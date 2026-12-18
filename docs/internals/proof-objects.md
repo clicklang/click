@@ -499,6 +499,15 @@ A `have` between two splits can depend on facts established at the first
 join. When the second split already has coverage, leave that proof for the
 ordered checker, which sees those facts.
 
+If a split reads a local witness, the partitioner advances the pending
+prefix through its binding before lowering the split. The ordered arm
+checker uses the same checked opening, so a private exit and a continuing
+arm agree on the witness. Attaching an existential opening preserves the
+arm’s current resource scope. A guard that reads a local binding records
+its decision by source occurrence. Two arms can use the same spelling for
+different witnesses, and an impossible descendant can prove both polarities
+of an earlier guard.
+
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,
 including local bindings and resource exchanges. A nested `finish()`

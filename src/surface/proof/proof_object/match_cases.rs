@@ -8,7 +8,6 @@
 use super::*;
 use crate::kernel::proof::CheckedProofCasePartition;
 use crate::kernel::{AlgebraicTermNode, AlgebraicValue, Term};
-use crate::surface::proof::driver::branching::{ArmResult, interpret_arms};
 
 pub(in crate::surface::proof) struct ExecutionMatchPlan {
     partition: Arc<CheckedProofCasePartition>,
@@ -802,70 +801,6 @@ impl<'a> Proof<'a> {
             );
         }
         Ok(arms)
-    }
-
-    /// Check a return match whose arms make temporary resource changes.
-    /// Every live constructor is checked against its own facts. Each arm
-    /// restores the input state before the shared continuation can run.
-    pub(in crate::surface::proof) fn try_join_balanced_return_match<S>(
-        &self,
-        source: &ProofMatch,
-        exclusions: Option<&[Option<ProofCertificate>]>,
-        allow_selection: bool,
-        mut check_arm: impl FnMut(Self, usize) -> Result<ArmResult<S, ProofCertificate>, ClickError>,
-        join: impl FnMut(S, S) -> Result<S, ClickError>,
-    ) -> Result<Option<ArmResult<S, ProofCertificate>>, ClickError> {
-        let data = self.focused_outcome_data().ok_or_else(|| {
-            self.step_error("post-execution `match` requires a focused outcome goal")
-        })?;
-        let cases = self.outcome_match_cases(
-            source,
-            OutcomeMatchInput::Focused {
-                outcome: data,
-                facts: self.facts(),
-            },
-        )?;
-        let live = cases.partition.live_cases().collect::<Vec<_>>();
-        if allow_selection
-            && exclusions.is_none()
-            && (live.len() < 2
-                || cases
-                    .partition
-                    .sole_case_at(self.facts(), &data.core.state)
-                    .is_some())
-        {
-            return Ok(None);
-        }
-        let mut proofs =
-            vec![ProofCertificate::from_validated_steps(Vec::new()); source.arms.len()];
-        if let Some(exclusions) = exclusions {
-            for (slot, certificate) in proofs.iter_mut().zip(exclusions) {
-                if let Some(certificate) = certificate {
-                    *slot = certificate.clone();
-                }
-            }
-        }
-        let checked = interpret_arms(
-            live.into_iter()
-                .map(|case| &cases.arms[case])
-                .filter(|arm| !exclusions.is_some_and(|excluded| excluded[arm.written].is_some())),
-            |arm| {
-                let facts = cases
-                    .partition
-                    .facts_for_case(arm.case)
-                    .expect("live constructor case");
-                let entered = self
-                    .enter_outcome_match_case(arm, facts)?
-                    .with_surface_local_scope(&arm.bindings);
-                Ok(check_arm(entered, arm.written)?.map(|proof| proofs[arm.written] = proof))
-            },
-            join,
-        )?;
-        Ok(Some(checked.map(|_| {
-            ProofCertificate::from_validated_steps(vec![
-                source.certificate_step(source.ensuring.clone(), proofs),
-            ])
-        })))
     }
 
     /// Install the facts shared by every checked arm after the resource

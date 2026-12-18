@@ -360,44 +360,14 @@ impl DeferredOutcomeLocals {
 
 /// A local arm produces one inline certificate. Its resource state was
 /// opened inside the enclosing outcome, so it has no preselected routes.
-fn local_return_arm<'a>(
-    root: &Proof<'a>,
-    arm: Proof<'a>,
-    steps: &[DeferredPostExecutionTactic],
-    assertions: Option<&[ProofAssertion]>,
-    name: &str,
-) -> Result<ArmResult<ReturnJoinFacts, ProofCertificate>, ClickError> {
-    let mut path = ReturnCursor {
-        edges: [].iter(),
-        continues: true,
-        body: Vec::new(),
-        choices: Vec::new(),
-    };
-    let checked = interpret_return_arm(
-        root,
-        arm,
-        steps,
-        name,
-        assertions,
-        None,
-        &mut [&mut path],
-        None,
-    )?;
-    Ok(checked.map(|_| ProofCertificate::from_validated_steps(path.body)))
-}
-
 pub(in crate::surface::proof) fn check_return_step<'a>(
     arm: Proof<'a>,
     tactic: &PostExecutionTactic,
     tactic_index: usize,
     source_index: usize,
+    prepared: Option<&super::proof_object::PreparedReturnHave>,
 ) -> Result<Proof<'a>, ClickError> {
     Ok(match tactic {
-        PostExecutionTactic::Open {
-            resource,
-            body: Some(body),
-            ..
-        } => arm.check_return_scope(resource, body)?,
         PostExecutionTactic::Leaf(ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT)) => arm,
         PostExecutionTactic::Leaf(ProofTactic::Close) => {
             arm.check_return_arm_contradiction()?;
@@ -421,7 +391,11 @@ pub(in crate::surface::proof) fn check_return_step<'a>(
             tactic_index,
         )?,
         PostExecutionTactic::Have(have) => {
+            if let Some(checked) = prepared {
+                return checked.publish(arm);
+            }
             let scope = arm.driver().open_source_have(have)?;
+
             super::checked_drivers::solve_nested_have(scope, have, &mut None)?
                 .ok_or_else(|| arm.step_error("return arm could not prove its `have`"))?
                 .join()?
@@ -431,39 +405,6 @@ pub(in crate::surface::proof) fn check_return_step<'a>(
         }
         _ => return Err(arm.step_error("unsupported operation in a rejoining return arm")),
     })
-}
-
-fn checked_balanced_return_match<'a>(
-    root: &Proof<'a>,
-    source: &ProofMatch,
-    arms: &[DeferredArm],
-    exclusions: Option<&[Option<ProofCertificate>]>,
-    allow_selection: bool,
-) -> Result<Option<(Proof<'a>, ProofCertificate)>, ClickError> {
-    let checked = root.try_join_balanced_return_match(
-        source,
-        exclusions,
-        allow_selection,
-        |arm, written| {
-            local_return_arm(
-                root,
-                arm,
-                &arms[written],
-                source.ensuring.as_deref(),
-                "match",
-            )
-        },
-        ReturnJoinFacts::join,
-    )?;
-    checked
-        .map(|result| {
-            let common = result.continuation.unwrap_or_default();
-            Ok((
-                root.publish_restored_return_facts(common.into_common())?,
-                result.evidence,
-            ))
-        })
-        .transpose()
 }
 
 /// The source lowerer represents wide cases as a synthetic left spine.
@@ -489,82 +430,6 @@ fn written_return_arms(disjunction: bool, arms: [&DeferredArm; 2]) -> Vec<&Defer
     written.push(first);
     written.reverse();
     written
-}
-
-fn checked_return_join<'a>(
-    mut root: Proof<'a>,
-    condition: &SyntaxProposition,
-    disjunction: bool,
-    assertions: Option<&[ProofAssertion]>,
-    arms: [&DeferredArm; 2],
-) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
-    let before = root.checkpoint();
-    let written = written_return_arms(disjunction, arms);
-    let mut partition = root.return_split_arms(condition, disjunction, written.len())?;
-    if disjunction && partition.is_none() {
-        let have = ProofHave {
-            name: None,
-            proposition: condition.clone(),
-            proof: SourceProof::Default,
-        };
-        let scope = root.driver().open_source_have(&have)?;
-        root = super::checked_drivers::solve_nested_have(scope, &have, &mut None)?
-            .ok_or_else(|| root.step_error("return cases requires a proof of the disjunction"))?
-            .join()?;
-        partition = root.return_split_arms(condition, true, written.len())?;
-    }
-    let entered =
-        partition.ok_or_else(|| root.step_error("could not establish return split coverage"))?;
-    let result = interpret_arms(
-        entered.into_iter().zip(written),
-        |(arm, steps)| {
-            local_return_arm(
-                &root,
-                arm,
-                steps,
-                assertions,
-                if disjunction { "cases" } else { "if" },
-            )
-        },
-        ReturnJoinFacts::join,
-    )?;
-    let certificates = result.evidence;
-    let common = result.continuation.unwrap_or_default();
-    let ensuring = assertions.map(<[_]>::to_vec);
-    let step = if certificates.len() > 2 {
-        let conditions = root.case_conditions(condition, certificates.len())?;
-        ProofStep::Dispatch {
-            labels: DispatchLabels::Cases(conditions),
-            ensuring,
-            arms: certificates,
-            finished: Vec::new(),
-            continuation: None,
-        }
-    } else {
-        let [left, right] = certificates.try_into().expect("binary split");
-        let (left, right) = (Box::new(left), Box::new(right));
-        if disjunction {
-            ProofStep::Cases {
-                disjunction: condition.clone(),
-                ensuring,
-                left_proof: left,
-                right_proof: right,
-            }
-        } else {
-            ProofStep::If {
-                condition: condition.clone(),
-                ensuring,
-                then_proof: left,
-                else_proof: right,
-            }
-        }
-    };
-    let mut steps = root.certificate_since(&before)?.steps().to_vec();
-    steps.push(step);
-    Ok((
-        root.publish_restored_return_facts(common.into_common())?,
-        ProofCertificate::from_validated_steps(steps),
-    ))
 }
 
 /// Keep proposition steps in the selected arm's own goal scope. A resource
@@ -618,6 +483,9 @@ thread_local! {
 /// Checked evidence indexed by source occurrence within a single outcome.
 #[derive(Default)]
 pub(in crate::surface::proof) struct ReturnCoverage {
+    pub(in crate::surface::proof) haves: BTreeMap<usize, super::proof_object::PreparedReturnHave>,
+    pub(in crate::surface::proof) bindings:
+        BTreeMap<usize, Arc<super::proof_object::PreparedReturnBinding>>,
     pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
@@ -664,8 +532,7 @@ struct ReturnRouting<'r, 'a> {
     prefixes: &'r mut BTreeMap<usize, ReturnPrefix<'a>>,
 }
 
-/// Local and routed arms share goal dispatch, resource restoration and
-/// join eligibility. Only routed arms have private cursors to resume.
+/// Each arm inherits the evidence checked before its fork.
 fn interpret_return_arm<'a>(
     root: &Proof<'a>,
     arm: Proof<'a>,
@@ -674,9 +541,13 @@ fn interpret_return_arm<'a>(
     assertions: Option<&[ProofAssertion]>,
     case: Option<&SyntaxProposition>,
     paths: &mut [&mut ReturnCursor<'_>],
-    mut routing: Option<ReturnRouting<'_, 'a>>,
+    routing: ReturnRouting<'_, 'a>,
 ) -> Result<ArmResult<ReturnJoinFacts, bool>, ClickError> {
-    let routed = routing.is_some();
+    let ReturnRouting {
+        inherited,
+        coverage,
+        prefixes,
+    } = routing;
     let private = !paths.iter().any(|cursor| cursor.continues);
     let mut binds_locals = false;
     // A private contract cursor takes over at the last fork on
@@ -693,18 +564,17 @@ fn interpret_return_arm<'a>(
     };
     let mut scopes = Vec::new();
     let mut sequence = interpret_block(
-        (
-            arm,
-            routing
-                .as_ref()
-                .map(|r| r.inherited.clone())
-                .unwrap_or_default(),
-        ),
+        (arm, inherited.clone()),
         steps,
-        |step| if routed { step.scope_body() } else { None },
+        DeferredPostExecutionTactic::scope_body,
         |(state, prefix), active: &mut Option<ReturnInterface<'a>>, child| {
             if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                 binds_locals |= deferred_value_binders(tactic).next().is_some();
+            }
+            if coverage.bindings.contains_key(&child.source_index)
+                || coverage.haves.contains_key(&child.source_index)
+            {
+                return Ok(false);
             }
             let Some(goal) = &interface else {
                 return Ok(false);
@@ -712,14 +582,8 @@ fn interpret_return_arm<'a>(
             if active.is_none() && state.facts().holds_false() {
                 return Ok(false);
             }
-            check_return_interface_step(
-                state,
-                active,
-                || goal.clone(),
-                child,
-                routed.then_some(prefix),
-            )
-            .map_err(interface_error)
+            check_return_interface_step(state, active, || goal.clone(), child, Some(prefix))
+                .map_err(interface_error)
         },
         |(mut state, mut prefix), active, child| {
             let joining = child.is_none();
@@ -747,12 +611,11 @@ fn interpret_return_arm<'a>(
                 return Ok(ArmResult::continuing((state, prefix), ()).finish());
             }
             let state = state.at_source_tactic(child.source_index);
-            if routed
-                && let PostExecutionTactic::Open {
-                    resource,
-                    body: Some(_),
-                    ..
-                } = &child.tactic
+            if let PostExecutionTactic::Open {
+                resource,
+                body: Some(_),
+                ..
+            } = &child.tactic
             {
                 let (opened, restoration) = state.open_outcome_resource_scope(resource)?;
                 let mut slots = Vec::with_capacity(paths.len());
@@ -794,18 +657,10 @@ fn interpret_return_arm<'a>(
                     (),
                 ));
             }
-            if let Some(ReturnRouting {
-                coverage, prefixes, ..
-            }) = routing.as_mut()
-                && matches!(
-                    child.tactic,
-                    PostExecutionTactic::If { .. }
-                        | PostExecutionTactic::Match {
-                            exclusions: None,
-                            ..
-                        }
-                )
-            {
+            if matches!(
+                child.tactic,
+                PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
+            ) {
                 prefix.end = Some(state.clone());
                 prefixes.insert(child.source_index, prefix.clone());
                 if let Some(routes) = coverage.nested.get(&child.source_index) {
@@ -826,13 +681,16 @@ fn interpret_return_arm<'a>(
                 return interpret_return_split(state, child, paths, &prefix, coverage, prefixes)?
                     .try_map_state(|next| Ok((next, prefix)));
             }
-            let (next, certificate) = check_return_operation(state, child)?;
-            if routed {
-                prefix.steps.insert(
-                    child.source_index,
-                    super::proof_object::ReturnStepEvidence::new(&next, certificate.clone()),
-                );
-            }
+            let (next, certificate) = match coverage.bindings.get(&child.source_index) {
+                Some(binding) => binding.resume(state, child)?,
+                None => {
+                    check_return_operation(state, child, coverage.haves.get(&child.source_index))?
+                }
+            };
+            prefix.steps.insert(
+                child.source_index,
+                super::proof_object::ReturnStepEvidence::new(&next, certificate.clone()),
+            );
             for path in paths.iter_mut() {
                 path.body.extend_from_slice(certificate.steps());
             }
@@ -1028,11 +886,11 @@ fn interpret_return_split<'a>(
                 assertions.as_deref(),
                 cases[index].as_ref(),
                 &mut paths,
-                Some(ReturnRouting {
+                ReturnRouting {
                     inherited,
                     coverage,
                     prefixes,
-                }),
+                },
             )?;
             let binds_locals = result.evidence;
             for (path, slot) in paths.iter_mut().zip(slots) {
@@ -1062,6 +920,7 @@ fn interpret_return_split<'a>(
 pub(in crate::surface::proof) fn check_return_operation<'a>(
     state: Proof<'a>,
     step: &DeferredPostExecutionTactic,
+    prepared: Option<&super::proof_object::PreparedReturnHave>,
 ) -> Result<(Proof<'a>, ProofCertificate), ClickError> {
     let statement = state
         .execution()
@@ -1076,48 +935,13 @@ pub(in crate::surface::proof) fn check_return_operation<'a>(
         &step.tactic,
         statement,
     );
-    if let PostExecutionTactic::If {
-        condition,
-        disjunction,
-        then_tactics,
-        else_tactics,
-        ensuring,
-        execution_route: None,
-    } = &step.tactic
-    {
-        let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
-            PostExecutionTactic::Ensuring(items) => Some(items.as_ref()),
-            _ => None,
-        });
-        return checked_return_join(
-            state.at_source_tactic(step.source_index),
-            condition,
-            *disjunction,
-            assertions,
-            [then_tactics, else_tactics],
-        );
-    }
-    if let PostExecutionTactic::Match {
-        source,
-        arms,
-        exclusions,
-    } = &step.tactic
-    {
-        return Ok(checked_balanced_return_match(
-            &state.at_source_tactic(step.source_index),
-            source,
-            arms,
-            exclusions.as_deref(),
-            false,
-        )?
-        .expect("inline matches always produce a certificate"));
-    }
     let before = state.checkpoint();
     let checked = check_return_step(
         state.at_source_tactic(step.source_index),
         &step.tactic,
         step.tactic_index,
         step.source_index,
+        prepared,
     )?;
     let certificate = checked.certificate_since(&before)?;
     Ok((checked, certificate))
@@ -1309,7 +1133,9 @@ fn next_checked_post_execution_tactic<'a>(
                 },
                 departed,
             ) => {
-                let finishes = finishes || departed;
+                // A refuted path owns its implicit contract closer too.
+                let finishes =
+                    finishes || departed || proof.as_ref().is_some_and(|p| p.facts().holds_false());
                 if let Some(site) = continuation {
                     continuations.record(site, !finishes);
                 }
@@ -1334,6 +1160,7 @@ fn next_checked_post_execution_tactic<'a>(
                 },
                 finishes,
             ) => {
+                let finishes = finishes || proof.as_ref().is_some_and(|p| p.facts().holds_false());
                 locals.joining_without_goal = outer_joining;
                 locals.enter(proof, usize::MAX, Some(&outer_scope));
                 if let Some(integers) = outer_integers {
@@ -1396,50 +1223,37 @@ fn next_checked_post_execution_tactic<'a>(
             });
             continue;
         }
-        if let PostExecutionTactic::Match {
-            source,
-            arms,
-            exclusions,
-        } = &deferred.tactic
-        {
+        if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
             let outer_scope;
             let mut restore_integers = None;
-            let (arm, bindings) = if let Some(selected) =
-                root.checked_outcome_match_arm(deferred.source_index)
-            {
-                outer_scope = enclosing
-                    .cloned()
-                    .unwrap_or_else(|| root.surface_local_scope());
-                if !selected.integers.is_empty() {
+            let (arm, bindings) =
+                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
+                    outer_scope = enclosing
+                        .cloned()
+                        .unwrap_or_else(|| root.surface_local_scope());
+                    if !selected.integers.is_empty() {
+                        restore_integers = Some(root.integer_local_scope());
+                        *proof = Some(root.with_integer_local_scope(selected.integers));
+                    }
+                    (selected.written, selected.values)
+                } else {
+                    // An unpartitioned match checks the state reached by
+                    // its preceding proof tactics.
+                    locals.enter(proof, deferred.source_index, enclosing);
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(deferred.source_index);
+                    outer_scope = root.surface_local_scope();
                     restore_integers = Some(root.integer_local_scope());
-                    *proof = Some(root.with_integer_local_scope(selected.integers));
-                }
-                (selected.written, selected.values)
-            } else {
-                // An unpartitioned match checks the state reached by
-                // its preceding proof tactics.
-                locals.enter(proof, deferred.source_index, enclosing);
-                let root = required_outcome(proof)?
-                    .clone()
-                    .at_source_tactic(deferred.source_index);
-                if let Some((joined, checked)) =
-                    checked_balanced_return_match(&root, source, arms, exclusions.as_deref(), true)?
-                {
-                    surface_tactics.extend(checked.to_proof_tactics());
-                    *proof = Some(joined);
-                    continue;
-                }
-                outer_scope = root.surface_local_scope();
-                restore_integers = Some(root.integer_local_scope());
-                let (entered, arm, bindings) =
-                    root.enter_decided_outcome_match(source).map_err(|error| {
-                        error.with_context(format!("post-execution path {path_index}"))
-                    })?;
-                *proof = Some(entered);
-                (arm, bindings)
-            };
+                    let (entered, arm, bindings) =
+                        root.enter_decided_outcome_match(source).map_err(|error| {
+                            error.with_context(format!("post-execution path {path_index}"))
+                        })?;
+                    *proof = Some(entered);
+                    (arm, bindings)
+                };
 
             let boundary = ReturnBoundary::EndMatchArm {
                 choice: choices.len(),
@@ -1532,14 +1346,19 @@ fn next_checked_post_execution_tactic<'a>(
                     // assumed. Retain its source without checking it again.
                     surface_tactics.extend(have.1.to_proof_tactics());
                 }
-                let value = if *disjunction {
-                    scoped.checked_outcome_cases_value(condition, *execution_route)
-                } else if deferred.reads_deferred_binding {
-                    scoped.decide_outcome_if_from_facts(condition)
-                } else {
-                    scoped.checked_outcome_if_value(condition, *execution_route)
-                }
-                .map_err(|error| error.with_context(format!("post-execution path {path_index}")))?;
+                let value =
+                    if let Some(value) = scoped.checked_bound_guard(deferred.source_index) {
+                        Ok(value)
+                    } else if *disjunction {
+                        scoped.checked_outcome_cases_value(condition, *execution_route)
+                    } else if deferred.reads_deferred_binding {
+                        scoped.decide_outcome_if_from_facts(condition)
+                    } else {
+                        scoped.checked_outcome_if_value(condition, *execution_route)
+                    }
+                    .map_err(|error| {
+                        error.with_context(format!("post-execution path {path_index}"))
+                    })?;
                 (
                     if *disjunction {
                         SurfacePathSelector::Disjunction(condition.clone(), assertions)

@@ -2139,9 +2139,6 @@ pub(super) enum PostExecutionTactic {
     Match {
         source: Arc<ProofMatch>,
         arms: Vec<DeferredArm>,
-        /// A local join on one returned state, with previously refuted
-        /// constructors indexed by written arm.
-        exclusions: Option<Arc<[Option<ProofCertificate>]>>,
     },
     /// The implicit closer on the pending claims: `close()`, then the rest of
     /// the closer's search on each claim `close()` leaves open.
@@ -2326,7 +2323,6 @@ impl PostExecutionTactic {
         match self {
             Self::If {
                 condition,
-                disjunction: false,
                 execution_route: None,
                 ..
             } => {
