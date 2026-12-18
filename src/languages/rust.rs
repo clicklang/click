@@ -8,6 +8,8 @@ pub(crate) mod lowering;
 pub mod names;
 mod profile;
 mod registry;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub(crate) use registry::{CargoUnit, manifest_source};
 mod runtime;
 pub mod schema;

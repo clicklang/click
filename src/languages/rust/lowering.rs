@@ -1,19 +1,13 @@
 use super::schema::{
     Expression as E, Function, MirCallee, MirLocalId, Record, RustExport, Statement as S, Type,
 };
-#[cfg(test)]
-mod array_reference_tests;
 mod arrays;
 mod chunks;
 mod enumerate;
 #[cfg(test)]
 mod move_regressions;
 mod moves;
-#[cfg(test)]
-mod owned_parameter_regressions;
 mod ranges;
-#[cfg(test)]
-mod record_pointer_fields_tests;
 #[cfg(test)]
 mod return_call_tests;
 mod shared_arrays;
@@ -74,7 +68,7 @@ fn slice_components(slice: ProgramExpression) -> (ProgramExpression, ProgramExpr
     )
 }
 
-pub(crate) type LoweredRust = (Vec<ImportedFunction>, BTreeMap<String, RecordLayout>);
+pub type LoweredRust = (Vec<ImportedFunction>, BTreeMap<String, RecordLayout>);
 
 thread_local! {
     /// The kernel types of the crate enums being lowered, by name. One

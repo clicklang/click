@@ -348,11 +348,11 @@ fn reassigned_numeric_parameter_descent_expands_into_ordinary_steps() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: anonymous resource verification, expansion, and cold recheck"]
 fn anonymous_resource_descent_completes_and_expands_without_a_source_walk() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/c_decreases_resource_avoids_recursive_loop.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path =
+        crate::workspace_root().join("mdtests/c_decreases_resource_avoids_recursive_loop.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.unwrap();
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(&source, &inputs).unwrap();
     let expanded = expand_function_proof_source(&source, &inputs, "walk").unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &inputs))

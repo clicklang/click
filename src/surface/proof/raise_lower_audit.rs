@@ -319,8 +319,8 @@ mod tests {
     use crate::kernel::{CompareRelation, MachineIntegerType, Variable};
     use crate::surface::tests::raw_root_comparison;
 
-    fn source_pairs(fixture: &crate::cli::MdTest) -> Vec<(&str, &str)> {
-        crate::cli::source_refs(&fixture.c_sources)
+    fn source_pairs(fixture: &crate::inputs::MdTest) -> Vec<(&str, &str)> {
+        crate::source::source_refs(&fixture.c_sources)
     }
 
     fn compare(relation: CompareRelation, value: bool) -> KernelProposition {
@@ -774,7 +774,7 @@ int32 short_sum(int32 seed) {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn native_equalities_over_retained_folds_raise_as_integer_observations() {
         let text = include_str!("../../../mdtests/pure_short_int32_range_folds_keep_structure.md");
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("pure_short_int32_range_folds_keep_structure.md"),
             text,
         )
@@ -1220,7 +1220,7 @@ pass
                 include_str!("../../../mdtests/stdlib_list_length_rejects_successor.md"),
             ),
         ] {
-            let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+            let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
             let sources = source_pairs(&fixture);
             let lines = capture(|| {
                 let _ = crate::surface::verify_c_sources(
@@ -1245,7 +1245,7 @@ pass
     /// lower back to the fact.
     #[test]
     fn a_match_arm_raises_with_its_written_binder_names() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_match_arm_raises_with_its_written_binder_names.md"),
             include_str!("../../../mdtests/a_match_arm_raises_with_its_written_binder_names.md"),
         )
@@ -1287,7 +1287,7 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3.4s in the parallel gate"]
     fn a_quantifier_raises_with_its_written_binder_name() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("call_step_retains_old_array_bound.md"),
             include_str!("../../../mdtests/call_step_retains_old_array_bound.md"),
         )
@@ -1537,7 +1537,7 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn a_total_a_lock_acquired_round_trips_at_the_lock_exit() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("authority_mutex_locked_release.md"),
             include_str!("../../../mdtests/authority_mutex_locked_release.md"),
         )
@@ -1583,7 +1583,7 @@ pass
 
     /// The records `fixture` keeps, as `(outcome, original, reasons)`.
     fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
@@ -1636,7 +1636,7 @@ pass
     #[test]
     fn a_raised_form_owes_no_definedness_its_premises_establish() {
         let name = "aggregate_return_initialized_verifies.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/aggregate_return_initialized_verifies.md"),
         )
@@ -1668,7 +1668,7 @@ pass
     #[test]
     fn a_recorded_cell_read_raises_by_the_keyword_named_local_that_held_it() {
         let name = "execute_order_reasoning_terminates.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/execute_order_reasoning_terminates.md"),
         )
@@ -1701,7 +1701,7 @@ pass
     #[test]
     fn a_parameter_value_read_by_a_volatile_access_raises_by_its_parameter() {
         let name = "volatile_read_event_results.md";
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new(name),
             include_str!("../../../mdtests/volatile_read_event_results.md"),
         )
@@ -2070,7 +2070,7 @@ void caller(struct node* child, int32* slot) {
     fn a_value_a_tactic_hand_back_replaced_is_raised_as_shadowed() {
         let text =
             include_str!("../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md");
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_tactic_hand_back_keeps_the_value_it_replaced.md"),
             text,
         )
@@ -2272,7 +2272,7 @@ void check(struct link* node, struct sized* other) {
 
     /// Every field of each audit line, in record order.
     fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = source_pairs(&fixture);
         capture(|| {
             let _ = crate::surface::verify_c_sources(
@@ -2340,9 +2340,8 @@ void check(struct link* node, struct sized* other) {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     fn a_constructors_facts_name_the_return_destination() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let path = crate::workspace_root().join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let records = capture(|| {
             crate::surface::verify_project_functions(
                 &target.project,
@@ -2373,9 +2372,8 @@ void check(struct link* node, struct sized* other) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: check the aggregate temporary across C++ assignment and cleanup"]
     fn materialized_record_separation_keeps_the_record_width() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let path = crate::workspace_root().join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let records = capture(|| {
             crate::surface::verify_project_functions(
                 &target.project,
@@ -2430,9 +2428,8 @@ void check(struct link* node, struct sized* other) {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     fn an_array_index_can_name_the_contract_result() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples/label-build-flags/label.click");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let path = crate::workspace_root().join("examples/label-build-flags/label.click");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let records = capture(|| {
             crate::surface::verify_project_functions(
                 &target.project,
@@ -5168,9 +5165,9 @@ int32 keep(int32* p) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_template_member_raises_as_its_address() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
-        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
         let lines = capture(|| {
             // `Pair<T>::swap`, by its exported name.
             let _ = crate::surface::verify_project_functions(
@@ -5935,7 +5932,7 @@ int32 drain(uint32 x) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("copied_parameter_pointer_definedness_round_trips.md"),
             include_str!("../../../mdtests/copied_parameter_pointer_definedness_round_trips.md"),
         )
@@ -6323,7 +6320,7 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 4.5s in the parallel gate"]
     fn rewritten_observation_comparisons_round_trip() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
             include_str!("../../../mdtests/a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
         )
@@ -6706,7 +6703,7 @@ pass
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_checked_step_records_how_each_added_fact_round_trips() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_hidden_record_is_shown_beside_its_resource.md"),
             include_str!("../../../mdtests/a_hidden_record_is_shown_beside_its_resource.md"),
         )

@@ -96,13 +96,13 @@ impl PreparedCImport {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(logical_source: &str, source: &str) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(logical_source: &str, source: &str) -> Self {
         Self::for_test_with(logical_source, source, PromiseAttributes::Accept)
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test_on(target: CTarget, logical_source: &str, source: &str) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_on(target: CTarget, logical_source: &str, source: &str) -> Self {
         let mut import = Self::for_test(logical_source, source);
         Arc::get_mut(&mut import.inner)
             .expect("a fresh test import is unshared")
@@ -110,12 +110,8 @@ impl PreparedCImport {
         import
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test_with(
-        logical_source: &str,
-        source: &str,
-        promises: PromiseAttributes,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_with(logical_source: &str, source: &str, promises: PromiseAttributes) -> Self {
         let (source, source_map) = CSourceMap::decode(source).expect("test source map");
         Self {
             inner: Arc::new(PreparedInner {
@@ -2273,310 +2269,6 @@ fn prune_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// A project unit whose root is an external tree beside the project,
-    /// locked by hand as the offline fixture is: its files are rechecked
-    /// relative to the unit root, and the sidecar names the source by its own
-    /// relative path.
-    #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn project_unit_loads_an_external_root_offline() {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!(
-                "click-c-unit-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        let upstream = root.join("upstream");
-        let proofs = root.join("proofs");
-        fs::create_dir_all(&upstream).unwrap();
-        fs::create_dir_all(proofs.join("checks")).unwrap();
-        fs::create_dir_all(proofs.join(".click/captures/up")).unwrap();
-        let source = b"#include \"local.h\"\nint answer(void) { return VALUE; }\n";
-        let header = b"#define VALUE 42\n";
-        let artifact = b"int answer(void) { return 42; }\n";
-        fs::write(upstream.join("main.c"), source).unwrap();
-        fs::write(upstream.join("local.h"), header).unwrap();
-        fs::write(proofs.join(".click/captures/up/main.c.i"), artifact).unwrap();
-        let sidecar = proofs.join("checks/main.click");
-        let proof = "target \"x86_64-unknown-linux-gnu\"; mode \"kernel\"; verifying \"../../upstream/main.c\"; int answer() { ensures result == 42; }";
-        fs::write(&sidecar, proof).unwrap();
-        let describe = |args: &[&str]| {
-            serde_json::json!({
-                "target": "x86_64-unknown-linux-gnu",
-                "mode": "kernel",
-                "units": {"up": {
-                    "language": "c",
-                    "root": "../upstream",
-                    "compiler": "/usr/bin/gcc",
-                    "args": args,
-                    "sources": {"main.c": {}}
-                }}
-            })
-            .to_string()
-        };
-        let project_file = proofs.join(crate::project::FILE_NAME);
-        fs::write(&project_file, describe(&[])).unwrap();
-        let project = crate::project::Project::load(&project_file).unwrap();
-        let config = unit_config(&project.c_unit("up").unwrap(), ConfigUse::Load).unwrap();
-        let unit_directory = config
-            .unit_directory
-            .clone()
-            .expect("an external unit root");
-        assert_eq!(unit_directory, upstream);
-        let toolchain = ToolchainIdentity {
-            driver_sha256: hex_digest(b"gcc"),
-            cc1_path: "/toolchain/not-installed/cc1".to_string(),
-            cc1_sha256: hex_digest(b"cc1"),
-            resource_files: BTreeMap::new(),
-            specs_path: None,
-            specs_sha256: None,
-            abi_probe_sha256: hex_digest(b"abi"),
-        };
-        let compiler_path = config.compiler.to_string_lossy().into_owned();
-        let invocation_sha256 = invocation_digest_parts(
-            config.target,
-            config.optimization,
-            &compiler_path,
-            &config.working_directory,
-            &config.environment.allow,
-            &toolchain,
-        );
-        let catalog = system_headers::catalog_digest(CTarget::X86_64LinuxKernel);
-        let dependencies = BTreeMap::from([(
-            upstream.join("local.h").to_string_lossy().into_owned(),
-            hex_digest(header),
-        )]);
-        let unit_dependencies = BTreeMap::from([("local.h".to_string(), hex_digest(header))]);
-        let source_config = &config.sources[0];
-        let locked = LockedSource {
-            logical_source: source_config.logical_source.clone(),
-            path: source_config.path.clone(),
-            args: source_config.args.clone(),
-            functions: source_config.functions.clone(),
-            artifact: source_config.artifact.clone(),
-            source_sha256: hex_digest(source),
-            artifact_sha256: hex_digest(artifact),
-            artifact_bytes: artifact.len(),
-            dependencies: dependencies.clone(),
-            local_dependencies: BTreeMap::new(),
-            unit_dependencies,
-            click_headers: BTreeMap::new(),
-        };
-        let lock = Lock {
-            schema: LOCK_SCHEMA,
-            config_sha256: config.config_bytes_sha256.clone(),
-            target: CTarget::TRIPLE.to_string(),
-            mode: config.target.mode().to_string(),
-            compiler_path,
-            working_directory: config.working_directory.clone(),
-            config_directory: proofs.to_string_lossy().into_owned(),
-            invocation_sha256,
-            option_profile: None,
-            click_header_catalog_sha256: Some(catalog),
-            unit_directory: Some(upstream.to_string_lossy().into_owned()),
-            toolchain,
-            sources: vec![locked],
-        };
-        fs::write(
-            proofs.join(crate::project::LOCK_NAME),
-            serde_json::to_vec(&serde_json::json!({
-                "schema": 1,
-                "units": {"up": {"language": "c", "lock": lock_entry(&lock)}}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
-        let load = || match crate::cli::read_verification_inputs(&sidecar, proof)? {
-            crate::cli::VerificationInput::Prepared(imports) => Ok(imports),
-            _ => Err("expected the unit's prepared source".to_string()),
-        };
-        let imports = load().unwrap();
-        assert_eq!(imports[0].logical_source(), "../../upstream/main.c");
-        assert_eq!(imports[0].source(), "int answer(void) { return 42; }\n");
-        crate::surface::verify_c_prepared_sources(proof, &imports).unwrap();
-
-        fs::write(upstream.join("local.h"), "#define VALUE 43\n").unwrap();
-        let error = load().unwrap_err();
-        assert!(
-            error.contains("local.h") && error.contains("differs from its import lock"),
-            "{error}"
-        );
-        fs::write(upstream.join("local.h"), header).unwrap();
-        load().unwrap();
-
-        // A changed source or artifact cannot reuse the lock.
-        for (path, original, replacement) in [
-            (
-                upstream.join("main.c"),
-                &source[..],
-                &b"int answer(void) { return 43; }\n"[..],
-            ),
-            (
-                proofs.join(".click/captures/up/main.c.i"),
-                &artifact[..],
-                &b"int answer(void) { return 43; }\n"[..],
-            ),
-        ] {
-            fs::write(&path, replacement).unwrap();
-            assert!(load().is_err(), "{}", path.display());
-            fs::write(&path, original).unwrap();
-        }
-        load().unwrap();
-
-        // Neither can a lock whose recorded toolchain, unit dependencies or
-        // option profile differ from what was prepared.
-        let lock_file = proofs.join(crate::project::LOCK_NAME);
-        let original_lock = fs::read(&lock_file).unwrap();
-        for field in ["toolchain", "unit_dependencies", "option_profile"] {
-            let mut altered: serde_json::Value = serde_json::from_slice(&original_lock).unwrap();
-            let entry = &mut altered["units"]["up"]["lock"];
-            match field {
-                "toolchain" => {
-                    entry["c"]["toolchain"]["driver_sha256"] =
-                        serde_json::json!(hex_digest(b"other"))
-                }
-                "option_profile" => {
-                    entry["c"]["option_profile"] = serde_json::json!("linux-6.8-x86_64-kbuild")
-                }
-                _ => entry["c"]["sources"][0]["unit_dependencies"] = serde_json::json!({}),
-            }
-            fs::write(&lock_file, serde_json::to_vec(&altered).unwrap()).unwrap();
-            let error = load().expect_err(field);
-            if field == "option_profile" {
-                assert!(error.contains("option profile does not match"), "{error}");
-            }
-        }
-        // An entry in the shape before the shared envelope is refused with
-        // the command that prepares it again.
-        let mut altered: serde_json::Value = serde_json::from_slice(&original_lock).unwrap();
-        altered["units"]["up"]["lock"] = serde_json::to_value(&lock).unwrap();
-        fs::write(&lock_file, serde_json::to_vec(&altered).unwrap()).unwrap();
-        let error = load().unwrap_err();
-        assert!(
-            error.contains("is in an earlier format; run `click capture`"),
-            "{error}"
-        );
-        fs::write(&lock_file, original_lock).unwrap();
-        load().unwrap();
-
-        fs::write(&project_file, describe(&["-DVALUE=42"])).unwrap();
-        let error = load().unwrap_err();
-        assert!(error.contains("does not match its description"), "{error}");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn linux_gcc_import_verifies_offline_after_relocation() {
-        struct CopiedFixture(PathBuf);
-        impl Drop for CopiedFixture {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let original =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cross-host-c-import");
-        let root = fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!(
-                "click-c-real-offline-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        fs::create_dir(&root).unwrap();
-        let fixture = CopiedFixture(root);
-        for name in [
-            "main.c",
-            "bits.h",
-            "local.h",
-            "main.click",
-            crate::project::FILE_NAME,
-            crate::project::LOCK_NAME,
-            ".click/captures/main/main.c.i",
-        ] {
-            let destination = fixture.0.join(name);
-            fs::create_dir_all(destination.parent().unwrap()).unwrap();
-            fs::copy(original.join(name), destination).unwrap();
-        }
-        let project_lock: serde_json::Value =
-            serde_json::from_slice(&fs::read(fixture.0.join(crate::project::LOCK_NAME)).unwrap())
-                .unwrap();
-        let lock = entry_lock(
-            &Entry::parse(LANGUAGE, "main", &project_lock["units"]["main"]["lock"]).unwrap(),
-        )
-        .unwrap();
-        assert_ne!(lock.config_directory, fixture.0.to_string_lossy());
-        // The program's own headers are its only dependencies: a standard
-        // interface such as `<limits.h>` comes from Click, not the platform.
-        assert_eq!(
-            lock.sources[0]
-                .local_dependencies
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["bits.h", "local.h"]
-        );
-        assert_eq!(
-            lock.sources[0].dependencies.len(),
-            lock.sources[0].local_dependencies.len()
-        );
-        #[cfg(target_os = "macos")]
-        assert!(
-            !Path::new(&lock.toolchain.cc1_path).exists(),
-            "the Linux compiler backend must be absent on the Mac verification host"
-        );
-
-        let sidecar = fixture.0.join("main.click");
-        let proof = fs::read_to_string(&sidecar).unwrap();
-        let crate::cli::VerificationInput::Prepared(imports) =
-            crate::cli::read_verification_inputs(&sidecar, &proof).unwrap()
-        else {
-            panic!("ordinary loading must select the locked GCC artifact");
-        };
-        let original_sidecar = original.join("main.click");
-        let crate::cli::VerificationInput::Prepared(original_imports) =
-            crate::cli::read_verification_inputs(&original_sidecar, &proof).unwrap()
-        else {
-            panic!("the committed fixture must select its locked GCC artifact");
-        };
-        assert_eq!(imports[0].identity(), original_imports[0].identity());
-        assert!(imports[0].source().contains("return 8"));
-        assert!(imports[0].source().contains("+ 34;"));
-        let verified = crate::surface::verify_c_prepared_sources(&proof, &imports).unwrap();
-        assert_eq!(
-            verified[0].import_identity.as_deref(),
-            Some(imports[0].identity())
-        );
-        let offset = proof.find("ensures").unwrap();
-        let line = proof[..offset]
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count()
-            + 1;
-        let column = offset - proof[..offset].rfind('\n').unwrap();
-        let expanded =
-            crate::surface::expand_c_prepared_tactic_source_at(&proof, &imports, line, column)
-                .unwrap();
-        assert_ne!(expanded, proof);
-        crate::surface::verify_c_prepared_sources(&expanded, &imports).unwrap();
-
-        let header = fixture.0.join("local.h");
-        fs::write(&header, "#define LOCAL_OFFSET 35\n").unwrap();
-        assert!(crate::cli::read_verification_inputs(&sidecar, &proof).is_err());
-        fs::copy(original.join("local.h"), &header).unwrap();
-        let artifact = fixture.0.join(".click/captures/main/main.c.i");
-        fs::write(&artifact, "int answer(void) { return 43; }\n").unwrap();
-        assert!(crate::cli::read_verification_inputs(&sidecar, &proof).is_err());
-    }
 
     #[test]
     fn rejects_ambient_or_executable_compiler_options() {
@@ -2847,11 +2539,8 @@ mod tests {
     #[test]
     fn linux_rbtree_vector_is_classified_by_the_kbuild_profile() {
         let project: serde_json::Value = serde_json::from_slice(
-            &fs::read(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("integrations/linux-rbtree/click.project.json"),
-            )
-            .unwrap(),
+            &fs::read(crate::workspace_root().join("integrations/linux-rbtree/click.project.json"))
+                .unwrap(),
         )
         .unwrap();
         let config = &project["units"]["linux"];
@@ -2875,10 +2564,9 @@ mod tests {
     /// the profile's accepted spellings, and for each the options it needs.
     #[test]
     fn kbuild_profile_matches_its_documented_classification() {
-        let docs = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/reference/cli/capture.md"),
-        )
-        .unwrap();
+        let docs =
+            fs::read_to_string(crate::workspace_root().join("docs/reference/cli/capture.md"))
+                .unwrap();
         let heading = "### Option profile `linux-6.8-x86_64-kbuild`";
         let section = docs
             .split_once(heading)
@@ -3059,4 +2747,119 @@ mod tests {
         }
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// Hand-build the offline lock and return its legacy encoding for the rejection case.
+#[cfg(feature = "test-support")]
+pub fn external_unit_lock(
+    proofs: &Path,
+    upstream: &Path,
+    header: &[u8],
+    source: &[u8],
+    artifact: &[u8],
+) -> serde_json::Value {
+    let project_file = proofs.join(crate::project::FILE_NAME);
+    let project = crate::project::Project::load(&project_file).unwrap();
+    let config = unit_config(&project.c_unit("up").unwrap(), ConfigUse::Load).unwrap();
+    let unit_directory = config
+        .unit_directory
+        .clone()
+        .expect("an external unit root");
+    assert_eq!(unit_directory, upstream);
+    let toolchain = ToolchainIdentity {
+        driver_sha256: hex_digest(b"gcc"),
+        cc1_path: "/toolchain/not-installed/cc1".to_string(),
+        cc1_sha256: hex_digest(b"cc1"),
+        resource_files: BTreeMap::new(),
+        specs_path: None,
+        specs_sha256: None,
+        abi_probe_sha256: hex_digest(b"abi"),
+    };
+    let compiler_path = config.compiler.to_string_lossy().into_owned();
+    let invocation_sha256 = invocation_digest_parts(
+        config.target,
+        config.optimization,
+        &compiler_path,
+        &config.working_directory,
+        &config.environment.allow,
+        &toolchain,
+    );
+    let catalog = system_headers::catalog_digest(CTarget::X86_64LinuxKernel);
+    let dependencies = BTreeMap::from([(
+        upstream.join("local.h").to_string_lossy().into_owned(),
+        hex_digest(header),
+    )]);
+    let unit_dependencies = BTreeMap::from([("local.h".to_string(), hex_digest(header))]);
+    let source_config = &config.sources[0];
+    let locked = LockedSource {
+        logical_source: source_config.logical_source.clone(),
+        path: source_config.path.clone(),
+        args: source_config.args.clone(),
+        functions: source_config.functions.clone(),
+        artifact: source_config.artifact.clone(),
+        source_sha256: hex_digest(source),
+        artifact_sha256: hex_digest(artifact),
+        artifact_bytes: artifact.len(),
+        dependencies: dependencies.clone(),
+        local_dependencies: BTreeMap::new(),
+        unit_dependencies,
+        click_headers: BTreeMap::new(),
+    };
+    let lock = Lock {
+        schema: LOCK_SCHEMA,
+        config_sha256: config.config_bytes_sha256.clone(),
+        target: CTarget::TRIPLE.to_string(),
+        mode: config.target.mode().to_string(),
+        compiler_path,
+        working_directory: config.working_directory.clone(),
+        config_directory: proofs.to_string_lossy().into_owned(),
+        invocation_sha256,
+        option_profile: None,
+        click_header_catalog_sha256: Some(catalog),
+        unit_directory: Some(upstream.to_string_lossy().into_owned()),
+        toolchain,
+        sources: vec![locked],
+    };
+    fs::write(
+        proofs.join(crate::project::LOCK_NAME),
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "units": {"up": {"language": "c", "lock": lock_entry(&lock)}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    serde_json::to_value(&lock).unwrap()
+}
+
+/// Check the private lock metadata before testing the relocated program.
+#[cfg(feature = "test-support")]
+pub fn check_relocated_lock(directory: &Path) {
+    let project_lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join(crate::project::LOCK_NAME)).unwrap())
+            .unwrap();
+    let lock = entry_lock(
+        &Entry::parse(LANGUAGE, "main", &project_lock["units"]["main"]["lock"]).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(lock.config_directory, directory.to_string_lossy());
+    // The program's own headers are its only dependencies: a standard
+    // interface such as `<limits.h>` comes from Click, not the platform.
+    assert_eq!(
+        lock.sources[0]
+            .local_dependencies
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["bits.h", "local.h"]
+    );
+    assert_eq!(
+        lock.sources[0].dependencies.len(),
+        lock.sources[0].local_dependencies.len()
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        !Path::new(&lock.toolchain.cc1_path).exists(),
+        "the Linux compiler backend must be absent on the Mac verification host"
+    );
 }

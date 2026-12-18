@@ -21,11 +21,6 @@ fn surface_operation_forbids_kernel_discovery() {
 }
 
 #[test]
-fn interface_types_remain_compact() {
-    assert!(std::mem::size_of::<crate::languages::interface::InterfaceType>() <= 16);
-}
-
-#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn a_proposition_lowered_without_consulting_facts_is_stable() {
@@ -100,46 +95,6 @@ fn false_quantified_frame_does_not_exhaust_a_small_load_registry() {
 /// siblings. The C front end gives the element type's zero as its default,
 /// never its first element's value, so no element leaves the list to be
 /// seeded as a constant run of which it is the only live slot.
-#[test]
-fn a_fully_listed_static_table_stores_element_zero_as_a_cell_like_its_siblings() {
-    let _session = VerificationSession::enter();
-    let functions = crate::languages::c::syntax::parse_functions(
-        "char unit(int i) { static const char *const units[] = { \"a\", \"k\", \"M\" }; \
-                            return units[i][0]; }",
-    )
-    .expect("a static string table should parse");
-    let function = functions[0].to_kernel_function();
-    test_terms::assert_static_table_cells(&function);
-}
-
-#[test]
-fn static_array_addresses_do_not_require_the_callee_local_bindings() {
-    let _session = VerificationSession::enter();
-    let functions = crate::languages::c::syntax::parse_functions_for_source(
-        "int32 scalar(void) { static int32 values[2]; return values[0]; } \
-         struct cell { int32 value; }; \
-         int32 aggregate(void) { static struct cell values[2]; return values[0].value; }",
-        "statics.c",
-    )
-    .unwrap();
-    for function in &functions {
-        let binding = function
-            .static_arrays()
-            .values()
-            .next()
-            .map(|object| object.kernel_name())
-            .or_else(|| {
-                function
-                    .static_aggregate_arrays()
-                    .values()
-                    .next()
-                    .map(|object| object.kernel_name())
-            })
-            .unwrap();
-        test_terms::assert_static_array_decay(binding);
-    }
-}
-
 #[test]
 fn recovered_wide_word_uses_current_equality_closure() {
     let _session = VerificationSession::enter();

@@ -223,12 +223,12 @@ mod tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn hidden_child_fields_have_structural_resource_surface_forms() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("a_hidden_record_is_shown_beside_its_resource.md"),
             include_str!("../../../mdtests/a_hidden_record_is_shown_beside_its_resource.md"),
         )
         .unwrap();
-        let sources = crate::cli::source_refs(&fixture.c_sources);
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let lines = capture(|| {
             let error = crate::surface::verify_c_sources(
                 fixture.click_source.as_deref().unwrap(),

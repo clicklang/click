@@ -3388,7 +3388,7 @@ mod source_execution_layout_tests {
         let function = syntax::parse_function("void f() { int32* p; p = malloc(4); }").unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         let source = SourceExecutionLayout::for_function(&function).unwrap();
         let native = SourceExecutionLayout::for_function(&typed).unwrap();
         assert_eq!(source.data.allocation_regions.len(), 1);
@@ -3406,7 +3406,7 @@ mod source_execution_layout_tests {
                 .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         let source = SourceExecutionLayout::for_function(&function).unwrap();
         let native = SourceExecutionLayout::for_function(&typed).unwrap();
         assert_eq!(source.data.call_numbers.len(), 2);
@@ -3431,7 +3431,7 @@ mod source_execution_layout_tests {
             let function = syntax::parse_function(source).unwrap();
             let typed = function
                 .clone()
-                .with_prelowered_kernel_function(function.to_kernel_function());
+                .with_test_body(function.to_kernel_function());
             let c = SourceExecutionLayout::for_function(&function).unwrap();
             let native = SourceExecutionLayout::for_function(&typed).unwrap();
             assert!(!native.data.automatic_exits.is_empty());
@@ -3468,7 +3468,7 @@ mod source_execution_layout_tests {
         let function = syntax::parse_function(&source).unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let lists = &layout.data.exited_branch_regions;
@@ -3603,7 +3603,7 @@ mod source_execution_layout_tests {
         .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             assert_eq!(layout.data.reads.len(), 3);
@@ -3619,7 +3619,7 @@ mod source_execution_layout_tests {
     fn assignment_frontiers_index_static_stores_in_both_layouts() {
         let function = syntax::parse_function("int32 f(int32 n) { int32 x; x=0; if(n==0) {x=1;} else {x=2;} while(x<3) {x=3;} x+=1; x++; return x; }").unwrap();
         let kernel = function.to_kernel_function();
-        let typed = function.clone().with_prelowered_kernel_function(kernel);
+        let typed = function.clone().with_test_body(kernel);
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let indices: Vec<_> = (0..6)
@@ -3750,12 +3750,7 @@ mod source_execution_layout_tests {
         );
         syntax::parse_function("int32 source() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(program_function(
-                ProgramType::Int32,
-                "source",
-                vec![],
-                body,
-            ))
+            .with_test_body(program_function(ProgramType::Int32, "source", vec![], body))
     }
 
     fn record_parameter_return_function(
@@ -3793,7 +3788,7 @@ mod source_execution_layout_tests {
         };
         syntax::parse_function("void* source() { return 0; }")
             .unwrap()
-            .with_prelowered_kernel_function(function)
+            .with_test_body(function)
     }
 
     #[test]
@@ -3866,7 +3861,7 @@ mod loop_phase_source_tests {
                 .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             assert_eq!(layout.loop_body_entry(0), Some(1));
@@ -3913,7 +3908,7 @@ mod loop_phase_source_tests {
         .unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let outer = layout.loop_test_phase_entry(0).unwrap();
@@ -3930,7 +3925,7 @@ mod loop_phase_source_tests {
         let function = syntax::parse_function("int32 f(int32 n) { if(n > 0) { do { n = 0; } while(n > 0); } else { n = 1; } return n; }").unwrap();
         let typed = function
             .clone()
-            .with_prelowered_kernel_function(function.to_kernel_function());
+            .with_test_body(function.to_kernel_function());
         for function in [&function, &typed] {
             let layout = SourceExecutionLayout::for_function(function).unwrap();
             let test = layout.loop_test_phase_entry(0).unwrap();

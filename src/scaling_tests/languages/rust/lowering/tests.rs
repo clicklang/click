@@ -6,12 +6,12 @@ use super::*;
 fn narrow_remainder_lowering_has_bounded_selected_and_linear_total_work() {
     let mut export = super::super::charon::decode(
         include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "/design/charon-trial/narrow-remainder/.click/captures/widths/widths.rs.ullbc"
         )),
         "widths.rs",
         include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "/design/charon-trial/narrow-remainder/widths.rs"
         )),
     )
@@ -70,7 +70,8 @@ fn returned_call_lowering_ignores_unrelated_function_declarations() {
     let mut baseline = None;
     for count in [16, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut export = super::return_call_tests::fixture("__rust_return_value");
+        let mut export =
+            crate::languages::rust::test_support::return_call_fixture("__rust_return_value");
         let selected = export.functions[1].clone();
         let identity = export.functions[0].clone();
         export.functions.extend((0..count).map(|index| {
@@ -120,7 +121,7 @@ fn staged_rust_operands_scale_with_captures_and_unrelated_parameters() {
 
     let mut samples = Vec::new();
     for count in [8, 32, 128] {
-        let mut export = super::return_call_tests::fixture("value");
+        let mut export = crate::languages::rust::test_support::return_call_fixture("value");
         let mut value = E::Local {
             name: "value".into(),
         };

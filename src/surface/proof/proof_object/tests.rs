@@ -13643,7 +13643,7 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
             ),
         ],
     )
-    .with_prelowered_kernel_function(function.clone());
+    .with_test_body(function.clone());
     let arguments = vec![
         ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
             crate::kernel::MachineIntegerType::UInt8,

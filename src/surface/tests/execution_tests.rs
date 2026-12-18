@@ -1223,7 +1223,8 @@ fn verified_loop_summary_completes_without_a_body_rerun() {
 fn linear_execute_checks_the_branch_arm_refusal_program() {
     let markdown =
         include_str!("../../../mdtests/execute_branch_arm_stops_at_shared_continuation.md");
-    let mdtest = crate::cli::parse_mdtest(std::path::Path::new("branch-arm.md"), markdown).unwrap();
+    let mdtest =
+        crate::inputs::parse_mdtest(std::path::Path::new("branch-arm.md"), markdown).unwrap();
     let source = mdtest.click_source.as_deref().unwrap();
     let linear = source.replace(
         "    branch {\n        true => {\n            step();\n            step();\n        }\n        false => {}\n    }\n",
@@ -1233,7 +1234,7 @@ fn linear_execute_checks_the_branch_arm_refusal_program() {
         linear, source,
         "the control must replace the explicit branch"
     );
-    let sources = crate::cli::source_refs(&mdtest.c_sources);
+    let sources = crate::source::source_refs(&mdtest.c_sources);
     verify_c_sources(&linear, &sources)
         .expect("the implicit tail may follow the same C arms into their continuation");
 }
@@ -2443,7 +2444,7 @@ fn solve_keeps_valid_integer_offset_function_goals() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("a_retained_pointer_field_fact_transports_through_a_loop_alias.md"),
         include_str!(
             "../../../mdtests/a_retained_pointer_field_fact_transports_through_a_loop_alias.md"
@@ -2451,7 +2452,7 @@ fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
     )
     .unwrap();
     let click = mdtest.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&mdtest.c_sources);
+    let sources = crate::source::source_refs(&mdtest.c_sources);
     let duplicates = crate::kernel::duplicate_read_names::capture(|| {
         verify_c_sources(click, &sources).unwrap();
     });
@@ -2469,7 +2470,7 @@ fn every_mdtest_names_each_read_once() {
     let report_facts = std::env::var_os("CLICK_REPORT_LOAD_VARIABLE_FACTS").is_some();
     let mut totals = std::collections::BTreeMap::<String, (usize, usize, String)>::new();
     let mut duplicates = Vec::new();
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
+    let directory = crate::workspace_root().join("mdtests");
     let only = std::env::var("CLICK_MIXED_READ_NAMES_ONLY").ok();
     let mut paths = std::fs::read_dir(&directory)
         .unwrap()
@@ -2488,20 +2489,20 @@ fn every_mdtest_names_each_read_once() {
     let mut by_origin = std::collections::BTreeMap::<String, usize>::new();
     for path in paths {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
+        let Ok(mdtest) = crate::inputs::read_mdtest(&path) else {
             continue;
         };
         let (Some(click), Ok(inputs)) = (
             mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
+            crate::inputs::prepare_mdtest_inputs(&mdtest),
         ) else {
             continue;
         };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
+        let crate::inputs::VerificationInput::Bundle(sources) = &inputs else {
             continue;
         };
-        let sources = crate::cli::source_refs(&sources);
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
+        let sources = crate::source::source_refs(&sources);
+        let project = crate::inputs::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();
         let (reports, repeated, counts) = on_mdtest_verifier_stack(|| {

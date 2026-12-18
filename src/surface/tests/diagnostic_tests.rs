@@ -1245,13 +1245,13 @@ fn negative_mdtest_failures_include_structured_proof_context() {
         "write_second_old_rejects_overwritten_cell",
         "resource_summary_requires_returned_write",
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("mdtests")
             .join(format!("{name}.md"));
         let source = std::fs::read_to_string(&path).unwrap();
-        let fixture = crate::cli::parse_mdtest(&path, &source).unwrap();
+        let fixture = crate::inputs::parse_mdtest(&path, &source).unwrap();
         let click = fixture.click_source.as_deref().unwrap();
-        let sources = crate::cli::source_refs(&fixture.c_sources);
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let error = verify_c_sources(click, &sources).expect_err(name);
         let message = error.message();
         if name == "resource_summary_requires_returned_write" {
@@ -2121,10 +2121,10 @@ int32 f() { ensures result == 2; } by { step(); close(); }
     );
 }
 
-fn folded_child_loop_fixture() -> crate::cli::MdTest {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+fn folded_child_loop_fixture() -> crate::inputs::MdTest {
+    let path = crate::workspace_root()
         .join("mdtests/loop_invariant_old_model_of_an_instance_folded_into_a_parent.md");
-    crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
+    crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
 #[test]
@@ -2132,7 +2132,7 @@ fn folded_child_loop_fixture() -> crate::cli::MdTest {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     let fixture = folded_child_loop_fixture();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources).unwrap_err();
     assert!(
         error
@@ -2146,10 +2146,10 @@ fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     );
     assert!(!error.message().contains("unfold(c)"), "{error:?}");
     assert!(!error.message().contains("let { model:"), "{error:?}");
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
+    let path =
+        crate::workspace_root().join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
     let repaired =
-        crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(fixture.c_sources, repaired.c_sources);
     verify_c_sources(repaired.click_source.as_deref().unwrap(), &sources)
         .unwrap_or_else(|error| panic!("the suggested payload binding must verify: {error:?}"));
@@ -2159,11 +2159,11 @@ fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn unfolded_algebraic_field_keeps_its_captured_model() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
+    let path =
+        crate::workspace_root().join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
     let fixture =
-        crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+        crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let click = fixture.click_source.unwrap();
     let insertion = "        Wrap::Wrap(entry_model) => {";
     assert!(click.contains(insertion));
@@ -2349,16 +2349,14 @@ fn callback_script_tails_report_missing_authority_and_complete_valid_steps() {
         ),
         ("rb_augment_callbacks_helper_owns.md", None),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(fixture_name);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join("mdtests").join(fixture_name);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let mut source = fixture.click_source.unwrap();
         if expected.is_none() {
             // Three lowered operations per callback and the implicit void return.
             source = source.replace("step_until(function.exit);", &"step(); ".repeat(10));
         }
-        let sources = crate::cli::source_refs(&fixture.c_sources);
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let result = verify_c_sources(&source, &sources);
         if let Some(expected) = expected {
             let error = result.expect_err("missing callback authority must be refused");
@@ -2408,10 +2406,8 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         "rb_augment_callbacks_helper_owns.md",
         "rb_augment_callbacks_helper_rejects_changed_cell.md",
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(fixture_name);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join("mdtests").join(fixture_name);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
@@ -2445,7 +2441,7 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
                 .collect();
             (source, c_sources)
         };
-        let sources = crate::cli::source_refs(&c_sources);
+        let sources = crate::source::source_refs(&c_sources);
         let result = verify_c_sources(&source, &sources);
         if fixture_name.ends_with("owns.md") {
             let verified =
@@ -4095,12 +4091,10 @@ fn a_failed_retain_names_the_population_count_requirement() {
         ),
         ("repeated_child_retains_grown_count_requirement.md", 12),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests")
-            .join(name);
+        let path = crate::workspace_root().join("mdtests").join(name);
         let markdown = std::fs::read_to_string(&path).unwrap();
-        let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
-        let sources = crate::cli::source_refs(&fixture.c_sources);
+        let fixture = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
+        let sources = crate::source::source_refs(&fixture.c_sources);
         let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
             .expect_err("the caller does not establish the helper's stricter count bound");
         let (report, _) = error.concise_report_parts();
@@ -4623,13 +4617,12 @@ fn a_static_struct_field_goal_reads_back_with_a_dot() {
     // A static's declaration reference names the object, so a refused goal
     // about its field is written `"file.c"::static(0).b`, which lowers back
     // to the same read; `->` would take the object for a pointer.
-    let fixture = crate::cli::read_mdtest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/static_struct_fields_by_declaration_reference.md"),
+    let fixture = crate::inputs::read_mdtest(
+        &crate::workspace_root().join("mdtests/static_struct_fields_by_declaration_reference.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let written = r#"ensures result == "static_fields.c"::static(0).b;"#;
     assert!(source.contains(written), "{source}");
     let false_claim = source.replace(written, r#"ensures "static_fields.c"::static(0).b == 6;"#);
@@ -4649,13 +4642,12 @@ fn an_open_callback_obligation_through_a_static_object_reads_back() {
     // The field of a file-static object read through its address is written
     // `(&"file.c"::static(0))->field`; without the parentheses, `&` would
     // take the address of the field instead of the pointer stored in it.
-    let fixture = crate::cli::read_mdtest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mdtests/const_callback_table_abstract.md"),
+    let fixture = crate::inputs::read_mdtest(
+        &crate::workspace_root().join("mdtests/const_callback_table_abstract.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let step = "    apply(propagate_contract());\n    apply(copy_contract());\n    have Propagate(suite.propagate) by close();\n    have Copy(suite.copy) by close();\n    fold(callbacks_storage(&suite));\n    step();\n";
     assert!(source.contains(step), "{source}");
     let with_entries = |propagate: &str, copy: &str| {
@@ -4771,7 +4763,7 @@ fn explicit_call_constant_proofs_reject_changed_values() {
             "{4}",
         ),
     ] {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), markdown).unwrap();
+        let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), markdown).unwrap();
         let changed: Vec<_> = fixture
             .c_sources
             .iter()
@@ -4901,9 +4893,9 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
             "function `id` does not return a C value",
         ),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
-        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let path = crate::workspace_root().join(fixture);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
+        let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
         let program = inputs.program_inputs();
         let project = crate::surface::ClickProject::new(
             "proof.click",
@@ -4967,9 +4959,9 @@ fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
             "unknown function `change`: no verified source defines it",
         ),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
-        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let path = crate::workspace_root().join(fixture);
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
+        let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
         let program = inputs.program_inputs();
         let project = crate::surface::ClickProject::new(
             "proof.click",
@@ -4996,7 +4988,7 @@ fn fold_refusal_names_an_owner_read_through_a_match_binder() {
     let (source, sources) = super::expansion_tests::mdtest_sources(
         "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
     );
-    let sources = crate::cli::source_refs(&sources);
+    let sources = crate::source::source_refs(&sources);
     let report = verify_c_sources(&source, &sources)
         .unwrap_err()
         .concise_report();

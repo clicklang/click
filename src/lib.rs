@@ -24,45 +24,19 @@
 // The ordinary configurations still check for dead code and unused imports.
 #![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
-#[cfg(test)]
-use click_kernel::{id_hash, persistent};
 pub use click_kernel::{instrumentation, kernel};
+pub use click_program::{languages, project};
+pub use click_verifier::surface;
 
 pub mod cli;
 pub mod docs;
 pub mod nightly_report;
 
-#[cfg(not(test))]
-use click_program::source;
-#[cfg(not(test))]
-pub use click_program::{languages, project};
-#[cfg(not(test))]
-pub use click_verifier::surface;
-
-// Frontend unit tests invoke Surface, and Surface tests use the CLI fixture
-// loaders. Keep their private helpers in one test harness without introducing
-// reverse package dependencies. Standalone integration tests use the facade.
-#[cfg(test)]
-pub mod languages;
-#[cfg(test)]
-mod program_types;
-#[cfg(test)]
-pub mod project;
-#[cfg(test)]
-mod source;
-#[cfg(test)]
-pub mod surface;
-
-// Integration-style proof fixtures share this crate's cfg(test) build in the
-// fast gate. The standalone integration targets remain available to nightly.
-// Unit tests share their claim helpers (`tests/support/claims.rs`) too.
-#[cfg(test)]
+// Run the API and corpus fixtures against the same libraries as the CLI.
+#[cfg(all(test, feature = "fast-gate"))]
 extern crate self as click;
 #[cfg(all(test, feature = "fast-gate"))]
 mod gate_tests;
-
-#[cfg(test)]
-mod kernel_integration_tests;
 
 #[test]
 fn frontend_bundles_match_the_cli_release() {

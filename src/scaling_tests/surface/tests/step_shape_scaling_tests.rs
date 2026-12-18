@@ -2395,7 +2395,7 @@ fn have_opening_does_not_copy_ambient_compositions() {
                 )
             })
             .collect::<Vec<_>>();
-        let borrowed = crate::cli::source_refs(&sources);
+        let borrowed = crate::source::source_refs(&sources);
         let (result, samples) =
             crate::instrumentation::collect_tactic_work(|| verify_c_sources(&proof, &borrowed));
         result.unwrap_or_else(|error| panic!("{size}: {}", error.report()));
@@ -2442,7 +2442,7 @@ fn explicit_pointer_separation_ignores_ambient_aliases() {
                 )
             })
             .collect::<Vec<_>>();
-        let borrowed = crate::cli::source_refs(&sources);
+        let borrowed = crate::source::source_refs(&sources);
         let (result, samples) =
             crate::instrumentation::collect_tactic_work(|| verify_c_sources(&proof, &borrowed));
         result.unwrap_or_else(|e| panic!("{size}: {}", e.report()));

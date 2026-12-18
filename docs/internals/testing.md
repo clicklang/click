@@ -549,7 +549,7 @@ checked-out revisions, and workflow links are recorded below.
 **Acceptance criterion for the crate split.** The full development gate must
 exit zero on 8 GB of RAM with no swap, starting with an empty Cargo target
 directory. Require both pinned frontends. Run formatting, documentation,
-script regressions, both library test executables, all fast frontend tests,
+script regressions, all four library test executables, all fast frontend tests,
 mdtests and examples with the ordinary filters, budgets and timeouts.
 
 To reproduce on a larger Linux machine, prepare the tools, C++ exporter and
@@ -576,10 +576,11 @@ in `target/`. The peak includes all processes and file cache in the cgroup.
 `scripts/fast-gate-build.sh` detects Linux machines with at most 8 GiB of
 physical RAM or a container limit of at most 8 GiB. Set `CLICK_LOW_MEMORY=1`
 to select the same build explicitly on other hosts. This mode disables
-incremental compilation and uses at most two Cargo jobs. It builds the
-kernel library and Surface test executable first. Nextest reuses those
-artifacts and compiles the kernel test executable separately. The two large
-test compilations cannot overlap. Test execution still uses the available cores.
+incremental compilation and uses at most two Cargo jobs. It builds the facade
+and its dependencies first, with the same program fixtures as the verifier
+tests. Nextest then builds the remaining test executables with one Cargo job
+so their compiler processes cannot overlap. Test execution still uses the
+available cores.
 
 Both the local gate and the CI archive use `opt-level = 1` for the kernel,
 leave Surface at level 0 and disable LTO. The standard-library proof can
@@ -733,24 +734,30 @@ not measure how long a user waits. Record a fresh row only when tools as well
 as Cargo artifacts were absent. A retry of CI still uses a new hosted runner
 and can restore remote caches; it is not equivalent to a local unchanged run.
 
-## Two library test targets in the budgeted gate
+## Test ownership in the workspace
 
-The ordinary `scripts/check.sh` gate builds the workspace with
-`--workspace --lib --features fast-gate`. `click-kernel` runs the kernel and
-shared data-structure tests. `clicklang` builds the `click` library test
-target for Surface, language frontends, cross-layer regressions, and the API
-and proof-fixture harnesses in `src/gate_tests.rs`. The root package's
-dev-dependency enables the kernel's `test-support` feature for fixtures,
-counters and discovery guards that cross the crate boundary. Cargo sets
-`cfg(test)` on the test target itself and compiles dependencies as libraries.
-Kernel-only tests stay under `cfg(test)`.
+Run `cargo test -p click-program --lib` or `cargo test -p click-verifier --lib`
+to exercise one library. Set `RUST_MIN_STACK=8388608` as in the gate. Use
+`scripts/check.sh` for the full development verdict. It selects
+`--workspace --lib --features fast-gate`.
 
-The production workspace has four libraries. The root test harness compiles
-the program and Surface modules together because private frontend tests also
-invoke verification and Surface tests use CLI fixture loaders. This keeps
-test dependencies out of the production graph and preserves test names.
-Cargo also builds `click-program` and `click-verifier` as dependencies. A
-change to either layer can therefore still rebuild the combined test target.
+Each crate owns the tests that need its internals. Place a test that uses
+several layers in the lowest crate that can exercise the whole behavior.
+
+- `click-kernel` tests proof checking, execution and shared data structures.
+- `click-program` tests project loading, compiler imports and lowering.
+- `click-verifier` tests Surface and loading verification inputs. Cross-layer
+  proofs about imported programs live in `src/program_tests/`. Keep tests of
+  the lowered representation itself beside the frontend.
+- `clicklang` tests CLI behavior and the public API, including the corpus
+  harnesses in `src/gate_tests.rs`.
+
+Cargo sets `cfg(test)` only for the crate under test. The program and kernel
+provide `test-support` features for fixtures that need private constructors.
+Enable these through dev-dependencies. For files in the repository, use
+`crate::workspace_root()` from program and verifier tests. Cargo runs the
+tests in each package's own directory.
+
 Use `cargo check --workspace --lib --bins` to check the production facade.
 For a focused check of the linked libraries with the pinned C++ exporter,
 use the same thread stack as the gate.
@@ -770,8 +777,8 @@ on a separate runner.
 `scripts/fast-gate-build.sh` uses the ordinary Rust compiler. Clippy's
 driver changes MIR optimization and compiler checks for lint analysis, so
 its code generation is not used for executable tests. The local script
-saves nextest's binary metadata and runs both executables without another
-Cargo build. CI archives both and partitions the tests by module name.
+saves nextest's binary metadata and runs all four executables without another
+Cargo build. CI archives them and partitions the tests by module name.
 See [memory and disk in cloud sessions](#memory-and-disk-in-cloud-sessions)
 for the low-memory build and its acceptance test.
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::surface::ProgramVerificationSession;
 
 #[test]
 fn charon_array_reference_assignments_preserve_bounded_storage_and_proof_work() {
@@ -24,16 +23,16 @@ fn charon_array_reference_assignments_preserve_bounded_storage_and_proof_work() 
             _ => (1, 0),
         }
     }
-    let export = super::super::charon::decode(
+    let export = decode(
         include_bytes!(
-            "../../../../design/charon-trial/array-values/.click/captures/bounds/bounds.rs.ullbc"
+            "../../design/charon-trial/array-values/.click/captures/bounds/bounds.rs.ullbc"
         ),
         "bounds.rs",
-        include_bytes!("../../../../design/charon-trial/array-values/bounds.rs"),
+        include_bytes!("../../design/charon-trial/array-values/bounds.rs"),
     )
     .unwrap();
     let (functions, _) = lower(&export).unwrap();
-    let prepared = super::super::import::prepared_for_test(export).unwrap();
+    let prepared = prepared_for_test(export).unwrap();
     for family in ["fill", "copy"] {
         let mut samples = Vec::new();
         for tag in ["small", "medium", "million"] {
@@ -71,16 +70,16 @@ fn charon_array_reference_assignments_preserve_bounded_storage_and_proof_work() 
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn charon_external_array_operations_keep_lowering_and_proof_work_bounded() {
-    let export = super::super::charon::decode(
+    let export = decode(
         include_bytes!(
-            "../../../../design/charon-trial/array-values/.click/captures/external/external.rs.ullbc"
+            "../../design/charon-trial/array-values/.click/captures/external/external.rs.ullbc"
         ),
         "external.rs",
-        include_bytes!("../../../../design/charon-trial/array-values/external.rs"),
+        include_bytes!("../../design/charon-trial/array-values/external.rs"),
     )
     .unwrap();
     let (functions, _) = lower(&export).unwrap();
-    let prepared = super::super::import::prepared_for_test(export).unwrap();
+    let prepared = prepared_for_test(export).unwrap();
     fn statements(statement: &ProgramStatement) -> usize {
         match statement {
             ProgramStatement::Seq(sequence) => {

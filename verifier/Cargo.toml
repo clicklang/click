@@ -7,16 +7,22 @@ publish = false
 
 [lib]
 path = "../src/verifier_lib.rs"
-test = false
-doctest = false
 
 [features]
-fast-gate = []
+fast-gate = ["click-kernel/fast-gate", "click-program/fast-gate"]
 
 [dependencies]
 click-kernel.workspace = true
 click-program = { path = "../program" }
+serde.workspace = true
+serde_json.workspace = true
 imbl.workspace = true
 num-bigint.workspace = true
 num-traits.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+click-kernel = { workspace = true, features = ["test-support"] }
+click-program = { path = "../program", features = ["test-support"] }
+charon.workspace = true
+tempfile.workspace = true

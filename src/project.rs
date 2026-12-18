@@ -1240,7 +1240,7 @@ mod tests {
                 }
             }
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = crate::workspace_root();
         let mut locks = Vec::new();
         for directory in ["design", "examples", "integrations", "mdtests", "tests"] {
             visit(&root.join(directory), &mut locks);

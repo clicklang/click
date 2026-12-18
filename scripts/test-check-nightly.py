@@ -172,8 +172,9 @@ printf '%s %s %s %s %s %s\\n' "$CARGO_BUILD_JOBS" "$CARGO_INCREMENTAL" \\
         # normal parallel CI build needs the same optimized kernel either way.
         if low_memory or build.stderr:
             profile = f"{min(2, int(jobs))} 0 0 off 128"
-            first_stage = f"{profile} test -p clicklang --lib --features fast-gate {kernel} --no-run"
+            first_stage = f"{profile} test -p clicklang --lib --features fast-gate --features click-program/test-support {kernel} --no-run"
             assert build.stderr.strip() == first_stage, build.stderr
+            profile = "1 0 0 off 128"
         else:
             profile = f"{jobs} 1 0 off 256"
         assert build.stdout.strip() == f"{profile} nextest {command} {kernel}", build.stdout

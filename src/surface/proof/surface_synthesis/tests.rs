@@ -11597,7 +11597,7 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
     let capture = crate::kernel::BindingName::from(capture);
     let (call, result) = crate::kernel::program_call_value(0, "get", Vec::new());
     let function = ImportedFunction::external(InterfaceType::Int32, "f".into(), Vec::new())
-        .with_prelowered_kernel_function(crate::kernel::program_function(
+        .with_test_body(crate::kernel::program_function(
             ProgramType::Int32,
             "f",
             Vec::new(),
@@ -11689,7 +11689,7 @@ fn floating_call_capture_names_only_the_selected_read() {
         let capture = crate::kernel::BindingName::from(capture);
         let (call, result) = crate::kernel::program_call_value(0, "get", Vec::new());
         let function = ImportedFunction::external(interface, "f".into(), Vec::new())
-            .with_prelowered_kernel_function(crate::kernel::program_function(
+            .with_test_body(crate::kernel::program_function(
                 ty,
                 "f",
                 Vec::new(),
@@ -14004,7 +14004,7 @@ fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
     let _session = crate::kernel::VerificationSession::enter();
     let parameter = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T"));
     let symbolic = |second: (&str, InterfaceType)| {
-        RecordLayout::symbolic(
+        RecordLayout::symbolic_for_test(
             "Cell<T>",
             vec![
                 ("value".into(), parameter, None),
@@ -14583,7 +14583,7 @@ fn symbolic_field_offset_on_allocation_spells_without_temporary_local() {
     use crate::languages::interface::{InterfaceType, RecordLayout};
     let _session = crate::kernel::VerificationSession::enter();
     let parameter = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T"));
-    let node_layout = RecordLayout::symbolic(
+    let node_layout = RecordLayout::symbolic_for_test(
         "Node<T>",
         vec![
             ("value".into(), parameter, None),

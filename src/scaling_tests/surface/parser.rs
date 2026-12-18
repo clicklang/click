@@ -187,9 +187,7 @@ fn embedded_field_identity_uses_only_its_explicit_path() {
                 ));
             }
             bytes = (bytes + unrelated as u32 * 4).div_ceil(8) * 8;
-            let layout =
-                RecordLayout::from_explicit_fields_with_structs(fields, bytes, 8, &layouts)
-                    .unwrap();
+            let layout = RecordLayout::with_structs_for_test(fields, bytes, 8, &layouts).unwrap();
             layouts.insert(name.clone(), layout);
             previous = name;
         }

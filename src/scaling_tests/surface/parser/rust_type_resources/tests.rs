@@ -27,7 +27,7 @@ fn type_resource_work(impls: usize, methods: usize) -> (usize, usize) {
                 4,
             )
             .unwrap()
-            .with_boxed_field(
+            .with_test_boxed_field(
                 "slot",
                 BoxedField {
                     optional: true,

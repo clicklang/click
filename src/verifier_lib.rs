@@ -18,11 +18,19 @@
 // Proof structures are thread-local by construction and share their
 // substructure through `Arc` without ever crossing a thread boundary.
 #![allow(clippy::arc_with_non_send_sync)]
-// Cargo can select every library explicitly with --lib. The unit tests
-// for these modules live in the shared clicklang harness (src/lib.rs).
-#![cfg(not(test))]
+#![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
 use click_kernel::{id_hash, instrumentation, kernel, persistent};
-use click_program::{languages, program_types, source};
+use click_program::{languages, program_types, project, source};
 
+pub mod inputs;
 pub mod surface;
+
+#[cfg(test)]
+extern crate self as click;
+#[cfg(test)]
+use click_program::workspace_root;
+#[cfg(test)]
+mod kernel_integration_tests;
+#[cfg(test)]
+mod program_tests;

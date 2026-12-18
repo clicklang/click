@@ -42,9 +42,17 @@ fn proof_and_program_languages_have_distinct_source_roots() {
         "Surface Click and program languages must not return to one flat `lang` namespace"
     );
     let library = fs::read_to_string(source_root.join("lib.rs")).expect("read library root");
-    assert!(library.contains("pub mod surface;"));
-    assert!(library.contains("pub mod languages;"));
-    assert!(!library.contains("pub mod lang;"));
+    let program =
+        fs::read_to_string(source_root.join("program_lib.rs")).expect("read program root");
+    let verifier =
+        fs::read_to_string(source_root.join("verifier_lib.rs")).expect("read verifier root");
+    assert!(program.contains("pub mod languages;"));
+    assert!(verifier.contains("pub mod surface;"));
+    assert!(library.contains("pub use click_program::{languages, project};"));
+    assert!(library.contains("pub use click_verifier::surface;"));
+    for module in ["lang", "languages", "surface"] {
+        assert!(!library.contains(&format!("mod {module};")));
+    }
 }
 
 #[test]

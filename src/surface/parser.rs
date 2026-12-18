@@ -21376,7 +21376,7 @@ mod preserve_syntax_tests {
 
     #[test]
     fn whole_hidden_resource_calls_require_one_instance() {
-        let fixture = crate::cli::parse_mdtest(
+        let fixture = crate::inputs::parse_mdtest(
             std::path::Path::new("nested_resource_selector_requires_one_instance.md"),
             include_str!("../../mdtests/nested_resource_selector_requires_one_instance.md"),
         )
@@ -21691,7 +21691,7 @@ mod layout_query_syntax_tests {
     #[test]
     fn generic_member_offset_round_trips_through_the_selected_layout() {
         let name = "ExpansionNode<T>";
-        let layout = RecordLayout::symbolic(
+        let layout = RecordLayout::symbolic_for_test(
             name,
             vec![
                 (

@@ -18,9 +18,7 @@
 // Proof structures are thread-local by construction and share their
 // substructure through `Arc` without ever crossing a thread boundary.
 #![allow(clippy::arc_with_non_send_sync)]
-// Cargo can select every library explicitly with --lib. The unit tests
-// for these modules live in the shared clicklang harness (src/lib.rs).
-#![cfg(not(test))]
+#![cfg_attr(all(test, feature = "fast-gate"), allow(dead_code, unused_imports))]
 
 use click_kernel::{instrumentation, kernel};
 
@@ -31,3 +29,11 @@ pub mod source;
 
 /// The release whose frontend bundles and Rust locks this library reads.
 pub const CLICK_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Repository fixtures are shared by the program and verifier test targets.
+#[cfg(any(test, feature = "test-support"))]
+pub fn workspace_root() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+}

@@ -180,13 +180,13 @@ fn authority_conditional_release_expansion_roundtrips_every_smart_site() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
 fn authority_borrowed_member_handoff_expands_every_smart_site() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("shared_heap_detach_old_resource_handoff.md"),
         include_str!("../../../mdtests/shared_heap_detach_old_resource_handoff.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let c = crate::cli::source_refs(&fixture.c_sources);
+    let c = crate::source::source_refs(&fixture.c_sources);
     let project = ClickProject::new(
         "handoff.click",
         [ClickModuleSource::new("handoff.click", source, [])],
@@ -267,13 +267,13 @@ void release_one(struct child* obj) {{
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 14s in the parallel gate"]
 fn authority_nonterminal_detach_keeps_folded_named_output_once() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("shared_heap_two_parent_caller.md"),
         include_str!("../../../mdtests/shared_heap_two_parent_caller.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let c = crate::cli::source_refs(&fixture.c_sources);
+    let c = crate::source::source_refs(&fixture.c_sources);
     let project_for = |source: &str| {
         ClickProject::new(
             "nonterminal.click",

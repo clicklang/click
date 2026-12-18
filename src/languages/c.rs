@@ -14,6 +14,8 @@ pub mod target;
 pub mod thread_runtime;
 pub mod variadic;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod linux_rbtree_fixture;
 #[cfg(test)]
 mod linux_rbtree_tests;
 #[cfg(test)]
