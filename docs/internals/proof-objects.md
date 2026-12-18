@@ -468,6 +468,17 @@ steps and cannot resume the enclosing continuation. The outcome checker
 supplies the coverage proof for each fork, including any deferred facts
 needed in their original scopes. Trailing steps stay with the current goal.
 
+During final contract checking the sequence stack identifies the written
+continuation of each nested `if`, `cases`, or `match`. A lexical `with`
+inherits the surrounding suffix. Its restoration alone does not count as
+a written continuation. A nested arm starts its own sequence.
+
+For each reached split with a continuation, at least one arm must reach
+it. A finishing or refuted arm cannot do so. A checked join can supply
+that evidence even when a private path visits the split first. Record
+reachability by source occurrence so an outer sibling cannot make an
+inner continuation reachable.
+
 For each binary split the kernel partition already contains the facts
 for both arms. The outcome checker retains that partition by source
 occurrence. The return interpreter can enter its arms directly when the
