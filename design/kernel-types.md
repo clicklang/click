@@ -308,6 +308,21 @@ operand would leave a valid expression. Sequence nodes remain a shared
 tree. `Term::value_type` exposes their type as `KernelType::Sequence`.
 Execution states and raw words stay in their proof-specific syntax.
 
+Surface prepares each concrete pure function's signature while indexing
+its declaration. The three kinds of value call share that declaration
+through elaboration and lowering. The source retains the declared pointer
+classes and the kernel signature supplies the parameter and result types.
+A formation error is reported at the call that selects it. A generic call
+first infers its type arguments, then projects the selected instance.
+Higher-order and proposition-valued functions specialize their bodies.
+A theorem's abstract callbacks live only in its local environment.
+
+A written constructor follows the same rule. Elaboration selects its
+resolved datatype and reads the variant's fields directly from that
+declaration. Lowering retains this selection. Changing the length of a
+datatype or function name has no effect on the work of binding the
+prepared operands.
+
 A callee that returns a pointer needs bounds, provenance and access
 metadata. The evaluator obtains these from its existing pointer producer
 after checking the arguments. A signature alone cannot establish a memory
@@ -361,6 +376,9 @@ that still has a distinct meaning.
 6. **Typed expressions.** Constructors and rewrites use the formation rules
    above. [Call scaling](../src/scaling_tests/kernel/types/function.rs)
    distinguishes a wide argument list from deep shared operands.
+   [Surface binding](../src/scaling_tests/surface/lowering/annotations/tests.rs)
+   checks that binding a prepared call visits each operand without
+   rebuilding the signature.
 7. **Retirement.** Removed the temporary shape projection, duplicate signed
    sorts, parallel pointer sorts, independent argument type switch,
    repeated array element descriptor, Surface's per-lowerer datatype cache

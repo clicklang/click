@@ -21,13 +21,19 @@ pub(super) fn has_function_parameters(definition: &ClickFunctionDefinition) -> b
         .any(|parameter| matches!(parameter.click_type(), ClickType::Function { .. }))
 }
 
+/// Calls that require lexical substitution cannot be bound as ordinary
+/// value arguments to a kernel signature.
+pub(super) fn requires_specialization(definition: &ClickFunctionDefinition) -> bool {
+    has_function_parameters(definition) || definition.return_type() == &ClickType::Proposition
+}
+
 /// Specialize one selected declaration into typed lexical argument bindings.
 /// All captures and simultaneous argument binding use ordinary beta elaboration.
 pub(super) fn specialize_call(
     definition: &ClickFunctionDefinition,
     arguments: &[SyntaxTerm],
 ) -> Result<Option<SyntaxTerm>, String> {
-    if !has_function_parameters(definition) && definition.return_type() != &ClickType::Proposition {
+    if !requires_specialization(definition) {
         return Ok(None);
     }
     for (parameter, argument) in definition.parameters().iter().zip(arguments) {
@@ -144,29 +150,30 @@ pub(super) fn abstract_theorem_callbacks(
         } else {
             (call, *result.clone())
         };
+        let definition = ClickFunctionDefinition {
+            name,
+            type_parameters: vec![],
+            parameters: parameters
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| FunctionParameter {
+                    name: format!("arg{i}"),
+                    click_type: ty.clone(),
+                    struct_name: None,
+                    function_pointer_signature: None,
+                    constant: false,
+                    pointee_constant: false,
+                    reference: false,
+                })
+                .collect(),
+            return_type,
+            return_object_class: None,
+            decreases: None,
+            body: None,
+        };
         functions.theorem_callbacks.insert(
-            name.clone(),
-            ClickFunctionDefinition {
-                name,
-                type_parameters: vec![],
-                parameters: parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(i, ty)| FunctionParameter {
-                        name: format!("arg{i}"),
-                        click_type: ty.clone(),
-                        struct_name: None,
-                        function_pointer_signature: None,
-                        constant: false,
-                        pointee_constant: false,
-                        reference: false,
-                    })
-                    .collect(),
-                return_type,
-                return_object_class: None,
-                decreases: None,
-                body: None,
-            },
+            definition.name().to_owned(),
+            super::FunctionEntry::new(definition, &functions.datatypes),
         );
         bindings.insert(
             parameter.name().to_owned(),

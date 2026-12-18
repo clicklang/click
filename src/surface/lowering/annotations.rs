@@ -843,7 +843,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
     spec_definitions: SpecDefinitions<'_>,
     struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) {
-    for definition in spec_definitions.functions.definitions.values() {
+    for definition in spec_definitions.functions.global_definitions() {
         if !definition.type_parameters().is_empty()
             || definition.return_type() != &ClickType::Integer
         {
@@ -7071,40 +7071,12 @@ impl AnnotationLowerer<'_> {
     /// A scalar pointer argument keeps the declaration's object class.
     pub(super) fn lower_click_function_call(
         &mut self,
-        definition: &ClickFunctionDefinition,
+        selected: &SurfaceFunction,
         arguments: &[crate::surface::SurfaceArgument],
         environment: &SpecElaborationContext,
     ) -> Result<crate::kernel::SpecPureCall, String> {
-        use crate::kernel::{KernelType as K, PureFunctionSignature};
-        let value_type = |ty: &ClickType| -> Result<K, String> {
-            match ty {
-                ClickType::Integer => Ok(K::Integer),
-                ClickType::Algebraic(app) => Ok(K::Algebraic(self.resolve_algebraic_type(app)?)),
-                _ => ty
-                    .interface_type()
-                    .map(|t| K::Program(t.to_kernel_type()))
-                    .ok_or_else(|| {
-                        format!(
-                            "unresolved value type in pure function `{}`",
-                            definition.name()
-                        )
-                    }),
-            }
-        };
-        let parameters = definition
-            .parameters()
-            .iter()
-            .map(|p| {
-                let ty = p.click_type();
-                if let Some(element) = ty.interface_type().and_then(click_array_element_type) {
-                    return Ok(K::ArrayRef(element));
-                }
-                value_type(ty)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let result = value_type(definition.return_type())?;
-        let function =
-            PureFunctionSignature::new(definition.name().to_owned(), parameters, result)?;
+        let definition = &selected.source;
+        let function = selected.signature.clone()?;
         function.bind_arguments(arguments.iter().enumerate().map(|(index, argument)| {
             let parameter = &definition.parameters()[index];
             match argument {
@@ -8843,16 +8815,61 @@ fn click_type_to_algebraic_value_type(
     }
 }
 
+/// Project a closed source declaration once, independently of any call's
+/// arguments, path state or proof facts.
+pub(in crate::surface) fn click_function_signature(
+    definition: &ClickFunctionDefinition,
+    datatypes: &Result<crate::kernel::DatatypeDeclarations, String>,
+) -> Result<crate::kernel::PureFunctionSignature, String> {
+    use crate::kernel::{KernelType as K, PureFunctionSignature};
+    let value_type = |ty: &ClickType| -> Result<K, String> {
+        match ty {
+            ClickType::Integer => Ok(K::Integer),
+            ClickType::Algebraic(app) => Ok(K::Algebraic(declared_algebraic_type(datatypes, app)?)),
+            _ => ty
+                .interface_type()
+                .map(|t| K::Program(t.to_kernel_type()))
+                .ok_or_else(|| {
+                    format!(
+                        "unresolved value type in pure function `{}`",
+                        definition.name()
+                    )
+                }),
+        }
+    };
+    let parameters = definition
+        .parameters()
+        .iter()
+        .map(|p| {
+            let ty = p.click_type();
+            if let Some(element) = ty.interface_type().and_then(click_array_element_type) {
+                return Ok(K::ArrayRef(element));
+            }
+            value_type(ty)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let result = value_type(definition.return_type())?;
+    PureFunctionSignature::new(definition.name().to_owned(), parameters, result)
+}
+
 pub(in crate::surface) fn algebraic_kernel_type(
     environment: &ClickFunctionEnvironment,
+    application: &AlgebraicTypeApplication,
+) -> Result<AlgebraicType, String> {
+    declared_algebraic_type(&environment.datatypes, application)
+}
+
+fn declared_algebraic_type(
+    datatypes: &Result<crate::kernel::DatatypeDeclarations, String>,
     application: &AlgebraicTypeApplication,
 ) -> Result<AlgebraicType, String> {
     if application.rigid {
         return Ok(AlgebraicType::parameter(application.name.clone()));
     }
     let arguments = algebraic_kernel_type_arguments(application)?;
-    environment
-        .datatypes()?
+    datatypes
+        .as_ref()
+        .map_err(Clone::clone)?
         .instantiate(&application.name, &arguments)
 }
 

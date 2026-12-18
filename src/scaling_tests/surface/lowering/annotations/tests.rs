@@ -373,3 +373,78 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
         assert!(pair[1] <= pair[0] + 16, "{samples:?}");
     }
 }
+
+#[test]
+fn lowering_prepared_calls_and_constructors_reuses_the_selected_declaration() {
+    use crate::instrumentation::measure_deterministic_work;
+    let state = ExecutionState::new();
+    let retained = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let mut samples = Vec::new();
+    for width in [16, 64, 256] {
+        let name = "f".repeat(width);
+        let model = "M".repeat(width);
+        let source =
+            format!("spec enum {model} {{ Done, }} function {name}(x: Integer) -> Integer {{ x }}");
+        let file = parser::parse_file_items(&source).unwrap();
+        let functions = ClickFunctionEnvironment::with_algebraic_types(
+            file.click_function_definitions(),
+            file.algebraic_type_definitions(),
+        );
+        let (mut lowerer, context) = fixed_state_elaboration(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &state,
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &retained,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+            BTreeMap::new(),
+        );
+        let term = SyntaxTerm::Call {
+            name,
+            arguments: vec![SyntaxTerm::IntegerLiteral("1".into())],
+        };
+        let SurfaceTerm::Apply {
+            definition,
+            arguments,
+        } = lowerer
+            .elaborator()
+            .integer_surface_term(term, &TypingEnvironment::of(&context))
+        else {
+            panic!("expected a plain Integer application")
+        };
+        let mut bind = |calls| {
+            let (_, work) = measure_deterministic_work(|| {
+                for _ in 0..calls {
+                    let call = lowerer
+                        .lower_click_function_call(&definition, &arguments, &context)
+                        .unwrap();
+                    assert_eq!(call.arguments().len(), 1);
+                }
+            });
+            work
+        };
+        let once = bind(1);
+        assert!(once > 0);
+        assert_eq!(bind(width), width * once);
+        let done = SyntaxTerm::AlgebraicConstructor {
+            algebraic_type: AlgebraicTypeApplication::concrete(&model),
+            variant: "Done".into(),
+            arguments: vec![],
+        };
+        let selected = lowerer
+            .elaborator()
+            .algebraic_surface_term(done, &TypingEnvironment::of(&context));
+        let (lowered, constructor) = measure_deterministic_work(|| {
+            lowerer
+                .lower_surface_algebraic(&selected, &context)
+                .unwrap()
+        });
+        assert_eq!(lowered.algebraic_type.name(), model);
+        samples.push((once, constructor));
+    }
+    crate::instrumentation::assert_constant_work(&samples);
+}

@@ -41,6 +41,8 @@ An unrecognized arithmetic or algebraic type must never become a pointer.
 For expressions, use the checked constructors in
 `src/kernel/primitives/kernel_term/`. For example, `KernelTerm::conditional`
 derives its result from the arms and checks both before reduction.
+Surface shares the selected declaration and its kernel signature across
+concrete calls. Project a generic signature after type inference.
 `PureFunctionSignature::bind_arguments` checks arity before lowering
 operands. The evaluator checks the type of a scoped local when it selects
 its producer. A synthetic arithmetic key carries no declared result.

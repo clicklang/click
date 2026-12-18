@@ -821,3 +821,83 @@ fn an_exact_read_marks_only_its_outermost_read() {
         "{refused}"
     );
 }
+
+#[test]
+fn a_value_call_shares_its_concrete_declaration_and_selects_each_generic_instance() {
+    use crate::kernel::KernelType;
+    let file = parser::parse_file_items(
+        "function identity(x: int32) -> int32 { x } function id<T>(x: T) -> T { x }",
+    )
+    .unwrap();
+    let functions = ClickFunctionEnvironment::new(file.click_function_definitions());
+    let predicates = PredicateEnvironment::new(&[]);
+    let function = syntax::parse_function("int32 f(int32 x, uint64 y) { return x; }").unwrap();
+    let elaborator =
+        Elaborator::of_function(&function, SpecDefinitions::new(&predicates, &functions));
+    let context = SpecElaborationContext::default();
+    let typing =
+        function
+            .parameters()
+            .iter()
+            .fold(TypingEnvironment::of(&context), |scope, parameter| {
+                scope.with_declared(
+                    parameter.name(),
+                    ClickType::Program(parameter.interface_type()),
+                )
+            });
+    let select = |name: &str, argument: &str| {
+        let call = SyntaxTerm::Call {
+            name: name.into(),
+            arguments: vec![SyntaxTerm::Binding(argument.into())],
+        };
+        let selected = elaborator.native_surface_term(call, &typing);
+        let SurfaceTerm::NativeApply { definition, .. } = selected else {
+            panic!("expected a native application of {name}({argument}), got {selected:?}")
+        };
+        definition
+    };
+    let concrete = select("identity", "x");
+    assert!(Arc::ptr_eq(&concrete, &select("identity", "x")));
+    let signed = select("id", "x");
+    let unsigned = select("id", "y");
+    for (declaration, ty) in [
+        (concrete, ProgramType::Int32),
+        (signed, ProgramType::Int32),
+        (unsigned, ProgramType::UInt64),
+    ] {
+        let signature = declaration.signature.as_ref().unwrap();
+        assert_eq!(signature.parameters(), &[KernelType::Program(ty)]);
+        assert_eq!(signature.result(), &KernelType::Program(ty));
+    }
+}
+
+#[test]
+fn a_theorem_callback_has_a_signature_local_to_its_scope() {
+    let globals = ClickFunctionEnvironment::new(&[]);
+    let select = |ty: &str| {
+        let source = format!(
+            "theorem check(f: fn({ty}) -> {ty}, x: {ty}) {{ ensures f(x) == f(x) by close(); }}"
+        );
+        let file = parser::parse_file_items(&source).unwrap();
+        let mut local = globals.clone();
+        lambdas::abstract_theorem_callbacks(&file.theorem_definitions()[0], &mut local).unwrap();
+        let (name, entry) = local.theorem_callbacks.first_key_value().unwrap();
+        assert!(globals.entry(name).is_none());
+        let FunctionEntry::Value(callback) = entry else {
+            panic!("expected a concrete theorem callback")
+        };
+        callback.signature.clone().unwrap()
+    };
+    let a = select("int32");
+    let b = select("uint64");
+    assert_eq!(a.name(), b.name());
+    assert_ne!(a, b);
+    assert_eq!(
+        a.result(),
+        &crate::kernel::KernelType::Program(ProgramType::Int32)
+    );
+    assert_eq!(
+        b.result(),
+        &crate::kernel::KernelType::Program(ProgramType::UInt64)
+    );
+}
