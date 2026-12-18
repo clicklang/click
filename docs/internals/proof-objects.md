@@ -477,6 +477,12 @@ the outcome checker at its own source position. The next goal-directed
 step can resume work on the interface. A nested private exit reuses the
 evidence already checked for its shared prefix.
 
+A split checked locally inside a returned `with` block uses the same arm
+interpreter. Its operations contribute one inline certificate, including
+any proof of an `ensuring` fact before or after a resource operation.
+Only continuing arms check resource restoration and contribute facts to
+the join. The enclosing scope still checks its own restoration on exit.
+
 On a single returned outcome, `if`, `cases` and `match` share one proof state
 up to each fork. The branching interpreter checks the operations in source order,
 including local bindings and resource exchanges. A nested `finish()`
