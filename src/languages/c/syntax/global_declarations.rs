@@ -672,13 +672,7 @@ impl Parser {
                     inner_shape.len()
                 )));
             }
-            self.parse_sparse_array_initializer_level(
-                name,
-                inner_shape,
-                0,
-                &mut values,
-                &mut next,
-            )?;
+            self.parse_sparse_array_initializer_level(name, inner_shape, &mut values, &mut next)?;
             outer_length = outer_length.checked_add(1).ok_or_else(|| {
                 self.error_here(format!(
                     "inferred file-scope multidimensional array `{name}` has too many initializer rows"
@@ -778,7 +772,7 @@ impl Parser {
         } else {
             let mut values = Vec::new();
             let mut next = 0u32;
-            self.parse_sparse_array_initializer_level(name, shape, 0, &mut values, &mut next)?;
+            self.parse_sparse_array_initializer_level(name, shape, &mut values, &mut next)?;
             self.normalized_array_initializer(element_type, length, values)
         }
     }
@@ -829,9 +823,6 @@ impl Parser {
                     self.position += 1;
                     let index = self.parse_scalar_array_designator(name, length, context)?;
                     self.expect(Token::Equal)?;
-                    next_element_index = index
-                        .checked_add(1)
-                        .expect("validated scalar array designator index");
                     index
                 } else {
                     if next_element_index >= length {
@@ -839,12 +830,11 @@ impl Parser {
                             "too many initializers for {context} `{name}[{length}]`"
                         )));
                     }
-                    let index = next_element_index;
-                    next_element_index = next_element_index
-                        .checked_add(1)
-                        .expect("validated scalar array initializer index");
-                    index
+                    next_element_index
                 };
+                next_element_index = element_index
+                    .checked_add(1)
+                    .expect("validated scalar array initializer index");
                 if values.contains_key(&element_index) {
                     return Err(self.error_here(format!(
                         "duplicate designator for {context} `{name}[{element_index}]`"

@@ -358,7 +358,6 @@ impl Parser {
         tag: String,
         mut storage: RecordLayout,
         bit_fields: Vec<(String, Slice)>,
-        qualified_scalar: bool,
     ) -> Result<(), CSyntaxError> {
         let mut members: Vec<(u32, NonZeroU8)> = Vec::new();
         for (offset, bits) in bit_fields.iter().flat_map(|(_, field)| field.byte_masks()) {
@@ -374,14 +373,13 @@ impl Parser {
             .into_iter()
             .map(|(name, field)| (name, Member::Bits(field)))
             .collect();
-        let supports_local_objects = !qualified_scalar
-            && storage.fields.values().all(|field| {
-                field.interface_type.is_c_arithmetic()
-                    && field.enum_name.is_none()
-                    && field.struct_name.is_none()
-                    && field.union_name.is_none()
-                    && !field.long_double
-            });
+        let supports_local_objects = storage.fields.values().all(|field| {
+            field.interface_type.is_c_arithmetic()
+                && field.enum_name.is_none()
+                && field.struct_name.is_none()
+                && field.union_name.is_none()
+                && !field.long_double
+        });
         for (name, field) in &storage.fields {
             ordered.push((
                 name.clone(),
@@ -873,6 +871,27 @@ mod tests {
             let error = super::super::parse_functions(&source)
                 .expect_err("a fixed bit-field alias cannot change target or write through const");
             assert!(error.message().contains(diagnostic), "{}", error.message());
+        }
+    }
+
+    #[test]
+    fn local_bit_field_objects_reject_qualified_scalar_members() {
+        for (qualifier, diagnostic) in [
+            (
+                "const",
+                "const-qualified struct or union fields are not supported in this slice",
+            ),
+            (
+                "volatile",
+                "the small volatile model does not support volatile struct or union fields",
+            ),
+        ] {
+            let source = format!(
+                "struct flags {{ unsigned int ready : 1; {qualifier} int value; }}; int g(void) {{ struct flags f = {{1, 2}}; return f.ready; }}"
+            );
+            let error =
+                super::super::parse_functions(&source).expect_err("qualified scalar member");
+            assert_eq!(error.message(), diagnostic);
         }
     }
 

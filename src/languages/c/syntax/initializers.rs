@@ -101,15 +101,12 @@ impl Parser {
         let element_type = interface_type
             .pointee_type()
             .expect("array has an element type");
-        let dimensions = array_shape
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| vec![length]);
+        let dimensions = array_shape.unwrap_or(std::slice::from_ref(&length));
         let mut written = Vec::new();
         let mut next = 0u32;
         self.parse_sparse_array_initializer_level(
             name.source_name(),
-            &dimensions,
-            0,
+            dimensions,
             &mut written,
             &mut next,
         )?;
@@ -204,30 +201,15 @@ impl Parser {
             .filter(|_| stores_do_not_read_the_object(name, &written_stores))
             {
                 let stores = zero_fill.without_its_own_stores(name, written_stores);
-                return (
-                    Some(zero_fill),
-                    balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-                );
+                return (Some(zero_fill), statement_sequence(stores));
             }
         }
 
-        let mut values = Vec::with_capacity(length as usize);
-        for (index, value) in written {
-            values.resize(index as usize, zero.clone());
-            values.push(value);
-        }
-        let mut stores = Vec::with_capacity(length as usize);
-        for index in 0..length {
-            let value = values
-                .get(index as usize)
-                .cloned()
-                .unwrap_or_else(|| zero.clone());
-            stores.push(store(index, value));
-        }
-        (
-            None,
-            balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-        )
+        let stores = (0u32..)
+            .zip(dense_array_values(written, length, zero))
+            .map(|(index, value)| store(index, value))
+            .collect();
+        (None, statement_sequence(stores))
     }
 
     /// The stores of an automatic struct array's initializer, zero-filled by
@@ -279,10 +261,7 @@ impl Parser {
             )?;
             if stores_do_not_read_the_object(name, &stores) {
                 let stores = zero_fill.without_its_own_stores(name, stores);
-                return Ok((
-                    Some(zero_fill),
-                    balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-                ));
+                return Ok((Some(zero_fill), statement_sequence(stores)));
             }
             // An initializer that reads the array keeps every store in
             // element order: parse it again with the omitted elements' zeros.
@@ -297,37 +276,25 @@ impl Parser {
             element_width,
             true,
         )?;
-        Ok((
-            None,
-            balanced_statement_sequence(stores).unwrap_or(CStatement::Skip),
-        ))
+        Ok((None, statement_sequence(stores)))
     }
 
-    /// One brace level of a nested array initializer, appended to `values`
-    /// with every element it leaves out as `zero`.
-    pub(super) fn parse_array_initializer_level(
+    fn parse_scalar_array_field(
         &mut self,
         name: &str,
         dimensions: &[u32],
-        depth: usize,
-        values: &mut Vec<CExpression>,
-        zero: &CExpression,
-    ) -> Result<(), CSyntaxError> {
-        let mut next = u32::try_from(values.len()).expect("validated array initializer length");
+        element_type: InterfaceType,
+    ) -> Result<impl Iterator<Item = (u32, CExpression)> + use<>, CSyntaxError> {
+        let mut next = 0;
         let mut written = Vec::new();
-        self.parse_sparse_array_initializer_level(
-            name,
-            dimensions,
-            depth,
-            &mut written,
-            &mut next,
-        )?;
-        for (index, value) in written {
-            values.resize(index as usize, zero.clone());
-            values.push(value);
-        }
-        values.resize(next as usize, zero.clone());
-        Ok(())
+        self.parse_sparse_array_initializer_level(name, dimensions, &mut written, &mut next)?;
+        let values = dense_array_values(written, next, zero_initializer(element_type));
+        Ok((0u32..).zip(values).map(move |(index, value)| {
+            (
+                field_element_offset(index, element_type.abi_size_bytes()),
+                value,
+            )
+        }))
     }
 
     /// One brace level of a nested array initializer whose first element is
@@ -339,14 +306,13 @@ impl Parser {
         &mut self,
         name: &str,
         dimensions: &[u32],
-        depth: usize,
         values: &mut Vec<(u32, CExpression)>,
         next: &mut u32,
     ) -> Result<(), CSyntaxError> {
         self.parse_array_initializer_elements(
             name,
-            Some(dimensions[depth]),
-            &dimensions[depth + 1..],
+            Some(dimensions[0]),
+            &dimensions[1..],
             values,
             next,
         )?;
@@ -464,9 +430,6 @@ impl Parser {
                     self.position += 1;
                     let index = self.parse_aggregate_array_designator(object_name, length)?;
                     self.expect(Token::Equal)?;
-                    next_element_index = index
-                        .checked_add(1)
-                        .expect("validated aggregate array designator index");
                     index
                 } else {
                     if self.peek() == Some(&Token::Dot) {
@@ -474,12 +437,11 @@ impl Parser {
                             "aggregate array initializers support only array index designators",
                         ));
                     }
-                    let index = next_element_index;
-                    next_element_index = next_element_index.checked_add(1).ok_or_else(|| {
-                        self.error_here("aggregate array initializer length overflows")
-                    })?;
-                    index
+                    next_element_index
                 };
+                next_element_index = element_index.checked_add(1).ok_or_else(|| {
+                    self.error_here("aggregate array initializer length overflows")
+                })?;
                 if length.is_some_and(|length| element_index >= length) {
                     return Err(self.error_here(format!(
                         "too many initializers for aggregate array `{object_name}`"
@@ -590,9 +552,6 @@ impl Parser {
                             "unknown field `{field_name}` in `struct {struct_name}` initializer"
                         )));
                     };
-                    next_field_index = index
-                        .checked_add(1)
-                        .expect("validated aggregate field index");
                     index
                 } else {
                     if self.peek() == Some(&Token::LBracket) {
@@ -600,12 +559,11 @@ impl Parser {
                             "struct aggregate initializers support only field designators",
                         ));
                     }
-                    let index = next_field_index;
-                    next_field_index = next_field_index
-                        .checked_add(1)
-                        .expect("validated aggregate field index");
-                    index
+                    next_field_index
                 };
+                next_field_index = field_index
+                    .checked_add(1)
+                    .expect("validated aggregate field index");
                 let Some((_, field)) = fields.get(field_index) else {
                     return Err(self
                         .error_here(format!("too many initializers for `struct {struct_name}`")));
@@ -655,29 +613,17 @@ impl Parser {
                 );
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
-                let zero = zero_initializer(element_type);
-                let mut values = Vec::new();
-                self.parse_array_initializer_level(
-                    "aggregate field",
-                    dimensions,
-                    0,
-                    &mut values,
-                    &zero,
-                )?;
-                let mut initializers = Vec::with_capacity(values.len());
-                for (index, value) in values.into_iter().enumerate() {
-                    validate_aggregate_initializer(self, element_type, &value)?;
-                    let offset = field_offset
-                        .checked_add(
-                            u32::try_from(index)
-                                .expect("validated aggregate initializer index")
-                                .checked_mul(element_type.abi_size_bytes())
-                                .expect("validated aggregate initializer offset"),
-                        )
-                        .expect("validated aggregate initializer offset");
-                    initializers.push(CAggregateInitializer::new(offset, element_type, value));
-                }
-                return Ok(initializers);
+                let values =
+                    self.parse_scalar_array_field("aggregate field", dimensions, element_type)?;
+                return values
+                    .map(|(offset, value)| {
+                        validate_aggregate_initializer(self, element_type, &value)?;
+                        let offset = field_offset
+                            .checked_add(offset)
+                            .expect("validated aggregate initializer offset");
+                        Ok(CAggregateInitializer::new(offset, element_type, value))
+                    })
+                    .collect();
             }
             FieldShape::Scalar => {}
         }
@@ -803,7 +749,7 @@ impl Parser {
     ) -> Result<CStatement, CSyntaxError> {
         let stores = self
             .parse_struct_initializer_level(CExpression::Variable(target.clone()), struct_name)?;
-        Ok(balanced_statement_sequence(stores).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(stores))
     }
 
     pub(super) fn parse_struct_initializer_level(
@@ -958,32 +904,16 @@ impl Parser {
                 return self.parse_struct_initializer_level(field_pointer, struct_name);
             }
             FieldShape::ScalarArray(element_type, dimensions) => {
-                let mut values = Vec::new();
-                let zero = zero_initializer(element_type);
-                self.parse_array_initializer_level(
-                    "struct field",
-                    dimensions,
-                    0,
-                    &mut values,
-                    &zero,
-                )?;
+                let values =
+                    self.parse_scalar_array_field("struct field", dimensions, element_type)?;
                 return Ok(values
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, value)| CStatement::Store {
-                        pointer: offset_field_pointer(
-                            field_pointer.clone(),
-                            u32::try_from(index)
-                                .expect("validated struct array initializer index")
-                                .checked_mul(element_type.abi_size_bytes())
-                                .expect("validated struct array initializer offset"),
-                        ),
-                        value,
-                        value_type: Some(element_type),
-                        lvalue_class: None,
-                        volatile: false,
-                        pointee_constant: false,
-                        site: CSite::NONE,
+                    .map(|(offset, value)| {
+                        field_store(
+                            offset_field_pointer(field_pointer.clone(), offset),
+                            element_type,
+                            false,
+                            value,
+                        )
                     })
                     .collect());
             }
@@ -995,15 +925,12 @@ impl Parser {
             field.pointee_constant,
             &mut value,
         )?;
-        Ok(vec![CStatement::Store {
-            pointer: field_pointer,
+        Ok(vec![field_store(
+            field_pointer,
+            field.interface_type,
+            field.pointee_constant,
             value,
-            value_type: Some(field.interface_type),
-            lvalue_class: None,
-            volatile: false,
-            pointee_constant: field.pointee_constant,
-            site: CSite::NONE,
-        }])
+        )])
     }
 
     /// The stores of one brace level of a struct array's initializer: the
@@ -1032,17 +959,13 @@ impl Parser {
                     let index =
                         self.parse_local_struct_array_designator(struct_name, depth, child_count)?;
                     self.expect(Token::Equal)?;
-                    next_child_index = index
-                        .checked_add(1)
-                        .expect("validated local struct array designator index");
                     index
                 } else {
-                    let index = next_child_index;
-                    next_child_index = next_child_index
-                        .checked_add(1)
-                        .expect("validated local struct array initializer index");
-                    index
+                    next_child_index
                 };
+                next_child_index = child_index
+                    .checked_add(1)
+                    .expect("validated local struct array initializer index");
                 if child_index >= child_count {
                     return Err(
                         self.error_here("too many initializers for an embedded struct array")
@@ -1166,33 +1089,27 @@ impl Parser {
             FieldShape::ScalarArray(element_type, dimensions) => {
                 let element_count = dimensions.iter().product::<u32>();
                 return (0..element_count)
-                    .map(|index| CStatement::Store {
-                        pointer: offset_field_pointer(
-                            field_pointer.clone(),
-                            index
-                                .checked_mul(element_type.abi_size_bytes())
-                                .expect("validated struct array initializer offset"),
-                        ),
-                        value: zero_initializer_value(element_type),
-                        value_type: Some(element_type),
-                        lvalue_class: None,
-                        volatile: false,
-                        pointee_constant: false,
-                        site: CSite::NONE,
+                    .map(|index| {
+                        field_store(
+                            offset_field_pointer(
+                                field_pointer.clone(),
+                                field_element_offset(index, element_type.abi_size_bytes()),
+                            ),
+                            element_type,
+                            false,
+                            zero_initializer_value(element_type),
+                        )
                     })
                     .collect();
             }
             FieldShape::Scalar => {}
         }
-        vec![CStatement::Store {
-            pointer: field_pointer,
-            value: zero_initializer_value(field.interface_type),
-            value_type: Some(field.interface_type),
-            lvalue_class: None,
-            volatile: false,
-            pointee_constant: field.pointee_constant,
-            site: CSite::NONE,
-        }]
+        vec![field_store(
+            field_pointer,
+            field.interface_type,
+            field.pointee_constant,
+            zero_initializer_value(field.interface_type),
+        )]
     }
 
     fn zero_embedded_struct_array_initializer_level(
@@ -1205,38 +1122,61 @@ impl Parser {
         initialized_children: &BTreeSet<u32>,
         stores: &mut Vec<CStatement>,
     ) {
-        let child_count = dimensions[0];
-        for child_index in 0..child_count {
-            if initialized_children.contains(&child_index) {
+        // Each omitted child covers a contiguous run of row-major elements.
+        let width = array_shape_element_count(&dimensions[1..]).expect("validated child width");
+        for child in 0..dimensions[0] {
+            if initialized_children.contains(&child) {
                 continue;
             }
-            let flat_index = flat_prefix
-                .checked_mul(child_count)
-                .and_then(|index| index.checked_add(child_index))
+            let start = flat_prefix
+                .checked_mul(dimensions[0])
+                .and_then(|base| base.checked_add(child))
+                .and_then(|index| index.checked_mul(width))
                 .expect("validated embedded struct array initializer index");
-            if dimensions.len() == 1 {
-                stores.extend(
-                    self.zero_struct_initializer_level(
-                        offset_field_pointer(
-                            target_pointer.clone(),
-                            flat_index
-                                .checked_mul(element_width)
-                                .expect("validated embedded struct array initializer offset"),
-                        ),
-                        struct_name,
-                    ),
+            for index in start..start + width {
+                let pointer = offset_field_pointer(
+                    target_pointer.clone(),
+                    field_element_offset(index, element_width),
                 );
-            } else {
-                self.zero_embedded_struct_array_initializer_level(
-                    target_pointer,
-                    struct_name,
-                    &dimensions[1..],
-                    flat_index,
-                    element_width,
-                    &BTreeSet::new(),
-                    stores,
-                );
+                stores.extend(self.zero_struct_initializer_level(pointer, struct_name));
             }
         }
     }
+}
+
+fn field_element_offset(index: u32, width: u32) -> u32 {
+    index
+        .checked_mul(width)
+        .expect("validated struct array initializer offset")
+}
+
+fn field_store(
+    pointer: CExpression,
+    ty: InterfaceType,
+    pointee_constant: bool,
+    value: CExpression,
+) -> CStatement {
+    CStatement::Store {
+        pointer,
+        value,
+        value_type: Some(ty),
+        lvalue_class: None,
+        volatile: false,
+        pointee_constant,
+        site: CSite::NONE,
+    }
+}
+
+fn dense_array_values(
+    written: Vec<(u32, CExpression)>,
+    length: u32,
+    zero: CExpression,
+) -> Vec<CExpression> {
+    let mut values = Vec::with_capacity(length as usize);
+    for (index, value) in written {
+        values.resize(index as usize, zero.clone());
+        values.push(value);
+    }
+    values.resize(length as usize, zero);
+    values
 }

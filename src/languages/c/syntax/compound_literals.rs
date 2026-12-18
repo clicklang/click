@@ -221,7 +221,7 @@ impl Parser {
             CExpression::AddressOf(Box::new(CExpression::Variable(name.clone()))),
             &struct_name,
         )?;
-        let initializer = balanced_statement_sequence(stores).unwrap_or(CStatement::Skip);
+        let initializer = statement_sequence(stores);
         let (initializer_call, initializer_assignment) =
             self.validate_compound_literal_initializer_order(&initializer)?;
         self.function_has_compound_literals = true;

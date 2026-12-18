@@ -11265,7 +11265,7 @@ impl Parser {
             statements.push(self.parse_statement()?);
         }
         self.expect(Token::RBrace)?;
-        let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+        let body = statement_sequence(statements);
         let body = self.lower_call_expressions(body)?;
         let body = self.finish_compound_literal_block(body);
         let end_scope = self.visible_bindings.clone();
@@ -11356,7 +11356,7 @@ impl Parser {
             }
             cases.push(CSwitchCase {
                 value,
-                body: Box::new(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)),
+                body: Box::new(statement_sequence(statements)),
             });
         }
         self.expect(Token::RBrace)?;
@@ -11561,8 +11561,7 @@ impl Parser {
                 Task::Block(statements, lowerable) => {
                     if self.peek() == Some(&Token::RBrace) {
                         self.expect(Token::RBrace)?;
-                        let body =
-                            balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                        let body = statement_sequence(statements);
                         let body = if lowerable {
                             self.lower_statement_calls(body)?
                         } else {
@@ -12807,7 +12806,7 @@ impl Parser {
             self.position += 1;
         }
         self.expect(Token::Semicolon)?;
-        Ok(balanced_statement_sequence(declarations).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(declarations))
     }
 
     fn parse_static_local_declaration(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13245,7 +13244,7 @@ impl Parser {
                 });
             }
         }
-        Ok(balanced_statement_sequence(stores).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(stores))
     }
 
     fn parse_for_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13261,7 +13260,7 @@ impl Parser {
             self.position += 1;
             initializers.push(self.parse_for_assignment_initializer()?);
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_declaration_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13332,7 +13331,7 @@ impl Parser {
             }
             self.position += 1;
         }
-        Ok(balanced_statement_sequence(initializers).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(initializers))
     }
 
     fn parse_for_assignment_initializer(&mut self) -> Result<CStatement, CSyntaxError> {
@@ -13756,7 +13755,7 @@ impl Parser {
             self.position += 1;
             steps.push(self.parse_update_statement("for-loop step")?);
         }
-        Ok(balanced_statement_sequence(steps).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(steps))
     }
 
     fn lower_aggregate_call_result(
@@ -17463,7 +17462,7 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
-        Ok(balanced_statement_sequence(statements).unwrap_or(CStatement::Skip))
+        Ok(statement_sequence(statements))
     }
 
     fn parse_cast_expression(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -19818,7 +19817,7 @@ impl Parser {
                 *self = candidate;
                 self.expect(Token::RBrace)?;
                 self.expect(Token::RParen)?;
-                let body = balanced_statement_sequence(statements).unwrap_or(CStatement::Skip);
+                let body = statement_sequence(statements);
                 if statement_contains_control_transfer(&body) {
                     return Err(self.error_here(
                         "GNU statement expressions cannot contain `return`, `break`, or `continue` in this slice",
@@ -20608,6 +20607,10 @@ fn tokenize(source: &str) -> Result<(Vec<Token>, Vec<SourcePosition>), CSyntaxEr
     }
 
     Ok((tokens, positions))
+}
+
+fn statement_sequence(statements: Vec<CStatement>) -> CStatement {
+    balanced_statement_sequence(statements).unwrap_or(CStatement::Skip)
 }
 
 fn balanced_statement_sequence(mut statements: Vec<CStatement>) -> Option<CStatement> {

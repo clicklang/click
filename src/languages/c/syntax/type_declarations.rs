@@ -376,7 +376,6 @@ impl Parser {
         let mut bit_cursor = 0u64;
         let mut bit_fields = Vec::new();
         let mut saw_bit_field = false;
-        let mut qualified_scalar = false;
         let mut struct_alignment = 1u32;
         while self.peek() != Some(&Token::RBrace) {
             if self.peek().is_none() {
@@ -505,7 +504,7 @@ impl Parser {
             return Err(self.error_here(format!("duplicate struct declaration `{name}`")));
         }
         if saw_bit_field {
-            return self.register_bit_field_record(name, layout, bit_fields, qualified_scalar);
+            return self.register_bit_field_record(name, layout, bit_fields);
         }
         self.structs.insert(name, layout);
         Ok(())
