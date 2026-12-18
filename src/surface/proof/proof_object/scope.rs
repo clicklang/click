@@ -868,6 +868,16 @@ impl<'a> ProofScope<'a> {
                         let Some(split) = body.steps_mut().last_mut() else {
                             return Err(self.root.step_error("return join lost its checked split"));
                         };
+                        // A bare join was checked as a proof of true. Its
+                        // successful arms close that goal. Retain the checked
+                        // proposition so their closers still have a goal.
+                        let goal;
+                        let assertions = if assertions.is_empty() {
+                            goal = [ProofAssertion::Fact(proposition.clone())];
+                            &goal[..]
+                        } else {
+                            assertions
+                        };
                         if !retain_return_join_interface(split, assertions) {
                             return Err(self
                                 .root

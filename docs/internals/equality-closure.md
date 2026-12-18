@@ -966,7 +966,7 @@ Integer reads use `KernelTermNode::MemoryLoad`. A typed float read uses
 the selected point and address. A comparison of numeric observations can
 use an interned load identity and the decoding kind. Keep the producer
 when comparing the exact spelling of a read
-([load identity](../../design/loads.md),
+([load identity](https://github.com/clicklang/click/blob/master/design/loads.md),
 [read kinds](resource-tracker.md#a-load-term-carries-its-reads-kind)).
 
 Pointer classes are weighted:

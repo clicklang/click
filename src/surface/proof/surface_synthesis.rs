@@ -11394,12 +11394,26 @@ fn synthesize_cell_place(
                 {
                     return None;
                 }
-                Some(SyntaxTerm::Index(
-                    Box::new(program_operand(ProgramExpression::Variable(
-                        surface_local_name(name),
-                    ))),
-                    Box::new(SyntaxTerm::IntegerLiteral((bytes / width).to_string())),
-                ))
+                let base = ProgramExpression::Variable(surface_local_name(name));
+                let index = bytes / width;
+                SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                    let owners = slot.borrow();
+                    if let Some((_, shape)) =
+                        owners.as_ref().and_then(|o| o.storage_arrays.get(name))
+                        && shape.len() > 1
+                    {
+                        return synthesize_shaped_element(
+                            program_operand(base.clone()),
+                            base,
+                            index.try_into().ok()?,
+                            shape,
+                        );
+                    }
+                    Some(SyntaxTerm::Index(
+                        Box::new(program_operand(base)),
+                        Box::new(SyntaxTerm::IntegerLiteral(index.to_string())),
+                    ))
+                })
             })
     {
         return Some((read, load_type));
@@ -12703,6 +12717,34 @@ fn synthesize_legacy_call_argument(
     })
 }
 
+// Invert the parser's row-major flattening for both aggregate fields and
+// static arrays. An out-of-range offset must not wrap to a different cell.
+fn synthesize_shaped_element(
+    base: SyntaxTerm,
+    lowered_base: ProgramExpression,
+    mut index: u32,
+    shape: &[u32],
+) -> Option<SyntaxTerm> {
+    let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
+    for (slot, &dimension) in indexes.iter_mut().zip(shape).rev() {
+        *slot = ProgramExpression::value(int32(index.checked_rem(dimension)?));
+        index /= dimension;
+    }
+    if index != 0 {
+        return None;
+    }
+    let offset = crate::surface::parser::flatten_array_indices(indexes.clone(), shape);
+    Some(SyntaxTerm::ArrayIndex {
+        base: Box::new(base),
+        indexes: indexes
+            .into_iter()
+            .map(SyntaxTerm::ProgramExpression)
+            .collect(),
+        dimensions: shape.to_vec(),
+        lowered: ProgramExpression::Index(Box::new(lowered_base), Box::new(offset)),
+    })
+}
+
 /// A local aggregate's field or element that holds `term`, spelled as that
 /// field. The cell is the one the term's provenance names: inside a
 /// recorded cell's spelling, the cell that held the term at that point;
@@ -12762,33 +12804,11 @@ fn synthesize_local_aggregate_field(
     if element_count == 1 {
         Some(field_expression)
     } else if let Some(shape) = field.array_shape() {
-        // Spell the element with one subscript per declared
-        // dimension, as the parser reads it back.
-        let mut remaining = index;
-        let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
-        for (slot, dimension) in indexes.iter_mut().zip(shape).rev() {
-            *slot = ProgramExpression::value(int32(remaining % dimension));
-            remaining /= dimension;
-        }
         let SyntaxTerm::Field { lowered, .. } = &field_expression else {
             unreachable!()
         };
-        let lowered = ProgramExpression::Index(
-            Box::new(lowered.clone()),
-            Box::new(crate::surface::parser::flatten_array_indices(
-                indexes.clone(),
-                shape,
-            )),
-        );
-        Some(SyntaxTerm::ArrayIndex {
-            base: Box::new(field_expression),
-            indexes: indexes
-                .into_iter()
-                .map(SyntaxTerm::ProgramExpression)
-                .collect(),
-            dimensions: shape.to_vec(),
-            lowered,
-        })
+        let lowered = lowered.clone();
+        synthesize_shaped_element(field_expression, lowered, index, shape)
     } else {
         Some(SyntaxTerm::Index(
             Box::new(field_expression),
@@ -12991,7 +13011,10 @@ fn synthesize_parameter_field_load_matching(
         ));
         let field_pointer = owner_member_pointer(&base, field);
         return Some(SyntaxTerm::Field {
-            pointee_struct: None,
+            pointee_struct: field
+                .struct_name()
+                .filter(|_| field.interface_type().is_pointer())
+                .map(str::to_owned),
             base: Box::new(program_operand(base)),
             field: field_name.clone(),
             field_type: Some(field.interface_type()),
@@ -13050,7 +13073,10 @@ fn synthesize_local_field_load_matching(
         }
         let value_type = declared_type;
         return Some(SyntaxTerm::Field {
-            pointee_struct: None,
+            pointee_struct: field
+                .struct_name()
+                .filter(|_| field.interface_type().is_pointer())
+                .map(str::to_owned),
             base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
             field: field_name.clone(),
             field_type: Some(field.interface_type()),
@@ -13166,9 +13192,16 @@ fn source_element_read(
     // Only a source place reads elements this way; a raw `load` base stays a
     // `load` of its own.
     let reads_elements = |base: &SyntaxTerm| {
-        !matches!(base, SyntaxTerm::MemoryLoad { .. })
-            && spelled_load_type(base).and_then(|pointer| pointer.pointee_type())
-                == Some(value_type)
+        // A record pointer shares the scalar carrier, but its source
+        // index scales by the record layout, not the carrier width.
+        !matches!(
+            base,
+            SyntaxTerm::MemoryLoad { .. }
+                | SyntaxTerm::Field {
+                    pointee_struct: Some(_),
+                    ..
+                }
+        ) && spelled_load_type(base).and_then(|pointer| pointer.pointee_type()) == Some(value_type)
     };
     match pointer {
         SyntaxTerm::Add(base, index) if reads_elements(&base) => Ok(SyntaxTerm::Index(base, index)),

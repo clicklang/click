@@ -18,7 +18,7 @@ int same(int x) {
         have good() by { reveal(good()); close(); }
     } else {
         let returned = region(0).exit;
-        if x == 0 {
+        if x == 0 ensuring { fact good(); } then {
             have at(returned, x) == x by close();
             have good() by { reveal(good()); close(); }
         } else {
@@ -28,7 +28,7 @@ int same(int x) {
     have good() by close();
     cases ensuring { fact other(); } {
         x < 0 => {
-            if x == -1 {
+            if x == -1 ensuring { fact other(); } then {
                 have other() by { reveal(other()); close(); }
             } else {
                 have other() by { reveal(other()); close(); }

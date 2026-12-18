@@ -754,6 +754,29 @@ impl<'a> Proof<'a> {
                 self.step_error("decided execution branch root no longer points at a C `if`")
             );
         };
+        // The expanded if driver accepts an arm ending in a step or a
+        // nested if. Keep a trailing assertion inside the C branch so it
+        // runs before control reaches the shared continuation.
+        if parent_execution.core.frontier.region == ExecutionRegionKind::Function
+            && !arm.execution.core.frontier.is_at_function_exit()
+            && !matches!(
+                arm.certificate.steps().last(),
+                None | Some(ProofStep::Step | ProofStep::If { .. })
+            )
+        {
+            let selected = arm.certificate.clone();
+            let empty = ProofCertificate::pruned_execution_arm();
+            let (then_proof, else_proof) = if take_then {
+                (selected, empty)
+            } else {
+                (empty, selected)
+            };
+            return Ok(ProofStep::Branch {
+                ensuring: None,
+                then_proof: Box::new(then_proof),
+                else_proof: Box::new(else_proof),
+            });
+        }
         let surface_condition = surface_at_program_point(
             &surface_program_condition(
                 &condition,
