@@ -750,10 +750,6 @@ impl KernelTerm {
         Self::written_conditional(arguments).expect("Boolean conditional operands")
     }
 
-    pub fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
-        Self::intern(KernelType::Bool, KernelTermNode::BoolEqual { arguments })
-    }
-
     /// Substitute through Boolean calls and connectives with one memo for all
     /// operand sorts. A machine or Integer call is an argument, not a Boolean
     /// application, and keeps the substitution rules for its own sort.

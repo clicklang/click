@@ -3,11 +3,19 @@
 use super::*;
 
 impl KernelTerm {
-    pub(crate) fn algebraic_equal_raw(arguments: [Self; 2]) -> Self {
-        Self::intern(
+    pub(crate) fn try_algebraic_equal(arguments: [Self; 2]) -> Result<Self, &'static str> {
+        let [left, right] = &arguments;
+        if !matches!(left.ty(), KernelType::Algebraic(_)) || left.ty() != right.ty() {
+            return Err("algebraic equality requires two operands of the same datatype");
+        }
+        Ok(Self::intern(
             KernelType::Bool,
             KernelTermNode::AlgebraicEqual { arguments },
-        )
+        ))
+    }
+
+    pub(crate) fn algebraic_equal_raw(arguments: [Self; 2]) -> Self {
+        Self::try_algebraic_equal(arguments).expect("algebraic equality operands")
     }
 
     pub(crate) fn algebraic_syntax_equal(&self, other: &Self) -> bool {
@@ -220,6 +228,19 @@ mod tests {
             ],
         };
         value
+    }
+
+    #[test]
+    fn algebraic_equality_requires_the_same_declaration_even_for_matching_names() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut import = KernelTermImport::default();
+        let empty = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let field = import.algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        assert!(KernelTerm::try_algebraic_equal([empty, field]).is_err());
+        let yes = KernelTerm::boolean_literal(true);
+        assert!(KernelTerm::try_algebraic_equal([yes.clone(), yes]).is_err());
     }
 
     #[test]

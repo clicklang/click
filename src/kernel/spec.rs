@@ -4333,10 +4333,7 @@ fn sequence_member_comparisons<'a>(
                 };
                 KernelTermImport::for_exact_field_inputs().algebraic(term)
             };
-            if left.ty() != right.ty() {
-                return None;
-            }
-            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            let equality = KernelTerm::try_algebraic_equal([left, right]).ok()?;
             return Some(Proposition::condition_is(
                 StoredConditionTerm::from_root(equality)?,
                 true,
