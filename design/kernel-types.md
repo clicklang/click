@@ -223,6 +223,20 @@ symbolic value, substituting a witness and choosing the address space for
 alpha renaming all consult that domain. A pointer array can bind an address.
 A C function cannot return an array by value.
 
+[Branch joins](../src/kernel/api.rs) and [loop exits](../src/kernel/loops.rs)
+use the declared type to create each fresh local. A changed 128-bit integer
+receives a variable of exactly that format. A changed algebraic local keeps
+its declaration. Loop exits model a stored Boolean as a fresh byte and a
+64-bit C word as a fresh integer with a complete word identity. Neither a
+word identity nor an integer variable authorizes pointer access.
+
+`ProgramType::is_model_value` is the program subset shared by sequences,
+datatype fields, type arguments and resource models. It excludes callbacks,
+void and ordinary array objects. A pointer array still supplies its address.
+Surface uses the same rule when accepting a written field. The kernel
+applies it to fixed fields and to incoming arguments, including nested
+applications, before it substitutes them.
+
 A [resource schema](../src/kernel/types/fields.rs) accepts mathematical
 integers, resolved algebraic types and model program values. The role
 excludes logical conditions, array references and sequences. The field
@@ -278,9 +292,11 @@ immutable input bundle, canonical Click source, target and
 intern slots, pool addresses and fact-tree shape never enter that digest.
 This migration changes internal keys and can change parenthesization in
 a printed diagnostic. It preserves the resource and stable-view rules,
-including the original-class requirement on pointer fields. Version 75
-therefore remains valid. A change in what a certificate authorizes would
-require a new version.
+including the original-class requirement on pointer fields. The old
+fallback for wide integers at a join stopped at a pointer-type assertion
+before it could produce a proof. Removing it does not invalidate existing
+certificates. The migration keeps version 75. A change in what a certificate
+authorizes would require a new version.
 
 ## Migration record
 
@@ -310,10 +326,11 @@ that still has a distinct meaning.
    above. [Call scaling](../src/scaling_tests/kernel/types/function.rs)
    distinguishes a wide argument list from deep shared operands.
 7. **Retirement.** Removed the temporary shape projection, duplicate signed
-   sorts, parallel pointer sorts, independent argument type switch, repeated
-   array element descriptor and duplicate symbolic model-field construction. The remaining role-specific
-   projections describe source spelling, storage, binder evidence, logical
-   values or proof syntax.
+   sorts, parallel pointer sorts, independent argument type switch,
+   repeated array element descriptor and duplicate tables for numeric names,
+   model fields and fresh locals. The remaining role-specific projections
+   describe source spelling, storage, binder evidence, logical values or
+   proof syntax.
 
 For changes to storage or the proof boundary, run the focused formation
 and scaling tests, the lowering stability audit and the full development

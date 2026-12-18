@@ -22,6 +22,12 @@ the type established by the producer. `Sort::value_type` and
 that language. Keep original object evidence on a classed pointer when
 introducing or substituting a witness.
 
+Use `ProgramType::is_model_value` for a program carrier in a datatype,
+sequence or resource. For a fresh local use `ProgramType::symbolic_binding`
+and apply any extra rules for that storage context. See
+`fresh_loop_local_value` for complete 64-bit words and stored Booleans.
+An unrecognized arithmetic or algebraic type must never become a pointer.
+
 For expressions, use the checked constructors in
 `src/kernel/primitives/kernel_term/`. For example, `KernelTerm::conditional`
 derives its result from the arms and checks both before reduction.
