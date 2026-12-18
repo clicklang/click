@@ -17,6 +17,7 @@ pub use application::{AlgebraicValueType, TypeApplication};
 pub use callback::{CallbackParts, CallbackSignature};
 use datatype::AlgebraicFieldObjectClasses;
 pub use datatype::{AlgebraicSchemas, AlgebraicType, AlgebraicVariantType};
+pub(super) use declaration::clear_instances;
 pub use declaration::{DatatypeDeclaration, DatatypeDeclarations, DatatypeField, FieldForm};
 pub use domains::{KernelType, PointerDomain, SequenceType, Sort};
 pub use fields::{ResourceFieldSchema, ResourceFieldType};

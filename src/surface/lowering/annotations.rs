@@ -4518,7 +4518,6 @@ impl<'a> AnnotationLowerer<'a> {
             parameter_pointer_element_widths: inputs.parameter_pointer_element_widths,
             quantified_values: BinderMap::new(),
             algebraic_variables: BinderMap::new(),
-            algebraic_types: BTreeMap::new(),
             loop_index: 0,
             statement_index: 0,
             next_quantifier_variable: 0,
@@ -4586,7 +4585,6 @@ struct AnnotationLowerer<'a> {
     parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     quantified_values: BinderMap<ProgramValue>,
     algebraic_variables: BinderMap<SpecAlgebraicExpression>,
-    algebraic_types: BTreeMap<crate::kernel::TypeApplication, AlgebraicType>,
     loop_index: usize,
     statement_index: usize,
     next_quantifier_variable: u64,
@@ -5953,7 +5951,7 @@ impl AnnotationLowerer<'_> {
             });
         }
         if let ClickType::Algebraic(application) = click_type {
-            let algebraic_type = self.cached_algebraic_kernel_type(application)?;
+            let algebraic_type = self.resolve_algebraic_type(application)?;
             body_environment.algebraic_values.insert(
                 name.clone(),
                 SpecAlgebraicExpression {
@@ -6873,7 +6871,7 @@ impl AnnotationLowerer<'_> {
         lower_body: impl FnOnce(&mut Self, &SpecElaborationContext) -> Result<SpecExpression, String>,
     ) -> Result<SpecExpression, String> {
         if let Some(ClickType::Algebraic(expected)) = click_type
-            && value.algebraic_type != self.cached_algebraic_kernel_type(expected)?
+            && value.algebraic_type != self.resolve_algebraic_type(expected)?
         {
             return Err(format!(
                 "let binding `{name}` has an algebraic value of the wrong type"
@@ -6957,7 +6955,7 @@ impl AnnotationLowerer<'_> {
         let Some(ClickType::Algebraic(ty)) = &access.click_type else {
             return Err("expected an algebraic resource field".into());
         };
-        let algebraic_type = self.cached_algebraic_kernel_type(ty)?;
+        let algebraic_type = self.resolve_algebraic_type(ty)?;
         let node = match self.fixed_resource_field(access, environment)? {
             Some(AlgebraicValue::Algebraic(value)) => match value.node {
                 AlgebraicTermNode::Variable(variable) => {
@@ -6997,25 +6995,18 @@ impl AnnotationLowerer<'_> {
         }
         let binder = algebraic_binder_variable(binder_index)?;
         let value = SpecAlgebraicExpression {
-            algebraic_type: self.cached_algebraic_kernel_type(algebraic_type)?,
+            algebraic_type: self.resolve_algebraic_type(algebraic_type)?,
             node: SpecAlgebraicExpressionNode::Variable(binder),
         };
         self.algebraic_variables.insert(name, value.clone());
         Ok(value)
     }
 
-    pub(super) fn cached_algebraic_kernel_type(
-        &mut self,
+    pub(super) fn resolve_algebraic_type(
+        &self,
         application: &AlgebraicTypeApplication,
     ) -> Result<AlgebraicType, String> {
-        if application.rigid {
-            return Ok(AlgebraicType::parameter(application.name.clone()));
-        }
-        let arguments = algebraic_kernel_type_arguments(application)?;
-        self.cached_algebraic_kernel_type_from_value_type(&AlgebraicValueType::application(
-            application.name.clone(),
-            arguments,
-        ))
+        algebraic_kernel_type(self.spec_definitions.functions, application)
     }
 
     fn symbolic_match_scope(
@@ -7026,6 +7017,12 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecElaborationContext, String> {
         let mut scope = environment.clone();
         for (binding, field_type) in bindings.iter().zip(field_types) {
+            let algebraic = |algebraic_type| {
+                SpecAlgebraicValue::Algebraic(SpecAlgebraicExpression {
+                    algebraic_type,
+                    node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
+                })
+            };
             let value = match field_type {
                 AlgebraicValueType::Program(value_type)
                 | AlgebraicValueType::ObjectPointer(value_type, _) => {
@@ -7048,12 +7045,11 @@ impl AnnotationLowerer<'_> {
                     }
                     SpecAlgebraicValue::Program(value)
                 }
-                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
-                    SpecAlgebraicValue::Algebraic(SpecAlgebraicExpression {
-                        algebraic_type: self
-                            .cached_algebraic_kernel_type_from_value_type(field_type)?,
-                        node: SpecAlgebraicExpressionNode::Binding(binding.kernel_name()),
-                    })
+                AlgebraicValueType::Application(app) => {
+                    algebraic(self.spec_definitions.functions.datatypes()?.resolve(app)?)
+                }
+                AlgebraicValueType::Parameter(name) => {
+                    algebraic(AlgebraicType::parameter(name.clone()))
                 }
                 AlgebraicValueType::Integer => {
                     let variable = allocate_quantifier_variable(
@@ -7070,29 +7066,6 @@ impl AnnotationLowerer<'_> {
         Ok(scope)
     }
 
-    fn cached_algebraic_kernel_type_from_value_type(
-        &mut self,
-        value_type: &AlgebraicValueType,
-    ) -> Result<AlgebraicType, String> {
-        if let AlgebraicValueType::Parameter(name) = value_type {
-            return Ok(AlgebraicType::parameter(name.clone()));
-        }
-        let AlgebraicValueType::Application(app) = value_type else {
-            return Err("expected an algebraic value type".to_string());
-        };
-        if let Some(algebraic_type) = self.algebraic_types.get(app) {
-            return Ok(algebraic_type.clone());
-        }
-        let algebraic_type = algebraic_kernel_type_from_parts(
-            self.spec_definitions.functions,
-            app.name(),
-            app.arguments(),
-        )?;
-        self.algebraic_types
-            .insert(app.clone(), algebraic_type.clone());
-        Ok(algebraic_type)
-    }
-
     /// Select the monomorphized declaration before lowering its operands.
     /// An array parameter has an element type and a separate point of read.
     /// A scalar pointer argument keeps the declaration's object class.
@@ -7103,12 +7076,10 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<crate::kernel::SpecPureCall, String> {
         use crate::kernel::{KernelType as K, PureFunctionSignature};
-        let value_type = |lowerer: &mut Self, ty: &ClickType| -> Result<K, String> {
+        let value_type = |ty: &ClickType| -> Result<K, String> {
             match ty {
                 ClickType::Integer => Ok(K::Integer),
-                ClickType::Algebraic(app) => {
-                    Ok(K::Algebraic(lowerer.cached_algebraic_kernel_type(app)?))
-                }
+                ClickType::Algebraic(app) => Ok(K::Algebraic(self.resolve_algebraic_type(app)?)),
                 _ => ty
                     .interface_type()
                     .map(|t| K::Program(t.to_kernel_type()))
@@ -7128,10 +7099,10 @@ impl AnnotationLowerer<'_> {
                 if let Some(element) = ty.interface_type().and_then(click_array_element_type) {
                     return Ok(K::ArrayRef(element));
                 }
-                value_type(self, ty)
+                value_type(ty)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let result = value_type(self, definition.return_type())?;
+        let result = value_type(definition.return_type())?;
         let function =
             PureFunctionSignature::new(definition.name().to_owned(), parameters, result)?;
         function.bind_arguments(arguments.iter().enumerate().map(|(index, argument)| {
@@ -8880,15 +8851,9 @@ pub(in crate::surface) fn algebraic_kernel_type(
         return Ok(AlgebraicType::parameter(application.name.clone()));
     }
     let arguments = algebraic_kernel_type_arguments(application)?;
-    algebraic_kernel_type_from_parts(environment, &application.name, &arguments)
-}
-
-fn algebraic_kernel_type_from_parts(
-    environment: &ClickFunctionEnvironment,
-    name: &str,
-    arguments: &[AlgebraicValueType],
-) -> Result<AlgebraicType, String> {
-    environment.datatypes()?.instantiate(name, arguments)
+    environment
+        .datatypes()?
+        .instantiate(&application.name, &arguments)
 }
 
 #[cfg(test)]

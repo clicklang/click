@@ -7,10 +7,12 @@ use super::{
     AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, Pointee,
     ProgramType, TypeApplication, TypeParameterName, ground::FiniteConstructors,
 };
-use crate::instrumentation::record_deterministic_work;
+use crate::instrumentation::{MemoCharge, record_deterministic_work};
 use crate::kernel::{AlgebraicValueType as Value, effective_type::CAccessClass};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Borrowed input. Only a record describes the fields of program storage.
 /// A model can be generic and a primitive has no constructors.
@@ -93,9 +95,38 @@ pub trait DatatypeField: Sized {
     fn form(&self) -> FieldForm<'_, Self>;
 }
 
-#[derive(Debug, Eq, PartialEq)]
 pub struct DatatypeDeclarations {
     declarations: BTreeMap<String, Declaration>,
+    // Only a lookup key for this particular compiled environment. It never
+    // enters type identity, structural equality, printing or proof order.
+    scope: u64,
+}
+
+impl PartialEq for DatatypeDeclarations {
+    fn eq(&self, other: &Self) -> bool {
+        self.declarations == other.declarations
+    }
+}
+impl Eq for DatatypeDeclarations {}
+
+impl std::fmt::Debug for DatatypeDeclarations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatatypeDeclarations")
+            .field("declarations", &self.declarations)
+            .finish()
+    }
+}
+
+// The weak pools share *finished* types, but looking one up there already
+// requires computing its fields. Resolve a selected application once per
+// scope instead. A later function pays for its first use independently.
+type Instances = HashMap<(u64, TypeApplication), (AlgebraicType, Rc<MemoCharge>)>;
+thread_local! {
+    static INSTANCES: std::cell::RefCell<Instances> = Default::default();
+}
+
+pub(in crate::kernel) fn clear_instances() {
+    INSTANCES.with(|memo| memo.borrow_mut().clear());
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -365,7 +396,14 @@ impl DatatypeDeclarations {
                 "recursive algebraic datatype `{name}` has no finite constructor value"
             ));
         }
-        Ok(Self { declarations })
+        static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
+        let scope = NEXT_SCOPE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .expect("datatype scope exhausted");
+        Ok(Self {
+            declarations,
+            scope,
+        })
     }
 
     fn lookup(&self, name: &str, arity: usize) -> Result<&Declaration, String> {
@@ -388,6 +426,49 @@ impl DatatypeDeclarations {
     /// come from outside the declaration environment.
     pub fn instantiate(&self, name: &str, arguments: &[Value]) -> Result<AlgebraicType, String> {
         let selected = self.lookup(name, arguments.len())?;
+        self.instance(
+            selected,
+            TypeApplication::new(name.to_owned(), arguments.to_vec()),
+        )
+    }
+
+    /// Resolve a key the caller already holds, without reconstructing it.
+    pub fn resolve(&self, application: &TypeApplication) -> Result<AlgebraicType, String> {
+        let selected = self.lookup(application.name(), application.arguments().len())?;
+        self.instance(selected, application.clone())
+    }
+
+    fn instance(
+        &self,
+        selected: &Declaration,
+        root: TypeApplication,
+    ) -> Result<AlgebraicType, String> {
+        if !crate::kernel::VerificationSession::is_active() {
+            return self.build_instance(selected, &root);
+        }
+        let key = (self.scope, root);
+        if let Some((ty, charge)) = INSTANCES.with(|memo| memo.borrow().get(&key).cloned()) {
+            if crate::instrumentation::charging_work() {
+                MemoCharge::hit(&charge);
+            }
+            return Ok(ty);
+        }
+        if !crate::instrumentation::charging_work() {
+            return self.build_instance(selected, &key.1);
+        }
+        let (result, charge) = MemoCharge::compute([], || self.build_instance(selected, &key.1));
+        let ty = result?;
+        INSTANCES.with(|memo| memo.borrow_mut().insert(key, (ty.clone(), charge)));
+        Ok(ty)
+    }
+
+    fn build_instance(
+        &self,
+        selected: &Declaration,
+        root: &TypeApplication,
+    ) -> Result<AlgebraicType, String> {
+        let name = root.name();
+        let arguments = root.arguments();
         let mut seen = std::collections::HashSet::new();
         let mut inputs: Vec<_> = arguments.iter().collect();
         while let Some(input) = inputs.pop() {
@@ -406,9 +487,8 @@ impl DatatypeDeclarations {
                 _ => {}
             }
         }
-        let root = TypeApplication::new(name.to_owned(), arguments.to_vec());
         if selected.variants.is_none() {
-            return Ok(AlgebraicType::primitive(root));
+            return Ok(AlgebraicType::primitive(root.clone()));
         }
 
         let mut pending = vec![root.clone()];
@@ -453,7 +533,7 @@ impl DatatypeDeclarations {
             }
             instances.insert(value, constructors);
         }
-        let key = Value::Application(root);
+        let key = Value::Application(root.clone());
         AlgebraicSchemas::instantiate(instances, classes)
             .get(&key)
             .and_then(|scope| scope.resolve(&key))
@@ -525,6 +605,35 @@ mod tests {
                 Self::Integer => FieldForm::Integer,
             }
         }
+    }
+
+    #[test]
+    fn the_same_application_selects_only_the_current_declaration() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameters = ["T".to_string()];
+        let declare = |field| {
+            DatatypeDeclarations::new(vec![DatatypeDeclaration::model(
+                "Pair",
+                &parameters,
+                vec![("Pair", &[Field::Name("T"), field])],
+            )])
+            .unwrap()
+        };
+        let first = declare(Field::Integer);
+        let other = declare(Field::Program(ProgramType::UInt32));
+        let byte = Value::Program(ProgramType::UInt8);
+        let key = TypeApplication::new("Pair".into(), vec![byte.clone()]);
+        let left = first.resolve(&key).unwrap();
+        let right = other.resolve(&key).unwrap();
+        assert_eq!(left.value_type(), right.value_type());
+        assert_ne!(left, right);
+        assert_eq!(left.variants()[0].fields, [byte.clone(), Value::Integer]);
+        assert_eq!(
+            right.variants()[0].fields,
+            [byte.clone(), Value::Program(ProgramType::UInt32)]
+        );
+        assert_eq!(first.instantiate("Pair", &[byte]).unwrap(), left);
+        assert_ne!(first.instantiate("Pair", &[Value::Integer]).unwrap(), left);
     }
 
     #[test]

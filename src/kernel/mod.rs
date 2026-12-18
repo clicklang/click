@@ -428,6 +428,10 @@ pub struct VerificationSession {
 }
 
 impl VerificationSession {
+    fn is_active() -> bool {
+        VERIFICATION_SESSION_DEPTH.with(|depth| depth.get() != 0)
+    }
+
     pub fn enter() -> Self {
         let outermost = VERIFICATION_SESSION_DEPTH.with(|depth| {
             let current = depth.get();
@@ -440,6 +444,7 @@ impl VerificationSession {
             proof::signed_arithmetic::clear_shared_operand_keys();
             KernelTerm::clear_float_arithmetic_observations();
             execution_value::storage_keys::clear_session_key_memos();
+            types::clear_instances();
             proof::clear_selected_atom_cache();
             proof::equality_rewrite::clear_shared_exact_rewrite_cache();
             primitives::clear_shared_machine_variable_cache();

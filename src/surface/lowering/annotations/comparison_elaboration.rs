@@ -2092,7 +2092,7 @@ impl AnnotationLowerer<'_> {
         if let SurfaceTerm::ToNat { operand } = term {
             let value = self.lower_surface_integer(operand, environment)?;
             let algebraic_type =
-                self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+                self.resolve_algebraic_type(&AlgebraicTypeApplication::concrete("Nat"))?;
             let call = crate::kernel::PureFunctionSignature::new(
                 "to_nat".into(),
                 vec![crate::kernel::KernelType::Integer],
@@ -2207,7 +2207,7 @@ impl AnnotationLowerer<'_> {
         else {
             unreachable!("an algebraic operand elaborates to an algebraic form: {term:?}");
         };
-        let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
+        let algebraic_type = self.resolve_algebraic_type(algebraic_type)?;
         let fields = fields
             .iter()
             .map(|field| match field {

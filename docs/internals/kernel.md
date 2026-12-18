@@ -20,7 +20,15 @@ resolved datatypes, signatures and binder domains. `KernelTerm::ty` reads
 the type established by the producer. `Sort::value_type` and
 `ResourceFieldType::value_type` project role-specific declarations into
 that language. Keep original object evidence on a classed pointer when
-introducing or substituting a witness.
+introducing or substituting a witness. A shared address observation can
+retain another producer of that address. Use the written pointer for
+access evidence.
+
+Resolve a datatype through its compiled `DatatypeDeclarations`. Use
+`instantiate` for a name and arguments and `resolve` for a retained
+`TypeApplication`. These paths share the instance in the current session.
+Each function pays for the first use of that instance. Scope identity
+belongs only to the lookup table.
 
 Use `ProgramType::is_model_value` for a program carrier in a logical
 datatype, sequence or resource. Use `DatatypeDeclaration::record` for a

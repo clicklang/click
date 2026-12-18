@@ -162,8 +162,22 @@ order once for each selected application. Fixed nodes are shared. A worklist
 visits referenced applications, including the other members of a recursive
 group. For example, instantiating `List(I32)` adds a nominal reference to
 `List(I32)` in the tail. That edge never copies or unfolds the definition.
-[Scaling tests](../src/scaling_tests/kernel/types/declaration.rs) measure
-shared arguments, recursion and unrelated declarations separately.
+
+Interning a finished definition requires its fields. To avoid rebuilding them
+on every use, the kernel remembers the result of selecting an application
+in one compiled declaration environment. The lookup key pairs that scope
+with the exact `TypeApplication`. The same spelling and arguments in another
+environment can select a different definition. The scope number serves
+only this lookup. It never contributes to a type, a proof or its ordering.
+
+An outer verification starts with an empty table. Each function pays for
+its first use of a selected instance through the existing
+[`MemoCharge`](../src/instrumentation.rs) accounting. Later uses in that
+function pay for lookup. An uncharged diagnostic may read a completed
+instance and cannot populate the table or consume a first use.
+[Scaling tests](../src/scaling_tests/kernel/types/declaration.rs) vary the
+number of fields and unrelated declarations and check these costs across
+functions.
 
 The [schema graph](../src/kernel/types/datatype.rs) interns each strongly
 connected component with its direct imports. A child's identity survives
@@ -349,10 +363,10 @@ that still has a distinct meaning.
    distinguishes a wide argument list from deep shared operands.
 7. **Retirement.** Removed the temporary shape projection, duplicate signed
    sorts, parallel pointer sorts, independent argument type switch,
-   repeated array element descriptor and duplicate tables for numeric names,
-   model fields and fresh locals. The remaining role-specific projections
-   describe source spelling, storage, binder evidence, logical values or
-   proof syntax.
+   repeated array element descriptor, Surface's per-lowerer datatype cache
+   and duplicate tables for numeric names, model fields and fresh locals.
+   The remaining projections describe source spelling, storage, binder
+   evidence, logical values or proof syntax.
 
 For changes to storage or the proof boundary, run the focused formation
 and scaling tests, the lowering stability audit and the full development

@@ -600,6 +600,17 @@ pub fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
     operation()
 }
 
+/// An observation outside the work budget must not prime a memo or spend
+/// another operation's first-use charge.
+#[inline]
+pub(crate) fn charging_work() -> bool {
+    #[cfg(debug_assertions)]
+    if UNCHARGED_DEBUG_CHECK.with(Cell::get) {
+        return false;
+    }
+    !UNCHARGED_WORK.with(Cell::get)
+}
+
 /// Records `units` of deterministic verifier work.
 ///
 /// This is the common accounting path for deterministic work, whether it
@@ -614,11 +625,7 @@ pub fn without_charging<R>(operation: impl FnOnce() -> R) -> R {
 /// and once one reports exhaustion the rest of the scope stops charging so
 /// the collector can unwind.
 pub fn record_deterministic_work(units: usize) {
-    #[cfg(debug_assertions)]
-    if UNCHARGED_DEBUG_CHECK.with(Cell::get) {
-        return;
-    }
-    if UNCHARGED_WORK.with(Cell::get) {
+    if !charging_work() {
         return;
     }
     if CHECKED_COLLECTION_DEPTH.with(|depth| depth.get() > 0) {
