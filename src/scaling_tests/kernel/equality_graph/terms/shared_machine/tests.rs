@@ -64,12 +64,10 @@ fn comparison_nodes_reuse_shared_prefixes() {
                     observation.operand_view(),
                     MachineOperandView::Shared(&right),
                 ];
-                let first = classes
-                    .machine_comparison_node(format, CompareRelation::LessEqual, operands)
-                    .unwrap();
-                let second = classes
-                    .machine_comparison_node(format, CompareRelation::LessEqual, operands)
-                    .unwrap();
+                let first =
+                    classes.machine_comparison_node(format, CompareRelation::LessEqual, operands);
+                let second =
+                    classes.machine_comparison_node(format, CompareRelation::LessEqual, operands);
                 assert_eq!(classes.root(first), classes.root(second));
                 assert!(!classes.knows_machine_comparison(
                     format,

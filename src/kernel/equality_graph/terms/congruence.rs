@@ -169,35 +169,14 @@ pub(super) enum ResultSort {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::kernel::equality_graph) enum ConditionKind {
-    Int32Eq,
-    Int32Lt,
-    Int32Le,
-    Int32Gt,
-    Int32Ge,
-    Int32AddOverflow,
-    UInt64Eq,
-    Int64Lt,
-    Int64Le,
-    Int64Gt,
-    Int64Ge,
-    UInt64Lt,
-    UInt64Le,
-    UInt64Gt,
-    UInt64Ge,
+    MachineEq(W),
+    Order(MachineIntegerType, CompareRelation),
+    Overflow(MachineIntegerType, OverflowOperation),
     AddressEq,
     PointerEq,
     OffsetEq,
     AlgebraicEq,
-    IntegerEq,
-    IntegerNe,
-    IntegerLt,
-    IntegerLe,
-    IntegerGt,
-    IntegerGe,
-    UInt32Lt,
-    UInt32Le,
-    UInt32Gt,
-    UInt32Ge,
+    Integer(IntegerComparisonOperator),
     /// The logical equality of two `Bool` values (rule L-Eq).
     BoolEq,
     FloatIdentity(KernelFloatType),
@@ -347,12 +326,7 @@ impl TermClasses {
             Relation::Less => (CompareRelation::LessThan, true),
             Relation::LessEqual => (CompareRelation::LessEqual, true),
         };
-        let format =
-            if relation == CompareRelation::Equal && view.format == MachineIntegerType::UInt64 {
-                MachineIntegerType::Int64
-            } else {
-                view.format
-            };
+        let format = view.format;
         if relation == CompareRelation::Equal && truth {
             let width = Self::machine_comparison_width(format, relation, operands);
             let [left, right] = self.machine_classes(width, operands);
@@ -2256,31 +2230,13 @@ impl TermClasses {
     fn machine_comparison_kind(
         format: MachineIntegerType,
         relation: CompareRelation,
-    ) -> Option<ConditionKind> {
-        use CompareRelation::*;
-        use ConditionKind::*;
-        use MachineIntegerType::*;
-        Some(match (format, relation) {
-            (Int8 | UInt8 | Int16 | UInt16 | Int32 | UInt32, Equal) => Int32Eq,
-            (Int32, LessThan) => Int32Lt,
-            (Int32, LessEqual) => Int32Le,
-            (Int32, GreaterThan) => Int32Gt,
-            (Int32, GreaterEqual) => Int32Ge,
-            (UInt32, LessThan) => UInt32Lt,
-            (UInt32, LessEqual) => UInt32Le,
-            (UInt32, GreaterThan) => UInt32Gt,
-            (UInt32, GreaterEqual) => UInt32Ge,
-            (Int64, Equal) => UInt64Eq,
-            (Int64, LessThan) => Int64Lt,
-            (Int64, LessEqual) => Int64Le,
-            (Int64, GreaterThan) => Int64Gt,
-            (Int64, GreaterEqual) => Int64Ge,
-            (UInt64, LessThan) => UInt64Lt,
-            (UInt64, LessEqual) => UInt64Le,
-            (UInt64, GreaterThan) => UInt64Gt,
-            (UInt64, GreaterEqual) => UInt64Ge,
-            _ => return None,
-        })
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> ConditionKind {
+        if relation == CompareRelation::Equal {
+            ConditionKind::MachineEq(Self::machine_comparison_width(format, relation, operands))
+        } else {
+            ConditionKind::Order(format, relation)
+        }
     }
 
     fn machine_comparison_width(
@@ -2302,27 +2258,15 @@ impl TermClasses {
         &mut self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
-    ) -> Option<u64> {
-        let kind = Self::machine_comparison_kind(format, relation)?;
-        // Equality of a native narrow value uses its own carrier even when
-        // written with the 32-bit equality constructor.
-        let width = Self::machine_comparison_width(format, relation, [left, right]);
-        let [left, right] =
-            [left, right].map(|operand| self.intern_machine_operand(operand, width));
-        Some(self.intern_node(Node::Condition(kind, left, right)))
-    }
-
-    fn integer_comparison_kind(operator: IntegerComparisonOperator) -> ConditionKind {
-        use IntegerComparisonOperator as Op;
-        match operator {
-            Op::Equal => ConditionKind::IntegerEq,
-            Op::NotEqual => ConditionKind::IntegerNe,
-            Op::LessThan => ConditionKind::IntegerLt,
-            Op::LessEqual => ConditionKind::IntegerLe,
-            Op::GreaterThan => ConditionKind::IntegerGt,
-            Op::GreaterEqual => ConditionKind::IntegerGe,
-        }
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> u64 {
+        let kind = Self::machine_comparison_kind(format, relation, operands);
+        let width = match kind {
+            ConditionKind::MachineEq(width) => width,
+            _ => W::native(format),
+        };
+        let [a, b] = operands.map(|operand| self.intern_machine_operand(operand, width));
+        self.intern_node(Node::Condition(kind, a, b))
     }
 
     fn integer_comparison_node(
@@ -2332,7 +2276,7 @@ impl TermClasses {
     ) -> u64 {
         let [left, right] = operands.map(|term| self.intern_shared_integer(term));
         self.intern_node(Node::Condition(
-            Self::integer_comparison_kind(operator),
+            ConditionKind::Integer(operator),
             left,
             right,
         ))
@@ -2345,7 +2289,7 @@ impl TermClasses {
         value: bool,
     ) {
         let node = self.integer_comparison_node(op, operands);
-        self.admit_bool_node(node, Some(Self::integer_comparison_kind(op)), value);
+        self.admit_bool_node(node, Some(ConditionKind::Integer(op)), value);
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_integer_comparison(
@@ -2353,7 +2297,7 @@ impl TermClasses {
         op: IntegerComparisonOperator,
         value: bool,
     ) -> bool {
-        self.may_know_kind(Self::integer_comparison_kind(op), value)
+        self.may_know_kind(ConditionKind::Integer(op), value)
     }
 
     pub(in crate::kernel::equality_graph) fn knows_integer_comparison(
@@ -2419,18 +2363,18 @@ impl TermClasses {
         &mut self,
         operator: crate::kernel::BitvectorComparisonOp,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
-    ) -> Option<u64> {
+    ) -> u64 {
         use crate::kernel::BitvectorComparisonOp;
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {
                 self.machine_comparison_node(format, relation, operands)
             }
-            BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
-                Some(self.int32_add_overflow_node(operands))
+            BitvectorComparisonOp::Overflows(format, operation) => {
+                self.overflow_node(format, operation, operands)
             }
-            _ => None,
         }
     }
+
     fn pointer_equation_node(&mut self, pair: WrittenPointerEquality<'_>) -> u64 {
         use ConditionKind::*;
         let (kind, left, right) = match pair {
@@ -2585,7 +2529,7 @@ impl TermClasses {
         }
         if let Some((operator, operands)) = operand.machine_predicate() {
             return super::super::with_graph_machine_operands(operands, |operands| {
-                self.machine_predicate_node(operator, operands)
+                Some(self.machine_predicate_node(operator, operands))
             });
         }
         if let Some(operands) = operand.algebraic_equality_operands() {
@@ -2727,8 +2671,7 @@ impl TermClasses {
         value: bool,
     ) -> bool {
         debug_assert_ne!(relation, CompareRelation::Equal);
-        Self::machine_comparison_kind(format, relation)
-            .is_some_and(|kind| self.may_know_kind(kind, value))
+        self.may_know_kind(ConditionKind::Order(format, relation), value)
     }
 
     fn pointer_equation_kind(pair: WrittenPointerEquality<'_>) -> ConditionKind {
@@ -2770,18 +2713,12 @@ impl TermClasses {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        Self::machine_comparison_kind(format, relation).is_some_and(|kind| {
-            self.may_know_kind(kind, value)
-                // Separate narrow constant classes can refute an equation
-                // without a disequality at this comparison's format.
-                || (!value
-                    && kind == ConditionKind::Int32Eq
-                    && !self.narrow_constants.is_empty()
-                    && matches!(
-                        Self::machine_comparison_width(format, relation, operands),
-                        W::Bits8 | W::Bits16
-                    ))
-        })
+        let kind = Self::machine_comparison_kind(format, relation, operands);
+        self.may_know_kind(kind, value)
+            || (value && matches!(kind, ConditionKind::MachineEq(_)) && self.has_equivalences())
+            || (!value
+                && matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
+                && !self.narrow_constants.is_empty())
     }
 
     pub(in crate::kernel::equality_graph) fn admit_machine_comparison(
@@ -2791,11 +2728,9 @@ impl TermClasses {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        let Some(node) = self.machine_comparison_node(format, relation, operands) else {
-            return false;
-        };
+        let node = self.machine_comparison_node(format, relation, operands);
         self.condition_kinds = self.condition_kinds.with_value((
-            Self::machine_comparison_kind(format, relation).expect("supported comparison"),
+            Self::machine_comparison_kind(format, relation, operands),
             value,
         ));
         self.register_pending_loads();
@@ -2828,12 +2763,7 @@ impl TermClasses {
         }
         self.retain_condition_truth(node, if value { 1 } else { 2 });
         if value
-            && relation == CompareRelation::Equal
-            && matches!(
-                Self::machine_comparison_width(format, relation, operands),
-                W::Bits8 | W::Bits16
-            )
-            && let Some(Application::Condition(ConditionKind::Int32Eq, left, right)) =
+            && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
                 self.applications.get(&node).copied()
         {
             self.join(MergeRule::MachineEquality, (left, right));
@@ -2864,13 +2794,7 @@ impl TermClasses {
         value: bool,
     ) -> bool {
         use crate::kernel::machine_integer::Relation;
-        let format = if view.format == MachineIntegerType::UInt64
-            && matches!(view.relation, Relation::Equal | Relation::NotEqual)
-        {
-            MachineIntegerType::Int64
-        } else {
-            view.format
-        };
+        let format = view.format;
         if matches!(
             (view.relation, value),
             (Relation::Equal, true) | (Relation::NotEqual, false)
@@ -2889,10 +2813,13 @@ impl TermClasses {
                 ]
             };
         relations.iter().any(|relation| {
-            Self::machine_comparison_kind(format, *relation).is_some_and(|kind| {
-                self.condition_kinds.contains(&(kind, true))
-                    || self.condition_kinds.contains(&(kind, false))
-            })
+            let kind = if *relation == CompareRelation::Equal {
+                ConditionKind::MachineEq(W::native(format))
+            } else {
+                ConditionKind::Order(format, *relation)
+            };
+            self.condition_kinds.contains(&(kind, true))
+                || self.condition_kinds.contains(&(kind, false))
         })
     }
 
@@ -2908,12 +2835,7 @@ impl TermClasses {
             Relation::Less => (CompareRelation::LessThan, value),
             Relation::LessEqual => (CompareRelation::LessEqual, value),
         };
-        let format =
-            if relation == CompareRelation::Equal && view.format == MachineIntegerType::UInt64 {
-                MachineIntegerType::Int64
-            } else {
-                view.format
-            };
+        let format = view.format;
         let operands = view
             .operands
             .each_ref()
@@ -2944,9 +2866,7 @@ impl TermClasses {
             .iter()
             .copied()
             .any(|(relation, reverse, truth)| {
-                let Some(kind) = Self::machine_comparison_kind(format, relation) else {
-                    return false;
-                };
+                let kind = Self::machine_comparison_kind(format, relation, operands);
                 if !self.condition_kinds.contains(&(kind, truth)) {
                     return false;
                 }
@@ -2968,7 +2888,7 @@ impl TermClasses {
         if relation == CompareRelation::Equal {
             return None;
         }
-        let kind = Self::machine_comparison_kind(MachineIntegerType::Int32, relation)?;
+        let kind = ConditionKind::Order(MachineIntegerType::Int32, relation);
         self.existing_nested_int32_predicate(kind, operands, value)
     }
 
@@ -2977,7 +2897,11 @@ impl TermClasses {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> Option<bool> {
-        self.existing_nested_int32_predicate(ConditionKind::Int32AddOverflow, operands, value)
+        self.existing_nested_int32_predicate(
+            ConditionKind::Overflow(MachineIntegerType::Int32, OverflowOperation::Add),
+            operands,
+            value,
+        )
     }
 
     /// The exact producer index serves read-only probes across selected
@@ -3039,9 +2963,7 @@ impl TermClasses {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        let Some(node) = self.machine_comparison_node(format, relation, operands) else {
-            return false;
-        };
+        let node = self.machine_comparison_node(format, relation, operands);
         self.register_pending_loads();
         let truth = if value { 1 } else { 2 };
         if self
@@ -3056,7 +2978,7 @@ impl TermClasses {
                 Self::machine_comparison_width(format, relation, operands),
                 W::Bits8 | W::Bits16
             )
-            && let Some(Application::Condition(ConditionKind::Int32Eq, left, right)) =
+            && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
                 self.applications.get(&node).copied()
         {
             let (left, right) = (self.root(left), self.root(right));
@@ -3069,41 +2991,58 @@ impl TermClasses {
         false
     }
 
-    pub(in crate::kernel::equality_graph) fn may_know_int32_add_overflow(
+    pub(in crate::kernel::equality_graph) fn may_know_overflow(
         &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
         value: bool,
     ) -> bool {
-        self.condition_kinds
-            .contains(&(ConditionKind::Int32AddOverflow, value))
+        self.may_know_kind(ConditionKind::Overflow(format, operation), value)
     }
 
-    fn int32_add_overflow_node(
+    fn overflow_node(
         &mut self,
-        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        [a, b]: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> u64 {
-        let [left, right] = operands.map(|operand| self.intern_machine_operand(operand, W::Bits32));
+        let right = if operation == OverflowOperation::ShiftLeft {
+            b.binary_right_format(MachineBinaryOp::ShiftLeft, format)
+        } else {
+            format
+        };
+        let a = self.intern_machine_operand(a, W::native(format));
+        let b = self.intern_machine_operand(b, W::native(right));
         self.intern_node(Node::Condition(
-            ConditionKind::Int32AddOverflow,
-            left,
-            right,
+            ConditionKind::Overflow(format, operation),
+            a,
+            b,
         ))
     }
 
-    pub(in crate::kernel::equality_graph) fn admit_int32_add_overflow(
+    pub(in crate::kernel::equality_graph) fn admit_overflow(
         &mut self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) {
-        let node = self.int32_add_overflow_node(operands);
-        self.admit_bool_node(node, Some(ConditionKind::Int32AddOverflow), value);
+        let node = self.overflow_node(format, operation, operands);
+        self.admit_bool_node(
+            node,
+            Some(ConditionKind::Overflow(format, operation)),
+            value,
+        );
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_int32_add_overflow_views(
+    pub(in crate::kernel::equality_graph) fn knows_overflow(
         &mut self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        let node = self.int32_add_overflow_node(operands);
+        let node = self.overflow_node(format, operation, operands);
         self.register_pending_loads();
         let truth = if value { 1 } else { 2 };
         self.condition_truth
@@ -3261,6 +3200,42 @@ mod root_bool_call_tests {
             reverse.root(y),
             "invalid converse for {left:?}"
         );
+    }
+
+    #[test]
+    fn machine_predicates_substitute_at_every_position() {
+        use OverflowOperation::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in crate::kernel::machine_integer::FORMATS {
+            let make =
+                |ty, index| KernelTerm::variable(KernelType::machine_integer(ty), Variable(index));
+            let x = make(format, 987_601);
+            let y = make(format, 987_602);
+            let z = make(format, 987_603);
+            for i in 0..2 {
+                for op in [Add, Subtract, Multiply, Divide, ShiftLeft] {
+                    let [a, b] = [&x, &y].map(|v| {
+                        let mut args = [z.clone(), z.clone()];
+                        args[i] = v.clone();
+                        KernelTerm::boolean_overflow_raw(format, op, args)
+                    });
+                    check_substitution([&x, &y], [&a, &b]);
+                }
+                for relation in [CompareRelation::LessThan, CompareRelation::Equal] {
+                    let [a, b] = [&x, &y].map(|v| {
+                        let mut args = [z.clone(), z.clone()];
+                        args[i] = v.clone();
+                        KernelTerm::boolean_comparison_raw(format, relation, args)
+                    });
+                    check_substitution([&x, &y], [&a, &b]);
+                }
+            }
+            let [a, b] = [987_604, 987_605].map(|id| make(MachineIntegerType::UInt32, id));
+            let [p, q] = [&a, &b].map(|n| {
+                KernelTerm::boolean_overflow_raw(format, ShiftLeft, [z.clone(), n.clone()])
+            });
+            check_substitution([&a, &b], [&p, &q]);
+        }
     }
 
     #[test]

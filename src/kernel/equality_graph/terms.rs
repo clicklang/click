@@ -2382,11 +2382,8 @@ impl TermClasses {
     /// unequal to 0 makes `b` true, and unequal to 1 makes it false. `node`
     /// is a false equality's condition node; one lookup per operand.
     fn cast_disequality_truth(&mut self, node: u64) {
-        let Some(Application::Condition(
-            congruence::ConditionKind::Int32Eq | congruence::ConditionKind::UInt64Eq,
-            left,
-            right,
-        )) = self.applications.get(&node).copied()
+        let Some(Application::Condition(congruence::ConditionKind::MachineEq(_), left, right)) =
+            self.applications.get(&node).copied()
         else {
             return;
         };
@@ -2520,10 +2517,15 @@ impl TermClasses {
         {
             use congruence::ConditionKind::*;
             let truth = match kind {
-                Int32Eq | UInt64Eq | AddressEq | OffsetEq | AlgebraicEq | IntegerEq | BoolEq => {
-                    Some(1)
-                }
-                IntegerNe => Some(2),
+                MachineEq(_)
+                | AddressEq
+                | OffsetEq
+                | AlgebraicEq
+                | Integer(crate::kernel::IntegerComparisonOperator::Equal)
+                | BoolEq
+                | FloatIdentity(_)
+                | PointerEq => Some(1),
+                Integer(crate::kernel::IntegerComparisonOperator::NotEqual) => Some(2),
                 _ => None,
             };
             if let Some(truth) = truth {

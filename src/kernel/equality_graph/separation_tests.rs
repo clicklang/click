@@ -206,7 +206,6 @@ fn numeric_address_equations_select_the_written_comparison_node() {
             let mut classes = terms::TermClasses::default();
             let selected = classes.machine_comparison_node(format, relation, operands);
             let repeated = classes.machine_comparison_node(format, relation, operands);
-            assert!(selected.is_some(), "{a:?} {b:?}");
             assert_eq!(selected, repeated, "{a:?} {b:?}");
         }
     }

@@ -1110,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn comparison_nodes_preserve_supported_relations_truth_and_late_merges() {
+    fn every_comparison_preserves_truth_and_late_merges() {
         use crate::kernel::{
             CompareRelation as R, MachineOperandView as V, test_terms::machine_variable,
         };
@@ -1131,36 +1131,18 @@ mod tests {
                     [x.clone(), y.clone()],
                 );
                 let operands = [&sum, &y].map(V::Shared);
-                let supported = match format.bits() {
-                    8 | 16 => relation == R::Equal,
-                    32 => true,
-                    64 => format == MachineIntegerType::Int64 || relation != R::Equal,
-                    128 => false,
-                    _ => unreachable!(),
-                };
-
                 let mut classes = TermClasses::default();
                 let before = classes.machine_comparison_node(format, relation, operands);
-                assert_eq!(before.is_some(), supported, "{format:?} {relation:?}");
                 for truth in [false, true] {
                     let mut admitted = TermClasses::default();
-                    assert_eq!(
-                        admitted.admit_machine_comparison(format, relation, operands, truth,),
-                        supported
-                    );
-                    assert_eq!(
-                        admitted.knows_machine_comparison(format, relation, operands, truth,),
-                        supported
-                    );
+                    assert!(admitted.admit_machine_comparison(format, relation, operands, truth));
+                    assert!(admitted.knows_machine_comparison(format, relation, operands, truth));
                     assert!(!admitted.knows_machine_comparison(format, relation, operands, !truth));
                 }
 
                 classes.add_machine_equality(W::of_machine_type(format), [&x, &y].map(V::Shared));
                 let again = classes.machine_comparison_node(format, relation, operands);
-                assert_eq!(
-                    before.map(|n| classes.root(n)),
-                    again.map(|n| classes.root(n))
-                );
+                assert_eq!(classes.root(before), classes.root(again));
                 let doubled = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Add,
@@ -1172,8 +1154,8 @@ mod tests {
                     [&doubled, &x].map(V::Shared),
                 );
                 assert_eq!(
-                    before.map(|n| classes.root(n)),
-                    replaced.map(|n| classes.root(n)),
+                    classes.root(before),
+                    classes.root(replaced),
                     "{format:?} {relation:?}"
                 );
                 assert!(

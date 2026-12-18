@@ -7525,11 +7525,8 @@ impl PureFactContext {
         operands: [MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
-            return false;
-        }
         self.equality_graph
-            .knows_int32_add_overflow_views(operands, value)
+            .knows_overflow(format, operation, operands, value)
     }
 
     fn knows_condition_or_stated_separation(

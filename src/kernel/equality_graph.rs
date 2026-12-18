@@ -161,22 +161,6 @@ fn byte_product_offsets(
 mod machine_inputs;
 use machine_inputs::with_graph_machine_operands;
 
-impl BitvectorComparisonOp {
-    /// The predicate families whose graph nodes consult pointer and read classes.
-    fn registers_pointer_operands(self) -> bool {
-        match self {
-            Self::Compare(MachineIntegerType::Int32 | MachineIntegerType::Int64, _) => true,
-            Self::Compare(MachineIntegerType::UInt64, relation) => {
-                relation != CompareRelation::Equal
-            }
-            Self::Overflows(MachineIntegerType::Int32, crate::kernel::OverflowOperation::Add) => {
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
 impl MachineAtom {
     fn literal(ty: crate::kernel::MachineIntegerType, bits: u128) -> Self {
         Self(crate::kernel::SharedMachineIntegerTerm::literal(ty, bits))
@@ -2686,15 +2670,12 @@ impl EqualityGraph {
             BitvectorComparisonOp::Overflows(
                 MachineIntegerType::Int32,
                 OverflowOperation::Multiply,
-            ) => {
-                if value {
-                    return false;
-                }
-                return self.add_defined_byte_product(operands);
+            ) if !value => {
+                // Exact byte scaling needs its own definedness witness.
+                // Its presence is independent of the predicate's truth class.
+                self.add_defined_byte_product(operands);
             }
-            BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
-            }
-            BitvectorComparisonOp::Overflows(..) => return false,
+            BitvectorComparisonOp::Overflows(..) => {}
             BitvectorComparisonOp::Compare(format, relation) => {
                 // A positive word equality already enters as a typed equality input.
                 if value
@@ -2721,15 +2702,15 @@ impl EqualityGraph {
 
         with_graph_machine_operands(operands, |operands| {
             let mut state = self.state.lock().expect("equality graph");
-            if operator.registers_pointer_operands() {
-                self.register_expression_operands(&mut state, operands, [], []);
-            }
+            self.register_expression_operands(&mut state, operands, [], []);
             let supported = match operator {
                 BitvectorComparisonOp::Compare(format, relation) => state
                     .terms
                     .admit_machine_comparison(format, relation, operands, value),
-                BitvectorComparisonOp::Overflows(..) => {
-                    state.terms.admit_int32_add_overflow(operands, value);
+                BitvectorComparisonOp::Overflows(format, operation) => {
+                    state
+                        .terms
+                        .admit_overflow(format, operation, operands, value);
                     true
                 }
             };
@@ -2823,16 +2804,36 @@ impl EqualityGraph {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
+        self.knows_overflow(
+            MachineIntegerType::Int32,
+            crate::kernel::OverflowOperation::Add,
+            operands,
+            value,
+        )
+    }
+
+    pub(in crate::kernel) fn knows_overflow(
+        &self,
+        format: MachineIntegerType,
+        operation: crate::kernel::OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
         with_graph_machine_operands(operands, |operands| {
             let mut state = self.state.lock().expect("equality graph");
-            if let Some(known) = state.terms.existing_nested_int32_overflow(operands, value) {
+            if format == MachineIntegerType::Int32
+                && operation == crate::kernel::OverflowOperation::Add
+                && let Some(known) = state.terms.existing_nested_int32_overflow(operands, value)
+            {
                 return known;
             }
-            if !state.terms.may_know_int32_add_overflow(value) {
+            if !state.terms.may_know_overflow(format, operation, value) {
                 return false;
             }
             self.register_expression_operands(&mut state, operands, [], []);
-            let result = state.terms.knows_int32_add_overflow_views(operands, value);
+            let result = state
+                .terms
+                .knows_overflow(format, operation, operands, value);
             state.close(Vec::new());
             result
         })
@@ -2933,7 +2934,9 @@ impl EqualityGraph {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                     return self.are_int32_equal(left, right);
                 }
-                MachineIntegerType::Int64 => return self.are_uint64_equal(left, right),
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+                    return self.are_uint64_equal(left, right);
+                }
                 _ => {}
             }
         }
@@ -2953,9 +2956,7 @@ impl EqualityGraph {
             {
                 return false;
             }
-            if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
-                self.register_expression_operands(&mut state, operands, [], []);
-            }
+            self.register_expression_operands(&mut state, operands, [], []);
             let known = state
                 .terms
                 .knows_machine_comparison(format, relation, operands, value);
