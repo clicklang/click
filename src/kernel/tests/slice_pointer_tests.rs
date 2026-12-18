@@ -72,7 +72,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     let parameter = TypeParameterName::intern("T");
     let generic = Pointer::new(
         Address::symbolic(Variable(960_003)),
-        ProgramType::ParameterPointer(parameter),
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
     )
     .with_element_count(count(960_004));
     assert_eq!(
@@ -81,7 +81,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     );
     assert_eq!(
         generic.as_ptr().program_type(),
-        ProgramType::ParameterPointer(parameter)
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter))
     );
     let text = s
         .clone()

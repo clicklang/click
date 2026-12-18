@@ -3661,7 +3661,10 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         ("load<float>(p)", (ProgramType::Float32, false, false)),
         ("load<double>(p)", (ProgramType::Float64, false, false)),
         ("load<void*>(p)", (ProgramType::VoidPointer, false, false)),
-        ("load<Pointer>(p)", (ProgramType::Pointer, false, false)),
+        (
+            "load<Pointer>(p)",
+            (ProgramType::OpaquePointer, false, false),
+        ),
         ("load<int32*>(p)", (ProgramType::Int32Pointer, false, false)),
         (
             "load<uint8**>(p)",
@@ -3745,7 +3748,7 @@ fn an_untyped_pointer_cast_lowers_and_raises_back_to_the_same_term() {
     assert!(matches!(
         lowered,
         ProgramExpression::Cast {
-            target_type: ProgramType::Pointer,
+            target_type: ProgramType::OpaquePointer,
             ..
         }
     ));

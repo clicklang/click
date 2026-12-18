@@ -1204,7 +1204,7 @@ impl AnnotationLowerer<'_> {
                 let value: u64 = text
                     .parse()
                     .expect("a native literal elaborates only from a u64 value");
-                Ok(SpecExpression::value(match ty {
+                Ok(SpecExpression::value(match *ty {
                     ProgramType::Int32 => crate::kernel::int32(value as u32),
                     ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
                     _ => return Ok(SpecExpression::uint64_literal(value)),
@@ -2446,7 +2446,7 @@ impl AnnotationLowerer<'_> {
                     RangeElementWidth::OfBase => match &base {
                         SpecExpression::MemoryLoad { value_type, .. }
                         | SpecExpression::AggregateFieldValue { value_type, .. } => {
-                            match value_type {
+                            match *value_type {
                                 ProgramType::UInt8Pointer => Some(1),
                                 ProgramType::UInt32Pointer => Some(4),
                                 _ => None,
@@ -3621,23 +3621,7 @@ impl Elaborator<'_> {
             && let Some(value_type) = self
                 .declarations
                 .program_expression_array_element_type(pointer, typing)
-                .filter(|value_type| {
-                    matches!(
-                        value_type,
-                        ProgramType::Int8
-                            | ProgramType::Int16
-                            | ProgramType::Int32
-                            | ProgramType::Int64
-                            | ProgramType::Int128
-                            | ProgramType::UInt8
-                            | ProgramType::UInt16
-                            | ProgramType::UInt32
-                            | ProgramType::UInt64
-                            | ProgramType::UInt128
-                            | ProgramType::Float32
-                            | ProgramType::Float64
-                    )
-                })
+                .filter(|value_type| matches!(value_type, ProgramType::Number(_)))
             && let Some(pointer) =
                 self.native_operand(&SyntaxTerm::ProgramExpression((**pointer).clone()), typing)
             && !matches!(pointer, SurfaceTerm::Refused { .. })
@@ -5936,7 +5920,7 @@ impl Elaborator<'_> {
             term,
             conversion: if matches!(
                 interface_type,
-                ProgramType::VoidPointer | ProgramType::Pointer
+                ProgramType::VoidPointer | ProgramType::OpaquePointer
             ) {
                 crate::surface::FieldConversion::Coerce(interface_type)
             } else if widens {

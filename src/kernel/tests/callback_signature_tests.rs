@@ -16,6 +16,10 @@ fn callback_qualification_identity_is_exact_at_every_position_and_arity() {
                 &parameters,
             );
             assert_ne!(key, CallbackSignature::UNSPECIFIED);
+            let parts = key.parts().unwrap();
+            assert_eq!(parts.result, (ProgramType::Int8Pointer, mask & 1 != 0));
+            assert_eq!(parts.parameters, parameters);
+            assert_eq!(parts.exceptional, crate::kernel::ExceptionalSignature::None);
             assert!(seen.insert(key), "collision at arity {arity}, mask {mask}");
         }
     }
@@ -49,6 +53,7 @@ fn callback_signature_codes_cannot_overlap_adjacent_types() {
         ProgramType::function_pointer_signature(ProgramType::Void, &[ProgramType::UInt32]),
     );
     let types = [
+        ProgramType::Bool,
         ProgramType::Void,
         ProgramType::Int32,
         ProgramType::UInt8,
@@ -73,15 +78,25 @@ fn callback_signature_codes_cannot_overlap_adjacent_types() {
         ProgramType::VoidPointer,
     ];
     let mut seen = std::collections::BTreeSet::new();
+    let mut check = |result, parameters: &[ProgramType]| {
+        let signature = ProgramType::function_pointer_signature(result, parameters);
+        assert!(seen.insert(signature));
+        let parts = signature.parts().unwrap();
+        assert_eq!(parts.result, (result, false));
+        assert!(
+            parts
+                .parameters
+                .iter()
+                .copied()
+                .eq(parameters.iter().map(|&ty| (ty, false)))
+        );
+    };
     for result in types {
-        assert!(seen.insert(ProgramType::function_pointer_signature(result, &[])));
+        check(result, &[]);
         for first in types {
-            assert!(seen.insert(ProgramType::function_pointer_signature(result, &[first])));
+            check(result, &[first]);
             for second in types {
-                assert!(seen.insert(ProgramType::function_pointer_signature(
-                    result,
-                    &[first, second]
-                )));
+                check(result, &[first, second]);
             }
         }
     }

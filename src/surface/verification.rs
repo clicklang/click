@@ -9386,7 +9386,7 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             }
             // A crate enum payload is spelled by its name.
             crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match interface_type {
+            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
                 crate::kernel::ProgramType::Int8 => "i8",
                 crate::kernel::ProgramType::Int16 => "i16",
                 crate::kernel::ProgramType::Int32 => "i32",

@@ -3018,7 +3018,7 @@ mod tests {
             pointer: Box::new(ProgramExpression::value(ExecutionValue::Shared(
                 root.clone(),
             ))),
-            value_type: ProgramType::Int32Array(4),
+            value_type: ProgramType::Array(crate::kernel::ArrayCell::Int32, 4),
             volatile: false,
             pointee_constant: false,
             access_class: None,

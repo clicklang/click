@@ -187,7 +187,10 @@ mod tests {
             program_declare("capture", ProgramType::Int32Pointer),
             program_seq(
                 program_declare("escaped", ProgramType::Int32),
-                program_declare("array", ProgramType::Int32Array(2)),
+                program_declare(
+                    "array",
+                    ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
+                ),
             ),
         ));
         let second = imported(program_call(

@@ -4688,7 +4688,9 @@ fn source_backed_call_requirement_surface(
                 .position(|parameter| parameter.source_name() == name)?;
             match source_parameter_types[slot]? {
                 crate::kernel::ProgramType::Int8Pointer => Some(InterfaceType::Int8Pointer),
-                crate::kernel::ProgramType::Int8Array(size) => Some(InterfaceType::Int8Array(size)),
+                crate::kernel::ProgramType::Array(crate::kernel::ArrayCell::Int8, size) => {
+                    Some(InterfaceType::Int8Array(size))
+                }
                 _ => None,
             }
         },

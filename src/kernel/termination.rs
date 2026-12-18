@@ -2769,7 +2769,7 @@ fn ranking_measure_term_unfolded(
             target_type: target @ (ProgramType::UInt32 | ProgramType::UInt64 | ProgramType::Int64),
             ..
         } => {
-            let machine_type = match target {
+            let machine_type = match *target {
                 ProgramType::UInt32 => UInt32,
                 ProgramType::Int64 => Int64,
                 _ => UInt64,

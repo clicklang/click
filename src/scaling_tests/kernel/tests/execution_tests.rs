@@ -335,7 +335,7 @@ fn const_array_construction_scales_with_written_elements_and_keeps_omitted_cells
         );
         let declaration = program_declare_with_zero_fill(
             "values",
-            ProgramType::Int32Array(length),
+            ProgramType::Array(crate::kernel::ArrayCell::Int32, length),
             false,
             false,
             true,

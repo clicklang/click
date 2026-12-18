@@ -2316,7 +2316,7 @@ impl Parser {
                 // bare, `p as Pointer`, as a numeric one is.
                 Some(Token::Ident(name)) if name == UNTYPED_POINTER_TYPE => {
                     self.position += 2;
-                    operand = self.lower_click_cast(ProgramType::Pointer, operand)?;
+                    operand = self.lower_click_cast(ProgramType::OpaquePointer, operand)?;
                     continue;
                 }
                 Some(Token::LParen) => {
@@ -2399,7 +2399,7 @@ impl Parser {
     }
 }
 
-/// The name of Click's untyped pointer type, [`ProgramType::Pointer`].
+/// The name of Click's untyped pointer type, [`ProgramType::OpaquePointer`].
 pub(super) const UNTYPED_POINTER_TYPE: &str = "Pointer";
 
 /// The numeric type a bare Click cast target names, `x as uint32` or `x as float`.

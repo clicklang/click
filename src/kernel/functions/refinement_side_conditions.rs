@@ -821,7 +821,9 @@ pub(super) fn program_expression_uses_object_address(
         // containing object. Inline arrays still denote embedded storage.
         ProgramExpression::TypedLoad {
             pointer,
-            value_type: ProgramType::Int32Array(_) | ProgramType::UInt8Array(_),
+            value_type:
+                ProgramType::Array(crate::kernel::ArrayCell::Int32, _)
+                | ProgramType::Array(crate::kernel::ArrayCell::UInt8, _),
             ..
         } => program_expression_uses_object_address(pointer, name),
         ProgramExpression::Load(_) | ProgramExpression::TypedLoad { .. } => false,

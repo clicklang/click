@@ -1,9 +1,9 @@
 # A canonical type language for Kernel Click
 
-Status — stages 1–3 implemented. Expression results, machine formats and
+Status — stages 1–4 implemented. Expression results, machine formats and
 binder domains now live in [kernel types](../src/kernel/types.rs).
-The remaining stages below describe the migration of compound program
-types, declarations and expression builders.
+The program types now encode their immediate children. The remaining stages
+cover declarations, typed expression builders and retirement of old forms.
 
 ## Design check
 
@@ -117,6 +117,31 @@ constants of `Sort::ProgramInteger`. Previously the same signed binder
 could open to the same body yet miss the fact key of a binder built through
 the other constructor. Both alpha equivalence and indexing now see one
 identity. Raw words and arithmetic values still have separate domains.
+
+### Compound types
+
+[ProgramType](../src/kernel/types/program.rs) is the closed program subset.
+The numeric child carries a machine integer or floating format. A typed
+pointer carries an object, a pointer slot or a named parameter. An array
+carries a numeric or pointer cell and a length. A slice carries its element
+or the distinct string tag. These child types enforce the supported depths
+and keep the whole value within 16 bytes. Familiar constants such as
+`ProgramType::Int32Pointer` name applications of those constructors.
+
+A pointer array retains the declared identity of a plain `char` cell,
+including pointer depth. Its access type can also be the access type of
+a signed or unsigned character pointer cell. Only the array carries the
+distinction. Numeric array layout saturates at the existing width limit.
+An overflowing length still has its exact identity and can be refused
+at a storage boundary.
+
+[CallbackSignature](../src/kernel/types/callback.rs) encodes a result and
+up to thirteen parameter types in ten bytes. The kernel owns both directions
+of the encoding. A result or parameter can qualify its pointee. Unsupported
+components refuse formation, and the existing C boundary can explicitly
+select the unspecified signature. The exceptional channel is available to
+declarations that carry it. An ordinary C function pointer ignores whether
+the function throws. Its contract retains that distinction.
 
 ### Roles and evidence
 

@@ -1,6 +1,7 @@
 //! Program storage at function entry and aggregate values: static and global initialization, symbolic materialization of arrays and aggregate fields, zero initialization, and checked aggregate copies.
 
 use super::*;
+use crate::kernel::ArrayCell;
 
 fn bind_array_object(
     state: &mut ExecutionState,
@@ -574,7 +575,9 @@ pub(super) fn aggregate_zero_fields(
         // element types have scalar zeros.
         if matches!(
             ty,
-            ProgramType::Int16Array(_) | ProgramType::UInt16Array(_) | ProgramType::UInt32Array(_)
+            ProgramType::Array(ArrayCell::Int16, _)
+                | ProgramType::Array(ArrayCell::UInt16, _)
+                | ProgramType::Array(ArrayCell::UInt32, _)
         ) {
             continue;
         }
@@ -585,15 +588,15 @@ pub(super) fn aggregate_zero_fields(
                 .expect("zero has the element format")
         } else {
             match ty {
-                ProgramType::Float32 | ProgramType::Float32Array(_) => {
+                ProgramType::Float32 | ProgramType::Array(ArrayCell::Float32, _) => {
                     crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0))
                 }
-                ProgramType::Float64 | ProgramType::Float64Array(_) => {
+                ProgramType::Float64 | ProgramType::Array(ArrayCell::Float64, _) => {
                     crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
                 }
                 // Every pointer array uses its element's typed null. Only
                 // the listed scalar pointer fields have modeled cells.
-                ProgramType::PointerArray(_, _)
+                ProgramType::Array(ArrayCell::Pointer(_), _)
                 | ProgramType::Int128Pointer
                 | ProgramType::UInt128Pointer
                 | ProgramType::Int128PointerPointer
@@ -862,26 +865,18 @@ pub(super) fn aggregate_argument_read_refusal(
 /// The concrete field cells shared by copy and its uninitialized-read check.
 fn aggregate_copy_elements(ty: ProgramType) -> Option<(ProgramType, u32)> {
     Some(match ty {
-        ProgramType::Int8 => (ty, 1),
-        ProgramType::Int16
-        | ProgramType::Int32
-        | ProgramType::UInt8
-        | ProgramType::UInt16
-        | ProgramType::UInt32
-        | ProgramType::Int64
-        | ProgramType::Int128
-        | ProgramType::UInt64
-        | ProgramType::UInt128
-        | ProgramType::Float32
-        | ProgramType::Float64 => (ty, 1),
-        ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-        ProgramType::UInt32Array(length) => (ProgramType::UInt32, length),
-        ProgramType::Int64Array(length) => (ProgramType::Int64, length),
-        ProgramType::Int128Array(length) => (ProgramType::Int128, length),
-        ProgramType::UInt64Array(length) => (ProgramType::UInt64, length),
-        ProgramType::UInt128Array(length) => (ProgramType::UInt128, length),
-        ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-        ProgramType::Int32Pointer
+        ProgramType::Array(
+            cell @ (ArrayCell::Int32
+            | ArrayCell::UInt32
+            | ArrayCell::Int64
+            | ArrayCell::UInt64
+            | ArrayCell::Int128
+            | ArrayCell::UInt128
+            | ArrayCell::UInt8),
+            length,
+        ) => (cell.program_type(), length),
+        ProgramType::Number(_)
+        | ProgramType::Int32Pointer
         | ProgramType::UInt8Pointer
         | ProgramType::UInt32Pointer
         | ProgramType::Int32PointerPointer
@@ -907,7 +902,7 @@ pub(super) fn aggregate_copy_reads_uninitialized(
     // field type this copy cannot carry drops the destination cells instead
     // of leaving them readable, so it cannot go stale here.
     for field in layout.fields() {
-        if let ProgramType::UInt32Array(count) = field.program_type() {
+        if let ProgramType::Array(ArrayCell::UInt32, count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
             let Some(bytes) = count.checked_mul(4) else {
                 return true;
@@ -1166,7 +1161,7 @@ pub(super) fn copy_aggregate_fields_from(
     let source_memory = memory.clone();
     let source_point = naming.unwrap_or(site);
     for field in layout.fields() {
-        if let ProgramType::UInt32Array(count) = field.program_type() {
+        if let ProgramType::Array(ArrayCell::UInt32, count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
             let point = Some(naming.unwrap_or(site));

@@ -717,7 +717,7 @@ impl Parser {
                 op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
             } if target_type.is_pointer()
-                || matches!(target_type, ProgramType::Float32 | ProgramType::Float64) =>
+                || matches!(*target_type, ProgramType::Float32 | ProgramType::Float64) =>
             {
                 true
             }
@@ -774,7 +774,7 @@ impl Parser {
                 ..
             } => {
                 value_type.is_pointer()
-                    || matches!(value_type, ProgramType::Float32 | ProgramType::Float64)
+                    || matches!(*value_type, ProgramType::Float32 | ProgramType::Float64)
             }
             SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
                 self.address_casts.contains(cast)

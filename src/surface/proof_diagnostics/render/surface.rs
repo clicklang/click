@@ -1163,7 +1163,7 @@ impl Printer<'_> {
             } else if is_equality {
                 [left, right].iter().find_map(|term| {
                     let variable = term.variable()?;
-                    match self.labels.source_types.get(variable) {
+                    match self.labels.source_types.get(variable).copied() {
                         Some(crate::kernel::ProgramType::Int32) => Some(true),
                         Some(crate::kernel::ProgramType::UInt32) => Some(false),
                         _ => None,
@@ -2764,7 +2764,7 @@ impl Printer<'_> {
                     atom(format!(
                         "load<{}>({})",
                         crate::surface::diagnostics::typed_load_type_argument(
-                            crate::kernel::ProgramType::Pointer,
+                            crate::kernel::ProgramType::OpaquePointer,
                             false,
                             false,
                         ),

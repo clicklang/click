@@ -1755,7 +1755,10 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
     let (reader, termination) = certify_worker(reader);
     let mut declaration = crate::kernel::eval::execute_execution_statement_paths(
         &ExecutionState::new().with_population_creation_tracking(),
-        &program_declare("job", ProgramType::Int32Array(2)),
+        &program_declare(
+            "job",
+            ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
+        ),
         &PureFactContext::new(),
         ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
         &mut ExecutionBudget::new(),

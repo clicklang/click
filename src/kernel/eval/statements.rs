@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::borrows::{
     CheckedBorrowCallEvidenceSequence, empty_checked_borrow_evidence_sequence,
 };
@@ -6884,7 +6885,9 @@ fn begin_aggregate_construction(
         // constructor writes establish initialization before the value is live.
         if matches!(
             field.program_type(),
-            ProgramType::Int32Array(_) | ProgramType::UInt8Array(_) | ProgramType::UInt32Array(_)
+            ProgramType::Array(ArrayCell::Int32, _)
+                | ProgramType::Array(ArrayCell::UInt8, _)
+                | ProgramType::Array(ArrayCell::UInt32, _)
         ) {
             continue;
         }

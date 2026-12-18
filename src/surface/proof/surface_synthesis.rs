@@ -3191,7 +3191,7 @@ fn synthesize_loaded_base_viewable_segment(
         synthesize_spelled_point_read(
             &read.point,
             &read.defining_address,
-            ProgramType::Pointer,
+            ProgramType::OpaquePointer,
             parameter_binding,
             at,
             bound_variables,
@@ -5916,14 +5916,14 @@ fn is_raw_pointer_load_spelling(mut value: &SyntaxTerm) -> bool {
     matches!(
         value,
         SyntaxTerm::MemoryLoad {
-            value_type: ProgramType::Pointer,
+            value_type: ProgramType::OpaquePointer,
             ..
         } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-            value_type: ProgramType::Pointer,
+            value_type: ProgramType::OpaquePointer,
             ..
         })
     ) || matches!(value, SyntaxTerm::CUnary { op: CUnaryOp::TypedLoad(shape), .. }
-        if shape.value_type == ProgramType::Pointer)
+        if shape.value_type == ProgramType::OpaquePointer)
 }
 
 fn raise_call(
@@ -6998,7 +6998,7 @@ fn raise_predicate_pointer_argument(
                 }]
             })
     {
-        let member = synthesize_observation_operand(member, ProgramType::Pointer)?;
+        let member = synthesize_observation_operand(member, ProgramType::OpaquePointer)?;
         return synthesize_observation_operand(member, pointer.program_type());
     }
     // A predicate over an aggregate local needs its declared pointee view.
@@ -10245,7 +10245,7 @@ pub(super) fn synthesize_surface_resource_subject(
                         surface_base
                     } else {
                         cast(
-                            cast(surface_base, ProgramType::Pointer)?,
+                            cast(surface_base, ProgramType::OpaquePointer)?,
                             ProgramType::UInt8Pointer,
                         )?
                     }
@@ -11181,7 +11181,7 @@ fn synthesize_point_read(
 /// any pointer declaration names it, object or function, since one cell at
 /// one version point is one load whatever type decodes it.
 fn place_names_read_at(value_type: ProgramType, declared: ProgramType) -> bool {
-    if value_type == ProgramType::Pointer {
+    if value_type == ProgramType::OpaquePointer {
         crate::kernel::PointerLoadCategory::of_type(declared).is_some()
             || declared.is_slice_pointer()
     } else {
@@ -11254,7 +11254,7 @@ fn synthesize_cell_place(
     if let Some(read) = synthesize_null_result_read(pointer, value_type) {
         return Some((read, value_type));
     }
-    let untyped = value_type == ProgramType::Pointer;
+    let untyped = value_type == ProgramType::OpaquePointer;
     let spelled = |expression: SyntaxTerm| {
         let ty = spelled_load_type(&expression).unwrap_or(value_type);
         place_names_read_at(value_type, ty).then_some((expression, ty))
@@ -11348,7 +11348,7 @@ fn synthesize_cell_place(
     }
     // A rewritten cell address carries the masked word, with no pointer
     // domain to decode. Spell the load at that numerical address directly.
-    if matches!(value_type, ProgramType::UInt64 | ProgramType::Pointer)
+    if matches!(value_type, ProgramType::UInt64 | ProgramType::OpaquePointer)
         && let Some(word) = pointer
             .shared()
             .integer_address_root()
@@ -11357,8 +11357,12 @@ fn synthesize_cell_place(
         && let Some(word) = raise_written_word(word, parameter_binding, state, bound_variables)
     {
         let zero = SyntaxTerm::IntegerLiteral("0".into());
-        let untyped =
-            crate::surface::lowering::click_cast_term(zero, ProgramType::Pointer, false, false);
+        let untyped = crate::surface::lowering::click_cast_term(
+            zero,
+            ProgramType::OpaquePointer,
+            false,
+            false,
+        );
         let address = SyntaxTerm::Call {
             name: crate::surface::WITH_ADDRESS.into(),
             arguments: vec![untyped, word],
@@ -11410,11 +11414,11 @@ fn synthesize_cell_place(
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
         declared_pointee_of_named_pointer(&address, parameter_binding, state)
-            .unwrap_or(ProgramType::Pointer)
+            .unwrap_or(ProgramType::OpaquePointer)
     } else if crate::kernel::PointerLoadCategory::of_type(value_type).is_some() {
         declared_pointee_of_named_pointer(&address, parameter_binding, state)
             .filter(|declared| *declared == value_type)
-            .unwrap_or(ProgramType::Pointer)
+            .unwrap_or(ProgramType::OpaquePointer)
     } else {
         value_type
     };
@@ -11709,7 +11713,7 @@ fn synthesize_spelled_point_read(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, ProgramType)> {
-    let untyped = value_type == ProgramType::Pointer;
+    let untyped = value_type == ProgramType::OpaquePointer;
     let boolean = value_type == ProgramType::Bool;
     let needs_boolean_declaration = boolean
         && !version
@@ -12440,7 +12444,7 @@ fn raise_integer_address_pointer(
                 selector,
                 expression: Box::new(synthesize_observation_operand(
                     SyntaxTerm::BitwiseAnd(left, right),
-                    ProgramType::Pointer,
+                    ProgramType::OpaquePointer,
                 )?),
             });
         }
@@ -12450,7 +12454,7 @@ fn raise_integer_address_pointer(
         masked.and_then(|(operand, left)| operand.written_read_point().map(|_| left));
     synthesize_integer_pointer_cast(
         expression,
-        ProgramType::Pointer,
+        ProgramType::OpaquePointer,
         None,
         mask_on_left,
         None,
@@ -12830,7 +12834,8 @@ fn synthesize_local_aggregate_field(
         return None;
     }
     let element_count = match field.program_type() {
-        ProgramType::Int32Array(length) | ProgramType::UInt8Array(length) => length,
+        ProgramType::Array(crate::kernel::ArrayCell::Int32, length)
+        | ProgramType::Array(crate::kernel::ArrayCell::UInt8, length) => length,
         _ => 1,
     };
     let base = ProgramExpression::Variable(surface_local_name(name));
@@ -14387,7 +14392,7 @@ fn synthesize_surface_pointer_in_frame(
                         state,
                         bound_variables,
                     )?),
-                    value_type: ProgramType::Pointer,
+                    value_type: ProgramType::OpaquePointer,
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,
@@ -14452,11 +14457,13 @@ fn synthesize_bound_nominal_cast_source(
     let cell_name = "cast_cell";
     let source_name = "cast_source";
     let read = synthesize_at_read_origin(&origin.point, state, |selected| {
-        let read =
-            synthesize_memory_load(SyntaxTerm::Binding(cell_name.into()), ProgramType::Pointer);
+        let read = synthesize_memory_load(
+            SyntaxTerm::Binding(cell_name.into()),
+            ProgramType::OpaquePointer,
+        );
         let point = selected.program_point();
         let use_exact = point
-            .ordinary_typed_version(&origin.defining_address, ProgramType::Pointer)
+            .ordinary_typed_version(&origin.defining_address, ProgramType::OpaquePointer)
             .as_ref()
             != Some(&origin.point)
             && point.names_exact_read(&origin.point);
@@ -14500,7 +14507,7 @@ fn synthesize_complete_pointer_read_domain(
     synthesize_at_read_origin(&origin.point, state, |selected| {
         let (source, _) = synthesize_cell_place(
             &origin.defining_address,
-            ProgramType::Pointer,
+            ProgramType::OpaquePointer,
             parameter_binding,
             selected,
             bound_variables,
@@ -15404,7 +15411,7 @@ fn spelled_with_checked_root_bounds(
     checked_root_bounds: bool,
 ) -> Option<SyntaxTerm> {
     if !checked_root_bounds
-        || program_type == ProgramType::Pointer
+        || program_type == ProgramType::OpaquePointer
         || *address == Address::null()
         || address.base.is_function()
         || matches!(program_type, ProgramType::FunctionPointer(_))
@@ -15885,7 +15892,7 @@ fn synthesize_surface_pointer_expression_routes(
         let base = if stride_type == ProgramType::UInt8Pointer
             && crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset).is_some()
         {
-            synthesize_observation_operand(base, ProgramType::Pointer)?
+            synthesize_observation_operand(base, ProgramType::OpaquePointer)?
         } else {
             base
         };
@@ -15918,7 +15925,7 @@ fn synthesize_surface_pointer_expression_routes(
         let (base, spelled_type) = synthesize_spelled_point_read(
             &read.point,
             &read.defining_address,
-            ProgramType::Pointer,
+            ProgramType::OpaquePointer,
             parameter_binding,
             state,
             bound_variables,
@@ -15962,7 +15969,7 @@ fn synthesize_surface_pointer_expression_routes(
     {
         let ty = match application.declared().get() {
             Some(crate::kernel::KernelType::Program(ty)) => *ty,
-            _ => ProgramType::Pointer,
+            _ => ProgramType::OpaquePointer,
         };
         if let Some(pointer) = raise_displaced_base(base, ty) {
             return Some(pointer);

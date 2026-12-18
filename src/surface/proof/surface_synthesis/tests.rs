@@ -3377,7 +3377,7 @@ fn an_unplaced_pointer_load_raises_untyped_and_round_trips() {
         matches!(
             left,
             SyntaxTerm::MemoryLoad {
-                value_type: ProgramType::Pointer,
+                value_type: ProgramType::OpaquePointer,
                 ..
             }
         ),
@@ -8924,7 +8924,7 @@ fn shared_algebraic_reads_and_variables_raise_without_tree_exports() {
     )];
     let arguments = vec![ProgramExpression::value(ProgramValue::typed_pointer(
         pointer.clone(),
-        ProgramType::ParameterPointer(ty),
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(ty)),
     ))];
     let binding = ParameterBinding::new(&parameters, &arguments);
     let variable = Variable(999984);
@@ -12788,8 +12788,10 @@ fn fixed_width_opaque_field_observation_round_trips_its_store_point() {
     let ty = ProgramType::Parameter(parameter);
     let block = local_read_test_address("record");
     let field = block.offset_by_bytes(8);
-    let pointer =
-        ProgramValue::typed_pointer(field.clone(), ProgramType::ParameterPointer(parameter));
+    let pointer = ProgramValue::typed_pointer(
+        field.clone(),
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
+    );
     let parameters = [crate::languages::interface::ImportedParameter::new(
         InterfaceType::ParameterPointer(parameter),
         "p".into(),
@@ -12902,8 +12904,12 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
     };
     let left = address(1008401);
     let right = address(1008402);
-    let argument =
-        |address| ProgramValue::typed_pointer(address, ProgramType::ParameterPointer(ty));
+    let argument = |address| {
+        ProgramValue::typed_pointer(
+            address,
+            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(ty)),
+        )
+    };
     let parameters = ["p", "q"].map(|name| {
         crate::languages::interface::ImportedParameter::new(
             InterfaceType::ParameterPointer(ty),
@@ -14190,7 +14196,7 @@ fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
     assert!(matches!(
         *pointer,
         ProgramExpression::Cast {
-            target_type: ProgramType::Pointer,
+            target_type: ProgramType::OpaquePointer,
             ..
         }
     ));

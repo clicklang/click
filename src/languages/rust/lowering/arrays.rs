@@ -2,11 +2,33 @@
 //! copies. Constructor operands are captured before any destination write.
 use super::*;
 
-pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
-    if !matches!(
+/// The three element types with fixed-array operations in this frontend.
+pub(super) fn supports_element(element: ProgramType) -> bool {
+    matches!(
         element,
         ProgramType::UInt8 | ProgramType::UInt32 | ProgramType::Int32
-    ) {
+    )
+}
+
+pub(super) fn pointer_type(element: ProgramType) -> Result<ProgramType, String> {
+    element
+        .pointer_to()
+        .filter(|_| supports_element(element))
+        .ok_or_else(|| "unsupported fixed array element".into())
+}
+
+pub(super) fn binding_type(element: &Type, length: u32) -> Option<ProgramType> {
+    let cell = match element {
+        Type::I32 => ArrayCell::Int32,
+        Type::U8 => ArrayCell::UInt8,
+        Type::U32 => ArrayCell::UInt32,
+        _ => return None,
+    };
+    Some(ProgramType::Array(cell, length))
+}
+
+pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
+    if !supports_element(element) {
         return Err("fixed arrays require i32, u8 or u32 elements".into());
     }
     if length > i32::MAX as u64 / u64::from(element.byte_width()) {

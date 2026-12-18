@@ -2287,7 +2287,7 @@ fn abstract_execution_state_for_join_across_with_policy(
         let abstract_value = if stable {
             value.clone()
         } else {
-            match program_type {
+            match *program_type {
                 ProgramType::Void => continue,
                 // A `Bool` the arms disagree on is a fresh `Bool` binder.
                 ProgramType::Bool => {

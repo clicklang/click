@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::borrows::BorrowLedger;
 use crate::kernel::constant_u32;
 use crate::kernel::test_terms::*;
@@ -327,7 +328,7 @@ fn active_stable_borrow_allows_a_disjoint_local_store() {
         &ExecutionState::new(),
         &ProgramStatement::Declare {
             name: ("a".to_string()).into(),
-            program_type: ProgramType::Int32Array(2),
+            program_type: ProgramType::Array(ArrayCell::Int32, 2),
             volatile: false,
             pointee_volatile: false,
             constant: false,
@@ -3179,7 +3180,7 @@ fn zero_filled_node_array(
     written.iter().fold(
         program_declare_with_zero_fill(
             "items",
-            ProgramType::UInt8Array(length * 16),
+            ProgramType::Array(ArrayCell::UInt8, length * 16),
             false,
             false,
             false,
@@ -3295,7 +3296,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
             })
             .collect::<Vec<_>>();
         let per_element = program_seq(
-            program_declare("items", ProgramType::UInt8Array(length * 16)),
+            program_declare("items", ProgramType::Array(ArrayCell::UInt8, length * 16)),
             balanced_c_seq(&stores),
         );
         let stored = execute_declaration(&ExecutionState::new(), &per_element);
@@ -3310,7 +3311,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
         );
         let declared = execute_declaration(
             &ExecutionState::new(),
-            &program_declare("items", ProgramType::UInt8Array(length * 16)),
+            &program_declare("items", ProgramType::Array(ArrayCell::UInt8, length * 16)),
         );
         // A read the facts do not show initialized owes its definedness to
         // checking, which no fact discharges for unwritten storage.

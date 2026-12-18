@@ -10,6 +10,7 @@ use super::c::syntax::{
     CStringLiteral, CUnionLayout, DeclarationMap,
 };
 use super::c::target::{LongRank, PlainChar};
+use crate::kernel::ArrayCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A C++ call whose receiver may be a derived object.
@@ -232,7 +233,7 @@ pub enum InterfaceType {
     /// Opaque pointer to a `void *` result slot. The declaration model keeps
     /// its exact type without assuming that pthread_join writes through it.
     VoidPointerPointer,
-    /// Click's untyped pointer `Pointer` ([`crate::kernel::ProgramType::Pointer`]):
+    /// Click's untyped pointer `Pointer` ([`crate::kernel::ProgramType::OpaquePointer`]):
     /// a Click specification type, never a C declaration's type.
     Pointer,
     Int8,
@@ -2510,12 +2511,14 @@ impl InterfaceType {
     pub fn to_kernel_type(self) -> crate::kernel::ProgramType {
         match self {
             Self::Parameter(name) => crate::kernel::ProgramType::Parameter(name),
-            Self::ParameterPointer(name) => crate::kernel::ProgramType::ParameterPointer(name),
+            Self::ParameterPointer(name) => {
+                crate::kernel::ProgramType::PointerTo(crate::kernel::Pointee::Parameter(name))
+            }
             Self::Void => crate::kernel::ProgramType::Void,
             Self::Bool => crate::kernel::ProgramType::Bool,
             Self::VoidPointer => crate::kernel::ProgramType::VoidPointer,
             Self::VoidPointerPointer => crate::kernel::ProgramType::VoidPointerPointer,
-            Self::Pointer => crate::kernel::ProgramType::Pointer,
+            Self::Pointer => crate::kernel::ProgramType::OpaquePointer,
             Self::Int8 => crate::kernel::ProgramType::Int8,
             Self::Int16 => crate::kernel::ProgramType::Int16,
             Self::Int32 => crate::kernel::ProgramType::Int32,
@@ -2563,26 +2566,42 @@ impl InterfaceType {
             Self::FunctionPointer(signature) => {
                 crate::kernel::ProgramType::FunctionPointer(signature)
             }
-            Self::Int32Array(length) => crate::kernel::ProgramType::Int32Array(length),
+            Self::Int32Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int32, length),
             Self::CharArray(PlainChar::Unsigned, length) => {
-                crate::kernel::ProgramType::UInt8Array(length)
+                crate::kernel::ProgramType::Array(ArrayCell::UInt8, length)
             }
             Self::CharArray(PlainChar::Signed, length) => {
-                crate::kernel::ProgramType::Int8Array(length)
+                crate::kernel::ProgramType::Array(ArrayCell::Int8, length)
             }
-            Self::UInt8Array(length) => crate::kernel::ProgramType::UInt8Array(length),
-            Self::Int8Array(length) => crate::kernel::ProgramType::Int8Array(length),
-            Self::Int16Array(length) => crate::kernel::ProgramType::Int16Array(length),
-            Self::UInt16Array(length) => crate::kernel::ProgramType::UInt16Array(length),
-            Self::UInt32Array(length) => crate::kernel::ProgramType::UInt32Array(length),
-            Self::Int64Array(_, length) => crate::kernel::ProgramType::Int64Array(length),
-            Self::Int128Array(length) => crate::kernel::ProgramType::Int128Array(length),
-            Self::UInt64Array(_, length) => crate::kernel::ProgramType::UInt64Array(length),
-            Self::UInt128Array(length) => crate::kernel::ProgramType::UInt128Array(length),
-            Self::Float32Array(length) => crate::kernel::ProgramType::Float32Array(length),
-            Self::Float64Array(length) => crate::kernel::ProgramType::Float64Array(length),
+            Self::UInt8Array(length) => crate::kernel::ProgramType::Array(ArrayCell::UInt8, length),
+            Self::Int8Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int8, length),
+            Self::Int16Array(length) => crate::kernel::ProgramType::Array(ArrayCell::Int16, length),
+            Self::UInt16Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::UInt16, length)
+            }
+            Self::UInt32Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::UInt32, length)
+            }
+            Self::Int64Array(_, length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::Int64, length)
+            }
+            Self::Int128Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::Int128, length)
+            }
+            Self::UInt64Array(_, length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::UInt64, length)
+            }
+            Self::UInt128Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::UInt128, length)
+            }
+            Self::Float32Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::Float32, length)
+            }
+            Self::Float64Array(length) => {
+                crate::kernel::ProgramType::Array(ArrayCell::Float64, length)
+            }
             Self::PointerArray(element, _, length) => {
-                crate::kernel::ProgramType::PointerArray(element, length)
+                crate::kernel::ProgramType::Array(ArrayCell::Pointer(element), length)
             }
             Self::Slice(element) => crate::kernel::ProgramType::SlicePointer(element),
         }

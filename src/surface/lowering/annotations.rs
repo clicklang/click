@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
@@ -37,14 +38,14 @@ fn cast_pure_function_array_pointer(
     destination: ProgramType,
 ) -> SpecExpression {
     use crate::kernel::{AddressBase, ExecutionValue, OffsetTree, OffsetView};
-    use ProgramType::{Int8Pointer, UInt8Pointer};
     if let SpecExpression::Value(value) = &pointer
         && let ExecutionValue::Native(ProgramValue::Pointer(literal)) = value.value()
         && matches!(literal.address().base, AddressBase::StringLiteral { .. })
         && matches!(literal.address().offset.view(), OffsetView::Constant(0))
         && matches!(
             (literal.program_type(), destination),
-            (Int8Pointer, UInt8Pointer) | (UInt8Pointer, Int8Pointer)
+            (ProgramType::Int8Pointer, ProgramType::UInt8Pointer)
+                | (ProgramType::UInt8Pointer, ProgramType::Int8Pointer)
         )
     {
         // A cast between character pointers keeps the existing byte view.
@@ -7911,7 +7912,7 @@ impl AnnotationLowerer<'_> {
                         point: environment.current_point.clone(),
                         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                             pointer.clone(),
-                            ProgramType::ParameterPointer(parameter),
+                            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
                         ))),
                         value_type,
                         exact: false,
@@ -8287,7 +8288,7 @@ impl AnnotationLowerer<'_> {
                 integer_mode,
                 ..
             } if matches!(
-                target_type,
+                *target_type,
                 ProgramType::Int32 | ProgramType::UInt32 | ProgramType::Int64
             ) || *target_type == ProgramType::UInt64
                 && (!matches!(environment.current_point, SpecPoint::Current)
@@ -8704,9 +8705,9 @@ pub(super) fn indexed_array_read(
 /// The 16-bit and pointer array forms keep their ordinary load semantics.
 pub(super) fn inline_array_element_type(ty: ProgramType) -> Option<ProgramType> {
     match ty {
-        ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::PointerArray(..) => None,
+        ProgramType::Array(ArrayCell::Int16, _)
+        | ProgramType::Array(ArrayCell::UInt16, _)
+        | ProgramType::Array(ArrayCell::Pointer(_), _) => None,
         _ => ty.array_element_type(),
     }
 }
@@ -9012,9 +9013,9 @@ fn instantiate_algebraic_kernel_field_type(
                     .ok_or_else(|| format!("`{name}*` needs `{name}` to be a C scalar type"))
             }
             Some(AlgebraicValueType::Parameter(parameter)) => Ok(AlgebraicValueType::Program(
-                crate::kernel::ProgramType::ParameterPointer(
+                crate::kernel::ProgramType::PointerTo(crate::kernel::Pointee::Parameter(
                     crate::kernel::TypeParameterName::intern(parameter),
-                ),
+                )),
             )),
             Some(_) => Err(format!("`{name}*` needs `{name}` to be a C scalar type")),
             None => Err(format!("unresolved type parameter `{name}`")),

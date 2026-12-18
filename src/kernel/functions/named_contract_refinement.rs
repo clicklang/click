@@ -166,69 +166,7 @@ pub(super) fn program_parameter_type_spelling(parameter: &ProgramParameter) -> S
 /// type a value had. An aggregate pointer is spelled by its pointer type, as
 /// [`program_parameter_type_spelling`] explains.
 pub fn program_type_spelling(program_type: ProgramType) -> &'static str {
-    match program_type {
-        ProgramType::Parameter(name) => name.name(),
-        ProgramType::ParameterPointer(name) => {
-            crate::kernel::TypeParameterName::intern(&format!("{}*", name.name())).name()
-        }
-        ProgramType::Void => "void",
-        ProgramType::Bool => "bool",
-        ProgramType::VoidPointer => "void*",
-        ProgramType::VoidPointerPointer => "void**",
-        // Click's untyped pointer is not a C type; it has Click's spelling.
-        ProgramType::Pointer => "Pointer",
-        ProgramType::Int8 => "int8",
-        ProgramType::Int16 => "int16",
-        ProgramType::Int32 => "int32",
-        ProgramType::UInt8 => "uint8",
-        ProgramType::UInt16 => "uint16",
-        ProgramType::UInt32 => "uint32",
-        ProgramType::Int64 => "int64",
-        ProgramType::UInt64 => "uint64",
-        ProgramType::Int128 => "int128",
-        ProgramType::UInt128 => "uint128",
-        ProgramType::Float32 => "float32",
-        ProgramType::Float64 => "float64",
-        ProgramType::Int8Pointer => "int8*",
-        ProgramType::Int16Pointer => "int16*",
-        ProgramType::UInt16Pointer => "uint16*",
-        ProgramType::Int32Pointer => "int32*",
-        ProgramType::UInt8Pointer => "uint8*",
-        ProgramType::UInt32Pointer => "uint32*",
-        ProgramType::Int64Pointer => "int64*",
-        ProgramType::Int128Pointer => "int128*",
-        ProgramType::UInt64Pointer => "uint64*",
-        ProgramType::UInt128Pointer => "uint128*",
-        ProgramType::Float32Pointer => "float32*",
-        ProgramType::Float64Pointer => "float64*",
-        ProgramType::Int8PointerPointer => "int8**",
-        ProgramType::Int16PointerPointer => "int16**",
-        ProgramType::UInt16PointerPointer => "uint16**",
-        ProgramType::Int32PointerPointer => "int32**",
-        ProgramType::UInt8PointerPointer => "uint8**",
-        ProgramType::UInt32PointerPointer => "uint32**",
-        ProgramType::Int64PointerPointer => "int64**",
-        ProgramType::Int128PointerPointer => "int128**",
-        ProgramType::UInt64PointerPointer => "uint64**",
-        ProgramType::UInt128PointerPointer => "uint128**",
-        ProgramType::Float32PointerPointer => "float32**",
-        ProgramType::Float64PointerPointer => "float64**",
-        ProgramType::FunctionPointer(_) => "void (*)()",
-        ProgramType::Int8Array(_) => "int8*",
-        ProgramType::Int16Array(_) => "int16*",
-        ProgramType::Int32Array(_) => "int32*",
-        ProgramType::UInt8Array(_) => "uint8*",
-        ProgramType::UInt16Array(_) => "uint16*",
-        ProgramType::UInt32Array(_) => "uint32*",
-        ProgramType::Int64Array(_) => "int64*",
-        ProgramType::Int128Array(_) => "int128*",
-        ProgramType::UInt64Array(_) => "uint64*",
-        ProgramType::UInt128Array(_) => "uint128*",
-        ProgramType::Float32Array(_) => "float32*",
-        ProgramType::Float64Array(_) => "float64*",
-        ProgramType::PointerArray(element, _) => element.decayed_type_spelling(),
-        ProgramType::SlicePointer(element) => element.slice_type_spelling(),
-    }
+    program_type.spelling()
 }
 
 /// Proves behavioral callback refinement. Exact matching remains the fast

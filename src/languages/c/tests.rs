@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType, StoredProgramValue};
 
 #[track_caller]
@@ -799,7 +800,7 @@ fn c_plain_char_retains_source_types_and_unsigned_byte_lowering() {
     assert_eq!(
         InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Unsigned, 2)
             .to_kernel_type(),
-        crate::kernel::ProgramType::UInt8Array(2)
+        crate::kernel::ProgramType::Array(ArrayCell::UInt8, 2)
     );
     assert_ne!(
         InterfaceType::CharPointer(crate::languages::c::syntax::PlainChar::Unsigned),
@@ -9229,7 +9230,7 @@ fn c_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(values.offset_bytes(), 4);
     assert_eq!(
         values.program_type(),
-        crate::kernel::ProgramType::Int32Array(2)
+        crate::kernel::ProgramType::Array(ArrayCell::Int32, 2)
     );
     let bytes = layout
         .fields()
@@ -9239,7 +9240,7 @@ fn c_struct_values_preserve_inline_array_layout_metadata() {
     assert_eq!(bytes.offset_bytes(), 12);
     assert_eq!(
         bytes.program_type(),
-        crate::kernel::ProgramType::UInt8Array(3)
+        crate::kernel::ProgramType::Array(ArrayCell::UInt8, 3)
     );
 }
 
@@ -9589,7 +9590,7 @@ fn c_struct_scalar_array_element_address_preserves_row_major_offset() {
     assert!(matches!(
         base.as_ref(),
         crate::kernel::ProgramExpression::TypedLoad {
-            value_type: crate::kernel::ProgramType::Int32Array(6),
+            value_type: crate::kernel::ProgramType::Array(ArrayCell::Int32, 6),
             ..
         }
     ));

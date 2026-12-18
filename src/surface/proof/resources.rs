@@ -6537,7 +6537,7 @@ mod declared_scalar_field_observation_tests {
             let segment = field(
                 crate::kernel::program_expression::typed_load(
                     ProgramExpression::value(ProgramValue::pointer(base.clone())),
-                    ProgramType::Int32Array(count),
+                    ProgramType::Array(crate::kernel::ArrayCell::Int32, count),
                 ),
                 ProgramType::Int32,
             );

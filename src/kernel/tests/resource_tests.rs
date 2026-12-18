@@ -2033,7 +2033,7 @@ fn resource_field_schemas_are_typed_shared_and_non_countable() {
     );
     for ty in [
         ProgramType::Void,
-        ProgramType::Int32Array(3),
+        ProgramType::Array(crate::kernel::ArrayCell::Int32, 3),
         ProgramType::FunctionPointer(CallbackSignature::from_encoded(1)),
     ] {
         assert!(
