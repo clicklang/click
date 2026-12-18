@@ -2266,6 +2266,121 @@ fn prune_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     selected
 }
 
+/// Hand-build the offline lock and return its legacy encoding for the rejection case.
+#[cfg(feature = "test-support")]
+pub fn external_unit_lock(
+    proofs: &Path,
+    upstream: &Path,
+    header: &[u8],
+    source: &[u8],
+    artifact: &[u8],
+) -> serde_json::Value {
+    let project_file = proofs.join(crate::project::FILE_NAME);
+    let project = crate::project::Project::load(&project_file).unwrap();
+    let config = unit_config(&project.c_unit("up").unwrap(), ConfigUse::Load).unwrap();
+    let unit_directory = config
+        .unit_directory
+        .clone()
+        .expect("an external unit root");
+    assert_eq!(unit_directory, upstream);
+    let toolchain = ToolchainIdentity {
+        driver_sha256: hex_digest(b"gcc"),
+        cc1_path: "/toolchain/not-installed/cc1".to_string(),
+        cc1_sha256: hex_digest(b"cc1"),
+        resource_files: BTreeMap::new(),
+        specs_path: None,
+        specs_sha256: None,
+        abi_probe_sha256: hex_digest(b"abi"),
+    };
+    let compiler_path = config.compiler.to_string_lossy().into_owned();
+    let invocation_sha256 = invocation_digest_parts(
+        config.target,
+        config.optimization,
+        &compiler_path,
+        &config.working_directory,
+        &config.environment.allow,
+        &toolchain,
+    );
+    let catalog = system_headers::catalog_digest(CTarget::X86_64LinuxKernel);
+    let dependencies = BTreeMap::from([(
+        upstream.join("local.h").to_string_lossy().into_owned(),
+        hex_digest(header),
+    )]);
+    let unit_dependencies = BTreeMap::from([("local.h".to_string(), hex_digest(header))]);
+    let source_config = &config.sources[0];
+    let locked = LockedSource {
+        logical_source: source_config.logical_source.clone(),
+        path: source_config.path.clone(),
+        args: source_config.args.clone(),
+        functions: source_config.functions.clone(),
+        artifact: source_config.artifact.clone(),
+        source_sha256: hex_digest(source),
+        artifact_sha256: hex_digest(artifact),
+        artifact_bytes: artifact.len(),
+        dependencies: dependencies.clone(),
+        local_dependencies: BTreeMap::new(),
+        unit_dependencies,
+        click_headers: BTreeMap::new(),
+    };
+    let lock = Lock {
+        schema: LOCK_SCHEMA,
+        config_sha256: config.config_bytes_sha256.clone(),
+        target: CTarget::TRIPLE.to_string(),
+        mode: config.target.mode().to_string(),
+        compiler_path,
+        working_directory: config.working_directory.clone(),
+        config_directory: proofs.to_string_lossy().into_owned(),
+        invocation_sha256,
+        option_profile: None,
+        click_header_catalog_sha256: Some(catalog),
+        unit_directory: Some(upstream.to_string_lossy().into_owned()),
+        toolchain,
+        sources: vec![locked],
+    };
+    fs::write(
+        proofs.join(crate::project::LOCK_NAME),
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "units": {"up": {"language": "c", "lock": lock_entry(&lock)}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    serde_json::to_value(&lock).unwrap()
+}
+
+/// Check the private lock metadata before testing the relocated program.
+#[cfg(feature = "test-support")]
+pub fn check_relocated_lock(directory: &Path) {
+    let project_lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join(crate::project::LOCK_NAME)).unwrap())
+            .unwrap();
+    let lock = entry_lock(
+        &Entry::parse(LANGUAGE, "main", &project_lock["units"]["main"]["lock"]).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(lock.config_directory, directory.to_string_lossy());
+    // The program's own headers are its only dependencies: a standard
+    // interface such as `<limits.h>` comes from Click, not the platform.
+    assert_eq!(
+        lock.sources[0]
+            .local_dependencies
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["bits.h", "local.h"]
+    );
+    assert_eq!(
+        lock.sources[0].dependencies.len(),
+        lock.sources[0].local_dependencies.len()
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        !Path::new(&lock.toolchain.cc1_path).exists(),
+        "the Linux compiler backend must be absent on the Mac verification host"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2747,119 +2862,4 @@ mod tests {
         }
         fs::remove_dir_all(root).unwrap();
     }
-}
-
-/// Hand-build the offline lock and return its legacy encoding for the rejection case.
-#[cfg(feature = "test-support")]
-pub fn external_unit_lock(
-    proofs: &Path,
-    upstream: &Path,
-    header: &[u8],
-    source: &[u8],
-    artifact: &[u8],
-) -> serde_json::Value {
-    let project_file = proofs.join(crate::project::FILE_NAME);
-    let project = crate::project::Project::load(&project_file).unwrap();
-    let config = unit_config(&project.c_unit("up").unwrap(), ConfigUse::Load).unwrap();
-    let unit_directory = config
-        .unit_directory
-        .clone()
-        .expect("an external unit root");
-    assert_eq!(unit_directory, upstream);
-    let toolchain = ToolchainIdentity {
-        driver_sha256: hex_digest(b"gcc"),
-        cc1_path: "/toolchain/not-installed/cc1".to_string(),
-        cc1_sha256: hex_digest(b"cc1"),
-        resource_files: BTreeMap::new(),
-        specs_path: None,
-        specs_sha256: None,
-        abi_probe_sha256: hex_digest(b"abi"),
-    };
-    let compiler_path = config.compiler.to_string_lossy().into_owned();
-    let invocation_sha256 = invocation_digest_parts(
-        config.target,
-        config.optimization,
-        &compiler_path,
-        &config.working_directory,
-        &config.environment.allow,
-        &toolchain,
-    );
-    let catalog = system_headers::catalog_digest(CTarget::X86_64LinuxKernel);
-    let dependencies = BTreeMap::from([(
-        upstream.join("local.h").to_string_lossy().into_owned(),
-        hex_digest(header),
-    )]);
-    let unit_dependencies = BTreeMap::from([("local.h".to_string(), hex_digest(header))]);
-    let source_config = &config.sources[0];
-    let locked = LockedSource {
-        logical_source: source_config.logical_source.clone(),
-        path: source_config.path.clone(),
-        args: source_config.args.clone(),
-        functions: source_config.functions.clone(),
-        artifact: source_config.artifact.clone(),
-        source_sha256: hex_digest(source),
-        artifact_sha256: hex_digest(artifact),
-        artifact_bytes: artifact.len(),
-        dependencies: dependencies.clone(),
-        local_dependencies: BTreeMap::new(),
-        unit_dependencies,
-        click_headers: BTreeMap::new(),
-    };
-    let lock = Lock {
-        schema: LOCK_SCHEMA,
-        config_sha256: config.config_bytes_sha256.clone(),
-        target: CTarget::TRIPLE.to_string(),
-        mode: config.target.mode().to_string(),
-        compiler_path,
-        working_directory: config.working_directory.clone(),
-        config_directory: proofs.to_string_lossy().into_owned(),
-        invocation_sha256,
-        option_profile: None,
-        click_header_catalog_sha256: Some(catalog),
-        unit_directory: Some(upstream.to_string_lossy().into_owned()),
-        toolchain,
-        sources: vec![locked],
-    };
-    fs::write(
-        proofs.join(crate::project::LOCK_NAME),
-        serde_json::to_vec(&serde_json::json!({
-            "schema": 1,
-            "units": {"up": {"language": "c", "lock": lock_entry(&lock)}}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    serde_json::to_value(&lock).unwrap()
-}
-
-/// Check the private lock metadata before testing the relocated program.
-#[cfg(feature = "test-support")]
-pub fn check_relocated_lock(directory: &Path) {
-    let project_lock: serde_json::Value =
-        serde_json::from_slice(&fs::read(directory.join(crate::project::LOCK_NAME)).unwrap())
-            .unwrap();
-    let lock = entry_lock(
-        &Entry::parse(LANGUAGE, "main", &project_lock["units"]["main"]["lock"]).unwrap(),
-    )
-    .unwrap();
-    assert_ne!(lock.config_directory, directory.to_string_lossy());
-    // The program's own headers are its only dependencies: a standard
-    // interface such as `<limits.h>` comes from Click, not the platform.
-    assert_eq!(
-        lock.sources[0]
-            .local_dependencies
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        ["bits.h", "local.h"]
-    );
-    assert_eq!(
-        lock.sources[0].dependencies.len(),
-        lock.sources[0].local_dependencies.len()
-    );
-    #[cfg(target_os = "macos")]
-    assert!(
-        !Path::new(&lock.toolchain.cc1_path).exists(),
-        "the Linux compiler backend must be absent on the Mac verification host"
-    );
 }

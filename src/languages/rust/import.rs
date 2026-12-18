@@ -640,6 +640,50 @@ pub(crate) fn load_unit(
     Ok(import)
 }
 
+/// Write the lock for an offline copy of the external adler2 project.
+#[cfg(feature = "test-support")]
+pub fn adler_lock(proofs: &Path, artifact: &[u8]) {
+    let project_file = proofs.join(crate::project::FILE_NAME);
+    let project = crate::project::Project::load(&project_file).unwrap();
+    let unit = project.rust_unit("adler2").unwrap();
+    let (config, unit_root, _) = unit.config().unwrap();
+    let files = sources(&config, &unit_root).unwrap();
+    let source = source_digest(&config, &files);
+    let (exporter, driver, artifact_hash) = (
+        hex_digest(b"charon"),
+        hex_digest(b"driver"),
+        hex_digest(artifact),
+    );
+    let lock = Lock {
+        schema: LEGACY_LOCK_SCHEMA,
+        frontend: None,
+        config: unit.unit_digest.clone(),
+        source,
+        exporter,
+        artifact: artifact_hash,
+        charon_driver: Some(driver),
+        source_files: files
+            .iter()
+            .map(|(name, bytes)| (name.clone(), hex_digest(bytes)))
+            .collect(),
+    };
+    fs::write(
+        proofs.join(crate::project::LOCK_NAME),
+        serde_json::json!({"schema": 1, "units": {"adler2": {
+            "language": "rust",
+            "lock": lock_entry(
+                &unit,
+                &lock,
+                artifact.len(),
+                Some(super::profile::get().semantic_identity()),
+            )
+            .unwrap()
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod unit_tests {
     use super::*;
@@ -716,48 +760,4 @@ mod unit_tests {
             assert!(load_unit(&unit, &mixed).is_err(), "{field}");
         }
     }
-}
-
-/// Write the lock for an offline copy of the external adler2 project.
-#[cfg(feature = "test-support")]
-pub fn adler_lock(proofs: &Path, artifact: &[u8]) {
-    let project_file = proofs.join(crate::project::FILE_NAME);
-    let project = crate::project::Project::load(&project_file).unwrap();
-    let unit = project.rust_unit("adler2").unwrap();
-    let (config, unit_root, _) = unit.config().unwrap();
-    let files = sources(&config, &unit_root).unwrap();
-    let source = source_digest(&config, &files);
-    let (exporter, driver, artifact_hash) = (
-        hex_digest(b"charon"),
-        hex_digest(b"driver"),
-        hex_digest(&artifact),
-    );
-    let lock = Lock {
-        schema: LEGACY_LOCK_SCHEMA,
-        frontend: None,
-        config: unit.unit_digest.clone(),
-        source,
-        exporter,
-        artifact: artifact_hash,
-        charon_driver: Some(driver),
-        source_files: files
-            .iter()
-            .map(|(name, bytes)| (name.clone(), hex_digest(bytes)))
-            .collect(),
-    };
-    fs::write(
-        proofs.join(crate::project::LOCK_NAME),
-        serde_json::json!({"schema": 1, "units": {"adler2": {
-            "language": "rust",
-            "lock": lock_entry(
-                &unit,
-                &lock,
-                artifact.len(),
-                Some(super::profile::get().semantic_identity()),
-            )
-            .unwrap()
-        }}})
-        .to_string(),
-    )
-    .unwrap();
 }
