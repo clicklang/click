@@ -468,6 +468,9 @@ steps and cannot resume the enclosing continuation. The outcome checker
 supplies the coverage proof for each fork, including any deferred facts
 needed in their original scopes. Trailing steps stay with the current goal.
 
+An ordinary post-return `if` goes directly to the outcome interpreter.
+The checker does not inspect the arms to choose a proposition proof.
+Expansion keeps a bare `if` bare, with no extra goal for each arm to close.
 While the arm owes an `ensuring` clause, proposition steps target its facts.
 At `finish()` the checker retains the evidence for the prefix and the stack
 continues with the contract goal. Later resource operations cannot change
