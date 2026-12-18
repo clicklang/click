@@ -2548,7 +2548,7 @@ fn cases_obligation_expands_before_execution_arms() {
         )
         .replace(
             "=> { step_until(function.exit); close(); }",
-            "=> { close(); }",
+            "=> { finish(); close(); }",
         );
     let explicit = after.replace(
         "            cases {",
@@ -8463,10 +8463,7 @@ fn expansion_keeps_the_read_through_an_initializer_call_argument() {
     .unwrap_or_else(|error| panic!("{}", error.report()))
     .expect("verified caller claim should have a retained expansion");
     drop(session);
-    assert!(
-        expanded.contains("rewrite(load<int32>(") && expanded.contains(", 1);"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("rewrite(x, 1);"), "{expanded}");
     check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
@@ -16323,7 +16320,7 @@ fn nested_callback_status_sources() -> (String, Vec<(String, String)>) {
 /// expansion test below stays independently bounded. The ordinary verification
 /// test asserts this inventory; update the groups when it changes.
 fn nested_callback_status_lift_site_groups() -> Vec<Vec<usize>> {
-    vec![vec![6, 7], vec![8, 10, 11], vec![14, 18]]
+    vec![vec![10, 11, 12], vec![6, 7], vec![14, 18]]
 }
 
 fn expand_nested_callback_lift_site(source: &str, c_sources: &[(&str, &str)], source_index: usize) {
@@ -16372,9 +16369,9 @@ fn nested_callback_status_cases_verify() {
     let expected = [
         (6, "have"),
         (7, "have"),
-        (8, "have"),
         (10, "have"),
         (11, "have"),
+        (12, "have"),
         (14, "close"),
         (18, "close"),
     ];
@@ -24830,9 +24827,7 @@ fn named_open_replays_its_closing_facts_on_both_returns() {
     let expanded = expand_function_proof_source(&source, &sources, "set_and_read").unwrap();
     assert!(expanded.contains("with(c) {"), "{expanded}");
     assert_eq!(
-        expanded
-            .matches("have load<int32>(p) > 0 or load<int32>(p) < -1")
-            .count(),
+        expanded.matches("have p[0] > 0 or p[0] < -1").count(),
         2,
         "{expanded}"
     );
