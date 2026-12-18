@@ -2501,7 +2501,7 @@ fn every_mdtest_names_each_read_once() {
         let crate::inputs::VerificationInput::Bundle(sources) = &inputs else {
             continue;
         };
-        let sources = crate::source::source_refs(&sources);
+        let sources = crate::source::source_refs(sources);
         let project = crate::inputs::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();

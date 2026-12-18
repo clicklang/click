@@ -104,9 +104,7 @@ impl<'a> PredicateWord<'a> {
                 }
                 Field::Word(view) => view.written_producer(),
             };
-            let root = match operand {
-                MachineOperandView::Shared(root) => root,
-            };
+            let MachineOperandView::Shared(root) = operand;
             if let Some((guard, [yes, no])) = operand.conditional_view() {
                 4isize.hash(state);
                 guard.stored_field().hash(state);

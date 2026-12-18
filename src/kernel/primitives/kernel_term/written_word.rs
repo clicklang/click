@@ -1518,7 +1518,7 @@ mod tests {
         // A literal carried by Shared has the same numeric storage key,
         // but its discriminant is different from a written literal.
         let ranks = [0isize, 18, 1, 0, 18, 0];
-        let slots = leaves.map(|leaf| WrittenWordSlot::leaf_slot(leaf));
+        let slots = leaves.map(WrittenWordSlot::leaf_slot);
         let keys = slots.each_ref().map(|slot| {
             let WrittenWordSlot::Leaf(leaf, ..) = slot else {
                 panic!("written leaf");

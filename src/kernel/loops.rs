@@ -8384,10 +8384,11 @@ pub(super) fn collect_loop_modified_locals(
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
             names.extend(retired.iter().cloned())
         }
-        ProgramStatement::Update { target, .. } => {
-            if let ProgramExpression::Variable(name) = target {
-                names.insert(name.clone());
-            }
+        ProgramStatement::Update {
+            target: ProgramExpression::Variable(name),
+            ..
+        } => {
+            names.insert(name.clone());
         }
         ProgramStatement::Declare {
             name,

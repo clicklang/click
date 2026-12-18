@@ -263,7 +263,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let field_type = field_type.clone();
+        let field_type = *field_type;
         let value_type = format.program_type();
         if field_type.pointee_type() != Some(value_type) {
             return Ok(None);
@@ -298,7 +298,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(displacement) = current_read.displacement.shared().as_const() else {
             return Ok(None);
         };
-        let width_bytes = i64::try_from(width).unwrap_or(i64::MAX);
+        let width_bytes = i64::from(width);
         if displacement < 0 || displacement % width_bytes != 0 {
             return Ok(None);
         }

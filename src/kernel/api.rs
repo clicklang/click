@@ -7268,13 +7268,11 @@ fn checked_int32_reassociated_add_domain_as_written(
         let ty = MachineIntegerType::Int32;
         // Written inputs use the ordinary folding rules. A retained guard
         // cites the original addition with its two selected producers.
-        let sum = match [a, b] {
-            operands => KernelTerm::machine_binary_shared(
-                ty,
-                MachineBinaryOp::Add,
-                operands.map(|value| KernelTerm::retained_machine_operand(ty, value)),
-            ),
-        };
+        let sum = KernelTerm::machine_binary_shared(
+            ty,
+            MachineBinaryOp::Add,
+            [a, b].map(|value| KernelTerm::retained_machine_operand(ty, value)),
+        );
         [[a, b], [View::Shared(&sum), c], [b, c]]
             .into_iter()
             .all(|pair| {

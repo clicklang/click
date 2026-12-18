@@ -109,14 +109,14 @@ fn guard_holds(
     }
     // Lowering can store a negated native order as its complementary order.
     // Query it using the same retained operands as the conditional guard.
-    if let Some((format, relation, operands)) = guard.comparison() {
-        if let Some(complement) = relation.order_complement() {
-            let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                format, complement, operands,
-            );
-            if holds(&Proposition::condition_is(condition, !truth), available) {
-                return true;
-            }
+    if let Some((format, relation, operands)) = guard.comparison()
+        && let Some(complement) = relation.order_complement()
+    {
+        let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format, complement, operands,
+        );
+        if holds(&Proposition::condition_is(condition, !truth), available) {
+            return true;
         }
     }
     let Some([left, right]) = guard.algebraic_equality() else {

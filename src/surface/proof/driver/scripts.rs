@@ -1564,11 +1564,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     }
 }
 
-#[cfg(test)]
-mod scaling_tests {
-    include!("../../../scaling_tests/surface/proof/driver/scripts.rs");
-}
-
 impl Proof<'_> {
     pub(in crate::surface::proof) fn check_return_arm_contradiction(
         &self,
@@ -1579,4 +1574,9 @@ impl Proof<'_> {
             Err(self.step_error("this joining arm has no goal for `close()`; use `finish()` to prove the contract here, or establish `false` to rule out the arm"))
         }
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/driver/scripts.rs");
 }

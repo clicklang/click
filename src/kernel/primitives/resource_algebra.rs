@@ -660,11 +660,11 @@ impl ResourceContextIndex {
             result.mutex_authorities =
                 insert_resource_index_entry(&result.mutex_authorities, key, entry);
         }
-        if let Resource::Publication(right) = fact.resource() {
-            if right.observed.is_some() {
-                result.observed_publications =
-                    insert_resource_index_entry(&result.observed_publications, (), entry);
-            }
+        if let Resource::Publication(right) = fact.resource()
+            && right.observed.is_some()
+        {
+            result.observed_publications =
+                insert_resource_index_entry(&result.observed_publications, (), entry);
         }
         if let Some(identity) = indexed_instance_identity(fact.resource()) {
             result.instances = insert_resource_index_entry(&result.instances, identity, entry);
@@ -1044,11 +1044,11 @@ impl ResourceContextIndex {
             result.mutex_authorities =
                 remove_resource_index_entry(&result.mutex_authorities, &key, entry);
         }
-        if let Resource::Publication(right) = fact.resource() {
-            if right.observed.is_some() {
-                result.observed_publications =
-                    remove_resource_index_entry(&result.observed_publications, &(), entry);
-            }
+        if let Resource::Publication(right) = fact.resource()
+            && right.observed.is_some()
+        {
+            result.observed_publications =
+                remove_resource_index_entry(&result.observed_publications, &(), entry);
         }
         if let Some(identity) = indexed_instance_identity(fact.resource()) {
             result.instances = remove_resource_index_entry(&result.instances, &identity, entry);
@@ -1057,9 +1057,14 @@ impl ResourceContextIndex {
                     .invalid_instance_access
                     .get(&identity)
                     .copied()
-                    .expect(match fact.resource() {
-                        Resource::ConditionalMutexGuard(_) => "indexed invalid access",
-                        _ => "invalid instance access count exists",
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{}",
+                            match fact.resource() {
+                                Resource::ConditionalMutexGuard(_) => "indexed invalid access",
+                                _ => "invalid instance access count exists",
+                            }
+                        )
                     });
                 result.invalid_instance_access = if count == 1 {
                     result.invalid_instance_access.without_key(&identity)

@@ -1286,7 +1286,7 @@ impl MutexContext {
             .state
             .borrow_ledger
             .clone()
-            .unwrap_or_else(BorrowLedger::new);
+            .unwrap_or_default();
         let participant = match self.state.borrow_participant {
             Some(participant) => participant,
             None => ledger.fresh_participant().map_err(|error| {

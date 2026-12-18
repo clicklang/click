@@ -2171,14 +2171,6 @@ fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> 
         .same_without_export(crate::kernel::PredicateWord::from_operand(right))
 }
 
-/// The view a rule passes on where the written routine converts `&term`
-/// with `into()`: a written leaf of a typed term is read as that term.
-fn converted(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
-    match operand {
-        shared => shared,
-    }
-}
-
 /// The point, address and kind of a load operand: a written or typed read
 /// that is not a variable.
 fn load_operand(
@@ -2262,10 +2254,7 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
     if assumptions.int32_values_known_equal_views(left, right) {
         return true;
     }
-    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-        converted(left),
-        converted(right),
-    ) {
+    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right) {
         return true;
     }
     // Address offsets are written-native: this rule exports a typed operand.
@@ -2333,7 +2322,7 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
             equal(left_a, right_a) && equal(left_b, right_b)
         }
         _ if load_operand(left).is_some() && load_operand(right).is_some() => {
-            selected_read_values_equal(converted(left), converted(right), assumptions)
+            selected_read_values_equal(left, right, assumptions)
         }
         _ => false,
     }
@@ -2351,9 +2340,7 @@ impl<'a> ResolutionOperand<'a> {
     /// its floating load kind, even at an integer observation.
     fn float_bits(view: crate::kernel::FloatOperandView<'a>) -> Self {
         use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermNode};
-        let root = match view.producer() {
-            FloatOperandView::Shared(root) => root,
-        };
+        let FloatOperandView::Shared(root) = view.producer();
         let format = view.format();
         let carrier = match format {
             KernelFloatType::Float32 => MachineIntegerType::Int32,

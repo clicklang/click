@@ -4862,9 +4862,7 @@ fn synthesize_surface_atomic_proposition(
         return None;
     };
     let raise_float = |operand: crate::kernel::FloatOperandView<'_>| {
-        let root = match operand {
-            crate::kernel::FloatOperandView::Shared(root) => root,
-        };
+        let crate::kernel::FloatOperandView::Shared(root) = operand;
         let raised = raise_kernel_term(root, parameter_binding, state, bound_variables)?;
         // A comparison otherwise reads a written sum as Integer arithmetic.
         if operand.binary().is_some() || operand.negate().is_some() {

@@ -4143,9 +4143,7 @@ pub fn range_element_address(
     element_width: u32,
     kind: RangeIndexKind,
 ) -> Address {
-    let root = match word {
-        MachineOperandView::Shared(root) => root,
-    };
+    let MachineOperandView::Shared(root) = word;
     let width = i64::from(element_width);
     let displacement = match kind {
         RangeIndexKind::Int32 => {
