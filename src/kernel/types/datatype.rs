@@ -183,6 +183,12 @@ impl AlgebraicType {
                         })?;
                         imports.insert(field.clone(), schema.clone());
                     }
+                    AlgebraicValueType::Program(ty) if !ty.is_model_value() => {
+                        return Err(format!(
+                            "variant `{name}::{}` cannot store a field of type {ty:?}",
+                            variant.name
+                        ));
+                    }
                     AlgebraicValueType::ObjectPointer(ty, _) if !ty.is_object_pointer() => {
                         return Err(format!("invalid pointer field in `{name}`"));
                     }
@@ -791,6 +797,7 @@ mod tests {
         let invalid = [
             variant("Repeat", vec![]),
             variant("Missing", vec![nominal("Undefined")]),
+            variant("NoValue", vec![Field::Program(ProgramType::Void)]),
             variant(
                 "WrongClass",
                 vec![Field::ObjectPointer(

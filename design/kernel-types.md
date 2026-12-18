@@ -183,7 +183,10 @@ change the meaning of an earlier declaration.
 
 - Keep source names, ranks, qualifiers and record declarations in the
   frontend where possible. Retain anything needed to raise a fact back to
-  the same Surface term. Preserve callback qualifiers in signature identity.
+  the same Surface term. Surface field instantiation supplies source
+  types for inference and diagnostics. The kernel uses declaration slots
+  to determine field identity. Preserve callback qualifiers in signature
+  identity.
 - A program type, binder domain and resource field each admit a subset of
   types. Use private checked constructors. A domain requiring an original
   C object class carries that requirement explicitly. A cast cannot supply
@@ -233,9 +236,13 @@ word identity nor an integer variable authorizes pointer access.
 `ProgramType::is_model_value` is the program subset shared by sequences,
 datatype fields, type arguments and resource models. It excludes callbacks,
 void and ordinary array objects. A pointer array still supplies its address.
-Surface uses the same rule when accepting a written field. The kernel
-applies it to fixed fields and to incoming arguments, including nested
-applications, before it substitutes them.
+Surface uses the same rule when accepting a written field. In the kernel,
+a monomorphic program declaration checks each field as it selects its
+imports. A generic declaration checks fixed fields once, then checks
+incoming arguments, including nested applications, before substitution.
+A nominal key can still describe storage. For example, two opaque buffer
+instances can carry arrays of different lengths in their keys. Neither
+key admits an array as a stored model field.
 
 A [resource schema](../src/kernel/types/fields.rs) accepts mathematical
 integers, resolved algebraic types and model program values. The role
