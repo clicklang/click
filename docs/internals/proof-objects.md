@@ -458,6 +458,19 @@ context covering every case of that arm, since a nested split may have
 established facts only for its survivors. A refutation must cover the
 whole arm before it can retire that goal.
 
+The shared branching interpreter records one execution continuation on
+the proof. Live tactics and deferred outcome tactics consult the same
+state. When no arm continues, the scheduler rejects further written
+tactics and identifies the split or finishing loop guard. Required
+restorations and implicit closers can still complete the proof.
+
+A resource scope preserves the continuation of its body. If every arm
+of a live split returns or calls `finish()`, closing the resource cannot
+create a continuation. Each arm owns its contract suffix. Expansion
+keeps those suffixes inside their arms, including any checked folds.
+The interpreter records this distinction when the arms finish, without
+inspecting later tactics.
+
 The sequence stack owns each post-return arm, both when the outcome
 selects one arm and when several paths share a continuation.
 During partitioning the shared sequence interpreter retains departures

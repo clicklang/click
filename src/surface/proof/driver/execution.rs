@@ -1,9 +1,10 @@
 use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
-    ArmResult, ContinuationStack, Departures, LiveArm, PairRoute, Partition, Survivors,
-    interpret_binary, interpret_pair, interpret_partition, interpret_sequence_with_evidence,
-    try_interpret_arms, try_interpret_sequence,
+    ArmResult, ContinuationStack, Departures, ExecutionContinuation, ExecutionExit, LiveArm,
+    PairRoute, Partition, ScheduledStep, Survivors, interpret_binary, interpret_pair,
+    interpret_partition, interpret_sequence_with_evidence, try_interpret_arms,
+    try_interpret_sequence,
 };
 
 #[cfg(test)]
@@ -235,7 +236,7 @@ fn defer_post_execution_case_split<'a>(
         expansion_capture,
     )?;
     Ok(Ok(if terminal {
-        scheduled.finish_execution_split(if disjunction { "cases" } else { "if" })?
+        scheduled.finish_execution_split(ExecutionExit::logical(disjunction))?
     } else {
         scheduled
     }))
@@ -301,7 +302,7 @@ fn defer_post_execution_match<'a>(
         expansion_capture,
     )?;
     Ok(Ok(if terminal {
-        scheduled.finish_execution_split("match")?
+        scheduled.finish_execution_split(ExecutionExit::Match)?
     } else {
         scheduled
     }))
@@ -829,7 +830,7 @@ fn schedule_return_scope<'a>(
         capture,
     )?;
     if terminal {
-        scheduled.finish_execution_split("with")
+        scheduled.finish_execution_split(ExecutionExit::With)
     } else {
         Ok(scheduled)
     }
@@ -1141,24 +1142,14 @@ fn advance_checked_linear_tactics<'a>(
     timing_claim_label: Option<&str>,
 ) -> Driven<(Proof<'a>, Vec<IndexedTactic>)> {
     for (offset, indexed) in tactics.iter().enumerate() {
-        if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
-            && let Some(tactic) = proof
-                .execution()
-                .and_then(|execution| execution.presentation.finished_execution_split)
-        {
-            return Err(proof
-                .at_source_tactic(indexed.source_index)
-                .no_split_continuation(tactic));
-        }
-        if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
-            && proof
-                .execution()
-                .is_some_and(|execution| execution.presentation.finished_by_loop_guard)
-        {
-            return Err(proof
-                .at_source_tactic(indexed.source_index)
-                .step_error("the loop's finishing guard leaves no continuation for this tactic"));
-        }
+        proof.check_execution_continuation(
+            indexed.source_index,
+            if matches!(indexed.tactic, ProofTactic::ImplicitSolve) {
+                ScheduledStep::ImplicitClose
+            } else {
+                ScheduledStep::Written
+            },
+        )?;
         if let Some(closed) = close_refuted_execution_path(
             &proof,
             indexed,
@@ -1580,7 +1571,8 @@ fn interpret_execution_cases<'a>(
     mode: CaseMode,
 ) -> Driven<CaseProgress<'a>> {
     let allow_tail = mode == CaseMode::Tail;
-    let tactic = if record.is_cases() { "cases" } else { "if" };
+    let exit = ExecutionExit::logical(record.is_cases());
+    let tactic = exit.name();
     let branches = [then_branch, else_branch];
     // A checked contradiction supplies evidence to the sibling. Check that
     // prefix once, before focusing the sibling, in either orientation.
@@ -1595,6 +1587,7 @@ fn interpret_execution_cases<'a>(
     let first = refutation.map_or(0, |(i, _)| i);
     let mut advanced = split.clone();
     let mut refuted = None;
+    let mut scoped = mode == CaseMode::OpenScope;
     let result = try_interpret_arms(
         [first, 1 - first],
         |i| {
@@ -1615,23 +1608,15 @@ fn interpret_execution_cases<'a>(
                 refuted = Some(evidence);
                 return Ok(ArmResult::continuing((Some(i), advanced.clone()), ()).refute());
             }
-            let finish_evidence = if let Some(evidence) = &refuted {
+            if let Some(evidence) = &refuted {
                 focused = focused.retain_case_after_sibling_refutation(record, evidence)?;
-                FinishEvidence::Written
-            } else {
-                if allow_tail
-                    && i == 1
-                    && advanced.is_at_function_exit()
-                    && matches!(function_continuation, Some(InternalProofNode::Done))
-                {
-                    return Err(CaseStop::Tail(focused));
-                }
-                if mode == CaseMode::OpenScope {
-                    FinishEvidence::EnclosingScope
-                } else {
-                    FinishEvidence::Written
-                }
-            };
+            } else if allow_tail
+                && i == 1
+                && advanced.is_at_function_exit()
+                && matches!(function_continuation, Some(InternalProofNode::Done))
+            {
+                return Err(CaseStop::Tail(focused));
+            }
             advanced = advance_focused_execution_region_with_branch_continuation(
                 focused,
                 enclosing_arm,
@@ -1641,10 +1626,18 @@ fn interpret_execution_cases<'a>(
                 owning_source_index,
                 depth + 1,
                 None,
-                Some(finish_evidence),
+                Some(FinishEvidence::Written),
                 consumed_leading_steps,
             )?
             .map_err(CaseStop::Declined)?;
+            // An enclosing split must retain the lexical owner of a
+            // nested arm's restoration when it too reaches function exit.
+            scoped |= advanced.execution().is_some_and(|state| {
+                matches!(
+                    state.presentation.continuation,
+                    ExecutionContinuation::PrivateArms(_)
+                )
+            });
             let checked = ArmResult::continuing((Some(i), advanced.clone()), ());
             Ok(if advanced.ends_with_frontier_close() {
                 checked.refute()
@@ -1687,7 +1680,7 @@ fn interpret_execution_cases<'a>(
             return Err(split.no_split_continuation(tactic));
         }
         return Ok(Ok(CaseProgress::Joined(
-            joined.finish_execution_split(tactic)?,
+            joined.finish_execution_split(exit)?,
             true,
         )));
     }
@@ -1737,7 +1730,7 @@ fn interpret_execution_cases<'a>(
     }
     let joined = advanced
         .join_focused_execution_if_terminal(record)?
-        .finish_execution_split(tactic)?;
+        .with_execution_continuation(ExecutionContinuation::after_split(exit, scoped))?;
     if survivor.is_some() {
         joined.note_trace_join_continuation_arm(survivor);
     }
@@ -3790,7 +3783,7 @@ fn advance_prepared_execution_match<'a>(
             &finished,
         )?;
         let joined = if terminal {
-            joined.finish_execution_split("match")?
+            joined.finish_execution_split(ExecutionExit::Match)?
         } else {
             joined
         };
@@ -4031,7 +4024,7 @@ fn advance_call_outcome_arms<'a>(
             OutcomeProgress::Completed(
                 advanced
                     .join_focused_call_outcomes_terminal(record)?
-                    .finish_execution_split("outcomes")?,
+                    .finish_execution_split(ExecutionExit::Outcomes)?,
             )
         }
         PairRoute::Resume(first) => OutcomeProgress::Resume(advanced, first),
@@ -4124,7 +4117,7 @@ fn advance_execution_outcomes<'a>(
             }
             let joined = continued
                 .join_focused_call_outcomes_terminal(record)?
-                .finish_execution_split("outcomes")?;
+                .finish_execution_split(ExecutionExit::Outcomes)?;
             (joined, true)
         }
     };
@@ -5390,7 +5383,12 @@ fn advance_dispatch_arms<'a>(
     depth: usize,
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
-    let tactic = if switch.is_some() { "branch" } else { "cases" };
+    let exit = if switch.is_some() {
+        ExecutionExit::Branch
+    } else {
+        ExecutionExit::Cases
+    };
+    let tactic = exit.name();
     let (marker, parent) = proof.dispatch_checkpoint();
     let dispatch = Dispatch {
         partition: partition.as_ref(),
@@ -5454,7 +5452,7 @@ fn advance_dispatch_arms<'a>(
         },
     )?;
     if progress.consumed() {
-        joined = joined.finish_execution_split(tactic)?;
+        joined = joined.finish_execution_split(exit)?;
     }
     Ok(Ok((joined, progress)))
 }

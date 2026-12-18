@@ -2401,7 +2401,8 @@ impl<'a> Proof<'a> {
                 };
                 if only {
                     execution = finished_execution.clone();
-                    execution.presentation.finished_by_loop_guard = true;
+                    execution.presentation.continuation =
+                        ExecutionContinuation::Finished(ExecutionExit::LoopGuard);
                     let evidence = (0..outcomes.path_count())
                         .map(|index| {
                             let mut path = finished_execution.evidence_for_outcome(index);

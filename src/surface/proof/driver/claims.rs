@@ -1,6 +1,6 @@
 use super::driver::branching::{
-    ArmDestination, ArmResult, ScopeExit, SequenceEvent, SequenceStack, interpret_arms,
-    interpret_block,
+    ArmDestination, ArmResult, ExecutionContinuation, ScopeExit, SequenceEvent, SequenceStack,
+    interpret_arms, interpret_block,
 };
 use super::proof_object::ProofCheckpoint;
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -4957,15 +4957,23 @@ pub(super) fn finish_ordered_proof<'a>(
     {
         surface_frontier = proof.steps().last();
     }
-    let routed_by_arm = matches!(
-        surface_frontier,
-        Some(
-            ProofStep::Match {
-                continuation: Some(_),
-                ..
-            } | ProofStep::Dispatch { .. }
-        )
+    // A finished scoped split owns its contract proof inside each arm.
+    // Moving even a common suffix outside the scope restores resources
+    // before the arm's own checked folds.
+    let scoped_exit = matches!(
+        proof_execution.presentation.continuation,
+        ExecutionContinuation::PrivateArms(_)
     );
+    let routed_by_arm = scoped_exit
+        || matches!(
+            surface_frontier,
+            Some(
+                ProofStep::Match {
+                    continuation: Some(_),
+                    ..
+                } | ProofStep::Dispatch { .. }
+            )
+        );
     // Every certified path and every claim on it carries the same retained
     // certificate, so it is admitted once and shared. Rebuilding it per
     // (path, claim) made a finished proof cost the certificate's size times
@@ -7432,6 +7440,19 @@ pub(super) fn finish_ordered_proof<'a>(
                     return Err("finished arm lost its certificate".into());
                 }
                 return append_surface_tactics(steps, &joined);
+            }
+            if scoped_exit {
+                let paths = post
+                    .iter()
+                    .zip(closers)
+                    .map(|(body, tail)| {
+                        let suffix = body.iter().chain(tail).cloned().collect::<Vec<_>>();
+                        ProofCertificate::from_proof_tactics(&suffix)
+                            .map(ProofCertificate::into_steps)
+                            .map_err(|error| format!("path contained a non-simple tactic: {error}"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                return append_execution_paths(steps, &paths, true);
             }
             if let [body] = post
                 && let [tail] = closers

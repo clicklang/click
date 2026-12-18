@@ -912,6 +912,70 @@ pub(in crate::surface::proof) fn interpret_linear_sequence<S, T, E>(
     ))
 }
 
+/// The reason a written execution sequence has no successor. Names are
+/// rendered only when reporting a rejected tactic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::surface::proof) enum ExecutionExit {
+    If,
+    Cases,
+    Match,
+    Branch,
+    Outcomes,
+    With,
+    LoopGuard,
+}
+
+impl ExecutionExit {
+    pub(in crate::surface::proof) fn logical(cases: bool) -> Self {
+        if cases { Self::Cases } else { Self::If }
+    }
+
+    pub(in crate::surface::proof) fn name(self) -> &'static str {
+        match self {
+            Self::If => "if",
+            Self::Cases => "cases",
+            Self::Match => "match",
+            Self::Branch => "branch",
+            Self::Outcomes => "outcomes",
+            Self::With => "with",
+            Self::LoopGuard => "otherwise",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::surface::proof) enum ExecutionContinuation {
+    #[default]
+    Ready,
+    /// Each arm owns its contract suffix, including the scope restoration.
+    PrivateArms(ExecutionExit),
+    Finished(ExecutionExit),
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::surface::proof) enum ScheduledStep {
+    Written,
+    Restore,
+    ImplicitClose,
+}
+
+impl ExecutionContinuation {
+    pub(in crate::surface::proof) fn after_split(exit: ExecutionExit, scoped: bool) -> Self {
+        if scoped {
+            Self::PrivateArms(exit)
+        } else {
+            Self::Finished(exit)
+        }
+    }
+
+    pub(in crate::surface::proof) fn blocked(self, step: ScheduledStep) -> Option<ExecutionExit> {
+        match (self, step) {
+            (Self::Ready, _) | (_, ScheduledStep::Restore | ScheduledStep::ImplicitClose) => None,
+            (Self::Finished(exit) | Self::PrivateArms(exit), ScheduledStep::Written) => Some(exit),
+        }
+    }
+}
+
 pub(in crate::surface::proof) enum ArmDestination {
     Contract,
     End,
@@ -958,6 +1022,20 @@ impl Continuations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_cleanup_never_reopens_a_finished_sequence() {
+        use ExecutionExit::*;
+        use ScheduledStep::*;
+        for exit in [If, Cases, Match, With, Branch, Outcomes, LoopGuard] {
+            for scoped in [false, true] {
+                let ended = ExecutionContinuation::after_split(exit, scoped);
+                assert_eq!(ended.blocked(Restore), None);
+                assert_eq!(ended.blocked(ImplicitClose), None);
+                assert_eq!(ended.blocked(Written), Some(exit));
+            }
+        }
+    }
 
     #[test]
     fn continuation_requires_a_live_arm_at_the_same_occurrence() {
