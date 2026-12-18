@@ -117,9 +117,17 @@ expression as `integer::uint32_from_le_bytes`. Reading the representation
 leaves access and definedness to the usual checks.
 
 An indexed or exact read of a recorded view takes its identity from the
-point. Rewritten and uncertified views keep their separate identity. During
-`close()`, each typed observation is filed at the endpoint where the goal
-read it. Two endpoints with equal memory do not share observations.
+point. Rewritten and uncertified views keep their separate identity.
+
+Preservation across a footprint reads both endpoint values from the goal
+term. Each side of the goal is a read of the kept cell, and its version
+must name that cell's value at one endpoint: the endpoint itself, a point
+with the same memory, the version the endpoint retains for the cell, or the
+term the endpoint's memory states the cell holds: a value the program stored
+there, or the read a loop's `views` clause kept on entry.
+Two goals that lower to the same term prove the same way however they were
+written, so `old(g[0])` and `at(statement(1).region(1).entry, g[0])` agree
+when nothing writes before statement 1.
 
 Naming existing cells during a resource proof can change the view at a
 point. The producer records which suffix only names cells and where it

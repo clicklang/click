@@ -121,7 +121,6 @@ fn explicit_frame_in_view(
     facts: &PureFactContext,
     read_site: impl Fn(&ExecutionState) -> ProgramPoint,
 ) -> Option<(ProgramValue, ProgramValue, Proposition)> {
-    use crate::kernel::eval::typed_reads::ReadScope;
     let (entry, exit) = (entry.clone(), exit.clone());
     let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
         "selected transition".into(),
@@ -158,7 +157,6 @@ fn explicit_frame_in_view(
         left: Box::new(footprint),
         right: Box::new(kept),
     };
-    let _reads = ReadScope::enter();
     let observe = |state: &ExecutionState| {
         let paths = crate::kernel::eval::evaluate_logical_memory_load_paths_at(
             &read_site(state),
@@ -174,7 +172,6 @@ fn explicit_frame_in_view(
         let ExpressionOutcome::Value(value) = &path.outcome else {
             panic!("logical read produces a value");
         };
-        crate::kernel::eval::typed_reads::record_at(&state.program_point(), address, value);
         value.clone()
     };
     let old = observe(&entry);

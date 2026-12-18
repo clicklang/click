@@ -657,7 +657,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // The frame rule can also consult entry definedness,
                 // viewability or containment. Require every such lookup
                 // to succeed using only the listed premises.
-                let _reads = crate::kernel::TransportReadScope::enter();
                 let fields = crate::kernel::TransportFieldScope::enter();
                 if input
                     .lower_surface_proposition_direct(target, "preserve goal")

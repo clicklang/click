@@ -76,7 +76,6 @@ fn preservation_does_not_walk_prior_memory_history() {
     for cached in [false, true] {
         let costs = [4, 16, 64, 256].map(|history| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, goal) = tests::fixture(history, cached);
             let reversed = mirrored_equality_leaf(&goal).expect("pointer equality");
             let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
@@ -98,7 +97,6 @@ fn preservation_does_not_walk_prior_memory_history() {
 fn preservation_work_is_linear_in_explicit_steps() {
     let costs = [1u64, 4, 16, 64].map(|length| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::fixture(4, false);
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..length {
@@ -143,7 +141,6 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
     for value_type in [ProgramType::Int32, ProgramType::UInt8] {
         let costs = [4, 16, 64, 256].map(|history| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, _) = tests::fixture(history, false);
             let (before, after) = preservation.points();
             let (before, after) = (before.clone(), after.clone());
@@ -190,7 +187,6 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
 fn preservation_uses_selected_observations_without_scanning_the_registry() {
     let costs = [4, 16, 64, 256].map(|unrelated| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::fixture(2, false);
         let memory = SymbolicMemory::new();
         for index in 0..unrelated {
@@ -214,7 +210,6 @@ fn interior_preservation_work_ignores_range_size_and_memory_history() {
     for inside in [true, false] {
         let costs = [4, 16, 64, 256].map(|size| {
             let _session = crate::kernel::VerificationSession::enter();
-            let _reads = typed_reads::ReadScope::enter();
             let (mut preservation, _) = tests::fixture(size, false);
             let base = Address::symbolic(Variable(8_310_000));
             let address = base.offset_by_bytes(4 * (size as u32 - u32::from(inside)));
@@ -287,7 +282,6 @@ fn footprint_records_ownership_exchanges_but_ignores_cached_expansions() {
 fn region_footprint_preservation_does_not_walk_prior_memory_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (original, goal) = tests::fixture(history, false);
         let (before, after) = original.points();
         let entry = ExecutionState::at_point(before);
@@ -528,7 +522,6 @@ fn selected_resource_field_preservation_does_not_walk_instance_history() {
 fn abstract_memory_preservation_does_not_walk_read_history() {
     let costs = [4, 16, 64, 256].map(|history| {
         let _session = crate::kernel::VerificationSession::enter();
-        let _reads = typed_reads::ReadScope::enter();
         let (preservation, goal) = tests::abstract_fixture(history);
         let (result, work) =
             crate::instrumentation::measure_deterministic_work(|| preservation.apply(|_| true));
@@ -592,7 +585,6 @@ fn preservation_separation_orientations_use_exact_indexes() {
         for present in [false, true] {
             let costs = [1, 4, 16].map(|size| {
                 let _session = crate::kernel::VerificationSession::enter();
-                let _reads = typed_reads::ReadScope::enter();
                 let (preservation, goal) = tests::fixture(4, false);
                 let Proposition::ResourceSeparate { left, right } = &preservation.separation else {
                     unreachable!()
