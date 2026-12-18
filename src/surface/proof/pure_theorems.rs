@@ -4281,29 +4281,26 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fresh_mixed_function_substitutes_and_replays_without_injectivity() {
-        // Supply a primitive through the environment, as an imported
-        // library does. There is no body or theorem to reason from.
-        fn verify(source: &str) -> Result<VerifiedPureTheorem, ClickError> {
-            let mut file = crate::surface::parser::parse_file_items(source)?;
-            let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
-            file.click_function_definitions
-                .push(crate::surface::ClickFunctionDefinition {
-                    name: "observe".into(),
-                    type_parameters: Vec::new(),
-                    parameters,
-                    return_type: ClickType::Integer,
-                    return_object_class: None,
-                    decreases: None,
-                    body: None,
-                });
-            crate::surface::validation::validate_click_definitions(&file)?;
-            let mut verified = crate::surface::verification::verify_click_file_theorems(&file)?;
-            assert_eq!(verified.len(), 1);
-            Ok(verified.remove(0))
-        }
+    // Supply a primitive through the environment, as an imported
+    // library does. There is no body or theorem to reason from.
+    fn verify_mixed_function(source: &str) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
+        let mut file = crate::surface::parser::parse_file_items(source)?;
+        let parameters = file.theorem_definitions()[0].parameters()[..4].to_vec();
+        file.click_function_definitions
+            .push(crate::surface::ClickFunctionDefinition {
+                name: "observe".into(),
+                type_parameters: Vec::new(),
+                parameters,
+                return_type: ClickType::Integer,
+                return_object_class: None,
+                decreases: None,
+                body: None,
+            });
+        crate::surface::validation::validate_click_definitions(&file)?;
+        crate::surface::verification::verify_click_file_theorems(&file)
+    }
 
+    fn mixed_function_theorems() -> impl Iterator<Item = (String, String)> {
         let params = [
             ("x", "int32"),
             ("n", "Integer"),
@@ -4317,29 +4314,58 @@ mod tests {
             .join(", ");
         let arguments = params.map(|(name, _)| name);
         let first = format!("observe({})", arguments.join(", "));
-        for (position, (name, ty)) in params.into_iter().enumerate() {
-            let mut changed = arguments;
-            changed[position] = "other";
-            let second = format!("observe({})", changed.join(", "));
-            let theorem = |assumption: &str, goal: &str| {
-                format!(
-                    "theorem substitute({signature}, other: {ty}) {{
+        params
+            .into_iter()
+            .enumerate()
+            .map(move |(position, (name, ty))| {
+                let mut changed = arguments;
+                changed[position] = "other";
+                let second = format!("observe({})", changed.join(", "));
+                let theorem = |assumption: &str, goal: &str| {
+                    format!(
+                        "theorem substitute_{position}({signature}, other: {ty}) {{
                      requires {assumption};
                      ensures {goal} by {{ close(); }}
                  }}"
+                    )
+                };
+                let premise = format!("{name} == other");
+                let conclusion = format!("{first} == {second}");
+                (
+                    theorem(&premise, &conclusion),
+                    theorem(&conclusion, &premise),
                 )
-            };
-            let premise = format!("{name} == other");
-            let conclusion = format!("{first} == {second}");
-            let source = theorem(&premise, &conclusion);
-            let verified = verify(&source).unwrap_or_else(|e| panic!("{}\n{source}", e.report()));
-            let certificate = format_proof_certificate(verified.proof.as_ref().unwrap());
-            let (head, _) = source.split_once(" by {").unwrap();
-            let expanded = format!("{head} {certificate} }}");
-            crate::surface::without_proof_search(|| verify(&expanded).map_err(|e| e.report()))
-                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
-            let converse = theorem(&conclusion, &premise);
-            let error = verify(&converse).unwrap_err();
+            })
+    }
+
+    #[test]
+    fn fresh_mixed_function_substitutes_and_replays() {
+        let claims: Vec<_> = mixed_function_theorems().map(|(claim, _)| claim).collect();
+        let source = claims.join("\n");
+        let verified =
+            verify_mixed_function(&source).unwrap_or_else(|e| panic!("{}\n{source}", e.report()));
+        assert_eq!(verified.len(), 4);
+        let expanded = claims
+            .iter()
+            .zip(verified)
+            .map(|(claim, theorem)| {
+                let certificate = format_proof_certificate(theorem.proof.as_ref().unwrap());
+                let (head, _) = claim.split_once(" by {").unwrap();
+                format!("{head} {certificate} }}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let replayed = crate::surface::without_proof_search(|| {
+            verify_mixed_function(&expanded).map_err(|e| e.report())
+        })
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        assert_eq!(replayed.len(), 4);
+    }
+
+    #[test]
+    fn fresh_mixed_function_is_not_assumed_injective() {
+        for (_, converse) in mixed_function_theorems() {
+            let error = verify_mixed_function(&converse).unwrap_err();
             assert!(
                 error.message().contains("close()") && error.message().contains("could not"),
                 "{}\n{converse}",
