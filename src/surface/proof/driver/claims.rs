@@ -1,5 +1,5 @@
 use super::driver::branching::{
-    ArmResult, SequenceEvent, SequenceStack, interpret_arms, interpret_block,
+    ArmResult, ScopeExit, SequenceEvent, SequenceStack, interpret_arms, interpret_block,
 };
 use super::proof_object::ProofCheckpoint;
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -189,8 +189,24 @@ struct ReturnFrame {
     scope: Option<PersistentBinderMap<SyntaxTerm>>,
 }
 
-type ReturnSequence<'a> =
-    SequenceStack<'a, DeferredPostExecutionTactic, ReturnFrame, ReturnBoundary<'a>>;
+type ReturnSequence<'a> = SequenceStack<
+    'a,
+    DeferredPostExecutionTactic,
+    ReturnFrame,
+    ReturnBoundary<'a>,
+    Box<ReturnRestoration>,
+>;
+
+struct ReturnRestoration {
+    scope: ReturnScopeEvidence,
+    choice: usize,
+}
+
+enum ReturnScopeAction {
+    None,
+    Enter(ReturnFrame),
+    Exit(ScopeExit<Box<ReturnRestoration>>),
+}
 
 enum ReturnBoundary<'a> {
     EndPropositionArm {
@@ -269,8 +285,6 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
 /// Value binders checked during finalization survive until their source block ends.
 #[derive(Default)]
 struct DeferredOutcomeLocals {
-    /// Only scopes already open at the transfer enclose the contract suffix.
-    choices_at_finish: usize,
     joining_without_goal: bool,
     source: Option<PersistentBinderMap<SyntaxTerm>>,
     bindings: PersistentBinderMap<SyntaxTerm>,
@@ -1110,7 +1124,7 @@ fn next_checked_post_execution_tactic<'a>(
     surface_tactics: &mut Vec<ProofTactic>,
     path_index: usize,
     routed_by_arm: bool,
-) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
+) -> Result<Option<(&'a DeferredPostExecutionTactic, ReturnScopeAction)>, ClickError> {
     let mut goal = None;
     while let Some(event) = pending.next_with_interface(|boundary, step| {
         let assertions = match boundary {
@@ -1142,6 +1156,7 @@ fn next_checked_post_execution_tactic<'a>(
             surface_tactics.extend(certificate.to_proof_tactics());
         }
 
+        let mut restoration = None;
         let mut has_continuation = false;
         let (deferred, frame) = match event {
             SequenceEvent::Step(step, frame, has_suffix) => {
@@ -1150,11 +1165,13 @@ fn next_checked_post_execution_tactic<'a>(
                     step.tactic,
                     PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
                 ) {
-                    pending.restored();
+                    restoration = pending.restored();
                 }
                 (step, frame)
             }
-            SequenceEvent::Interface(step, frame) | SequenceEvent::Restore(step, frame) => {
+            SequenceEvent::Interface(step, frame) => (step, frame),
+            SequenceEvent::Restore(step, frame, exit) => {
+                restoration = exit;
                 (step, frame)
             }
             SequenceEvent::End(
@@ -1228,7 +1245,6 @@ fn next_checked_post_execution_tactic<'a>(
                     "`finish()` requires a selected post-return proof arm",
                 ));
             }
-            locals.choices_at_finish = choices.len();
             locals.joining_without_goal = false;
             surface_tactics.push(ProofTactic::Finish);
             continue;
@@ -1326,23 +1342,21 @@ fn next_checked_post_execution_tactic<'a>(
             .lexical_bindings
             .clone()
             .or_else(|| arm_scope.clone());
-        if let PostExecutionTactic::Open { body, close, .. } = &deferred.tactic {
+        if let PostExecutionTactic::Open { .. } = &deferred.tactic {
             if required_outcome(proof)?
                 .checked_sequence_step(deferred.source_index)
                 .is_some()
             {
-                return Ok(Some(deferred));
+                return Ok(Some((deferred, ReturnScopeAction::None)));
             }
-            pending.open(
-                body.as_ref().map(|items| items.as_slice()),
-                ReturnFrame {
-                    depth: call_depth,
-                    scope: scope.clone(),
-                },
-                close,
-            );
             locals.enter(proof, deferred.source_index, scope.as_ref());
-            return Ok(Some(deferred));
+            return Ok(Some((
+                deferred,
+                ReturnScopeAction::Enter(ReturnFrame {
+                    depth: call_depth,
+                    scope,
+                }),
+            )));
         }
         let (selector, value, arm, child_depth) = match &deferred.tactic {
             PostExecutionTactic::If {
@@ -1444,7 +1458,10 @@ fn next_checked_post_execution_tactic<'a>(
                         _ => {}
                     }
                 }
-                return Ok(Some(deferred));
+                return Ok(Some((
+                    deferred,
+                    restoration.map_or(ReturnScopeAction::None, ReturnScopeAction::Exit),
+                )));
             }
         };
         let terminal_route = matches!(
@@ -5633,8 +5650,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut post_return_facts = Vec::new();
                     let mut post_execution_count = 0;
                     let mut deferred_locals = DeferredOutcomeLocals::default();
-                    let mut outcome_open_scopes = Vec::new();
-                    while let Some(deferred) = {
+                    while let Some((deferred, scope_action)) = {
                         // A checked closer belongs at its source occurrence,
                         // before the next post-return tactic. Include it in
                         // the prefix used to place any subsequent proof cases.
@@ -6032,7 +6048,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     );
                                 }
                             }
-                            PostExecutionTactic::Open { resource, .. } => {
+                            PostExecutionTactic::Open {
+                                resource,
+                                body,
+                                close,
+                            } => {
                                 let evolving = required_outcome(&outcome_proof)?;
                                 let (opened, scope) =
                                     match evolving.checked_return_open(*source_index) {
@@ -6049,7 +6069,18 @@ pub(super) fn finish_ordered_proof<'a>(
                                             )
                                         }
                                     };
-                                outcome_open_scopes.push((scope, surface_post_choices.len()));
+                                let ReturnScopeAction::Enter(frame) = scope_action else {
+                                    unreachable!("a checked scope enters its lexical frame")
+                                };
+                                return_sequence.open(
+                                    body.as_ref().map(|items| items.as_slice()),
+                                    frame,
+                                    close,
+                                    Box::new(ReturnRestoration {
+                                        scope,
+                                        choice: surface_post_choices.len(),
+                                    }),
+                                );
                                 surface_post_choices.push(SurfacePathChoice {
                                     occurrence: *source_index,
                                     selector: SurfacePathSelector::Open(Arc::clone(resource)),
@@ -6073,7 +6104,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 emit_fold,
                             } => {
                                 let outcome_scope;
-                                let (restoration, scope_choice, checked_tail) =
+                                let (restoration, scope_choice, checked_tail, finishes) =
                                     if let Some(restoration) = restoration {
                                         if let OpenTarget::Composite(ResourceClause::Named {
                                             binding,
@@ -6082,13 +6113,16 @@ pub(super) fn finish_ordered_proof<'a>(
                                         {
                                             named_open_templates.remove(&binding.instance()?);
                                         }
-                                        (restoration, None, None)
+                                        (restoration, None, None, false)
                                     } else {
-                                        let (template, choice) = outcome_open_scopes.pop().expect(
-                                            "a deferred outcome scope closes after it opens",
-                                        );
-                                        outcome_scope = template.restoration;
-                                        (&outcome_scope, Some(choice), template.closed)
+                                        let ReturnScopeAction::Exit(exit) = scope_action else {
+                                            unreachable!(
+                                                "a deferred outcome scope closes after it opens"
+                                            )
+                                        };
+                                        let ReturnRestoration { scope, choice } = *exit.evidence;
+                                        outcome_scope = scope.restoration;
+                                        (&outcome_scope, Some(choice), scope.closed, exit.unwinding)
                                     };
                                 let evolving = outcome_proof.take().ok_or_else(|| ClickError::new(
                                     format!("`{proof_label}` path {path_index}: resource scope has no outcome Proof")
@@ -6103,9 +6137,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 } else {
                                     false
                                 };
-                                let finishes = scope_choice.is_some_and(|choice| {
-                                    choice < deferred_locals.choices_at_finish
-                                });
                                 let (closed, tail) = if already_restored {
                                     (evolving, checked_tail.map(Arc::unwrap_or_clone))
                                 } else {
@@ -6261,7 +6292,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 // count arguments read the returned population.
                                 // Keep the selected resource's open body until
                                 // the enclosing scope restores it.
-                                if outcome_open_scopes.is_empty()
+                                if !return_sequence.has_open_scopes()
                                     && !opened_claim
                                         .as_ref()
                                         .is_some_and(|opened| opened.introduces_scope)
