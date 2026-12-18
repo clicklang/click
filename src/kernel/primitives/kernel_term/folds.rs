@@ -53,6 +53,15 @@ enum Int32FoldBody {
 }
 
 impl KernelFold {
+    /// Typed declarations introduced after the endpoints and initial value.
+    /// Equal variable numbers in different domains are different binders.
+    pub(in crate::kernel) fn body_binders(&self) -> [(Variable, KernelType); 2] {
+        [
+            (self.accumulator, self.result_type().clone()),
+            (self.item, self.index.ty()),
+        ]
+    }
+
     pub fn new(
         index: KernelFoldIndex,
         accumulator: Variable,

@@ -120,8 +120,7 @@ mod audit {
                     Sort(result.clone(), arity.checked_sub(1).expect("applied value"))
                 }
                 N::BoolConstant(_) | N::BoolVariable(_) | N::Condition(..) => Sort(Bool, 0),
-                N::BoolIf => Sort(Bool, 3),
-                N::BoolFunction(_, n) => Sort(Bool, *n),
+                N::Guard(_) => Sort(Bool, 0),
                 N::BoolCast(ty) | N::IntegerToMachine(ty) => Sort(Bits(W::native(*ty)), 1),
                 N::IntegerAtom(_) => Sort(Integer, 0),
                 N::IntegerOperation(op) => Sort(
@@ -131,14 +130,30 @@ mod audit {
                         _ => 2,
                     },
                 ),
-                N::IntegerFunction(_, n) => Sort(Integer, *n),
                 N::IntegerFold(..) => Sort(Integer, 3),
                 N::MachineBinary(_, w) => Sort(Bits(*w), 2),
                 N::MachineUnary(crate::kernel::BitvectorUnaryOp::Cast { to, .. }, _) => {
                     Sort(Bits(W::native(*to)), 1)
                 }
                 N::MachineUnary(_, w) => Sort(Bits(*w), 1),
-                N::Function(_, w, n) => Sort(Bits(*w), *n),
+                N::Choice(result) | N::Function(result, _, _) => {
+                    use super::super::congruence::ResultSort as R;
+                    Sort(
+                        match result {
+                            R::Machine(w) => Bits(*w),
+                            R::Bool => Bool,
+                            R::Integer => Integer,
+                            R::Algebraic(ty) => Algebraic(ty.clone()),
+                            R::PointerAddress => Address,
+                            R::PointerIdentity => PointerCall,
+                        },
+                        if let N::Function(_, _, n) = node {
+                            *n
+                        } else {
+                            3
+                        },
+                    )
+                }
                 N::MachineNarrow(atom) => Sort(Bits(W::native(atom.0.ty())), 0),
                 N::Machine128(_) => Sort(Bits(W::Bits128), 0),
                 N::Int32Unary(Int32Unary::Cast(_, to), _) => Sort(Bits(W::native(*to)), 0),
@@ -152,16 +167,12 @@ mod audit {
                 N::AlgebraicVariable(ty, _) | N::AlgebraicAtom(ty, _) => {
                     Sort(Algebraic(ty.clone()), 0)
                 }
-                N::AlgebraicConstructor(ty, _, n) | N::AlgebraicFunction(ty, _, n) => {
-                    Sort(Algebraic(ty.clone()), *n)
-                }
+                N::AlgebraicConstructor(ty, _, n) => Sort(Algebraic(ty.clone()), *n),
                 N::AlgebraicMemoryRead(ty, _) => Sort(Algebraic(ty.clone()), 1),
                 N::Address(..)
                 | N::AddressOffset(..)
                 | N::AddressShift(..)
                 | N::PointerRead(..) => Sort(Address, 0),
-                N::PointerFunction(_, n) => Sort(Address, *n),
-                N::PointerFunctionValue(_, n) => Sort(PointerCall, *n),
                 N::PointerFunctionIdentity(_) => Sort(PointerCall, 0),
                 N::PointerConstructor { wide } => Sort(Pointer(*wide), 3 + usize::from(*wide)),
                 N::BoundsOrigin(_) => Sort(Bounds, 0),

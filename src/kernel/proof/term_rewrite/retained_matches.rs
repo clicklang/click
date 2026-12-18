@@ -511,9 +511,7 @@ impl TermRewrite<'_> {
                         return Some(false);
                     }
                     pending.push((&matched.arguments[0], scrutinee));
-                    for ((arm, body), source) in
-                        matched.arms.iter().zip(&matched.arguments[1..]).zip(arms)
-                    {
+                    for ((arm, body), source) in matched.scoped_arms().zip(arms) {
                         self.visit();
                         if self.checked_work_exhausted() {
                             return None;
@@ -539,7 +537,7 @@ impl TermRewrite<'_> {
         let scrutinee = self.rewrite_retained_argument(&matched.arguments[0])?;
         let mut arms = Vec::with_capacity(matched.arms.len());
         let mut import = KernelTermImport::default();
-        for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+        for (arm, body) in matched.scoped_arms() {
             let (retained, body) = self.in_match_scope(|rewrite, changes| {
                 if !rewrite.prepare_match_bindings(arm.bindings.len()) {
                     return None;

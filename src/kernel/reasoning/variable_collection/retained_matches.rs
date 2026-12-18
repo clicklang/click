@@ -27,7 +27,7 @@ pub(super) fn scope_summary(
         .algebraic(&matched.arguments[0])
         .expect("match scrutinee");
     let mut result = collect_algebraic_scope_summary(&scrutinee, summaries);
-    for (arm, arm_body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+    for (arm, arm_body) in matched.scoped_arms() {
         for binding in &arm.bindings {
             if checked_collection_checkpoint() {
                 return IntegerScopeSummary::default();
@@ -88,7 +88,7 @@ pub(super) fn match_variables(
     } else {
         common_variables(scrutinee, mode, summaries)
     };
-    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+    for (arm, body) in matched.scoped_arms() {
         if checked_collection_checkpoint() {
             break;
         }

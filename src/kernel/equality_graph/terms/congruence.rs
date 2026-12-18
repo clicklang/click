@@ -48,19 +48,6 @@ impl<'a> CallInput<'a> {
             Self::Root(_, arguments) => arguments.len(),
         }
     }
-
-    fn argument(&self, index: usize) -> ApplicationArgumentView<'a> {
-        match self {
-            Self::Captured(application) => application.argument_slot(index).expect("call slot"),
-            Self::WrittenMachine(_, slots) => match &slots[index] {
-                ApplicationSlot::Scalar { producer, .. } => {
-                    ApplicationArgumentView::Scalar(producer)
-                }
-                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
-            },
-            Self::Root(..) => unreachable!("a root call routes its argument roots"),
-        }
-    }
 }
 
 /// Where an argument root sits, which fixes the descriptor its export would
@@ -69,7 +56,7 @@ impl<'a> CallInput<'a> {
 /// (an algebraic field is not tagged, and an abstract value is its term).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RootArgumentMode {
-    Bool,
+    Argument,
     Machine,
     Field,
 }
@@ -157,14 +144,18 @@ fn pointer_domain_read_key(read: &crate::kernel::LoadedPointerView) -> ReadKey {
     read.point.congruence_read_key()
 }
 
-/// The head an interned call gets: a pointer function's value, its
-/// identity, or a `-> Bool` function's application.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::kernel::equality_graph) enum CallHead {
-    Pointer,
+/// The result seen by congruence. A pointer call can be read at its
+/// structured address or at the identity carrying its other projections.
+/// Keeping those heads separate prevents an address alias from equating
+/// the complete values.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ResultSort {
+    PointerAddress,
     PointerIdentity,
     Bool,
+    Integer,
     Machine(W),
+    Algebraic(crate::kernel::AlgebraicType),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -568,7 +559,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Captured(application), CallHead::Pointer)),
+            Some((CallInput::Captured(application), ResultSort::PointerAddress)),
         )
     }
 
@@ -580,7 +571,10 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Captured(application), CallHead::PointerIdentity)),
+            Some((
+                CallInput::Captured(application),
+                ResultSort::PointerIdentity,
+            )),
         )
     }
 
@@ -593,7 +587,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Captured(application), CallHead::Machine(width))),
+            Some((CallInput::Captured(application), ResultSort::Machine(width))),
         )
     }
 
@@ -609,7 +603,7 @@ impl TermClasses {
             None,
             Some((
                 CallInput::WrittenMachine(name, slots),
-                CallHead::Machine(width),
+                ResultSort::Machine(width),
             )),
         )
     }
@@ -624,7 +618,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Root(name, arguments), CallHead::Machine(width))),
+            Some((CallInput::Root(name, arguments), ResultSort::Machine(width))),
         )
     }
 
@@ -694,7 +688,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Root(name, arguments), CallHead::Bool)),
+            Some((CallInput::Root(name, arguments), ResultSort::Bool)),
         )
     }
 
@@ -703,7 +697,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((CallInput::Captured(application), CallHead::Bool)),
+            Some((CallInput::Captured(application), ResultSort::Bool)),
         )
     }
 
@@ -720,15 +714,38 @@ impl TermClasses {
         converted
     }
 
+    /// Every conditional is the same typed, ordered application. Its guard
+    /// participates in congruence even when its truth cannot be decided.
+    pub(super) fn choice_head(
+        &mut self,
+        sort: ResultSort,
+        guard: &crate::kernel::KernelTerm,
+    ) -> u64 {
+        let guard = self
+            .bool_operand_node(crate::kernel::BooleanOperandView::Shared(guard))
+            .unwrap_or_else(|| {
+                let id = self.intern_node(Node::Guard(guard.id()));
+                self.shared_boolean_classes
+                    .insert(guard.id(), (guard.clone(), id));
+                id
+            });
+        let head = self.intern_node(Node::Choice(sort));
+        self.intern_node(Node::Apply(head, guard))
+    }
+
+    fn function_head(&mut self, result: ResultSort, name: &str, arity: usize) -> u64 {
+        self.intern_node(Node::Function(result, Arc::from(name), arity))
+    }
+
     fn intern_expression(
         &mut self,
         algebraic: Option<AlgebraicOperand<'_>>,
         integer: Option<IntegerInput<'_>>,
         value: Option<&ProgramValue>,
-        application: Option<(CallInput<'_>, CallHead)>,
+        application: Option<(CallInput<'_>, ResultSort)>,
     ) -> u64 {
         enum Work<'a> {
-            Application(CallInput<'a>, CallHead),
+            Application(CallInput<'a>, ResultSort),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
             /// An Integer read from its root. Mathematical literals,
@@ -818,58 +835,38 @@ impl TermClasses {
             // nodes are charged once each, like the old wide traversal.
             crate::instrumentation::record_deterministic_work(1);
             let node = match work {
-                Work::Application(application, identity) => {
-                    if let CallHead::Machine(width) = identity {
-                        let symbol = SharedPureApplication::intern(
-                            format!("click:{}", application.name()),
-                            vec![],
-                        );
-                        let arity = application.arity();
-                        let head = self.intern_node(Node::Function(symbol, width, arity));
-                        pending.push(Work::Call(head, arity));
-                        if let CallInput::Root(_, arguments) = application {
-                            pending.extend(
-                                arguments.iter().rev().map(|root| {
-                                    Work::RootArgument(root, RootArgumentMode::Machine)
-                                }),
-                            );
-                        } else {
-                            pending.extend(
-                                (0..arity)
-                                    .rev()
-                                    .map(|index| Work::CallArgument(application.argument(index))),
-                            );
-                        }
-                        continue;
-                    }
-                    if let CallInput::Root(name, arguments) = application {
-                        debug_assert!(matches!(identity, CallHead::Bool));
-                        let symbol = SharedPureApplication::intern(name.to_owned(), vec![]);
-                        let arity = arguments.len();
-                        let head = self.intern_node(Node::BoolFunction(symbol, arity));
-                        pending.push(Work::Call(head, arity));
-                        pending.extend(
+                Work::Application(application, result) => {
+                    let arity = application.arity();
+                    let mode = if matches!(result, ResultSort::Machine(_)) {
+                        RootArgumentMode::Machine
+                    } else {
+                        RootArgumentMode::Argument
+                    };
+                    let head = self.function_head(result, application.name(), arity);
+                    pending.push(Work::Call(head, arity));
+                    match application {
+                        CallInput::Root(_, arguments) => pending.extend(
                             arguments
                                 .iter()
                                 .rev()
-                                .map(|root| Work::RootArgument(root, RootArgumentMode::Bool)),
-                        );
-                        continue;
+                                .map(|root| Work::RootArgument(root, mode)),
+                        ),
+                        CallInput::Captured(call) => {
+                            pending.extend(call.argument_views().rev().map(Work::CallArgument))
+                        }
+                        CallInput::WrittenMachine(_, slots) => {
+                            pending.extend(slots.iter().rev().map(|slot| {
+                                Work::CallArgument(match slot {
+                                    ApplicationSlot::Scalar { producer, .. } => {
+                                        ApplicationArgumentView::Scalar(producer)
+                                    }
+                                    ApplicationSlot::Input(input) => {
+                                        ApplicationArgumentView::Descriptor(input)
+                                    }
+                                })
+                            }))
+                        }
                     }
-                    let CallInput::Captured(application) = application else {
-                        unreachable!("typed machine application");
-                    };
-                    let symbol =
-                        SharedPureApplication::intern(application.name().to_owned(), vec![]);
-                    let arity = application.arity();
-                    let head = self.intern_node(match identity {
-                        CallHead::PointerIdentity => Node::PointerFunctionValue(symbol, arity),
-                        CallHead::Pointer => Node::PointerFunction(symbol, arity),
-                        CallHead::Bool => Node::BoolFunction(symbol, arity),
-                        CallHead::Machine(_) => unreachable!("captured machine call"),
-                    });
-                    pending.push(Work::Call(head, arity));
-                    pending.extend(application.argument_views().rev().map(Work::CallArgument));
                     continue;
                 }
                 Work::RememberInteger(term) => {
@@ -1003,15 +1000,19 @@ impl TermClasses {
                             let application = root
                                 .captured_machine_application()
                                 .expect("captured Integer application");
-                            let symbol = SharedPureApplication::intern(
-                                application.name().to_owned(),
-                                vec![],
-                            );
-                            let arity = application.arity();
-                            let head = self.intern_node(Node::IntegerFunction(symbol, arity));
-                            pending.push(Work::Call(head, arity));
-                            pending
-                                .extend(application.argument_views().rev().map(Work::CallArgument));
+                            pending.push(Work::Application(
+                                CallInput::Captured(application),
+                                ResultSort::Integer,
+                            ));
+                            continue;
+                        }
+                        K::If {
+                            arguments: [guard, yes, no],
+                        } => {
+                            let head = self.choice_head(ResultSort::Integer, guard);
+                            pending.push(Work::Call(head, 2));
+                            pending.push(integer_work(no));
+                            pending.push(integer_work(yes));
                             continue;
                         }
                         // As the native match arm: filed under its
@@ -1082,15 +1083,10 @@ impl TermClasses {
                             continue;
                         }
                         I::PureFunctionApplication(application) => {
-                            let symbol = SharedPureApplication::intern(
-                                application.name().to_owned(),
-                                vec![],
-                            );
-                            let arity = application.arity();
-                            let head = self.intern_node(Node::IntegerFunction(symbol, arity));
-                            pending.push(Work::Call(head, arity));
-                            pending
-                                .extend(application.argument_views().rev().map(Work::CallArgument));
+                            pending.push(Work::Application(
+                                CallInput::Captured(application),
+                                ResultSort::Integer,
+                            ));
                             continue;
                         }
                         I::RangeFold {
@@ -1154,8 +1150,20 @@ impl TermClasses {
                             values.push(node);
                             continue;
                         }
-                        // Other binder-bearing terms retain their complete,
-                        // shallow interned identity.
+                        I::If {
+                            condition,
+                            then_term,
+                            else_term,
+                        } => {
+                            let head = self.choice_head(
+                                ResultSort::Integer,
+                                condition.root().expect("condition root"),
+                            );
+                            pending.push(Work::Call(head, 2));
+                            pending.push(integer_work(else_term.root()));
+                            pending.push(integer_work(then_term.root()));
+                            continue;
+                        }
                         _ => Node::IntegerAtom(shared),
                     }
                 }
@@ -1175,11 +1183,11 @@ impl TermClasses {
                             continue;
                         }
                         N::PureFunctionApplication { name, arguments } => {
-                            let head = self.intern_node(Node::AlgebraicFunction(
-                                ty,
-                                name.clone(),
+                            let head = self.function_head(
+                                ResultSort::Algebraic(ty),
+                                name,
                                 arguments.len(),
-                            ));
+                            );
                             pending.push(Work::Call(head, arguments.len()));
                             pending.extend(arguments.iter().rev().map(Work::Argument));
                             continue;
@@ -1197,8 +1205,6 @@ impl TermClasses {
                         }
                         // Match binds payload variables. Do not equate bodies
                         // by a signature that would forget their binding scope.
-                        // A conditional is an atom by its whole identity, as a
-                        // scalar conditional is.
                         N::Match { .. } => {
                             let node = self.algebraic_atom(ty, A::algebraic(term.clone()));
                             if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
@@ -1214,8 +1220,18 @@ impl TermClasses {
                             values.push(node);
                             continue;
                         }
-                        N::If { .. } => {
-                            values.push(self.algebraic_atom(ty, A::algebraic(term.clone())));
+                        N::If {
+                            condition,
+                            then_term,
+                            else_term,
+                        } => {
+                            let head = self.choice_head(
+                                ResultSort::Algebraic(ty),
+                                condition.root().expect("condition root"),
+                            );
+                            pending.push(Work::Call(head, 2));
+                            pending.push(Work::Algebraic(else_term));
+                            pending.push(Work::Algebraic(then_term));
                             continue;
                         }
                     }
@@ -1262,7 +1278,7 @@ impl TermClasses {
                     };
                     if let Some(call) = call {
                         pending.push(Work::RememberCommonMachine(root, width));
-                        pending.push(Work::Application(call, CallHead::Machine(width)));
+                        pending.push(Work::Application(call, ResultSort::Machine(width)));
                     } else {
                         values.push(self.intern_shared_machine(root, width));
                     }
@@ -1485,11 +1501,19 @@ impl TermClasses {
                                 }),
                             );
                         }
-                        // A match binds payload variables and a conditional
-                        // is an atom by its whole identity, as `Work::Algebraic`
-                        // interns them: one opaque node keyed by the value's
-                        // storage key, which the root and its export share.
-                        K::Match(_) | K::If { .. } => {
+                        K::If {
+                            arguments: [guard, yes, no],
+                        } => {
+                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
+                                unreachable!("algebraic root")
+                            };
+                            let head = self.choice_head(ResultSort::Algebraic(ty.clone()), guard);
+                            pending.push(Work::RememberAlgebraicRoot(key));
+                            pending.push(Work::Call(head, 2));
+                            pending.push(Work::AlgebraicRoot(no));
+                            pending.push(Work::AlgebraicRoot(yes));
+                        }
+                        K::Match(_) => {
                             let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
                                 unreachable!("algebraic root")
                             };
@@ -1499,24 +1523,19 @@ impl TermClasses {
                                     root.clone(),
                                 )),
                             );
-                            if matches!(root.node(), K::Match(_)) {
-                                self.queue_constructor_match(
-                                    node,
-                                    root.clone(),
-                                    super::MatchCarrier::Algebraic,
-                                );
-                            }
+                            self.queue_constructor_match(
+                                node,
+                                root.clone(),
+                                super::MatchCarrier::Algebraic,
+                            );
                             self.remember_algebraic_root(key, node);
                             values.push(node);
                         }
                         K::AlgebraicCall(call) => {
                             let ty = call.algebraic_type.clone();
                             let arity = call.arguments.len();
-                            let head = self.intern_node(Node::AlgebraicFunction(
-                                ty,
-                                call.name.clone(),
-                                arity,
-                            ));
+                            let head =
+                                self.function_head(ResultSort::Algebraic(ty), &call.name, arity);
                             pending.push(Work::RememberAlgebraicRoot(key));
                             pending.push(Work::Call(head, arity));
                             for (argument, carrier) in call
@@ -1535,8 +1554,10 @@ impl TermClasses {
                                             W::of_machine_type(value.ty()),
                                         ));
                                     }
-                                    None => pending
-                                        .push(Work::RootArgument(argument, RootArgumentMode::Bool)),
+                                    None => pending.push(Work::RootArgument(
+                                        argument,
+                                        RootArgumentMode::Argument,
+                                    )),
                                 }
                             }
                         }
@@ -2491,7 +2512,7 @@ impl TermClasses {
                         let mut graph = graph.borrow_mut();
                         let node = match children {
                             [guard, yes, no] => {
-                                let mut node = graph.intern_node(Node::BoolIf);
+                                let mut node = graph.intern_node(Node::Choice(ResultSort::Bool));
                                 for &child in [guard, yes, no] {
                                     node = graph.intern_node(Node::Apply(node, child));
                                 }
@@ -3150,6 +3171,125 @@ mod root_bool_call_tests {
         Address, BooleanOperandView, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
         MachineOperandView::Shared, Pointer, ProgramType, Variable,
     };
+
+    fn value_node(graph: &mut TermClasses, root: &KernelTerm) -> (u64, MergeRule) {
+        match root.ty() {
+            KernelType::Bool => (
+                graph
+                    .bool_operand_node(BooleanOperandView::Shared(root))
+                    .unwrap(),
+                MergeRule::BoolEquality,
+            ),
+            KernelType::Integer => (
+                graph.intern_shared_integer(&SharedIntegerTerm::from_root(root.clone())),
+                MergeRule::IntegerEquality,
+            ),
+            KernelType::Program(ty)
+                if let Some(format) = MachineIntegerType::from_program_type(*ty) =>
+            {
+                (
+                    graph.intern_shared_machine(root, W::native(format)),
+                    MergeRule::MachineEquality,
+                )
+            }
+            KernelType::Algebraic(_) => (
+                graph.intern_algebraic_operand(AlgebraicOperand::Root(root)),
+                MergeRule::AlgebraicEquality,
+            ),
+            other => panic!("missing test domain {other:?}"),
+        }
+    }
+
+    /// Change just one input. Register before and after the premise in
+    /// separate branches. Only an equation in this branch can identify the
+    /// outputs. An equality of outputs alone cannot recover the premise.
+    fn check_substitution([a, b]: [&KernelTerm; 2], [left, right]: [&KernelTerm; 2]) {
+        let mut graph = TermClasses::default();
+        let (x, rule) = value_node(&mut graph, a);
+        let (y, other) = value_node(&mut graph, b);
+        assert_eq!(rule, other);
+        let mut early = graph.clone();
+        early.join(rule, (x, y));
+        let (l, _) = value_node(&mut early, left);
+        let (r, _) = value_node(&mut early, right);
+        assert_eq!(early.root(l), early.root(r), "premise first for {left:?}");
+        let (l, result) = value_node(&mut graph, left);
+        let (r, _) = value_node(&mut graph, right);
+        let mut reverse = graph.clone();
+        graph.join(rule, (x, y));
+        assert_eq!(
+            graph.root(l),
+            graph.root(r),
+            "application first for {left:?}"
+        );
+        assert_ne!(
+            reverse.root(l),
+            reverse.root(r),
+            "leaked equality for {left:?}"
+        );
+        reverse.join(result, (l, r));
+        assert_ne!(
+            reverse.root(x),
+            reverse.root(y),
+            "invalid converse for {left:?}"
+        );
+    }
+
+    #[test]
+    fn fresh_declaration_substitutes_at_each_mixed_parameter() {
+        use crate::kernel::PureFunctionSignature;
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameters = vec![
+            KernelType::Integer,
+            KernelType::Program(ProgramType::Int32),
+            KernelType::Algebraic(mix_type()),
+            KernelType::Bool,
+            KernelType::Program(ProgramType::UInt64),
+        ];
+        let arguments: Vec<_> = parameters
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| KernelTerm::variable(ty.clone(), Variable(987_200 + i as u64)))
+            .collect();
+        for ty in &parameters {
+            let declaration =
+                PureFunctionSignature::new("opaque_test".into(), parameters.clone(), ty.clone())
+                    .unwrap();
+            let left = KernelTerm::call(&declaration, arguments.clone()).unwrap();
+            for (position, param) in parameters.iter().enumerate() {
+                let mut other = arguments.clone();
+                other[position] = KernelTerm::variable(param.clone(), Variable(987_208));
+                let right = KernelTerm::call(&declaration, other.clone()).unwrap();
+                check_substitution([&arguments[position], &other[position]], [&left, &right]);
+            }
+        }
+    }
+
+    #[test]
+    fn every_conditional_input_substitutes_independently() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for ty in [
+            KernelType::Bool,
+            KernelType::Integer,
+            KernelType::Algebraic(mix_type()),
+            KernelType::Program(ProgramType::Int32),
+            KernelType::Program(ProgramType::UInt64),
+        ] {
+            let inputs = [
+                KernelTerm::variable(KernelType::Bool, Variable(987_101)),
+                KernelTerm::variable(ty.clone(), Variable(987_102)),
+                KernelTerm::variable(ty, Variable(987_103)),
+            ];
+            let left = KernelTerm::conditional(inputs.clone()).unwrap();
+            for position in 0..3 {
+                let mut other = inputs.clone();
+                other[position] =
+                    KernelTerm::variable(inputs[position].ty().clone(), Variable(987_104));
+                let right = KernelTerm::conditional(other.clone()).unwrap();
+                check_substitution([&inputs[position], &other[position]], [&left, &right]);
+            }
+        }
+    }
 
     #[test]
     fn machine_calls_preserve_address_arguments_without_exporting_them() {

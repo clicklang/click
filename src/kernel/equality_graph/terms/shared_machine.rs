@@ -470,7 +470,30 @@ impl TermClasses {
                         self.intern_opaque_shared_machine(term, width)
                     }
                 }
-                N::If { .. } => self.intern_opaque_shared_machine(term, width),
+                N::If {
+                    arguments: [guard, yes, no],
+                } => {
+                    if !finish {
+                        pending.push((term, width, true));
+                        pending.push((no, width, false));
+                        pending.push((yes, width, false));
+                        continue;
+                    }
+                    let a = self
+                        .shared_machine_classes
+                        .get(&(yes.id(), width))
+                        .unwrap()
+                        .1;
+                    let b = self
+                        .shared_machine_classes
+                        .get(&(no.id(), width))
+                        .unwrap()
+                        .1;
+                    let head =
+                        self.choice_head(super::congruence::ResultSort::Machine(width), guard);
+                    let yes = self.intern_node(Node::Apply(head, a));
+                    self.intern_node(Node::Apply(yes, b))
+                }
                 // Leaves retain load-name registration and literal normalization.
                 N::MemoryLoad { .. } => self.intern_shared_read(term, width),
                 N::IntegerToMachine {

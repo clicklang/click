@@ -157,6 +157,14 @@ impl KernelMatchArm {
 }
 
 impl KernelMatch {
+    /// The scrutinee is outside every arm. Each declaration scopes only
+    /// the corresponding body, in the order established at formation.
+    pub(in crate::kernel) fn scoped_arms(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (&KernelMatchArm, &KernelTerm)> + ExactSizeIterator {
+        self.arms.iter().zip(&self.arguments[1..])
+    }
+
     /// Retained Integer comparisons accept shallow, total arithmetic over
     /// scalar payloads. Inspect prepared roots without exporting arm bodies.
     pub(crate) fn retains_known_integer_comparison(&self) -> bool {

@@ -51,7 +51,7 @@ impl MemoryLoadCollector<'_> {
             }
             match term.node() {
                 KernelTermNode::Match(matched) => {
-                    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]).rev() {
+                    for (arm, body) in matched.scoped_arms().rev() {
                         pending.push((body, width));
                         for binding in arm.bindings.iter().rev() {
                             let width = match binding.ty() {

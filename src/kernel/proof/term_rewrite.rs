@@ -1091,7 +1091,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                     variables,
                     &mut seen,
                 );
-                for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+                for (arm, body) in matched.scoped_arms() {
                     if variables.exhausted() {
                         return;
                     }

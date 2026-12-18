@@ -219,21 +219,15 @@ enum Node {
     /// An 8- or 16-bit native value's atom, by its bits.
     MachineNarrow(MachineAtom),
     IntegerOperation(IntegerOperation),
-    IntegerFunction(crate::kernel::SharedPureApplication, usize),
-    PointerFunction(crate::kernel::SharedPureApplication, usize),
-    PointerFunctionValue(crate::kernel::SharedPureApplication, usize),
+    // The callee has one identity at its result sort and arity. The
+    // argument applications retain the individual parameter domains.
+    Function(congruence::ResultSort, Arc<str>, usize),
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
     AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
     AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
-    AlgebraicFunction(crate::kernel::AlgebraicType, String, usize),
     AlgebraicMemoryRead(
         crate::kernel::AlgebraicType,
         crate::kernel::program_point::ReadKey,
-    ),
-    Function(
-        crate::kernel::SharedPureApplication,
-        crate::kernel::CarrierWidth,
-        usize,
     ),
     ArgumentTag(congruence::ArgumentTag),
     // Keep the constructor, its two origin domains and ordinary arguments
@@ -270,13 +264,10 @@ enum Node {
     Add(u64, u64),
     Int32Scaled(u64, i64),
     Int64Scaled(u64, i64, bool),
-    /// `Bool` values (`TermClasses::bool_node`): a literal, a binder, a
-    /// `-> Bool` function's head, the conditional's head, and the read head
-    /// of one state's `bool` cells.
     BoolConstant(bool),
     BoolVariable(Variable),
-    BoolFunction(crate::kernel::SharedPureApplication, usize),
-    BoolIf,
+    Choice(congruence::ResultSort),
+    Guard(u64),
     /// The head of rule C1's cast `b as F` (Stage 5), applied to `b`'s
     /// class.
     BoolCast(crate::kernel::MachineIntegerType),
