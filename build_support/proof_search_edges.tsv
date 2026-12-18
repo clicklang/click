@@ -470,7 +470,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_arit
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_arithmetic	try_selected_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_constant_bound_weakening	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_constant_bound_weakening	try_direct_logical_closure	3
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	driver	4
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	driver	6
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	close_refuted_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_disjunction_cases	try_word_order_exclusion_case	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_word_order_exclusion_case	1
