@@ -364,11 +364,8 @@ impl Parser {
         values: &mut Vec<(u32, CExpression)>,
         next: &mut u32,
     ) -> Result<u32, CSyntaxError> {
-        let child_width = inner_shape.iter().copied().fold(1u32, |width, dimension| {
-            width
-                .checked_mul(dimension)
-                .expect("validated array shape has a representable width")
-        });
+        let child_width = array_shape_element_count(inner_shape)
+            .expect("validated array shape has a representable width");
         let start = *next;
         self.expect(Token::LBrace)?;
         let mut children = 0u32;
@@ -572,15 +569,11 @@ impl Parser {
         struct_name: &str,
         base_offset: u32,
     ) -> Result<Vec<CAggregateInitializer>, CSyntaxError> {
-        let mut fields = self
-            .structs
+        let structs = self.structs.clone();
+        let fields = structs
             .get(struct_name)
             .expect("validated aggregate initializer has a layout")
-            .fields
-            .iter()
-            .map(|(name, field)| (name.clone(), field.clone()))
-            .collect::<Vec<_>>();
-        fields.sort_by_key(|(_, field)| field.offset_bytes());
+            .fields_in_order();
 
         self.expect(Token::LBrace)?;
         let mut initializers = Vec::new();
@@ -591,7 +584,7 @@ impl Parser {
                     self.position += 1;
                     let field_name = self.expect_ident("aggregate field name")?;
                     self.expect(Token::Equal)?;
-                    let Some(index) = fields.iter().position(|(name, _)| name == &field_name)
+                    let Some(index) = fields.iter().position(|(name, _)| *name == field_name)
                     else {
                         return Err(self.error_here(format!(
                             "unknown field `{field_name}` in `struct {struct_name}` initializer"
@@ -736,14 +729,8 @@ impl Parser {
         element_width: u32,
     ) -> Result<Vec<CAggregateInitializer>, CSyntaxError> {
         let child_count = dimensions[depth];
-        let child_width = dimensions[depth + 1..]
-            .iter()
-            .copied()
-            .fold(1u32, |width, dimension| {
-                width
-                    .checked_mul(dimension)
-                    .expect("validated embedded struct array initializer width")
-            });
+        let child_width = array_shape_element_count(&dimensions[depth + 1..])
+            .expect("validated embedded struct array initializer width");
         self.expect(Token::LBrace)?;
         let mut initializers = Vec::new();
         let mut child_index = 0u32;
@@ -824,18 +811,11 @@ impl Parser {
         target_pointer: CExpression,
         struct_name: &str,
     ) -> Result<Vec<CStatement>, CSyntaxError> {
-        let mut fields = self
-            .structs
+        let structs = self.structs.clone();
+        let fields = structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
-            .fields
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        // `fields` is a BTreeMap for name lookup, but C initializer order is
-        // declaration order. ABI offsets are already assigned in declaration
-        // order, so they provide the stable source-order key here.
-        fields.sort_by_key(|field| field.offset_bytes());
+            .fields_in_order();
 
         self.expect(Token::LBrace)?;
         let mut stores = Vec::new();
@@ -862,7 +842,7 @@ impl Parser {
                             "array designators in struct initializers are not supported",
                         ));
                     }
-                    let Some(field) = fields.get(field_index) else {
+                    let Some((_, field)) = fields.get(field_index) else {
                         return Err(self.error_here(format!(
                             "too many initializers for `struct {struct_name}`"
                         )));
@@ -889,7 +869,7 @@ impl Parser {
             zero_stores.extend(stores);
             stores = zero_stores;
         } else {
-            for field in fields.iter().skip(field_index) {
+            for (_, field) in fields.into_iter().skip(field_index) {
                 stores.extend(self.zero_struct_initializer_field(target_pointer.clone(), field));
             }
         }
@@ -904,7 +884,7 @@ impl Parser {
         &mut self,
         target_pointer: CExpression,
         struct_name: &str,
-        root_fields: &[RecordField],
+        root_fields: &[(&str, &RecordField)],
     ) -> Result<(usize, CExpression, RecordField), CSyntaxError> {
         let mut current_struct_name = struct_name.to_string();
         let mut parent_pointer = target_pointer;
@@ -927,7 +907,7 @@ impl Parser {
             if root_index.is_none() {
                 root_index = root_fields
                     .iter()
-                    .position(|candidate| candidate.offset_bytes() == field.offset_bytes());
+                    .position(|(_, candidate)| candidate.offset_bytes() == field.offset_bytes());
             }
 
             if self.peek() == Some(&Token::LBracket) {
@@ -1149,18 +1129,14 @@ impl Parser {
         target_pointer: CExpression,
         struct_name: &str,
     ) -> Vec<CStatement> {
-        let mut fields = self
-            .structs
+        self.structs
             .get(struct_name)
             .expect("validated struct initializer has a layout")
-            .fields
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        fields.sort_by_key(|field| field.offset_bytes());
-        fields
-            .iter()
-            .flat_map(|field| self.zero_struct_initializer_field(target_pointer.clone(), field))
+            .fields_in_order()
+            .into_iter()
+            .flat_map(|(_, field)| {
+                self.zero_struct_initializer_field(target_pointer.clone(), field)
+            })
             .collect()
     }
 

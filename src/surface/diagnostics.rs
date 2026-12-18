@@ -2584,8 +2584,7 @@ fn describe_layout_place_range(
     };
     // A symbolic layout's fields have no byte places.
     layout.size().bytes()?;
-    let mut fields = layout.fields().iter().collect::<Vec<_>>();
-    fields.sort_by_key(|(_, field)| field.offset_bytes());
+    let fields = layout.fields_in_order();
     for (position, (field_name, field)) in fields.iter().enumerate() {
         let field_low = u64::from(field.offset_bytes());
         let slot_high = fields

@@ -96,6 +96,25 @@ pub(crate) fn subobject_depth(mut pointer: &ProgramExpression) -> usize {
 }
 
 impl CUnaryOp {
+    /// Address a typed load, retaining any existing narrowing unless the
+    /// contract selects one more member of the given width.
+    pub(super) fn address_of_load(pointer: &ProgramExpression, width: u32) -> Self {
+        let member = if width != 0 {
+            Some(MemberSelection {
+                width,
+                depth: subobject_depth(pointer) + 1,
+            })
+        } else if let ProgramExpression::Subobject { width, .. } = pointer {
+            Some(MemberSelection {
+                width: *width,
+                depth: subobject_depth(pointer),
+            })
+        } else {
+            None
+        };
+        Self::AddressOf { member }
+    }
+
     /// The operation `expression` applies, and its operand, when it is a
     /// unary C operation.
     pub fn split(expression: &ProgramExpression) -> Option<(Self, &ProgramExpression)> {
@@ -145,17 +164,13 @@ impl CUnaryOp {
                 (Self::Subobject { width: *width }, pointer)
             }
             ProgramExpression::AddressOf(operand) => {
-                let member = match operand.as_ref() {
-                    ProgramExpression::TypedLoad { pointer, .. } => match pointer.as_ref() {
-                        ProgramExpression::Subobject { width, .. } => Some(MemberSelection {
-                            width: *width,
-                            depth: subobject_depth(pointer),
-                        }),
-                        _ => None,
-                    },
-                    _ => None,
+                let op = match operand.as_ref() {
+                    ProgramExpression::TypedLoad { pointer, .. } => {
+                        Self::address_of_load(pointer, 0)
+                    }
+                    _ => Self::AddressOf { member: None },
                 };
-                (Self::AddressOf { member }, operand)
+                (op, operand)
             }
             ProgramExpression::CheckedObjectAddress(operand) => {
                 (Self::CheckedObjectAddress, operand)
