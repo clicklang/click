@@ -754,11 +754,15 @@ impl<'a> Proof<'a> {
                 self.step_error("decided execution branch root no longer points at a C `if`")
             );
         };
-        // A decided branch that rejoins the function must still enter its
-        // C region on replay. A logical split would leave its empty arm
-        // before the branch while the feasible arm reaches the continuation.
+        // The expanded if driver accepts an arm ending in a step or a
+        // nested if. Keep a trailing assertion inside the C branch so it
+        // runs before control reaches the shared continuation.
         if parent_execution.core.frontier.region == ExecutionRegionKind::Function
             && !arm.execution.core.frontier.is_at_function_exit()
+            && !matches!(
+                arm.certificate.steps().last(),
+                None | Some(ProofStep::Step | ProofStep::If { .. })
+            )
         {
             let selected = arm.certificate.clone();
             let empty = ProofCertificate::pruned_execution_arm();
