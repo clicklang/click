@@ -2,7 +2,6 @@ use super::*;
 use crate::kernel::test_terms::{
     click_call, int32_literal, int32_var, root_condition, uint64_literal, uint64_var,
 };
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(super) fn model_type(name: &str, field: AlgebraicValueType) -> AlgebraicType {
@@ -18,13 +17,7 @@ pub(super) fn model_type(name: &str, field: AlgebraicValueType) -> AlgebraicType
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: name.into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(nominal, variants)]))),
-    }
+    AlgebraicType::test_definition(nominal, variants)
 }
 pub(super) fn variable(ty: &AlgebraicType, id: u64) -> AlgebraicTerm {
     AlgebraicTerm {
@@ -176,23 +169,20 @@ fn algebraic_closure_keeps_branch_scope() {
 
 #[test]
 fn algebraic_closure_generic_arguments_and_constructor_field_order_remain_typed() {
-    let mut ty = model_type("Pair", AlgebraicValueType::Program(ProgramType::Int32));
-    ty.arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
-    ty.variants = vec![AlgebraicVariantType {
-        name: "Node".into(),
-        fields: vec![AlgebraicValueType::Program(ProgramType::Int32); 2],
-    }]
-    .into();
-    ty.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-        ty.value_type(),
-        ty.variants.clone(),
-    )])));
-    let mut other = ty.clone();
-    other.arguments = vec![AlgebraicValueType::Program(ProgramType::UInt32)];
-    other.schemas = Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-        other.value_type(),
-        other.variants.clone(),
-    )])));
+    let pair = |argument| {
+        AlgebraicType::single(
+            "Pair".into(),
+            vec![AlgebraicValueType::Program(argument)],
+            vec![AlgebraicVariantType {
+                name: "Node".into(),
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32); 2],
+            }]
+            .into(),
+        )
+        .unwrap()
+    };
+    let ty = pair(ProgramType::Int32);
+    let other = pair(ProgramType::UInt32);
     let mut graph = EqualityGraph::default();
     let a = constructor(&ty, "Node", vec![scalar(60), scalar(61)]);
     let b = constructor(&ty, "Node", vec![scalar(61), scalar(60)]);
@@ -232,20 +222,18 @@ fn algebraic_closure_pointer_payloads_require_full_value_equality() {
 }
 
 #[test]
-fn algebraic_closure_retains_each_schema_allocation_behind_a_memo_key() {
+fn algebraic_closure_uses_the_resolved_type_across_independent_declarations() {
     let first = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let second = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
-    assert!(!Arc::ptr_eq(&first.variants, &second.variants));
-    let weak = Arc::downgrade(&second.variants);
+    let other = model_type("Model", AlgebraicValueType::Program(ProgramType::UInt32));
+    assert!(Arc::ptr_eq(
+        &first.shared_variants(),
+        &second.shared_variants()
+    ));
     let graph = EqualityGraph::default();
     assert!(graph.are_algebraic_equal(&variable(&first, 70), &variable(&second, 70)));
     drop(second);
-    // Interning equal types may retain only the first allocation. The memo
-    // must independently retain the second so its address cannot be reused
-    // for a different schema while the key remains live.
-    assert!(weak.upgrade().is_some());
-    drop(graph);
-    assert!(weak.upgrade().is_none());
+    assert!(!graph.are_algebraic_equal(&variable(&first, 70), &variable(&other, 70)));
 }
 
 #[test]

@@ -208,7 +208,7 @@ fn algebraic_match(
             let schema = scrutinee_path
                 .value
                 .algebraic_type()
-                .variants
+                .variants()
                 .iter()
                 .find(|variant| variant.name == arm.variant)
                 .ok_or(ExecutionLimit::Paths)?;

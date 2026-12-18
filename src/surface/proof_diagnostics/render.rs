@@ -2430,8 +2430,8 @@ impl Renderer<'_> {
     fn sort(&mut self, sort: &Sort) {
         match sort {
             Sort::Algebraic(ty) => {
-                self.push(&ty.name);
-                self.algebraic_type_arguments(&ty.arguments);
+                self.push(ty.name());
+                self.algebraic_type_arguments(ty.arguments());
             }
             _ => self.fmt(format_args!("{sort:?}")),
         }
@@ -2547,7 +2547,7 @@ impl Renderer<'_> {
                         .current_algebraic_field_name(*variable, term)
                         .unwrap_or_else(|| self.variable_name(*variable, "value"))
                 };
-                self.fmt(format_args!("{name}:{}", term.algebraic_type.name))
+                self.fmt(format_args!("{name}:{}", term.algebraic_type.name()))
             }
             AlgebraicTermNode::MemoryLoad {
                 point: memory,
@@ -2556,7 +2556,7 @@ impl Renderer<'_> {
                 &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
             )),
             AlgebraicTermNode::Constructor { variant, fields } => {
-                self.fmt(format_args!("{}::{variant}", term.algebraic_type.name));
+                self.fmt(format_args!("{}::{variant}", term.algebraic_type.name()));
                 if !fields.is_empty() {
                     self.push("(");
                     for (index, field) in fields.iter().enumerate() {
@@ -4636,9 +4636,16 @@ mod tests {
 
     #[test]
     fn existential_algebraic_sort_omits_constructor_schema() {
-        let mut path = crate::kernel::AlgebraicType::parameter("Path".into());
-        path.rigid = false;
-        path.arguments = vec![AlgebraicValueType::Integer];
+        let path = crate::kernel::AlgebraicType::single(
+            "Path".into(),
+            vec![AlgebraicValueType::Integer],
+            vec![crate::kernel::AlgebraicVariantType {
+                name: "Empty".into(),
+                fields: vec![],
+            }]
+            .into(),
+        )
+        .unwrap();
         let proposition = crate::kernel::quantifiers::test_exists(
             "path".into(),
             Variable(7),

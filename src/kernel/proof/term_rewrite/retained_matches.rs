@@ -277,7 +277,7 @@ impl TermRewrite<'_> {
         };
         if (renaming() && matches!(matched.result_type, KernelType::Program(_)))
             || (self.preserves_algebraic_matches()
-                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
+                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.is_rigid()))
             || (retain_integer_match && matched.retains_known_integer_comparison())
         {
             return Some(matched.into_term());
@@ -1359,13 +1359,7 @@ mod tests {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "PointerBox".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        };
+        let ty = AlgebraicType::test_definition(key, variants);
         let native = AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Match {

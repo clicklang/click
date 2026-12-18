@@ -8895,17 +8895,9 @@ fn algebraic_kernel_type_from_parts(
     collect_algebraic_kernel_schemas(environment, &root_type, &mut schemas, &mut object_classes)?;
     let schemas =
         std::sync::Arc::new(AlgebraicSchemas::new(schemas).with_object_classes(object_classes));
-    let variants = schemas
-        .get(&root_type)
-        .cloned()
-        .ok_or_else(|| format!("missing algebraic datatype schema for `{name}`"))?;
-    Ok(AlgebraicType {
-        rigid: false,
-        name: name.to_string(),
-        arguments: arguments.to_vec(),
-        variants,
-        schemas,
-    })
+    schemas
+        .resolve(&root_type)
+        .ok_or_else(|| format!("missing algebraic datatype schema for `{name}`"))
 }
 
 /// Collects the schema of `value_type` and of every algebraic type its

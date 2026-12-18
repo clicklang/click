@@ -388,7 +388,7 @@ impl<'a> Proof<'a> {
         value: &crate::kernel::AlgebraicTerm,
         frontier_locals: &crate::kernel::LocalEnvironment,
     ) -> Result<Vec<usize>, ClickError> {
-        let variants = &value.algebraic_type.variants;
+        let variants = value.algebraic_type.variants();
         if source.arms.len() != variants.len() {
             return Err(self
                 .step_error("proof `match` must cover every constructor exactly once")
@@ -409,7 +409,7 @@ impl<'a> Proof<'a> {
                     arm.type_name, arm.variant
                 )));
             };
-            if arm.type_name != value.algebraic_type.name || !seen.insert(index) {
+            if arm.type_name != value.algebraic_type.name() || !seen.insert(index) {
                 return Err(
                     self.step_error("proof `match` has a duplicate constructor or wrong datatype")
                 );
@@ -1732,7 +1732,7 @@ impl<'a> Proof<'a> {
                 return Err(self.step_error("this match requires a pure proposition proof"));
             };
             let value = self.capture_pure_algebraic_value(&source.scrutinee)?;
-            let variants = &value.algebraic_type.variants;
+            let variants = value.algebraic_type.variants();
             let indices: BTreeMap<_, _> = variants
                 .iter()
                 .enumerate()
@@ -1741,7 +1741,7 @@ impl<'a> Proof<'a> {
             let mut seen = BTreeSet::new();
             let mut order = Vec::new();
             for arm in &source.arms {
-                if arm.type_name != value.algebraic_type.name {
+                if arm.type_name != value.algebraic_type.name() {
                     return Err(self.step_error("proof `match` pattern has the wrong datatype"));
                 }
                 let Some(&index) = indices.get(arm.variant.as_str()) else {

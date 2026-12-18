@@ -14,15 +14,7 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
             },
         ]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "EqualityTree".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(key, variants)],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(key, variants);
         // Two producers of one logical pointer: distinct handles.
         let pointer = || {
             Pointer::new(

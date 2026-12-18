@@ -75,8 +75,7 @@ fn rigid_parameters_are_typed_values_not_empty_datatypes() {
     assert!(x.is_well_formed());
     assert_eq!(ty.value_type(), AlgebraicValueType::Parameter("T".into()));
     assert_ne!(ty, AlgebraicType::parameter("U".into()));
-    let mut nominal = ty.clone();
-    nominal.rigid = false;
+    let nominal = AlgebraicType::fixture("T".into(), vec![], vec![].into(), ty.schemas.clone());
     assert_ne!(ty, nominal);
     assert!(
         !AlgebraicTerm {
@@ -121,15 +120,7 @@ fn maybe_int32_type() -> AlgebraicType {
     ]
     .into();
     let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
-    AlgebraicType {
-        rigid: false,
-        name: "Maybe".to_string(),
-        arguments,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn maybe_constructor(
@@ -279,15 +270,7 @@ fn algebraic_equality_lookup_descends_constructor_fields() {
     ]
     .into();
     let value_type = AlgebraicValueType::application("Tree".into(), vec![]);
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let algebraic_type = AlgebraicType::test_definition(value_type, variants);
     let value = AlgebraicTerm {
         algebraic_type: algebraic_type.clone(),
         node: AlgebraicTermNode::Variable(Variable(89_030)),

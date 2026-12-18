@@ -20370,7 +20370,7 @@ fn instance_arm_refutation_facts(
     // two readings of "every other arm" the same.
     let variants = model
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| variant.name.as_str())
         .collect::<BTreeSet<_>>();

@@ -4,17 +4,16 @@ use std::sync::Arc;
 
 #[test]
 fn exit_disjunct_restates_model_getters_without_replacing_history() {
-    let ty = crate::kernel::AlgebraicType {
-        rigid: false,
-        name: "ExitModel".into(),
-        arguments: vec![],
-        variants: vec![crate::kernel::AlgebraicVariantType {
+    let ty = crate::kernel::AlgebraicType::fixture(
+        "ExitModel".into(),
+        vec![],
+        vec![crate::kernel::AlgebraicVariantType {
             name: "Done".into(),
             fields: vec![],
         }]
         .into(),
-        schemas: Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::new())),
-    };
+        Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::new())),
+    );
     let model = |id| crate::kernel::AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: crate::kernel::AlgebraicTermNode::Variable(Variable(id)),

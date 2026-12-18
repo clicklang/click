@@ -1149,7 +1149,7 @@ impl AnnotationLowerer<'_> {
                     .map(|arm| {
                         let fields = scrutinee
                             .algebraic_type
-                            .variants
+                            .variants()
                             .iter()
                             .find(|variant| variant.name == arm.variant)
                             .map(|variant| variant.fields.clone())
@@ -1730,7 +1730,7 @@ impl AnnotationLowerer<'_> {
                 for arm in arms {
                     let fields = scrutinee
                         .algebraic_type
-                        .variants
+                        .variants()
                         .iter()
                         .find(|variant| variant.name == arm.variant)
                         .map(|variant| variant.fields.clone())
@@ -2177,7 +2177,7 @@ impl AnnotationLowerer<'_> {
             for arm in arms {
                 let fields = scrutinee
                     .algebraic_type
-                    .variants
+                    .variants()
                     .iter()
                     .find(|variant| variant.name == arm.variant)
                     .map(|variant| variant.fields.clone())
@@ -6008,14 +6008,14 @@ impl Elaborator<'_> {
             .iter()
             .map(|arm| {
                 let schema = kernel
-                    .variants
+                    .variants()
                     .iter()
                     .find(|schema| schema.name == arm.variant)?;
                 (seen.insert(arm.variant.clone()) && arm.bindings.len() == schema.fields.len())
                     .then(|| schema.fields.clone())
             })
             .collect::<Option<Vec<_>>>()?;
-        (seen.len() == kernel.variants.len()).then_some(field_types)
+        (seen.len() == kernel.variants().len()).then_some(field_types)
     }
 
     /// The definition `name(arguments)` applies, instantiated for its
@@ -6388,7 +6388,7 @@ impl Elaborator<'_> {
             .flatten()
             .and_then(|kernel| {
                 kernel
-                    .variants
+                    .variants()
                     .iter()
                     .find(|schema| schema.name == *variant)
                     .map(|schema| schema.fields.clone())

@@ -118,15 +118,7 @@ fn full_pointer_alias_keeps_typed_constructor_fields_in_linear_work() {
         let value_type = AlgebraicValueType::application("TypedPointers".into(), vec![]);
         let input = Term::Algebraic(
             AlgebraicTerm {
-                algebraic_type: AlgebraicType {
-                    rigid: false,
-                    name: "TypedPointers".into(),
-                    arguments: vec![],
-                    variants: variants.clone(),
-                    schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                        value_type, variants,
-                    )]))),
-                },
+                algebraic_type: AlgebraicType::test_definition(value_type, variants),
                 node: AlgebraicTermNode::Constructor {
                     variant: "Node".into(),
                     fields: vec![
@@ -194,15 +186,7 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
         }]
         .into();
         let value_type = AlgebraicValueType::application("FoldMatch".into(), vec![]);
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "FoldMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let mut expression = IntegerTerm::constant_i64(0);
         for index in 0..depth {
             let binding = Variable(10_000 + index as u64);
@@ -378,15 +362,7 @@ fn typed_integer_iota_consumes_the_shared_budget_before_deep_walk() {
         }]
         .into();
         let value_type = AlgebraicValueType::application("BudgetMatch".into(), vec![]);
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "BudgetMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let mut body = IntegerTerm::var(binding);
         for _ in 0..depth {
             body = IntegerTerm::Add(body.into(), IntegerTerm::constant_i64(1).into());

@@ -611,21 +611,21 @@ pub(in crate::kernel) fn selected_instance_match_arm<'a>(
         || !definition.children.is_empty()
         || !definition.facts.is_empty()
         || !body.algebraic_type.has_consistent_root_schema()
-        || body.algebraic_type.rigid
+        || body.algebraic_type.is_rigid()
         || instance
             .schema()
             .fields()
             .get(body.field_index)
             .map(|(_, ty)| ty)
             != Some(&ResourceFieldType::Algebraic(body.algebraic_type.clone()))
-        || body.arms.len() != body.algebraic_type.variants.len()
+        || body.arms.len() != body.algebraic_type.variants().len()
     {
         return Err("invalid resource match schema");
     }
     let mut variants = BTreeSet::new();
     let schema_variants = body
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| (variant.name.as_str(), &variant.fields))
         .collect::<BTreeMap<_, _>>();
@@ -834,7 +834,7 @@ pub fn decide_resource_model_arm(
     };
     let declared = model
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| variant.name.as_str())
         .collect::<BTreeSet<_>>();

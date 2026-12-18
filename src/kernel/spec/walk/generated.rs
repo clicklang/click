@@ -69,16 +69,10 @@ impl Gen {
             },
         ]
         .into();
-        AlgebraicType {
-            rigid: false,
-            name: "Choice".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::application("Choice".into(), vec![]),
-                variants,
-            )]))),
-        }
+        AlgebraicType::test_definition(
+            AlgebraicValueType::application("Choice".into(), vec![]),
+            variants,
+        )
     }
 
     fn memory(&mut self) -> SpecPoint {

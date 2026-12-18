@@ -389,11 +389,11 @@ impl Elaborator<'_> {
                     return None;
                 };
                 let variants = algebraic_type
-                    .variants
+                    .variants()
                     .iter()
                     .map(|variant| (variant.name.as_str(), variant))
                     .collect::<BTreeMap<_, _>>();
-                crate::instrumentation::record_deterministic_work(algebraic_type.variants.len());
+                crate::instrumentation::record_deterministic_work(algebraic_type.variants().len());
                 let mut result_type = None;
                 let mut has_contextual_literal = false;
                 for arm in arms {

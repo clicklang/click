@@ -239,15 +239,7 @@ fn algebraic_exit_pins_drop_private_aliases_but_keep_constructors() {
         }]
         .into();
     let value_type = crate::kernel::AlgebraicValueType::application("Model".into(), Vec::new());
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Model".into(),
-        arguments: Vec::new(),
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(crate::kernel::AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(value_type, variants);
     let symbol = |id| {
         AlgebraicValue::Algebraic(AlgebraicTerm {
             algebraic_type: ty.clone(),

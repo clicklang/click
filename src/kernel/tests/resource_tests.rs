@@ -946,7 +946,7 @@ fn recursive_child_fixture() -> (
             ResourceMatchArm {
                 variant: "Set".into(),
                 bindings: vec!["lp".into(), "lm".into(), "rp".into(), "rm".into()],
-                binding_types: ty.variants[1].fields.clone(),
+                binding_types: ty.variants()[1].fields.clone(),
                 binding_variables: vec![None, None, None, None],
                 contains: std::mem::take(&mut definition.contains),
                 facts: vec![],
@@ -2041,8 +2041,9 @@ fn resource_field_schemas_are_typed_shared_and_non_countable() {
                 .is_none()
         );
     }
-    let mut malformed = resource_index_type("Mark", vec![]);
-    malformed.name = "Wrong".into();
+    let ty = resource_index_type("Mark", vec![]);
+    let malformed =
+        AlgebraicType::fixture("Wrong".into(), vec![], ty.shared_variants(), ty.schemas);
     assert!(
         ResourceFieldSchema::new(vec![(
             "bad".into(),
@@ -2090,15 +2091,7 @@ fn resource_index_type(name: &str, fields: Vec<AlgebraicValueType>) -> Algebraic
     ]
     .into();
     let value_type = AlgebraicValueType::application(name.into(), vec![]);
-    AlgebraicType {
-        rigid: false,
-        name: name.into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn resource_index_variable(ty: &AlgebraicType, id: u64) -> AlgebraicTerm {
@@ -4311,15 +4304,7 @@ fn arm_selection_type(nullary: &[&str], payload: &str) -> AlgebraicType {
         .collect::<Vec<_>>()
         .into();
     let value_type = AlgebraicValueType::application("Slot".into(), vec![]);
-    AlgebraicType {
-        rigid: false,
-        name: "Slot".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn arm_selection_constructor(

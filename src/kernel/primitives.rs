@@ -7,7 +7,10 @@ use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
-pub use super::types::{KernelType, Sort, TypeApplication};
+pub use super::types::{
+    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, KernelType,
+    Sort, TypeApplication,
+};
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -4424,19 +4427,6 @@ pub struct SpecIntegerMatchArm {
     pub body: Box<SpecIntegerExpression>,
 }
 
-/// A fully resolved application of a Click algebraic datatype. Keeping the
-/// instantiated constructor schema in the kernel term lets the kernel check
-/// constructor formation and exhaustive elimination without trusting names
-/// supplied by surface lowering.
-#[derive(Clone, Debug)]
-pub struct AlgebraicType {
-    pub rigid: bool,
-    pub name: String,
-    pub arguments: Vec<AlgebraicValueType>,
-    pub variants: std::sync::Arc<[AlgebraicVariantType]>,
-    pub schemas: std::sync::Arc<AlgebraicSchemas>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum AlgebraicValueType {
     Parameter(String),
@@ -4524,105 +4514,6 @@ impl ResourceFieldSchema {
 
     pub fn is_fieldless(&self) -> bool {
         self.fields.is_empty()
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct AlgebraicVariantType {
-    pub name: String,
-    pub fields: Vec<AlgebraicValueType>,
-}
-
-/// The finite nominal schema graph shared by every term of one resolved
-/// algebraic type family. Groundedness is computed once when the graph is
-/// formed so checking each constructor or variable does not rescan schemas
-/// unrelated to that term.
-///
-/// The schemas also record, beside the field types, the object class a
-/// pointer field's declaration gives the object it designates
-/// (`design/effective-types.md`). A field's kernel type spells every struct
-/// pointer as an `int32` pointer, so this is where a symbolic value of the
-/// field gets the class a parameter of the declared type would have. Like a
-/// pointer value's class it is not part of the type's identity: two types
-/// that differ only in it are equal, and only fresh symbolic field values
-/// read it.
-#[derive(Debug, Eq, PartialEq)]
-pub struct AlgebraicSchemas {
-    variants:
-        std::collections::BTreeMap<AlgebraicValueType, std::sync::Arc<[AlgebraicVariantType]>>,
-    grounded: std::collections::BTreeSet<AlgebraicValueType>,
-    object_classes: std::collections::BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
-}
-
-/// The declared object class of each field of each constructor of one
-/// algebraic type, by constructor name; a field without one is `None`.
-pub type AlgebraicFieldObjectClasses = std::collections::BTreeMap<
-    String,
-    std::sync::Arc<[Option<crate::kernel::effective_type::CAccessClass>]>,
->;
-
-impl AlgebraicSchemas {
-    pub fn new(
-        variants: std::collections::BTreeMap<
-            AlgebraicValueType,
-            std::sync::Arc<[AlgebraicVariantType]>,
-        >,
-    ) -> Self {
-        let mut grounded = std::collections::BTreeSet::new();
-        loop {
-            let before = grounded.len();
-            for (value_type, constructors) in &variants {
-                if constructors.iter().any(|constructor| {
-                    constructor.fields.iter().all(|field| match field {
-                        AlgebraicValueType::Program(_)
-                        | AlgebraicValueType::ObjectPointer(_, _)
-                        | AlgebraicValueType::Integer
-                        | AlgebraicValueType::Parameter(_) => true,
-                        AlgebraicValueType::Application(_) => grounded.contains(field),
-                    })
-                }) {
-                    grounded.insert(value_type.clone());
-                }
-            }
-            if grounded.len() == before {
-                break;
-            }
-        }
-        Self {
-            variants,
-            grounded,
-            object_classes: std::collections::BTreeMap::new(),
-        }
-    }
-
-    /// These schemas with the declared object classes of pointer fields.
-    /// Entries for types or constructors without a classed field may be
-    /// omitted.
-    pub fn with_object_classes(
-        mut self,
-        object_classes: std::collections::BTreeMap<AlgebraicValueType, AlgebraicFieldObjectClasses>,
-    ) -> Self {
-        self.object_classes = object_classes;
-        self
-    }
-
-    pub fn get(
-        &self,
-        value_type: &AlgebraicValueType,
-    ) -> Option<&std::sync::Arc<[AlgebraicVariantType]>> {
-        self.variants.get(value_type)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn definitions(
-        &self,
-    ) -> &std::collections::BTreeMap<AlgebraicValueType, std::sync::Arc<[AlgebraicVariantType]>>
-    {
-        &self.variants
-    }
-
-    fn is_grounded(&self, value_type: &AlgebraicValueType) -> bool {
-        self.grounded.contains(value_type)
     }
 }
 
@@ -5241,7 +5132,7 @@ impl AlgebraicTerm {
         };
         let schema = self
             .algebraic_type
-            .variants
+            .variants()
             .iter()
             .find(|schema| schema.name == *variant)?;
         (schema.fields.len() == fields.len()
@@ -5260,7 +5151,7 @@ impl AlgebraicTerm {
             // Only a value whose C carrier is a type's, an abstract type
             // parameter's or a Rust enum's, is loaded.
             AlgebraicTermNode::MemoryLoad { .. } => {
-                self.algebraic_type.rigid || TypeParameterName::carries(&self.algebraic_type)
+                self.algebraic_type.is_rigid() || TypeParameterName::carries(&self.algebraic_type)
             }
             AlgebraicTermNode::Constructor { .. } => self.checked_constructor_fields().is_some(),
             AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
@@ -5277,8 +5168,8 @@ impl AlgebraicTerm {
                     && else_term.is_well_formed()
             }
             AlgebraicTermNode::Match { scrutinee, arms } => {
-                if scrutinee.algebraic_type.rigid
-                    || arms.len() != scrutinee.algebraic_type.variants.len()
+                if scrutinee.algebraic_type.is_rigid()
+                    || arms.len() != scrutinee.algebraic_type.variants().len()
                     || !scrutinee.is_well_formed()
                 {
                     return false;
@@ -5287,7 +5178,7 @@ impl AlgebraicTerm {
                 let arms_by_variant: std::collections::HashMap<_, _> =
                     arms.iter().map(|arm| (arm.variant.as_str(), arm)).collect();
                 arms_by_variant.len() == arms.len()
-                    && scrutinee.algebraic_type.variants.iter().all(|variant| {
+                    && scrutinee.algebraic_type.variants().iter().all(|variant| {
                         arms_by_variant
                             .get(variant.name.as_str())
                             .is_some_and(|arm| {
@@ -5306,132 +5197,6 @@ impl AlgebraicTerm {
                     })
             }
         }
-    }
-}
-
-impl AlgebraicType {
-    pub fn parameter(name: String) -> Self {
-        Self {
-            rigid: true,
-            name,
-            arguments: Vec::new(),
-            variants: Vec::new().into(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(Default::default())),
-        }
-    }
-
-    pub fn value_type(&self) -> AlgebraicValueType {
-        if self.rigid {
-            return AlgebraicValueType::Parameter(self.name.clone());
-        }
-        AlgebraicValueType::application(self.name.clone(), self.arguments.clone())
-    }
-
-    pub(in crate::kernel) fn resolve_nested_type(
-        &self,
-        value_type: &AlgebraicValueType,
-    ) -> Option<Self> {
-        if let AlgebraicValueType::Parameter(name) = value_type {
-            return Some(Self::parameter(name.clone()));
-        }
-        let AlgebraicValueType::Application(app) = value_type else {
-            return None;
-        };
-        Some(Self {
-            rigid: false,
-            name: app.name().to_owned(),
-            arguments: app.arguments().to_vec(),
-            variants: self.schemas.get(value_type)?.clone(),
-            schemas: self.schemas.clone(),
-        })
-    }
-
-    /// The object class the declaration of field `index` of constructor
-    /// `variant` gives the object a pointer stored there designates. A type
-    /// without classed fields answers without building its lookup key.
-    pub(crate) fn field_object_class(
-        &self,
-        variant: &str,
-        index: usize,
-    ) -> Option<crate::kernel::effective_type::CAccessClass> {
-        if self.rigid || self.schemas.object_classes.is_empty() {
-            return None;
-        }
-        self.schemas
-            .object_classes
-            .get(&self.value_type())?
-            .get(variant)?
-            .get(index)?
-            .clone()
-    }
-
-    /// A fresh symbolic value for field `index` of constructor `variant`,
-    /// of kernel type `program_type`, carrying the class its declaration gives a
-    /// pointer field's object.
-    pub(crate) fn symbolic_program_field_value(
-        &self,
-        variant: &str,
-        index: usize,
-        program_type: ProgramType,
-        variable: Variable,
-    ) -> ProgramValue {
-        let value = crate::kernel::symbolic_call_result(program_type, variable);
-        match program_type
-            .is_pointer()
-            .then(|| self.field_object_class(variant, index))
-            .flatten()
-        {
-            Some(class) => value.with_pointer_object_class(Some(class)),
-            None => value,
-        }
-    }
-
-    pub(in crate::kernel) fn has_consistent_root_schema(&self) -> bool {
-        if self.rigid {
-            return self.arguments.is_empty() && self.variants.is_empty();
-        }
-        let value_type = self.value_type();
-        self.schemas
-            .get(&value_type)
-            .is_some_and(|variants| variants == &self.variants)
-            && self.schemas.is_grounded(&value_type)
-    }
-}
-
-impl PartialEq for AlgebraicType {
-    fn eq(&self, other: &Self) -> bool {
-        self.rigid == other.rigid
-            && self.name == other.name
-            && self.arguments == other.arguments
-            && self.variants == other.variants
-    }
-}
-
-impl Eq for AlgebraicType {}
-
-impl std::hash::Hash for AlgebraicType {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.rigid.hash(state);
-        self.name.hash(state);
-        self.arguments.hash(state);
-        self.variants.hash(state);
-    }
-}
-
-impl PartialOrd for AlgebraicType {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for AlgebraicType {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.rigid, &self.name, &self.arguments, &self.variants).cmp(&(
-            other.rigid,
-            &other.name,
-            &other.arguments,
-            &other.variants,
-        ))
     }
 }
 
@@ -5481,9 +5246,9 @@ impl AlgebraicValue {
             Self::Integer(_) => true,
             Self::Algebraic(value) => {
                 (matches!(expected, AlgebraicValueType::Parameter(_))
-                    || schemas
-                        .get(expected)
-                        .is_some_and(|variants| variants == &value.algebraic_type.variants))
+                    || schemas.get(expected).is_some_and(|variants| {
+                        variants.as_ref() == value.algebraic_type.variants()
+                    }))
                     && value.is_well_formed()
             }
         }
@@ -19081,18 +18846,16 @@ impl TypeParameterName {
             .term_names
             .get(&self)
             .copied()
-            .unwrap_or(&names.types[self.0 as usize].name)
+            .unwrap_or(names.types[self.0 as usize].name())
     }
 
     /// The type a value of `algebraic_type` has.
     pub fn of(algebraic_type: &AlgebraicType) -> Self {
         let mut names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
-        let rigid = algebraic_type.rigid
-            && algebraic_type.arguments.is_empty()
-            && algebraic_type.variants.is_empty();
+        let rigid = algebraic_type.is_rigid();
         if rigid {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(known) = names.rigid.get(&algebraic_type.name) {
+            if let Some(known) = names.rigid.get(algebraic_type.name()) {
                 return *known;
             }
         } else if let Some(known) = names.structural(algebraic_type) {
@@ -19102,7 +18865,7 @@ impl TypeParameterName {
         let interned: &'static AlgebraicType = Box::leak(Box::new(algebraic_type.clone()));
         names.types.push(interned);
         if rigid {
-            names.rigid.insert(algebraic_type.name.clone(), id);
+            names.rigid.insert(algebraic_type.name().to_owned(), id);
         } else {
             names.structural.insert(interned, id);
         }
@@ -19115,10 +18878,7 @@ impl TypeParameterName {
     pub fn has_abstract_size(self) -> bool {
         let names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
         let algebraic_type = names.types[self.0 as usize];
-        algebraic_type.rigid
-            && algebraic_type.arguments.is_empty()
-            && algebraic_type.variants.is_empty()
-            && !names.library_instances.contains(&algebraic_type.name)
+        algebraic_type.is_rigid() && !names.library_instances.contains(algebraic_type.name())
     }
 
     /// Records that the rigid type `name` is an instance of a library type,
@@ -19190,11 +18950,11 @@ impl TypeParameterName {
     }
 
     pub fn name(self) -> &'static str {
-        &TYPE_PARAMETER_NAMES
+        TYPE_PARAMETER_NAMES
             .lock()
             .expect("type parameter names")
             .types[self.0 as usize]
-            .name
+            .name()
     }
 
     /// The algebraic type a value of this type is: rigid for a type
@@ -19211,12 +18971,9 @@ impl TypeParameterName {
     /// so a memory cell can hold its values. Nothing is registered.
     pub(crate) fn carries(algebraic_type: &AlgebraicType) -> bool {
         let names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
-        if algebraic_type.rigid
-            && algebraic_type.arguments.is_empty()
-            && algebraic_type.variants.is_empty()
-        {
+        if algebraic_type.is_rigid() {
             crate::instrumentation::record_deterministic_work(1);
-            names.rigid.contains_key(&algebraic_type.name)
+            names.rigid.contains_key(algebraic_type.name())
         } else {
             names.structural(algebraic_type).is_some()
         }
@@ -19229,7 +18986,7 @@ impl TypeParameterName {
             .lock()
             .expect("type parameter names")
             .types[self.0 as usize]
-            .rigid
+            .is_rigid()
     }
 }
 

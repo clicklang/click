@@ -31,6 +31,12 @@ impl<K: Key> Interned<K> {
     }
 }
 
+impl<K: std::fmt::Debug> std::fmt::Debug for Interned<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.key.fmt(f)
+    }
+}
+
 impl<K> Clone for Interned<K> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

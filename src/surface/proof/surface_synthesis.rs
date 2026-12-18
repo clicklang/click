@@ -1130,7 +1130,7 @@ fn synthesize_point_algebraic_read(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     synthesize_point_held_value(ty, point, pointer, state).or_else(|| {
-        if !ty.rigid {
+        if !ty.is_rigid() {
             return None;
         }
         synthesize_point_read(
@@ -7757,7 +7757,7 @@ fn raise_kernel_term_dispatch(
         Node::Constructor(constructor) => {
             let schema = constructor
                 .algebraic_type
-                .variants
+                .variants()
                 .iter()
                 .find(|variant| variant.name == constructor.variant);
             SyntaxTerm::AlgebraicConstructor {
@@ -17138,10 +17138,10 @@ pub(in crate::surface) fn surface_algebraic_type(
     algebraic_type: &crate::kernel::AlgebraicType,
 ) -> AlgebraicTypeApplication {
     AlgebraicTypeApplication {
-        rigid: algebraic_type.rigid,
-        name: algebraic_type.name.clone(),
+        rigid: algebraic_type.is_rigid(),
+        name: algebraic_type.name().to_owned(),
         arguments: algebraic_type
-            .arguments
+            .arguments()
             .iter()
             .map(crate::surface::generics::click_type_from_algebraic_value_type)
             .collect(),

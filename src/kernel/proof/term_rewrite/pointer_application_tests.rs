@@ -228,16 +228,10 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
         fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],
     }]
     .into();
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "PointerScope".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::application("PointerScope".into(), vec![]),
-            variants,
-        )]))),
-    };
+    let algebraic_type = AlgebraicType::test_definition(
+        AlgebraicValueType::application("PointerScope".into(), vec![]),
+        variants,
+    );
     let scrutinee = KernelTermImport::default().algebraic(&AlgebraicTerm {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(502)),

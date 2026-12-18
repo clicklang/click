@@ -44,7 +44,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
     reuse_concrete_pointers: bool,
     fresh: &mut impl FnMut() -> Variable,
 ) -> Option<Vec<(Proposition, Vec<(Variable, Sort)>)>> {
-    if value.algebraic_type.rigid || !value.is_well_formed() {
+    if value.algebraic_type.is_rigid() || !value.is_well_formed() {
         return None;
     }
     let equality = |constructor: AlgebraicTerm| {
@@ -53,9 +53,9 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
             Term::Algebraic(constructor.into()),
         )
     };
-    let mut alternatives = Vec::with_capacity(value.algebraic_type.variants.len());
+    let mut alternatives = Vec::with_capacity(value.algebraic_type.variants().len());
     let mut seen = BTreeSet::new();
-    for variant in value.algebraic_type.variants.iter() {
+    for variant in value.algebraic_type.variants().iter() {
         if !seen.insert(&variant.name) {
             return None;
         }
@@ -154,13 +154,7 @@ mod tests {
     fn datatype(name: &str, variants: Vec<AlgebraicVariantType>) -> AlgebraicType {
         let key = AlgebraicValueType::application(name.into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = variants.into();
-        AlgebraicType {
-            rigid: false,
-            name: name.into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        }
+        AlgebraicType::test_definition(key, variants)
     }
 
     fn tree_type() -> AlgebraicType {
@@ -398,16 +392,18 @@ mod tests {
         };
         assert!(algebraic_constructor_cases(&malformed).is_none());
         let mut inconsistent = tree_type();
-        inconsistent.variants = vec![AlgebraicVariantType {
-            name: "Forged".into(),
-            fields: vec![],
-        }]
-        .into();
+        inconsistent = inconsistent.with_test_variants(
+            vec![AlgebraicVariantType {
+                name: "Forged".into(),
+                fields: vec![],
+            }]
+            .into(),
+        );
         assert!(algebraic_constructor_cases(&arbitrary(inconsistent)).is_none());
         // Keeping a legitimate constructor but dropping another reachable
         // constructor must not manufacture an exhaustive singleton theorem.
         let mut truncated = tree_type();
-        truncated.variants = vec![truncated.variants[0].clone()].into();
+        truncated = truncated.with_test_variants(vec![truncated.variants()[0].clone()].into());
         assert!(algebraic_constructor_cases(&arbitrary(truncated)).is_none());
     }
 
@@ -549,13 +545,7 @@ mod tests {
                 },
             ]
             .into();
-            let ty = AlgebraicType {
-                rigid: false,
-                name: "List".into(),
-                arguments: vec![item.clone()],
-                variants: variants.clone(),
-                schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-            };
+            let ty = AlgebraicType::test_definition(key, variants);
             let value = arbitrary(ty);
             let theorem = algebraic_constructor_cases(&value).unwrap();
             assert_eq!(theorem, algebraic_constructor_cases(&value).unwrap());

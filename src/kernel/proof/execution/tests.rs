@@ -273,8 +273,7 @@ fn constructor_partition_fixture_with_type(
     payload_type: ProgramType,
 ) -> (ExecutionProofCore, crate::kernel::AlgebraicTerm) {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
     let variants: Arc<[AlgebraicVariantType]> = (0..width)
         .map(|index| AlgebraicVariantType {
@@ -285,13 +284,7 @@ fn constructor_partition_fixture_with_type(
         .into();
     let key = AlgebraicValueType::application("Cases".into(), vec![]);
     let value = AlgebraicTerm {
-        algebraic_type: AlgebraicType {
-            rigid: false,
-            name: "Cases".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-        },
+        algebraic_type: AlgebraicType::test_definition(key, variants),
         node: AlgebraicTermNode::Variable(Variable(8)),
     };
     let state = ExecutionState::new();
@@ -1461,9 +1454,9 @@ fn return_exchange_keeps_the_published_body_state() {
 #[test]
 fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType,
-        ResourceInstance, ResourceMatchArm, ResourceMatchBody, Term, Variable,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+        ResourceMatchArm, ResourceMatchBody, Term, Variable,
     };
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
@@ -1476,16 +1469,10 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         },
     ]
     .into();
-    let ty = AlgebraicType {
-        name: "Case".into(),
-        arguments: vec![],
-        rigid: false,
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            AlgebraicValueType::application("Case".into(), vec![]),
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Case".into(), vec![]),
+        variants,
+    );
     let model = AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Variable(Variable(43)),

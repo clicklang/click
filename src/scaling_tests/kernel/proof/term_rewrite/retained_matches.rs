@@ -162,7 +162,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             },
         ]
         .into();
-        native.algebraic_type.variants = variants.clone();
+        native.algebraic_type = native.algebraic_type.with_test_variants(variants.clone());
         native.algebraic_type.schemas = std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from(
             [(native.algebraic_type.value_type(), variants)],
         )));
@@ -364,17 +364,11 @@ fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
     let mut schemas = BTreeMap::from([(chain_key.clone(), chain_variants.clone())]);
     schemas.insert(
         outer.algebraic_type.value_type(),
-        outer.algebraic_type.variants.clone(),
+        outer.algebraic_type.shared_variants(),
     );
     let schemas = std::sync::Arc::new(AlgebraicSchemas::new(schemas));
     outer.algebraic_type.schemas = schemas.clone();
-    let chain = AlgebraicType {
-        rigid: false,
-        name: "Chain".into(),
-        arguments: vec![],
-        variants: chain_variants,
-        schemas,
-    };
+    let chain = AlgebraicType::fixture("Chain".into(), vec![], chain_variants, schemas);
     let constructor = |variant: &str, fields: Vec<AlgebraicTerm>| AlgebraicTerm {
         algebraic_type: chain.clone(),
         node: AlgebraicTermNode::Constructor {

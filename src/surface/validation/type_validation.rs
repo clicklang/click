@@ -4177,7 +4177,7 @@ pub(in crate::surface) fn infer_program_expression_type(
         } => match infer_program_expression_type(value, variables)? {
             InterfaceType::Parameter(enum_type) => enum_type
                 .algebraic_type()
-                .variants
+                .variants()
                 .iter()
                 .find(|declared| &declared.name == variant)
                 .and_then(|declared| declared.fields.get(*index))

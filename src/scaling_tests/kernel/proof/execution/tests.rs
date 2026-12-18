@@ -157,19 +157,18 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
         2,
     ));
     let value = AlgebraicTerm {
-        algebraic_type: AlgebraicType {
-            rigid: false,
-            name: "Wrapper".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([
-                (inner_key, payload.algebraic_type.variants.clone()),
+        algebraic_type: AlgebraicType::fixture(
+            "Wrapper".into(),
+            vec![],
+            variants.clone(),
+            Arc::new(AlgebraicSchemas::new(BTreeMap::from([
+                (inner_key, payload.algebraic_type.shared_variants()),
                 (
                     AlgebraicValueType::application("Wrapper".into(), vec![]),
                     variants,
                 ),
             ]))),
-        },
+        ),
         node: AlgebraicTermNode::Constructor {
             variant: "Pair".into(),
             fields: vec![

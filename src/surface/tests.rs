@@ -2214,9 +2214,9 @@ fn resource_fields_preserve_checked_types_in_their_lowered_schema() {
     let crate::kernel::ResourceFieldType::Algebraic(ty) = &schema.fields()[0].1 else {
         panic!("expected List schema")
     };
-    assert_eq!(ty.name, "List");
+    assert_eq!(ty.name(), "List");
     assert_eq!(
-        ty.arguments,
+        ty.arguments(),
         vec![AlgebraicValueType::application(
             "List".into(),
             vec![AlgebraicValueType::Program(ProgramType::Int32)]

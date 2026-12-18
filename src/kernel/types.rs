@@ -4,6 +4,10 @@
 mod application;
 mod intern;
 pub use application::TypeApplication;
+mod datatype;
+pub use datatype::{
+    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType,
+};
 mod domains;
 pub use domains::{KernelType, Sort};
 

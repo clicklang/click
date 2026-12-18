@@ -426,8 +426,8 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
 
 fn pure_match_value(variants_count: usize) -> crate::kernel::AlgebraicTerm {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
-        AlgebraicVariantType, ProgramType,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
+        ProgramType,
     };
     let key = AlgebraicValueType::application("PureMatchScaling".into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = (0..variants_count)
@@ -438,15 +438,7 @@ fn pure_match_value(variants_count: usize) -> crate::kernel::AlgebraicTerm {
         .collect::<Vec<_>>()
         .into();
     AlgebraicTerm {
-        algebraic_type: AlgebraicType {
-            rigid: false,
-            name: "PureMatchScaling".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                key, variants,
-            )]))),
-        },
+        algebraic_type: AlgebraicType::test_definition(key, variants),
         node: AlgebraicTermNode::Variable(Variable(2)),
     }
 }
@@ -685,8 +677,8 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn literal_constructor_field_known_work_scales_with_the_goal() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ProgramType, VerificationSession,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ProgramType, VerificationSession,
     };
     let mut costs = Vec::new();
     for count in [4, 16, 64] {
@@ -696,18 +688,10 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32); count],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: "LiteralFields".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
-                [(
-                    AlgebraicValueType::application("LiteralFields".into(), vec![]),
-                    variants,
-                )],
-            ))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application("LiteralFields".into(), vec![]),
+            variants,
+        );
         let field = |value| AlgebraicValue::Program(roots::int32_value(value));
         let constructor = |last| {
             let mut fields = vec![field(roots::int32_literal(0)); count - 1];

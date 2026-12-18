@@ -21,13 +21,7 @@ pub(super) fn option_type() -> AlgebraicType {
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: "Option".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    }
+    AlgebraicType::test_definition(key, variants)
 }
 fn term(node: AlgebraicTermNode) -> AlgebraicTerm {
     AlgebraicTerm {

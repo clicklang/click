@@ -244,15 +244,7 @@ fn check_binder_bodies(scalar: bool) {
     }]
     .into();
     let value_type = AlgebraicValueType::application("GraphScope".into(), vec![]);
-    let algebraic_type = AlgebraicType {
-        rigid: false,
-        name: "GraphScope".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    };
+    let algebraic_type = AlgebraicType::test_definition(value_type, variants);
     let scrutinee = AlgebraicTerm {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),

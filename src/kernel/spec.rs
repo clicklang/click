@@ -2888,18 +2888,18 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
     for scrutinee_path in scrutinee_paths {
         let mut facts = scrutinee_path.facts;
         let mut obligations = scrutinee_path.obligations;
-        if arms.len() != scrutinee_path.value.algebraic_type().variants.len()
+        if arms.len() != scrutinee_path.value.algebraic_type().variants().len()
             || scrutinee_path
                 .value
                 .algebraic_type()
-                .variants
+                .variants()
                 .iter()
                 .any(|schema| arms.iter().filter(|arm| arm.variant == schema.name).count() != 1)
             || arms.iter().any(|arm| {
                 scrutinee_path
                     .value
                     .algebraic_type()
-                    .variants
+                    .variants()
                     .iter()
                     .find(|schema| schema.name == arm.variant)
                     .is_none_or(|schema| !spec_integer_match_arm_is_well_formed(schema, arm))
@@ -2914,7 +2914,7 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
             let schema = scrutinee_path
                 .value
                 .algebraic_type()
-                .variants
+                .variants()
                 .iter()
                 .find(|schema| schema.name == arm.variant)
                 .ok_or(ExecutionLimit::Paths)?;
@@ -3559,7 +3559,7 @@ fn evaluate_spec_algebraic_non_call_in(
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
-                            .variants
+                            .variants()
                             .iter()
                             .find(|variant| variant.name == arm.variant)
                         else {
@@ -3696,7 +3696,7 @@ fn evaluate_spec_algebraic_non_call_in(
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
             let Some(schema) = expression
                 .algebraic_type
-                .variants
+                .variants()
                 .iter()
                 .find(|schema| schema.name == *variant)
             else {
@@ -3927,7 +3927,7 @@ pub(in crate::kernel) fn one_variant_field_match(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<SpecValue>> {
-    let [variant] = term.algebraic_type.variants.as_ref() else {
+    let [variant] = term.algebraic_type.variants().as_ref() else {
         return Ok(None);
     };
     if index >= variant.fields.len() {
@@ -4018,9 +4018,9 @@ fn spec_algebraic_result_match_arms_are_well_formed(
     algebraic_type: &AlgebraicType,
     arms: &[SpecAlgebraicResultMatchArm],
 ) -> bool {
-    !algebraic_type.rigid
-        && arms.len() == algebraic_type.variants.len()
-        && algebraic_type.variants.iter().all(|variant| {
+    !algebraic_type.is_rigid()
+        && arms.len() == algebraic_type.variants().len()
+        && algebraic_type.variants().iter().all(|variant| {
             arms.iter()
                 .filter(|arm| arm.variant == variant.name)
                 .count()
@@ -4167,9 +4167,9 @@ fn spec_scalar_match_arms_are_well_formed(
     algebraic_type: &AlgebraicType,
     arms: &[SpecAlgebraicMatchArm],
 ) -> bool {
-    !algebraic_type.rigid
-        && arms.len() == algebraic_type.variants.len()
-        && algebraic_type.variants.iter().all(|variant| {
+    !algebraic_type.is_rigid()
+        && arms.len() == algebraic_type.variants().len()
+        && algebraic_type.variants().iter().all(|variant| {
             arms.iter()
                 .filter(|arm| arm.variant == variant.name)
                 .count()
@@ -4220,8 +4220,8 @@ fn algebraic_case_paths_in(
         }]);
     }
     let ty = value.algebraic_type();
-    let mut paths = Vec::with_capacity(ty.variants.len());
-    for variant in ty.variants.iter() {
+    let mut paths = Vec::with_capacity(ty.variants().len());
+    for variant in ty.variants().iter() {
         let fields = symbolic_algebraic_case_witnesses_in(ty, variant, budget)?;
         let equation = algebraic_arm_equation(value, &variant.name, &fields);
         paths.push(SpecAlgebraicCasePath {
@@ -7197,7 +7197,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
-                            .variants
+                            .variants()
                             .iter()
                             .find(|variant| variant.name == arm.variant)
                         else {

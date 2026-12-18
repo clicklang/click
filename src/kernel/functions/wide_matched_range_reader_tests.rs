@@ -8,16 +8,10 @@ fn wide_matched_instance_projection_keeps_native_loadability() {
         fields: vec![],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "WideModel".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::application("WideModel".into(), vec![]),
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("WideModel".into(), vec![]),
+        variants,
+    );
     let model = AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {

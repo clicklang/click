@@ -2420,8 +2420,8 @@ fn a_view_lending_call_and_its_observation_ignore_unrelated_allocations() {
 #[test]
 fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
     use crate::kernel::{
-        AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ResourceMatchArm, ResourceMatchBody,
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ResourceMatchArm, ResourceMatchBody,
     };
     use std::sync::Arc;
 
@@ -2431,16 +2431,10 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
         fields: vec![],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "ArgumentModel".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            AlgebraicValueType::application("ArgumentModel".into(), vec![]),
-            variants,
-        )]))),
-    };
+    let ty = AlgebraicType::test_definition(
+        AlgebraicValueType::application("ArgumentModel".into(), vec![]),
+        variants,
+    );
     let model = AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {

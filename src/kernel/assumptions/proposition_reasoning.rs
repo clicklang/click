@@ -4865,16 +4865,10 @@ mod guided_condition_instantiation_tests {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
         }]
         .into();
-        let ty = AlgebraicType {
-            rigid: false,
-            name: name.into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                AlgebraicValueType::application(name.into(), vec![]),
-                variants,
-            )]))),
-        };
+        let ty = AlgebraicType::test_definition(
+            AlgebraicValueType::application(name.into(), vec![]),
+            variants,
+        );
         let node = AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Variable(Variable(998_102)),

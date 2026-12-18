@@ -5191,7 +5191,7 @@ impl<'a> TermRewrite<'a> {
                     return exhausted_algebraic(term);
                 }
                 if (!self.preserves_algebraic_matches()
-                    || term.algebraic_type.rigid
+                    || term.algebraic_type.is_rigid()
                     || selects_new_arm)
                     && has_constructor
                     && term.is_well_formed()
@@ -6686,7 +6686,7 @@ impl<'a> TermRewrite<'a> {
         let arm = arms.iter().find(|arm| arm.variant == *variant)?;
         let schema = scrutinee
             .algebraic_type
-            .variants
+            .variants()
             .iter()
             .find(|schema| schema.name == *variant)?;
         self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
@@ -9390,9 +9390,7 @@ fn machine_match_argument(format: MachineIntegerType, root: KernelTerm) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{
-        AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-    };
+    use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType};
 
     #[test]
     fn bounded_uint64_index_keeps_the_offset_key_and_unsigned_limits() {
@@ -10221,16 +10219,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Marker".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::application("Marker".into(), vec![]),
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Marker".into(), vec![]),
+            variants,
+        );
         let from = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(Variable(51)),
@@ -10974,15 +10966,7 @@ mod tests {
         ]
         .into();
         let value_type = AlgebraicValueType::application("Iota".into(), vec![]);
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Iota".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let constructor = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Constructor {
@@ -11102,16 +11086,10 @@ mod tests {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "MachineIota".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::application("MachineIota".into(), vec![]),
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("MachineIota".into(), vec![]),
+            variants,
+        );
         let scrutinee = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(scrutinee_variable),
@@ -13295,16 +13273,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "Marker".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::application("Marker".into(), vec![]),
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("Marker".into(), vec![]),
+            variants,
+        );
         let [a, b, c] = [1_007_430, 1_007_431, 1_007_432].map(|id| Address::symbolic(Variable(id)));
         let integer = Variable(1_007_433);
         let marker = Variable(1_007_434);
@@ -13483,16 +13455,10 @@ mod tests {
             fields: vec![],
         }]
         .into();
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "TypedRewrite".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::application("TypedRewrite".into(), vec![]),
-                variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(
+            AlgebraicValueType::application("TypedRewrite".into(), vec![]),
+            variants,
+        );
         let algebraic_from = AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(algebraic_source),
@@ -14356,15 +14322,7 @@ mod tests {
         }]
         .into();
         let value_type = AlgebraicValueType::application("MixedFoldMatch".into(), vec![]);
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "MixedFoldMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let match_body = || {
             IntegerTerm::Add(
                 IntegerTerm::var(integer_source).into(),
@@ -14636,15 +14594,7 @@ mod tests {
         }]
         .into();
         let value_type = AlgebraicValueType::application("TypedCaptureMatch".into(), vec![]);
-        let algebraic_type = AlgebraicType {
-            rigid: false,
-            name: "TypedCaptureMatch".into(),
-            arguments: vec![],
-            variants: variants.clone(),
-            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                value_type, variants,
-            )]))),
-        };
+        let algebraic_type = AlgebraicType::test_definition(value_type, variants);
         let input = IntegerTerm::AlgebraicMatch {
             scrutinee: Box::new(AlgebraicTerm {
                 algebraic_type,

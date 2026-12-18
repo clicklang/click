@@ -619,12 +619,12 @@ pub(super) fn algebraic_match_covers_each_variant_once(
     scrutinee: &SpecAlgebraicExpression,
     arms: &[SpecAlgebraicResultMatchArm],
 ) -> bool {
-    if arms.len() != scrutinee.algebraic_type.variants.len() {
+    if arms.len() != scrutinee.algebraic_type.variants().len() {
         return false;
     }
     let variants = scrutinee
         .algebraic_type
-        .variants
+        .variants()
         .iter()
         .map(|variant| (variant.name.as_str(), variant.fields.len()))
         .collect::<BTreeMap<_, _>>();

@@ -263,7 +263,12 @@ mod tests {
             );
         }
         let mut different = a.clone();
-        different.algebraic_type.name = "OtherType".into();
+        different.algebraic_type = AlgebraicType::fixture(
+            "OtherType".into(),
+            different.algebraic_type.arguments().to_vec(),
+            different.algebraic_type.shared_variants(),
+            different.algebraic_type.schemas.clone(),
+        );
         assert!(!ar.algebraic_syntax_equal(&KernelTermImport::default().algebraic(&different)));
         different = a;
         if let AlgebraicTermNode::Constructor { variant, .. } = &mut different.node {

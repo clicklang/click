@@ -1369,16 +1369,16 @@ pub(super) fn theorem_argument_bindings<'p>(
                     _ => false,
                 }
             }
-            let primitive_matches = value.algebraic_type.rigid
-                && generics::is_primitive_instance(&value.algebraic_type.name, expected_type);
+            let primitive_matches = value.algebraic_type.is_rigid()
+                && generics::is_primitive_instance(value.algebraic_type.name(), expected_type);
             let type_matches = primitive_matches
-                || value.algebraic_type.rigid == expected_type.rigid
-                    && value.algebraic_type.name == expected_type.name
-                    && value.algebraic_type.arguments.len() == expected_type.arguments.len()
+                || value.algebraic_type.is_rigid() == expected_type.rigid
+                    && value.algebraic_type.name() == expected_type.name
+                    && value.algebraic_type.arguments().len() == expected_type.arguments.len()
                     && expected_type
                         .arguments
                         .iter()
-                        .zip(&value.algebraic_type.arguments)
+                        .zip(value.algebraic_type.arguments())
                         .all(|(expected, actual)| {
                             click_type_matches_algebraic_value_type(expected, actual)
                         });
@@ -1388,7 +1388,7 @@ pub(super) fn theorem_argument_bindings<'p>(
                     theorem_name,
                     parameter.name(),
                     expected_type.name,
-                    value.algebraic_type.name
+                    value.algebraic_type.name()
                 ));
             }
             if collecting_bare_replay_requirements() {

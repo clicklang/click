@@ -2555,7 +2555,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
 ) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
     let algebraic_type = enum_type.algebraic_type();
     let declared = algebraic_type
-        .variants
+        .variants()
         .iter()
         .find(|declared| declared.name == variant)
         .map(|declared| declared.fields.clone());
@@ -2575,7 +2575,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
             Some(_) => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
             None => match &declared {
                 Some(declared)
-                    if !algebraic_type.rigid
+                    if !algebraic_type.is_rigid()
                         && declared.len() == path.values.len()
                         && let Some(fields) = declared
                             .iter()
@@ -2595,7 +2595,7 @@ pub(super) fn evaluate_program_enum_construct_paths(
                 }
                 _ => ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                     "`{}::{variant}` is not a variant of these field types",
-                    algebraic_type.name
+                    algebraic_type.name()
                 ))),
             },
         };
@@ -2711,7 +2711,7 @@ pub(super) fn evaluate_program_enum_field_paths(
             let outcome = if constructor.variant != variant {
                 ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                     "a field of `{}::{variant}` is read from a value not known to be that variant",
-                    constructor.algebraic_type.name
+                    constructor.algebraic_type.name()
                 )))
             } else if let Some(field) = constructor.field(variant, index) {
                 if field.ty() == &KernelType::Integer {
@@ -2787,8 +2787,8 @@ pub(super) fn evaluate_program_enum_field_paths(
                 // that variant: its field is the projection match, as a
                 // contract's `t.0` is.
                 if known.is_none()
-                    && !term.algebraic_type.rigid
-                    && matches!(term.algebraic_type.variants.as_ref(), [only] if only.name == variant)
+                    && !term.algebraic_type.is_rigid()
+                    && matches!(term.algebraic_type.variants().as_ref(), [only] if only.name == variant)
                     && let Some(field) = crate::kernel::spec::one_variant_field_match(
                         state,
                         term,
@@ -2811,7 +2811,7 @@ pub(super) fn evaluate_program_enum_field_paths(
                     } if actual == variant => enum_constructor_field(fields.get(index)),
                     _ => ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                         "a field of `{}::{variant}` is read from a value not known to be that variant",
-                        term.algebraic_type.name
+                        term.algebraic_type.name()
                     ))),
                 }
             }
@@ -2883,7 +2883,7 @@ pub(in crate::kernel) fn enum_variant_paths(
         return Ok(Ok(vec![(known, facts.clone())]));
     }
     let mut paths = Vec::new();
-    for variant in term.algebraic_type.variants.iter() {
+    for variant in term.algebraic_type.variants().iter() {
         let mut fields = Vec::with_capacity(variant.fields.len());
         for field in &variant.fields {
             let variable = budget.allocate_kernel_variable()?;
@@ -2900,7 +2900,8 @@ pub(in crate::kernel) fn enum_variant_paths(
             let Some(value) = field.symbolic_program_value(variable) else {
                 return Ok(Err(RuntimeError::EnumVariant(format!(
                     "`{}::{}` has a field that is not a C value",
-                    term.algebraic_type.name, variant.name
+                    term.algebraic_type.name(),
+                    variant.name
                 ))));
             };
             fields.push(AlgebraicValue::Program(value));
@@ -2968,7 +2969,7 @@ fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<Stor
             },
         )
     };
-    let variants = &term.algebraic_type.variants;
+    let variants = &term.algebraic_type.variants();
     let tested = variants.iter().find(|schema| schema.name == variant)?;
     if tested.fields.is_empty() {
         return Some(equals(variant));
@@ -3042,7 +3043,7 @@ fn evaluate_program_enum_is_paths(
             && value.shared().is_some()
             && let Some(root) = value.algebraic()
             && let KernelTermNode::Constructor(constructor) = root.node()
-            && !constructor.algebraic_type.rigid
+            && !constructor.algebraic_type.is_rigid()
         {
             paths.push(ExpressionPath {
                 outcome: ExpressionOutcome::Value(ProgramValue::bool_constant(
@@ -3057,7 +3058,7 @@ fn evaluate_program_enum_is_paths(
             matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.into_native())
         }) {
             ExpressionOutcome::Value(Some(ProgramValue::Parameter(term)))
-                if !term.algebraic_type.rigid =>
+                if !term.algebraic_type.is_rigid() =>
             {
                 term
             }
@@ -4789,7 +4790,7 @@ fn program_expression_field_type(
     };
     let algebraic_type = name.algebraic_type();
     let declared = algebraic_type
-        .variants
+        .variants()
         .iter()
         .find(|declared| declared.name == variant)?;
     match declared.fields.get(index)? {

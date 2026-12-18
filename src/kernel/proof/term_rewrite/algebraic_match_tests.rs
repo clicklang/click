@@ -13,13 +13,7 @@ pub(super) fn tree_type() -> AlgebraicType {
         },
     ]
     .into();
-    AlgebraicType {
-        rigid: false,
-        name: "Tree".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    }
+    AlgebraicType::test_definition(key, variants)
 }
 #[test]
 fn algebraic_equality_preserves_read_points_and_pointer_occurrences() {
@@ -213,13 +207,7 @@ fn algebraic_match_normalization_substitutes_integer_fields() {
         fields: vec![AlgebraicValueType::Integer],
     }]
     .into();
-    let ty = AlgebraicType {
-        rigid: false,
-        name: "Box".into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(key, variants)]))),
-    };
+    let ty = AlgebraicType::test_definition(key, variants);
     let boxed = |field| AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {

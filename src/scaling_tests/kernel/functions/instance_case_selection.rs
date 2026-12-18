@@ -14,15 +14,7 @@ fn resource_index_type(name: &str, fields: Vec<AlgebraicValueType>) -> Algebraic
     ]
     .into();
     let value_type = AlgebraicValueType::application(name.into(), vec![]);
-    AlgebraicType {
-        rigid: false,
-        name: name.into(),
-        arguments: vec![],
-        variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value_type, variants,
-        )]))),
-    }
+    AlgebraicType::test_definition(value_type, variants)
 }
 
 fn resource_index_variable(ty: &AlgebraicType, id: u64) -> AlgebraicTerm {

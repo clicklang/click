@@ -214,13 +214,6 @@ pub(super) enum IntegerOperation {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Node {
     Apply(u64, u64),
-    TypeName(bool, String, usize),
-    TypeC(crate::kernel::ProgramType),
-    TypeObjectPointer(
-        crate::kernel::ProgramType,
-        crate::kernel::effective_type::CAccessClass,
-    ),
-    TypeInteger,
     IntegerAtom(crate::kernel::SharedIntegerTerm),
     IntegerFold(
         Option<crate::kernel::MachineIntegerType>,
@@ -242,11 +235,11 @@ enum Node {
     PointerFunction(crate::kernel::SharedPureApplication, usize),
     PointerFunctionValue(crate::kernel::SharedPureApplication, usize),
     PointerFunctionIdentity(crate::kernel::SharedPureApplication),
-    AlgebraicVariable(crate::kernel::SharedPureApplication, Variable),
-    AlgebraicConstructor(crate::kernel::SharedPureApplication, String, usize),
-    AlgebraicFunction(crate::kernel::SharedPureApplication, String, usize),
+    AlgebraicVariable(crate::kernel::AlgebraicType, Variable),
+    AlgebraicConstructor(crate::kernel::AlgebraicType, String, usize),
+    AlgebraicFunction(crate::kernel::AlgebraicType, String, usize),
     AlgebraicMemoryRead(
-        crate::kernel::SharedPureApplication,
+        crate::kernel::AlgebraicType,
         crate::kernel::program_point::ReadKey,
     ),
     Function(
@@ -473,16 +466,6 @@ pub(super) struct TermClasses {
     /// Source propositions follow address and condition classes. Only the moved class is
     /// visited on union; queries select one key and never enumerate aliases.
     pointer_facts: PersistentMap<u64, PersistentMap<PointerFactKey, PointerFactBucket>>,
-    // Retain the exact schema allocation used by each key, even when the
-    // interned token uses an independently allocated equal schema. Keys are
-    // allocation identity and a shallow nominal node, never a model tree.
-    algebraic_types: PersistentMap<
-        (usize, u64),
-        (
-            Arc<[crate::kernel::AlgebraicVariantType]>,
-            crate::kernel::SharedPureApplication,
-        ),
-    >,
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.

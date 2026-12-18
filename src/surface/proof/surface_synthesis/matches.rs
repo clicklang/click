@@ -21,7 +21,7 @@ pub(super) fn raise_match(
             bound_variables,
         )?;
         let arms = raise_arms(
-            &ty.name,
+            ty.name(),
             matched
                 .arms
                 .iter()
