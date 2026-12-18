@@ -8,6 +8,7 @@ int pick(int *p, int flag, int z) { return 5; }
 int pick_cases(int *p, int flag, int z) { return 5; }
 int pick_match(int *p, int flag, int z) { return 5; }
 int pick_twice(int *p, int *q, int flag, int z) { return 5; }
+int pick_private(int *p, int *q, int flag, int z) { return 5; }
 ```
 
 ```click
@@ -92,6 +93,25 @@ int32 pick_twice(int32* p, int32* q, int32 flag, int32 z) {
                 if flag == 1 { finish(); close(); } else {}
                 have flag != 1 by close();
             }
+        }
+    } else {}
+    close();
+}
+
+int32 pick_private(int32* p, int32* q, int32 flag, int32 z) {
+    owns r: slot(p);
+    owns s: slot(q);
+    ensures result == 5;
+} by {
+    step();
+    if z == 0 {
+        with(r) {
+            if flag == 0 {
+                finish();
+                with(s) { have flag == 0 by close(); }
+                close();
+            } else {}
+            have flag != 0 by close();
         }
     } else {}
     close();

@@ -245,19 +245,22 @@ pub(in crate::surface::proof) fn interpret_script<T, E>(
 /// each enclosing sequence drops its remaining operations and runs just
 /// the restorations registered on entry.
 #[derive(Clone)]
-pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B> {
-    frames: Vec<SequenceFrame<'a, T, C, B>>,
+pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B, R = ()> {
+    open_scopes: usize,
+    // Only scopes already active at finish enclose the private suffix.
+    unwinding: usize,
+    frames: Vec<SequenceFrame<'a, T, C, B, R>>,
     arm: Option<usize>,
 }
 
 #[derive(Clone)]
-struct SequenceFrame<'a, T, C, B> {
+struct SequenceFrame<'a, T, C, B, R> {
     steps: SequenceSteps<'a, T>,
     context: C,
     // Inline exits also occur in the operation stream. The lexical tail
     // (an embedded scope close or final closer) runs only on unwinding.
-    restores: Vec<&'a T>,
-    tail: Option<&'a T>,
+    restores: Vec<(&'a T, Option<R>)>,
+    tail: Option<(&'a T, Option<R>)>,
     boundary: Option<(B, Option<usize>)>,
     interface: Option<&'a T>,
     flow: Flow,
@@ -269,14 +272,19 @@ enum SequenceSteps<'a, T> {
     Block(&'a [T]),
 }
 
-pub(in crate::surface::proof) enum SequenceEvent<'a, T, C, B> {
+pub(in crate::surface::proof) struct ScopeExit<R> {
+    pub(in crate::surface::proof) evidence: R,
+    pub(in crate::surface::proof) unwinding: bool,
+}
+
+pub(in crate::surface::proof) enum SequenceEvent<'a, T, C, B, R> {
     Step(&'a T, C, bool),
     Interface(&'a T, C),
-    Restore(&'a T, C),
+    Restore(&'a T, C, Option<ScopeExit<R>>),
     End(B, bool),
 }
 
-impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
+impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
     pub(in crate::surface::proof) fn new(
         steps: impl Iterator<Item = &'a T>,
         context: C,
@@ -289,13 +297,16 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
             .rev()
             .copied()
             .filter(|step| inherited(step))
+            .map(|step| (step, None))
             .collect();
         Self {
+            open_scopes: 0,
+            unwinding: 0,
             frames: vec![SequenceFrame {
                 steps: SequenceSteps::Root(steps.into_iter()),
                 context,
                 restores,
-                tail,
+                tail: tail.map(|step| (step, None)),
                 boundary: None,
                 interface: None,
                 flow: Flow::Running,
@@ -328,7 +339,10 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
         body: Option<&'a [T]>,
         context: C,
         close: &'a T,
+        evidence: R,
     ) {
+        self.open_scopes += 1;
+        let close = (close, Some(evidence));
         if let Some(body) = body {
             self.enter(body, context, None, None);
             self.frames.last_mut().expect("new scope").tail = Some(close);
@@ -347,7 +361,7 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
     pub(in crate::surface::proof) fn next_with_interface<X>(
         &mut self,
         mut check: impl FnMut(&B, &'a T) -> Result<bool, X>,
-    ) -> Result<Option<SequenceEvent<'a, T, C, B>>, X> {
+    ) -> Result<Option<SequenceEvent<'a, T, C, B, R>>, X> {
         while let Some(event) = self.next() {
             if let SequenceEvent::Step(step, _, _) = &event
                 && let Some(frame) = self.frames.last()
@@ -364,11 +378,12 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
 
     pub(in crate::surface::proof) fn finish(&mut self) -> bool {
         let Some(arm) = self.arm else { return false };
+        self.unwinding = self.open_scopes;
         self.frames[arm].flow = Flow::Finishing;
         true
     }
 
-    pub(in crate::surface::proof) fn next(&mut self) -> Option<SequenceEvent<'a, T, C, B>> {
+    pub(in crate::surface::proof) fn next(&mut self) -> Option<SequenceEvent<'a, T, C, B, R>> {
         loop {
             let frame = self.frames.last_mut()?;
             let exits = frame.restores.len();
@@ -393,8 +408,9 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
             );
             match action {
                 Some(Action::Run(event)) => return Some(event),
-                Some(Action::Restore(step)) => {
-                    return Some(SequenceEvent::Restore(step, frame.context.clone()));
+                Some(Action::Restore((step, evidence))) => {
+                    let context = frame.context.clone();
+                    return Some(SequenceEvent::Restore(step, context, self.exit(evidence)));
                 }
                 None => {}
             }
@@ -411,8 +427,26 @@ impl<'a, T, C: Clone, B> SequenceStack<'a, T, C, B> {
     }
 
     /// A flat stream can explicitly reach a registered scope exit.
-    pub(in crate::surface::proof) fn restored(&mut self) -> Option<&'a T> {
-        self.frames.last_mut()?.restores.pop()
+    pub(in crate::surface::proof) fn restored(&mut self) -> Option<ScopeExit<R>> {
+        let (_, evidence) = self.frames.last_mut()?.restores.pop()?;
+        self.exit(evidence)
+    }
+
+    fn exit(&mut self, evidence: Option<R>) -> Option<ScopeExit<R>> {
+        let evidence = evidence?;
+        let unwinding = self.open_scopes == self.unwinding;
+        self.open_scopes -= 1;
+        if unwinding {
+            self.unwinding -= 1;
+        }
+        Some(ScopeExit {
+            evidence,
+            unwinding,
+        })
+    }
+
+    pub(in crate::surface::proof) fn has_open_scopes(&self) -> bool {
+        self.open_scopes != 0
     }
 }
 
@@ -718,11 +752,11 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                 SequenceEvent::End((), false) => {
                     return Ok(ArmResult::continuing(Some(cursor), last));
                 }
-                SequenceEvent::Restore(step, scope) => (step, scope),
+                SequenceEvent::Restore(step, scope, _) => (step, scope),
                 SequenceEvent::Interface(..) => unreachable!("partitions have no interface"),
             };
             if let Some((body, close)) = scope_body(step) {
-                cursor.open(Some(body), scope.clone(), close);
+                cursor.open(Some(body), scope.clone(), close, ());
             }
             match classify(domain, step, &scope, !prefix.is_empty())? {
                 PartitionStep::Skip => {}
@@ -776,7 +810,7 @@ pub(in crate::surface::proof) fn interpret_block<'a, T, S, G>(
     mut check: impl FnMut(&mut S, &mut Option<G>, &T) -> Result<bool, ClickError>,
     mut advance: impl FnMut(S, Option<G>, Option<&T>) -> Result<ArmResult<S, ()>, ClickError>,
 ) -> Result<ArmResult<S, ()>, ClickError> {
-    let mut stack = SequenceStack::new(std::iter::empty(), (), |_| false, None);
+    let mut stack = SequenceStack::<_, _, _>::new(std::iter::empty(), (), |_| false, None);
     stack.enter(steps, (), Some(()), None);
     try_interpret_sequence(
         state,
@@ -790,7 +824,7 @@ pub(in crate::surface::proof) fn interpret_block<'a, T, S, G>(
                     if let Ok(SequenceEvent::Step(step, _, _)) = &event
                         && let Some((body, close)) = scope_body(step)
                     {
-                        stack.open(Some(body), (), close);
+                        stack.open(Some(body), (), close, ());
                     }
                     (event, goal)
                 })
@@ -799,7 +833,7 @@ pub(in crate::surface::proof) fn interpret_block<'a, T, S, G>(
             let step = match event? {
                 SequenceEvent::Step(step, _, _) => Some(step),
                 SequenceEvent::End((), _) => None,
-                SequenceEvent::Restore(step, _) => Some(step),
+                SequenceEvent::Restore(step, _, _) => Some(step),
                 SequenceEvent::Interface(..) => {
                     unreachable!("the block has no registered interface")
                 }
@@ -953,30 +987,57 @@ mod tests {
 
     #[test]
     fn private_suffix_runs_before_inner_and_outer_restorations() {
-        let mut stack = SequenceStack::new([8, 9].iter(), (), |n| *n == 9, Some(&10));
+        let mut stack = SequenceStack::<_, _, _>::new([8, 9].iter(), (), |n| *n == 9, Some(&10));
         assert!(!stack.finish());
-        stack.open(None, (), &7);
+        stack.open(None, (), &7, ());
         stack.enter(&[6], (), Some("outer"), Some(&99));
-        stack.open(None, (), &5);
+        stack.open(None, (), &5, ());
         stack.enter(&[1, 2], (), Some("inner"), Some(&98));
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(1, _, _))));
         assert!(stack.finish());
-        stack.open(None, (), &3);
+        stack.open(None, (), &3, ());
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(2, _, _))));
-        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(3, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::Restore(3, _, _))
+        ));
         assert!(matches!(
             stack.next(),
             Some(SequenceEvent::End("inner", true))
         ));
-        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(5, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::Restore(5, _, _))
+        ));
         assert!(matches!(
             stack.next(),
             Some(SequenceEvent::End("outer", true))
         ));
         for expected in [7, 9, 10] {
-            assert!(matches!(stack.next(), Some(SequenceEvent::Restore(n, _)) if *n == expected));
+            assert!(
+                matches!(stack.next(), Some(SequenceEvent::Restore(n, _, _)) if *n == expected)
+            );
         }
         assert!(stack.next().is_none());
+    }
+
+    #[test]
+    fn finish_unwinds_only_scopes_active_at_transfer() {
+        let mut stack = SequenceStack::new([].iter(), (), |_| false, None);
+        stack.enter(&[], (), Some(()), None);
+        stack.open(Some(&[]), (), &1, "outer");
+        assert!(stack.finish());
+        stack.open(None, (), &2, "private");
+        let inner = stack.restored().unwrap();
+        assert_eq!(inner.evidence, "private");
+        assert!(!inner.unwinding);
+        assert!(stack.has_open_scopes());
+        let Some(SequenceEvent::Restore(1, _, Some(outer))) = stack.next() else {
+            panic!("missing outer restoration");
+        };
+        assert_eq!(outer.evidence, "outer");
+        assert!(outer.unwinding);
+        assert!(!stack.has_open_scopes());
     }
 
     #[test]
@@ -1013,7 +1074,7 @@ mod tests {
 
     #[test]
     fn a_private_suffix_never_reenters_the_interface_checker() {
-        let mut stack = SequenceStack::new([].iter(), (), |_| false, None);
+        let mut stack = SequenceStack::<_, _, _>::new([].iter(), (), |_| false, None);
         stack.enter(&[1, 2, 3], (), Some("arm"), Some(&4));
         let mut visited = Vec::new();
         let event = stack
@@ -1037,7 +1098,7 @@ mod tests {
 
     #[test]
     fn continuing_sequence_checks_interface_and_resumes_once() {
-        let mut stack = SequenceStack::new([4].iter(), (), |_| false, None);
+        let mut stack = SequenceStack::<_, _, _>::new([4].iter(), (), |_| false, None);
         stack.enter(&[1], (), Some("arm"), Some(&2));
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(1, _, _))));
         assert!(matches!(stack.next(), Some(SequenceEvent::Interface(2, _))));
@@ -1051,9 +1112,9 @@ mod tests {
 
     #[test]
     fn an_inline_scope_exit_is_not_a_shared_suffix() {
-        let mut stack = SequenceStack::new([].iter(), (), |_| false, None);
+        let mut stack = SequenceStack::<_, _, _>::new([].iter(), (), |_| false, None);
         stack.enter(&[1, 2], (), Some("outer"), None);
-        stack.open(None, (), &2);
+        stack.open(None, (), &2, ());
         assert!(matches!(
             stack.next(),
             Some(SequenceEvent::Step(1, _, false))
@@ -1068,7 +1129,10 @@ mod tests {
             stack.next(),
             Some(SequenceEvent::End("inner", true))
         ));
-        assert!(matches!(stack.next(), Some(SequenceEvent::Restore(2, _))));
+        assert!(matches!(
+            stack.next(),
+            Some(SequenceEvent::Restore(2, _, _))
+        ));
         assert!(matches!(
             stack.next(),
             Some(SequenceEvent::End("outer", true))
@@ -1163,7 +1227,7 @@ mod tests {
 
     #[test]
     fn partitions_join_once_and_keep_earlier_departures() {
-        let mut stack = SequenceStack::new(std::iter::empty(), (), |_| false, None);
+        let mut stack = SequenceStack::<_, _, _>::new(std::iter::empty(), (), |_| false, None);
         stack.enter(&[0, 1, 2, 3, 4], (), Some(()), None);
         let mut joins = Vec::new();
         let result = interpret_partition_sequence(
@@ -1201,7 +1265,7 @@ mod tests {
 
     #[test]
     fn partition_finish_transfers_only_the_private_suffix() {
-        let mut stack = SequenceStack::new([4].iter(), (), |_| false, None);
+        let mut stack = SequenceStack::<_, _, _>::new([4].iter(), (), |_| false, None);
         stack.enter(&[0, 1, 2, 3], (), Some(()), None);
         let result = interpret_partition_sequence(
             stack,

@@ -500,8 +500,13 @@ at their source occurrences. Entry and restoration share an occurrence
 but have separate records. Trailing operations stay with the arm checker.
 
 A departing path inherits the checked prefix and the restoration for each
-open resource, then unwinds those scopes from innermost to outermost.
-Only continuing arms contribute facts to the join.
+open resource, then unwinds those scopes from innermost to outermost. During final contract checking,
+each registered exit carries its checked restoration and the position of
+the opening in the expanded proof. The sequence stack records the number
+of active scopes at `finish()`. Scopes opened in the private suffix close
+normally. When the stack reaches a scope active at the transfer, it
+reports an unwinding exit so expansion can show the restoration before
+the private contract proof. Only continuing arms contribute facts to the join.
 
 A `have` between two splits can depend on facts established at the first
 join. Leave it for the ordered checker unless the partitioner needs it
