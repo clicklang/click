@@ -56,7 +56,6 @@ run_linear_script
 run_proposition_arm
 join_interface
 run_joining_proposition_cases
-run_return_interface
 run_conjunct_proofs
 run_joining_pure_match
 spell_applied_conclusions

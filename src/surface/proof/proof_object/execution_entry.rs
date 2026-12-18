@@ -355,7 +355,6 @@ impl<'a> Proof<'a> {
                                             | PostExecutionTactic::ImplicitSolve
                                             | PostExecutionTactic::Deduce(_)
                                             | PostExecutionTactic::Have(_)
-                                            | PostExecutionTactic::ReturnJoin { .. }
                                     ),
                                 },
                             );
@@ -417,7 +416,6 @@ impl<'a> Proof<'a> {
                             | PostExecutionTactic::ImplicitSolve
                             | PostExecutionTactic::Deduce(_)
                             | PostExecutionTactic::Have(_)
-                            | PostExecutionTactic::ReturnJoin { .. }
                     ),
                 })
             } else {

@@ -2112,12 +2112,6 @@ pub(super) enum PostExecutionTactic {
     },
     Apply(TheoremApplication),
     Have(ProofHave),
-    /// An exhaustive split at a single returned state, checked as a
-    /// proposition proof while retaining the facts common to its live arms.
-    ReturnJoin {
-        have: ProofHave,
-        assertions: Arc<[ProofAssertion]>,
-    },
     /// A sole surviving arm checks its interface on each reached outcome.
     Ensuring(Arc<[ProofAssertion]>),
     /// Deferred proof split. Finalization follows an existing outcome
@@ -2130,9 +2124,6 @@ pub(super) enum PostExecutionTactic {
         /// A terminal join routes its deferred operations through this exact
         /// checked decision. Written post-execution cases have no such route.
         execution_route: Option<usize>,
-        /// Inside a returned with-block the resources exist only after opening.
-        /// Partition and rejoin on that state at the written split.
-        local_join: bool,
         ensuring: Option<Arc<DeferredPostExecutionTactic>>,
         then_tactics: DeferredArm,
         else_tactics: DeferredArm,
@@ -2320,10 +2311,9 @@ fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet
 }
 
 impl PostExecutionTactic {
-    pub(super) fn have(&self) -> Option<(&ProofHave, Option<&[ProofAssertion]>)> {
+    pub(super) fn have(&self) -> Option<&ProofHave> {
         match self {
-            Self::Have(have) => Some((have, None)),
-            Self::ReturnJoin { have, assertions } => Some((have, Some(assertions))),
+            Self::Have(have) => Some(have),
             _ => None,
         }
     }
@@ -2347,7 +2337,7 @@ impl PostExecutionTactic {
             // The stated goal can be independent of a binding its written
             // proof reads, as a fact join's is of its split: read the
             // script too, so that proof is checked once the binding exists.
-            Self::Have(have) | Self::ReturnJoin { have, .. } => {
+            Self::Have(have) => {
                 if !collect_have_referenced_names(have, &mut names) {
                     return true;
                 }
@@ -2759,7 +2749,6 @@ pub(super) fn post_execution_tactic_timing(
             ("with", "control")
         }
         PostExecutionTactic::Ensuring(_) => ("ensuring", "simple"),
-        PostExecutionTactic::ReturnJoin { .. } => ("ensuring", "control"),
         PostExecutionTactic::If { .. } => ("if", "control"),
         PostExecutionTactic::CallOutcomes { .. } => ("outcomes", "control"),
         PostExecutionTactic::Match { .. } => ("match", "control"),

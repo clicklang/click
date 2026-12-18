@@ -14243,7 +14243,6 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                 tactic: PostExecutionTactic::If {
                     condition: unknown.clone(),
                     disjunction: false,
-                    local_join: false,
                     execution_route: None,
                     ensuring: None,
                     then_tactics: Default::default(),

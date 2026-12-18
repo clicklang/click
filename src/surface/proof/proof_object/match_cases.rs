@@ -811,6 +811,7 @@ impl<'a> Proof<'a> {
         &self,
         source: &ProofMatch,
         exclusions: Option<&[Option<ProofCertificate>]>,
+        allow_selection: bool,
         mut check_arm: impl FnMut(Self, usize) -> Result<ArmResult<S, ProofCertificate>, ClickError>,
         join: impl FnMut(S, S) -> Result<S, ClickError>,
     ) -> Result<Option<ArmResult<S, ProofCertificate>>, ClickError> {
@@ -825,7 +826,8 @@ impl<'a> Proof<'a> {
             },
         )?;
         let live = cases.partition.live_cases().collect::<Vec<_>>();
-        if exclusions.is_none()
+        if allow_selection
+            && exclusions.is_none()
             && (live.len() < 2
                 || cases
                     .partition

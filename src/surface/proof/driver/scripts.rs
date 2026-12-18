@@ -32,14 +32,6 @@ pub(in crate::surface::proof) struct ReturnJoinFacts(
     Option<BTreeMap<Proposition, Option<SyntaxProposition>>>,
 );
 
-// Measure each returned arm from the split, before its assumption was
-// added. A sole survivor can export that assumption to the continuation.
-struct ReturnedArm<'p, 'a> {
-    common: &'p mut ReturnJoinFacts,
-    root: &'p Proof<'a>,
-    assumption: Option<&'p SyntaxProposition>,
-}
-
 // A discharged goal need not mean an impossible path. Once a nested
 // arm proves the goal normally, later facts no longer cover every case.
 struct ArmProgress<'a> {
@@ -299,28 +291,6 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
     }
 }
 
-impl<'a> ProofScope<'a> {
-    pub(in crate::surface::proof) fn check_return_interface(
-        self,
-        have: &ProofHave,
-        assertions: &[ProofAssertion],
-    ) -> Result<Proof<'a>, ClickError> {
-        let SourceProof::Script(script) = &have.proof else {
-            unreachable!("a fact interface always has a case script");
-        };
-        let mut common = ReturnJoinFacts::default();
-        let body = self
-            .body()
-            .driver()
-            .run_return_interface(script, &mut common)?
-            .ok_or_else(|| {
-                self.body()
-                    .step_error("joining arms did not establish their interface")
-            })?;
-        self.join_return_interface(body, assertions, common.into_common().collect())
-    }
-}
-
 /// Evidence for an active fact goal. The sequence stack owns the source
 /// cursor and decides when control passes back to the enclosing outcome.
 pub(in crate::surface::proof) struct ReturnInterface<'a> {
@@ -368,7 +338,6 @@ impl<'a> ReturnInterface<'a> {
             Some(&mut pending),
             !implicit_solve_disabled(),
             false,
-            None,
             Some(&mut self.progress),
             None,
         )?;
@@ -542,87 +511,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             )
     }
 
-    fn run_return_interface(
-        &self,
-        tactics: &[ProofTactic],
-        facts: &mut ReturnJoinFacts,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        let sites = (0..tactics.len())
-            .map(|index| self.proof.site().at_block_position(index))
-            .collect::<Vec<_>>();
-        self.run_linear_script(
-            tactics,
-            &sites,
-            &mut None,
-            None,
-            false,
-            true,
-            Some(facts),
-            None,
-            None,
-        )
-    }
-
     fn run_proposition_arm(
         &self,
         body: &[ProofTactic],
         sites: &[ProofStepSite],
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-        returned: Option<ReturnedArm<'_, 'a>>,
     ) -> Result<PropositionResult<'a>, ClickError> {
-        if let Some(returned) = returned {
-            let mut progress = ArmProgress::new(self.proof);
-            // A deferred outcome split checks a shared fact interface. Capture
-            // the last open context, even when the arm closes it explicitly.
-            let mut pending = None;
-            let done = self.run_linear_script(
-                body,
-                sites,
-                &mut None,
-                Some(&mut pending),
-                implicit_tail,
-                false,
-                None,
-                Some(&mut progress),
-                None,
-            )?;
-            let done = match (done, pending) {
-                (Some(proof), _) => proof,
-                (_, Some(proof)) => {
-                    if !progress.departures.finished {
-                        progress.end = proof.clone();
-                        progress.refuted = proof.facts().holds_false();
-                    }
-                    proof
-                        .driver()
-                        .apply_step(ProofStep::CloseByFact)
-                        .map_err(|error| {
-                            error.with_context(
-                                "return arm did not establish fact required by its interface",
-                            )
-                        })?
-                }
-                _ => {
-                    return Err(self
-                        .proof
-                        .step_error("return arm did not establish its interface"));
-                }
-            };
-            if !progress.refuted {
-                returned.common.include_with_case(
-                    returned.root,
-                    &progress.end,
-                    returned.assumption,
-                )?;
-            }
-            let checked = ArmResult::continuing((), done);
-            return Ok(if progress.refuted {
-                checked.refute()
-            } else {
-                checked.finish()
-            });
-        }
         let scope = interface
             .map(|interface| self.open_have(interface.goal.clone()))
             .transpose()?;
@@ -637,7 +532,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Some(&mut pending),
             implicit_tail,
             false,
-            None,
             Some(&mut progress),
             Some(&mut arm),
         )?;
@@ -716,7 +610,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         site: &ProofStepSite,
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-        mut returned: Option<&mut ReturnJoinFacts>,
     ) -> Result<PropositionResult<'a>, ClickError> {
         let (last, leading) = arms
             .split_last()
@@ -746,7 +639,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         site,
                         implicit_tail,
                         interface,
-                        returned.as_deref_mut(),
                     )?
                 } else {
                     let index = if side == 0 { 0 } else { arms.len() - 1 };
@@ -759,17 +651,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let locations = (0..body.len())
                         .map(|slot| site.in_arm(index, name, slot))
                         .collect::<Vec<_>>();
-                    arm.driver().run_proposition_arm(
-                        body,
-                        &locations,
-                        implicit_tail,
-                        interface,
-                        returned.as_deref_mut().map(|common| ReturnedArm {
-                            common,
-                            root: &prepared,
-                            assumption: Some(guard),
-                        }),
-                    )?
+                    arm.driver()
+                        .run_proposition_arm(body, &locations, implicit_tail, interface)?
                 };
                 retain_proposition_arm(&prepared, &mut entered, Some(guard), checked)
             },
@@ -800,7 +683,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         site: &ProofStepSite,
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
-        mut returned: Option<&mut ReturnJoinFacts>,
     ) -> Result<PropositionResult<'a>, ClickError> {
         let branches = plan.joining_arms();
         let marker = self.proof.checkpoint();
@@ -825,11 +707,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &sites,
                     implicit_tail,
                     interface,
-                    returned.as_deref_mut().map(|common| ReturnedArm {
-                        common,
-                        root,
-                        assumption: case.as_ref(),
-                    }),
                 )?;
                 let result = retain_proposition_arm(root, &mut entered, case.as_ref(), checked)?;
                 let certificate = entered.certificate_since(&arm_marker)?;
@@ -997,7 +874,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             true,
             None,
             None,
-            None,
         )
     }
 
@@ -1018,7 +894,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             false,
             None,
             None,
-            None,
         )?;
         end.ok_or_else(|| {
             self.proof.step_error(format!(
@@ -1037,7 +912,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         mut unfinished: Option<&mut Option<Proof<'a>>>,
         implicit_tail: bool,
         close_on_end: bool,
-        mut common: Option<&mut ReturnJoinFacts>,
         mut arm_end: Option<&mut ArmProgress<'a>>,
         arm: Option<&mut LiveArm<(), Option<&ProofScope<'a>>>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -1338,11 +1212,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                     &locations,
                                     implicit_tail,
                                     interface.as_ref(),
-                                    common.as_deref_mut().map(|common| ReturnedArm {
-                                        common,
-                                        root: &proof,
-                                        assumption: Some(condition),
-                                    }),
                                 )?;
                             retain_proposition_arm(&proof, &mut entered, Some(condition), checked)
                         },
@@ -1442,7 +1311,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         &sites[index],
                         implicit_tail,
                         interface.as_ref(),
-                        common.as_deref_mut(),
                     )?;
                     result = joined.map(|joined| proof = joined.at_site(&sites[index]));
                 }
@@ -1457,7 +1325,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         &sites[index],
                         implicit_tail,
                         interface.as_ref(),
-                        common.as_deref_mut(),
                     )?;
                     result = joined.map(|joined| proof = joined.at_site(&sites[index]));
                 }
