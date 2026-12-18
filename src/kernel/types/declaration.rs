@@ -111,6 +111,12 @@ impl<'a> Compiler<'a> {
                         self.owner
                     ));
                 }
+                if !ty.is_model_value() {
+                    return Err(format!(
+                        "variant `{}::{variant}` cannot store a field of type {ty:?}",
+                        self.owner
+                    ));
+                }
                 class = declared;
                 Operation::Fixed(match required {
                     Some(required) => Value::ObjectPointer(ty, required),
@@ -330,6 +336,9 @@ impl DatatypeDeclarations {
                     self.lookup(app.name(), app.arguments().len())?;
                     inputs.extend(app.arguments());
                 }
+                Value::Program(ty) if !ty.is_model_value() => {
+                    return Err(format!("invalid type argument {ty:?} of `{name}`"));
+                }
                 Value::ObjectPointer(ty, _) if !ty.is_object_pointer() => {
                     return Err(format!("invalid pointer type argument of `{name}`"));
                 }
@@ -436,6 +445,7 @@ mod tests {
     enum Field {
         Name(&'static str),
         Pointer(&'static str),
+        Program(ProgramType),
         App(&'static str, Vec<Field>),
         Integer,
     }
@@ -446,6 +456,11 @@ mod tests {
                 Self::Name(name) => FieldForm::Parameter(name),
                 Self::Pointer(name) => FieldForm::ParameterPointer(name),
                 Self::App(name, args) => FieldForm::Application(name, args),
+                Self::Program(ty) => FieldForm::Program {
+                    ty: *ty,
+                    required: None,
+                    declared: None,
+                },
                 Self::Integer => FieldForm::Integer,
             }
         }
@@ -505,6 +520,43 @@ mod tests {
     }
 
     #[test]
+    fn datatype_fields_and_arguments_require_model_values() {
+        use crate::kernel::{ArrayCell, CallbackSignature};
+        let parameters = ["T".to_owned()];
+        let fields = [Field::Name("T")];
+        let environment = DatatypeDeclarations::new(vec![DatatypeDeclaration {
+            name: "Box",
+            parameters: &parameters,
+            variants: Some(vec![("Value", &fields)]),
+        }])
+        .unwrap();
+        for ty in [
+            ProgramType::Void,
+            ProgramType::Array(ArrayCell::Int32, 3),
+            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
+        ] {
+            let fixed = [Field::Program(ty)];
+            assert!(
+                DatatypeDeclarations::new(vec![DatatypeDeclaration {
+                    name: "Fixed",
+                    parameters: &[],
+                    variants: Some(vec![("Value", &fixed)]),
+                }])
+                .is_err(),
+                "{ty:?}"
+            );
+            let argument = Value::Program(ty);
+            assert!(
+                environment
+                    .instantiate("Box", std::slice::from_ref(&argument))
+                    .is_err()
+            );
+            let nested = Value::application("Box".into(), vec![argument]);
+            assert!(environment.instantiate("Box", &[nested]).is_err());
+        }
+    }
+
+    #[test]
     fn pointer_substitution_uses_the_program_formation_rule() {
         let parameters = ["T".to_string()];
         let fields = [Field::Pointer("T")];
@@ -528,9 +580,20 @@ mod tests {
             instance(Value::Parameter("S".into())).unwrap(),
             Value::Program(ProgramType::Parameter(rigid).pointer_to().unwrap())
         );
+        // Void is already refused as a model argument. The pointer
+        // operation itself also refuses to construct a pointer to it.
+        assert_eq!(
+            instance(Value::Program(ProgramType::Void)).unwrap_err(),
+            "invalid type argument Void of `Ref`"
+        );
+        assert_eq!(
+            declarations.declarations["Ref"]
+                .substitute(&[Value::Program(ProgramType::Void)])
+                .unwrap_err(),
+            "`T*` needs `T` to be a C scalar type"
+        );
         for bad in [
             Value::Integer,
-            Value::Program(ProgramType::Void),
             Value::Program(ProgramType::UInt8PointerPointer),
         ] {
             assert_eq!(

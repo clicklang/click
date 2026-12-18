@@ -2265,7 +2265,7 @@ impl ImportedParameter {
 
 impl InterfaceType {
     pub fn is_non_pointer_array(self) -> bool {
-        !matches!(self, Self::PointerArray(..)) && self.array_length().is_some()
+        self.to_kernel_type().is_non_pointer_array()
     }
 
     /// The length of an array type; `None` for any other type.

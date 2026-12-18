@@ -24,7 +24,7 @@ impl KernelType {
     pub(in crate::kernel) fn is_term_result(&self) -> bool {
         match self {
             Self::Bool | Self::Integer | Self::Algebraic(_) => true,
-            Self::Program(ty) => *ty != ProgramType::Void && !ty.is_non_pointer_array(),
+            Self::Program(ty) => ty.is_value(),
             Self::ArrayRef(_) | Self::Sequence(_) => false,
         }
     }
@@ -65,10 +65,15 @@ impl KernelType {
 }
 
 impl ProgramType {
-    /// Program carriers admitted in sequences and logical resource fields.
-    /// Pointer arrays retain their legacy use as addresses.
-    pub(super) fn is_model_value(self) -> bool {
-        !matches!(self, Self::Void | Self::FunctionPointer(_)) && !self.is_non_pointer_array()
+    /// A local that can receive a fresh symbolic value. Pointer arrays
+    /// retain their use as addresses. An ordinary array has only storage.
+    pub(in crate::kernel) fn is_value(self) -> bool {
+        self != Self::Void && !self.is_non_pointer_array()
+    }
+
+    /// Program values admitted in sequences, datatype fields and resources.
+    pub fn is_model_value(self) -> bool {
+        self.is_value() && !matches!(self, Self::FunctionPointer(_))
     }
 
     /// The value of a typed variable. A pointer array can name an address

@@ -3,6 +3,25 @@ use crate::kernel::test_terms as roots;
 use std::sync::Arc;
 
 #[test]
+fn loop_exit_abstracts_every_integer_format_and_preserves_complete_words() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
+    let mut budget = ExecutionBudget::default();
+    for format in crate::kernel::machine_integer::FORMATS {
+        let ty = format.program_type();
+        let fresh = fresh_loop_local_value(ty, &mut variables, &mut budget)
+            .unwrap()
+            .unwrap();
+        assert!(ty.accepts(&fresh), "{ty:?} produced {fresh:?}");
+        assert_eq!(fresh.program_type(), ty);
+        assert_eq!(
+            matches!(fresh, ProgramValue::PointerInteger(_)),
+            format.bits() == 64
+        );
+    }
+}
+
+#[test]
 fn exit_disjunct_restates_model_getters_without_replacing_history() {
     let ty = crate::kernel::AlgebraicType::fixture(
         "ExitModel".into(),

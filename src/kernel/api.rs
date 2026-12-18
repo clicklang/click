@@ -2287,59 +2287,13 @@ fn abstract_execution_state_for_join_across_with_policy(
         let abstract_value = if stable {
             value.clone()
         } else {
-            match *program_type {
-                ProgramType::Void => continue,
-                // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                ProgramType::Bool => {
-                    ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
-                }
-                ProgramType::Int8 => MachineIntegerType::Int8
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::Int16 => MachineIntegerType::Int16
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::Int32 => {
-                    ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
-                }
-                ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::UInt32 => MachineIntegerType::UInt32
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::UInt8 => MachineIntegerType::UInt8
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::UInt16 => MachineIntegerType::UInt16
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::UInt64 => MachineIntegerType::UInt64
-                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                ProgramType::Float32 => {
-                    crate::kernel::KernelFloatType::Float32.retain(KernelTerm::variable(
-                        KernelType::Program(ProgramType::Float32),
-                        join_variable(&mut variables, &mut budget)?,
-                    ))
-                }
-                ProgramType::Float64 => {
-                    crate::kernel::KernelFloatType::Float64.retain(KernelTerm::variable(
-                        KernelType::Program(ProgramType::Float64),
-                        join_variable(&mut variables, &mut budget)?,
-                    ))
-                }
-                ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
-                    Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
-                    *program_type,
-                ),
-                _ if program_type.is_non_pointer_array() => {
-                    unreachable!("array objects use LocalBinding::ArrayObject")
-                }
-                // data pointer and count named by one variable.
-                ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
-                    *program_type,
-                    join_variable(&mut variables, &mut budget)?,
-                ),
-                _ => ProgramValue::typed_pointer(
-                    Address::symbolic(join_variable(&mut variables, &mut budget)?),
-                    *program_type,
-                ),
+            if *program_type == ProgramType::Void {
+                continue;
             }
-            .into()
+            program_type
+                .symbolic_binding(join_variable(&mut variables, &mut budget)?)
+                .expect("array objects use LocalBinding::ArrayObject")
+                .into()
         };
         preserved_blocks.insert(slot.base.clone());
         abstract_objects.push((name.clone(), abstract_value, *program_type));
