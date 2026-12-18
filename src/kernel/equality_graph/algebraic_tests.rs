@@ -6,10 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(super) fn model_type(name: &str, field: AlgebraicValueType) -> AlgebraicType {
-    let nominal = AlgebraicValueType::Algebraic {
-        name: name.into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application(name.into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),

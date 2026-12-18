@@ -13,10 +13,7 @@ fn resource_index_type(name: &str, fields: Vec<AlgebraicValueType>) -> Algebraic
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: name.into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application(name.into(), vec![]);
     AlgebraicType {
         rigid: false,
         name: name.into(),

@@ -4064,8 +4064,8 @@ fn algebraic_type_spelling(name: &str, arguments: &[AlgebraicValueType]) -> Stri
             AlgebraicValueType::ObjectPointer(_, class) => format!("{}*", class.spelling()),
             AlgebraicValueType::Program(ty) => crate::kernel::program_type_spelling(*ty).to_owned(),
             AlgebraicValueType::Integer => "Integer".to_owned(),
-            AlgebraicValueType::Algebraic { name, arguments } => {
-                algebraic_type_spelling(name, arguments)
+            AlgebraicValueType::Application(app) => {
+                algebraic_type_spelling(app.name(), app.arguments())
             }
         })
         .collect::<Vec<_>>();
@@ -4401,10 +4401,7 @@ mod tests {
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
                 [(
-                    AlgebraicValueType::Algebraic {
-                        name: name.clone(),
-                        arguments,
-                    },
+                    AlgebraicValueType::application(name.clone(), arguments),
                     variants,
                 )],
             ))),

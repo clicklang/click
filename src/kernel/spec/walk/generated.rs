@@ -75,10 +75,7 @@ impl Gen {
             arguments: vec![],
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Choice".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Choice".into(), vec![]),
                 variants,
             )]))),
         }

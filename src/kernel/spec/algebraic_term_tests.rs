@@ -14,10 +14,7 @@ fn maybe_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Maybe".to_string(),
-        arguments: arguments.clone(),
-    };
+    let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
     AlgebraicType {
         rigid: false,
         name: "Maybe".to_string(),
@@ -127,10 +124,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Box".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("Box".into(), vec![]),
             variants,
         )]))),
     };
@@ -223,10 +217,7 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
     }]
     .into();
     pair_ty.schemas = std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-        AlgebraicValueType::Algebraic {
-            name: "Pair".into(),
-            arguments: vec![],
-        },
+        AlgebraicValueType::application("Pair".into(), vec![]),
         pair_ty.variants.clone(),
     )])));
     let mut pair_arm = arm.clone();
@@ -537,10 +528,10 @@ fn envelope_type(maybe_type: &AlgebraicType) -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Envelope".to_string(),
-        arguments: vec![AlgebraicValueType::Program(ProgramType::Int32)],
-    };
+    let value_type = AlgebraicValueType::application(
+        "Envelope".to_string(),
+        vec![AlgebraicValueType::Program(ProgramType::Int32)],
+    );
     let mut schemas = maybe_type.schemas.definitions().clone();
     schemas.insert(value_type, variants.clone());
     AlgebraicType {
@@ -554,10 +545,7 @@ fn envelope_type(maybe_type: &AlgebraicType) -> AlgebraicType {
 
 fn recursive_list_type() -> AlgebraicType {
     let arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "List".to_string(),
-        arguments: arguments.clone(),
-    };
+    let value_type = AlgebraicValueType::application("List".to_string(), arguments.clone());
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Nil".to_string(),
@@ -584,10 +572,7 @@ fn recursive_list_type() -> AlgebraicType {
 }
 
 fn ungrounded_recursive_type() -> AlgebraicType {
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Loop".to_string(),
-        arguments: Vec::new(),
-    };
+    let value_type = AlgebraicValueType::application("Loop".to_string(), Vec::new());
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "Again".to_string(),
         fields: vec![value_type.clone()],
@@ -613,10 +598,7 @@ fn wide_type(variant_count: usize) -> AlgebraicType {
         })
         .collect::<Vec<_>>()
         .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Wide".to_string(),
-        arguments: arguments.clone(),
-    };
+    let value_type = AlgebraicValueType::application("Wide".to_string(), arguments.clone());
     AlgebraicType {
         rigid: false,
         name: "Wide".to_string(),
@@ -1140,10 +1122,7 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
         arguments: arguments.clone(),
         variants: variants.clone(),
         schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Ref".to_string(),
-                arguments,
-            },
+            AlgebraicValueType::application("Ref".to_string(), arguments),
             variants,
         )]))),
     };

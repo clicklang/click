@@ -3897,7 +3897,7 @@ fn symbolic_algebraic_fields(
                 AlgebraicValueType::Integer => {
                     Ok(AlgebraicValue::Integer(IntegerTerm::var(variable)))
                 }
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     algebraic_type
                         .resolve_nested_type(value_type)
                         .map(|nested_type| {

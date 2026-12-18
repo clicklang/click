@@ -42,10 +42,7 @@ const VARIANTS: [(&str, InterfaceType); 5] = [
 ];
 
 fn variable_argument_value_type() -> AlgebraicValueType {
-    AlgebraicValueType::Algebraic {
-        name: VARIABLE_ARGUMENT_TYPE.to_string(),
-        arguments: Vec::new(),
-    }
+    AlgebraicValueType::application(VARIABLE_ARGUMENT_TYPE.to_string(), Vec::new())
 }
 
 fn variable_argument_variants() -> Arc<[AlgebraicVariantType]> {
@@ -64,10 +61,7 @@ fn schemas() -> (
     Arc<AlgebraicSchemas>,
 ) {
     let argument = variable_argument_value_type();
-    let list = AlgebraicValueType::Algebraic {
-        name: "List".to_string(),
-        arguments: vec![argument.clone()],
-    };
+    let list = AlgebraicValueType::application("List".to_string(), vec![argument.clone()]);
     let argument_variants = variable_argument_variants();
     let list_variants: Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {

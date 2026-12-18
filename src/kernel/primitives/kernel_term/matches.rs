@@ -378,10 +378,7 @@ impl KernelConstructor {
 mod tests {
     use super::*;
     fn datatype() -> AlgebraicType {
-        let key = AlgebraicValueType::Algebraic {
-            name: "Box".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("Box".into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Box".into(),
             fields: vec![AlgebraicValueType::Integer],
@@ -1001,10 +998,7 @@ impl KernelMatch {
     }
 
     pub fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {
-        let key = AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("MatchScope".into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Arm".into(),
             fields,

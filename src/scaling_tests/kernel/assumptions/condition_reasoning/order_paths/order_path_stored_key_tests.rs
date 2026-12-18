@@ -21,10 +21,7 @@ fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
         AlgebraicValueType, AlgebraicVariantType,
     };
-    let nominal = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let nominal = AlgebraicValueType::application("Tree".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),

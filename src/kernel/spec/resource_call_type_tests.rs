@@ -116,10 +116,7 @@ fn constructor_clause(payload: ProgramValue) -> SpecProposition {
         arguments: vec![],
         variants: variants.clone(),
         schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Ref".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("Ref".into(), vec![]),
             variants,
         )]))),
     };

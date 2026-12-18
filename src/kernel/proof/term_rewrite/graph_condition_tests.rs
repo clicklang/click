@@ -243,10 +243,7 @@ fn check_binder_bodies(scalar: bool) {
         fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
     }]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "GraphScope".into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application("GraphScope".into(), vec![]);
     let algebraic_type = AlgebraicType {
         rigid: false,
         name: "GraphScope".into(),

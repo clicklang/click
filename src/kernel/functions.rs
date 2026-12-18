@@ -16624,7 +16624,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                         return Err("resource match Integer bindings reuse an identity".into());
                     }
                 }
-                (AlgebraicValueType::Algebraic { .. }, None, AlgebraicValue::Algebraic(value)) => {
+                (AlgebraicValueType::Application(_), None, AlgebraicValue::Algebraic(value)) => {
                     algebraic_bindings.insert(name.clone().into(), value.clone());
                 }
                 _ => return Err("resource match constructor binding type mismatch".into()),

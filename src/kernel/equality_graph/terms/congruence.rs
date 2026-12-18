@@ -1814,9 +1814,13 @@ impl TermClasses {
                 }
                 Work::Type(V::Integer) => Node::TypeInteger,
                 Work::Type(V::Parameter(name)) => Node::TypeName(true, name.clone(), 0),
-                Work::Type(V::Algebraic { name, arguments }) => {
-                    let head =
-                        self.intern_node(Node::TypeName(false, name.clone(), arguments.len()));
+                Work::Type(V::Application(app)) => {
+                    let arguments = app.arguments();
+                    let head = self.intern_node(Node::TypeName(
+                        false,
+                        app.name().to_owned(),
+                        arguments.len(),
+                    ));
                     pending.push(Work::Call(head, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Work::Type));
                     continue;
@@ -3321,10 +3325,7 @@ mod root_bool_call_tests {
         use crate::kernel::{
             AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
         };
-        let nominal = AlgebraicValueType::Algebraic {
-            name: "Mix".into(),
-            arguments: vec![],
-        };
+        let nominal = AlgebraicValueType::application("Mix".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
             AlgebraicVariantType {
                 name: "Leaf".into(),

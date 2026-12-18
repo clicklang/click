@@ -4871,10 +4871,7 @@ mod guided_condition_instantiation_tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: name.into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application(name.into(), vec![]),
                 variants,
             )]))),
         };

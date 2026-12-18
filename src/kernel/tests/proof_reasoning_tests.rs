@@ -120,10 +120,7 @@ fn maybe_int32_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Maybe".to_string(),
-        arguments: arguments.clone(),
-    };
+    let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
     AlgebraicType {
         rigid: false,
         name: "Maybe".to_string(),
@@ -277,17 +274,11 @@ fn algebraic_equality_lookup_descends_constructor_fields() {
         },
         AlgebraicVariantType {
             name: "Node".into(),
-            fields: vec![AlgebraicValueType::Algebraic {
-                name: "Tree".into(),
-                arguments: vec![],
-            }],
+            fields: vec![AlgebraicValueType::application("Tree".into(), vec![])],
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application("Tree".into(), vec![]);
     let algebraic_type = AlgebraicType {
         rigid: false,
         name: "Tree".into(),

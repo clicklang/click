@@ -894,10 +894,7 @@ fn recursive_child_fixture() -> (
     ExecutionState,
 ) {
     let (mut instance, mut definition, _) = instance_memory_fixture();
-    let tree = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let tree = AlgebraicValueType::application("Tree".into(), vec![]);
     let ty = resource_index_type(
         "Tree",
         vec![
@@ -2092,10 +2089,7 @@ fn resource_index_type(name: &str, fields: Vec<AlgebraicValueType>) -> Algebraic
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: name.into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application(name.into(), vec![]);
     AlgebraicType {
         rigid: false,
         name: name.into(),
@@ -2257,10 +2251,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
 fn symbolic_resource_indices_clone_recursive_models_by_sharing() {
     let ty = resource_index_type(
         "Chain",
-        vec![AlgebraicValueType::Algebraic {
-            name: "Chain".into(),
-            arguments: vec![],
-        }],
+        vec![AlgebraicValueType::application("Chain".into(), vec![])],
     );
     for size in [8, 16, 32, 64] {
         let mut model = AlgebraicTerm {
@@ -4319,10 +4310,7 @@ fn arm_selection_type(nullary: &[&str], payload: &str) -> AlgebraicType {
         }])
         .collect::<Vec<_>>()
         .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Slot".into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application("Slot".into(), vec![]);
     AlgebraicType {
         rigid: false,
         name: "Slot".into(),

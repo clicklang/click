@@ -38,10 +38,7 @@ pub mod tuples {
             fields: arguments.clone(),
         }]
         .into();
-        let nominal = AlgebraicValueType::Algebraic {
-            name: name.clone(),
-            arguments: arguments.clone(),
-        };
+        let nominal = AlgebraicValueType::application(name.clone(), arguments.clone());
         AlgebraicType {
             rigid: false,
             name,
@@ -92,10 +89,10 @@ pub fn primitive_instance_type(
 fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> String {
     fn argument_name(argument: &AlgebraicValueType) -> String {
         match argument {
-            AlgebraicValueType::Algebraic { name, arguments } if !arguments.is_empty() => {
-                primitive_kernel_type_name(name, arguments)
+            AlgebraicValueType::Application(app) if !app.arguments().is_empty() => {
+                primitive_kernel_type_name(app.name(), app.arguments())
             }
-            AlgebraicValueType::Algebraic { name, .. } => name.clone(),
+            AlgebraicValueType::Application(app) => app.name().to_owned(),
             AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
             AlgebraicValueType::Integer => "Integer".to_string(),
             AlgebraicValueType::Program(interface_type) => {

@@ -2466,9 +2466,9 @@ impl Renderer<'_> {
             }
             AlgebraicValueType::Program(ty) => self.fmt(format_args!("{ty:?}")),
             AlgebraicValueType::Integer => self.push("Integer"),
-            AlgebraicValueType::Algebraic { name, arguments } => {
-                self.push(name);
-                self.algebraic_type_arguments(arguments);
+            AlgebraicValueType::Application(app) => {
+                self.push(app.name());
+                self.algebraic_type_arguments(app.arguments());
             }
         }
         self.depth -= 1;

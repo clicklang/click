@@ -485,16 +485,15 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
             )
         }
         AlgebraicValueType::Integer => ClickType::Integer,
-        AlgebraicValueType::Algebraic { name, arguments } => {
-            ClickType::Algebraic(AlgebraicTypeApplication {
-                rigid: false,
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(click_type_from_algebraic_value_type)
-                    .collect(),
-            })
-        }
+        AlgebraicValueType::Application(app) => ClickType::Algebraic(AlgebraicTypeApplication {
+            rigid: false,
+            name: app.name().to_owned(),
+            arguments: app
+                .arguments()
+                .iter()
+                .map(click_type_from_algebraic_value_type)
+                .collect(),
+        }),
     }
 }
 

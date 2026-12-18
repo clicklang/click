@@ -115,10 +115,7 @@ fn full_pointer_alias_keeps_typed_constructor_fields_in_linear_work() {
             ],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "TypedPointers".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("TypedPointers".into(), vec![]);
         let input = Term::Algebraic(
             AlgebraicTerm {
                 algebraic_type: AlgebraicType {
@@ -196,10 +193,7 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "FoldMatch".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("FoldMatch".into(), vec![]);
         let algebraic_type = AlgebraicType {
             rigid: false,
             name: "FoldMatch".into(),
@@ -383,10 +377,7 @@ fn typed_integer_iota_consumes_the_shared_budget_before_deep_walk() {
             fields: vec![AlgebraicValueType::Integer],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "BudgetMatch".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("BudgetMatch".into(), vec![]);
         let algebraic_type = AlgebraicType {
             rigid: false,
             name: "BudgetMatch".into(),

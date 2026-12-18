@@ -283,10 +283,7 @@ fn constructor_partition_fixture_with_type(
         })
         .collect::<Vec<_>>()
         .into();
-    let key = AlgebraicValueType::Algebraic {
-        name: "Cases".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Cases".into(), vec![]);
     let value = AlgebraicTerm {
         algebraic_type: AlgebraicType {
             rigid: false,
@@ -1485,10 +1482,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
         rigid: false,
         variants: variants.clone(),
         schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Case".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("Case".into(), vec![]),
             variants,
         )]))),
     };

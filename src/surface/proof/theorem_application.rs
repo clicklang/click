@@ -1355,18 +1355,16 @@ pub(super) fn theorem_argument_bindings<'p>(
                     ) => expected.to_kernel_type() == *actual,
                     (
                         ClickType::Algebraic(expected),
-                        crate::kernel::AlgebraicValueType::Algebraic { name, arguments },
+                        crate::kernel::AlgebraicValueType::Application(app),
                     ) => {
                         !expected.rigid
-                            && expected.name == *name
-                            && expected.arguments.len() == arguments.len()
-                            && expected
-                                .arguments
-                                .iter()
-                                .zip(arguments)
-                                .all(|(expected, actual)| {
+                            && expected.name == app.name()
+                            && expected.arguments.len() == app.arguments().len()
+                            && expected.arguments.iter().zip(app.arguments()).all(
+                                |(expected, actual)| {
                                     click_type_matches_algebraic_value_type(expected, actual)
-                                })
+                                },
+                            )
                     }
                     _ => false,
                 }

@@ -2,10 +2,7 @@
 fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let key = AlgebraicValueType::Algebraic {
-            name: "EqualityTree".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("EqualityTree".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
             AlgebraicVariantType {
                 name: "Leaf".into(),

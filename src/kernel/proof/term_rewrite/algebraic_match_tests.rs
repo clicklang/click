@@ -1,10 +1,7 @@
 use super::*;
 
 pub(super) fn tree_type() -> AlgebraicType {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Tree".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Tree".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),
@@ -210,10 +207,7 @@ fn algebraic_match_normalization_work_scales_with_the_selected_expression() {
 
 #[test]
 fn algebraic_match_normalization_substitutes_integer_fields() {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Box".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Box".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "Box".into(),
         fields: vec![AlgebraicValueType::Integer],

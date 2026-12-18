@@ -2645,7 +2645,7 @@ fn retained_enum_field_value(
         }
     }
     if let Some(root) = value.shared() {
-        if matches!(declared, AlgebraicValueType::Algebraic { .. })
+        if matches!(declared, AlgebraicValueType::Application(_))
             && let KernelType::Algebraic(ty) = root.ty()
             && ty.value_type() == *declared
         {
@@ -2667,7 +2667,7 @@ fn retained_enum_field_value(
 /// enum holds.
 fn enum_field_value(declared: &AlgebraicValueType, value: ProgramValue) -> Option<AlgebraicValue> {
     match (declared, value) {
-        (AlgebraicValueType::Algebraic { .. }, ProgramValue::Parameter(term))
+        (AlgebraicValueType::Application(_), ProgramValue::Parameter(term))
             if term.algebraic_type.value_type() == *declared =>
         {
             Some(AlgebraicValue::Algebraic(*term))
@@ -2888,7 +2888,7 @@ pub(in crate::kernel) fn enum_variant_paths(
         for field in &variant.fields {
             let variable = budget.allocate_kernel_variable()?;
             // A nested enum field is a fresh value of that enum.
-            if let AlgebraicValueType::Algebraic { .. } = field
+            if let AlgebraicValueType::Application(_) = field
                 && let Some(nested) = term.algebraic_type.resolve_nested_type(field)
             {
                 fields.push(AlgebraicValue::Algebraic(AlgebraicTerm {

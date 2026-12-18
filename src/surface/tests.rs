@@ -2217,10 +2217,10 @@ fn resource_fields_preserve_checked_types_in_their_lowered_schema() {
     assert_eq!(ty.name, "List");
     assert_eq!(
         ty.arguments,
-        vec![AlgebraicValueType::Algebraic {
-            name: "List".into(),
-            arguments: vec![AlgebraicValueType::Program(ProgramType::Int32)],
-        }]
+        vec![AlgebraicValueType::application(
+            "List".into(),
+            vec![AlgebraicValueType::Program(ProgramType::Int32)]
+        )]
     );
     assert_eq!(
         schema.fields()[2].1,

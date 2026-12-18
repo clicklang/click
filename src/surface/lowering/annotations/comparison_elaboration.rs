@@ -6452,7 +6452,7 @@ impl Elaborator<'_> {
                 AlgebraicValueType::Integer => crate::surface::SurfaceField::Integer(
                     self.integer_surface_term(argument, typing),
                 ),
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     crate::surface::SurfaceField::Algebraic(
                         self.algebraic_surface_term(argument, typing),
                     )

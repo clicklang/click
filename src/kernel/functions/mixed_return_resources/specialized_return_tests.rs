@@ -119,10 +119,7 @@ pub(super) fn matched_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "BoxModel".into(),
-        arguments: vec![],
-    };
+    let value_type = AlgebraicValueType::application("BoxModel".into(), vec![]);
     AlgebraicType {
         rigid: false,
         name: "BoxModel".into(),

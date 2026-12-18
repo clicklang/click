@@ -117,7 +117,7 @@ pub(super) fn matched_resource_instance_case_read_projection(
                     return (Vec::new(), Vec::new());
                 }
             }
-            (AlgebraicValueType::Algebraic { .. }, None, AlgebraicValue::Algebraic(value)) => {
+            (AlgebraicValueType::Application(_), None, AlgebraicValue::Algebraic(value)) => {
                 algebraic_bindings.insert(name.clone().into(), value.clone());
             }
             _ => return (Vec::new(), Vec::new()),

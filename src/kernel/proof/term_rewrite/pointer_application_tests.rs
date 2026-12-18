@@ -234,10 +234,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "PointerScope".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("PointerScope".into(), vec![]),
             variants,
         )]))),
     };

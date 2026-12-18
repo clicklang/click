@@ -461,10 +461,7 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
         })
         .collect::<Vec<_>>()
         .into();
-    let key = AlgebraicValueType::Algebraic {
-        name: "ConditionalTest".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("ConditionalTest".into(), vec![]);
     let ty = AlgebraicType {
         rigid: false,
         name: "ConditionalTest".into(),

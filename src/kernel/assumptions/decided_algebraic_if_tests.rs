@@ -9,10 +9,7 @@ use crate::kernel::test_terms::{
 };
 
 pub(super) fn option_type() -> AlgebraicType {
-    let key = AlgebraicValueType::Algebraic {
-        name: "Option".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("Option".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "None".into(),

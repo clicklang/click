@@ -157,10 +157,7 @@ fn algebraic_integer_match_scales_with_nested_depth() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Box".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("Box".into(), vec![]),
             variants,
         )]))),
     };

@@ -895,10 +895,7 @@ fn keyed_maybe_type() -> AlgebraicType {
         },
     ]
     .into();
-    let value_type = AlgebraicValueType::Algebraic {
-        name: "Maybe".to_string(),
-        arguments: arguments.clone(),
-    };
+    let value_type = AlgebraicValueType::application("Maybe".to_string(), arguments.clone());
     AlgebraicType {
         rigid: false,
         name: "Maybe".to_string(),

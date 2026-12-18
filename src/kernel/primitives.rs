@@ -7,7 +7,7 @@ use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
-pub use super::types::{KernelType, Sort};
+pub use super::types::{KernelType, Sort, TypeApplication};
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -4445,10 +4445,7 @@ pub enum AlgebraicValueType {
     /// Null is allowed; a destination cast alone does not establish the class.
     ObjectPointer(ProgramType, crate::kernel::effective_type::CAccessClass),
     Integer,
-    Algebraic {
-        name: String,
-        arguments: Vec<AlgebraicValueType>,
-    },
+    Application(TypeApplication),
 }
 
 impl AlgebraicValueType {
@@ -4581,7 +4578,7 @@ impl AlgebraicSchemas {
                         | AlgebraicValueType::ObjectPointer(_, _)
                         | AlgebraicValueType::Integer
                         | AlgebraicValueType::Parameter(_) => true,
-                        AlgebraicValueType::Algebraic { .. } => grounded.contains(field),
+                        AlgebraicValueType::Application(_) => grounded.contains(field),
                     })
                 }) {
                     grounded.insert(value_type.clone());
@@ -5327,10 +5324,7 @@ impl AlgebraicType {
         if self.rigid {
             return AlgebraicValueType::Parameter(self.name.clone());
         }
-        AlgebraicValueType::Algebraic {
-            name: self.name.clone(),
-            arguments: self.arguments.clone(),
-        }
+        AlgebraicValueType::application(self.name.clone(), self.arguments.clone())
     }
 
     pub(in crate::kernel) fn resolve_nested_type(
@@ -5340,13 +5334,13 @@ impl AlgebraicType {
         if let AlgebraicValueType::Parameter(name) = value_type {
             return Some(Self::parameter(name.clone()));
         }
-        let AlgebraicValueType::Algebraic { name, arguments } = value_type else {
+        let AlgebraicValueType::Application(app) = value_type else {
             return None;
         };
         Some(Self {
             rigid: false,
-            name: name.clone(),
-            arguments: arguments.clone(),
+            name: app.name().to_owned(),
+            arguments: app.arguments().to_vec(),
             variants: self.schemas.get(value_type)?.clone(),
             schemas: self.schemas.clone(),
         })

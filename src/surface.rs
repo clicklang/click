@@ -12407,7 +12407,7 @@ impl FunctionSignature {
             match ty {
                 V::Parameter(_) => true,
                 V::Program(crate::kernel::ProgramType::Parameter(name)) => abstract_type(*name),
-                V::Algebraic { arguments, .. } => arguments.iter().any(abstract_value_type),
+                V::Application(app) => app.arguments().iter().any(abstract_value_type),
                 _ => false,
             }
         }

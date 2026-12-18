@@ -344,10 +344,7 @@ fn substituting_a_large_integer_field_costs_the_same_per_use_at_any_field_size()
 /// `match Arm(field) { Arm(x) => Pair(x, Pair(x, .. x)) }` with `uses`
 /// occurrences of `x`, where `field` is `Node` nested `size` deep.
 fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
-    let chain_key = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let chain_key = AlgebraicValueType::application("Chain".into(), vec![]);
     let chain_variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
             name: "Empty".into(),

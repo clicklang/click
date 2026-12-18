@@ -486,7 +486,7 @@ fn typed_binding_variable(
             program_declaration_variable(value).map(|variable| (BindingCarrier::Program, variable))
         }
         (
-            AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_),
+            AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_),
             AlgebraicValue::Algebraic(value),
         ) if value.algebraic_type.value_type() == *expected
             && matches!(&value.node, AlgebraicTermNode::Variable(_)) =>
@@ -10227,10 +10227,7 @@ mod tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Marker".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Marker".into(), vec![]),
                 variants,
             )]))),
         };
@@ -10976,10 +10973,7 @@ mod tests {
             },
         ]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "Iota".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("Iota".into(), vec![]);
         let algebraic_type = AlgebraicType {
             rigid: false,
             name: "Iota".into(),
@@ -11114,10 +11108,7 @@ mod tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "MachineIota".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("MachineIota".into(), vec![]),
                 variants,
             )]))),
         };
@@ -13310,10 +13301,7 @@ mod tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Marker".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Marker".into(), vec![]),
                 variants,
             )]))),
         };
@@ -13501,10 +13489,7 @@ mod tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "TypedRewrite".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("TypedRewrite".into(), vec![]),
                 variants,
             )]))),
         };
@@ -14370,10 +14355,7 @@ mod tests {
             ],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "MixedFoldMatch".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("MixedFoldMatch".into(), vec![]);
         let algebraic_type = AlgebraicType {
             rigid: false,
             name: "MixedFoldMatch".into(),
@@ -14653,10 +14635,7 @@ mod tests {
             ],
         }]
         .into();
-        let value_type = AlgebraicValueType::Algebraic {
-            name: "TypedCaptureMatch".into(),
-            arguments: vec![],
-        };
+        let value_type = AlgebraicValueType::application("TypedCaptureMatch".into(), vec![]);
         let algebraic_type = AlgebraicType {
             rigid: false,
             name: "TypedCaptureMatch".into(),

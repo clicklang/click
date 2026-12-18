@@ -2437,10 +2437,7 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "ArgumentModel".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("ArgumentModel".into(), vec![]),
             variants,
         )]))),
     };

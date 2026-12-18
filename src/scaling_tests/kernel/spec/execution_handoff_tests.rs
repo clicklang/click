@@ -151,10 +151,10 @@ fn algebraic_program_field_wrapping_does_not_walk_retained_prefixes() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        }]);
+        let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::application(
+            "MatchScope".into(),
+            vec![],
+        )]);
         for _ in 0..size {
             source = AlgebraicTerm {
                 algebraic_type: source.algebraic_type.clone(),

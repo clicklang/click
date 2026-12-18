@@ -17,11 +17,7 @@ pub fn is_conversion_nat_type(ty: &AlgebraicType) -> bool {
             .any(|v| v.name == "Zero" && v.fields.is_empty())
         && ty.variants.iter().any(|v| {
             v.name == "Succ"
-                && v.fields
-                    == [AlgebraicValueType::Algebraic {
-                        name: "Nat".into(),
-                        arguments: Vec::new(),
-                    }]
+                && v.fields == [AlgebraicValueType::application("Nat".into(), Vec::new())]
         })
 }
 
@@ -126,10 +122,7 @@ mod tests {
             },
             AlgebraicVariantType {
                 name: "Succ".into(),
-                fields: vec![AlgebraicValueType::Algebraic {
-                    name: "Nat".into(),
-                    arguments: vec![],
-                }],
+                fields: vec![AlgebraicValueType::application("Nat".into(), vec![])],
             },
         ]
         .into();
@@ -139,10 +132,7 @@ mod tests {
             arguments: vec![],
             variants: variants.clone(),
             schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-                AlgebraicValueType::Algebraic {
-                    name: "Nat".into(),
-                    arguments: vec![],
-                },
+                AlgebraicValueType::application("Nat".into(), vec![]),
                 variants,
             )]))),
         }

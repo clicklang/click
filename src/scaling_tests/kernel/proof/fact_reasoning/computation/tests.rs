@@ -188,10 +188,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn algebraic_constructor_payload_check_scales_with_written_fields() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Color".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Color".into(), vec![]);
     let colors: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "Red".into(),
@@ -291,10 +288,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
 
 #[test]
 fn nested_constructor_selection_reuses_closed_payloads() {
-    let field_type = AlgebraicValueType::Algebraic {
-        name: "Chain".into(),
-        arguments: vec![],
-    };
+    let field_type = AlgebraicValueType::application("Chain".into(), vec![]);
     let variants: std::sync::Arc<[AlgebraicVariantType]> = [
         AlgebraicVariantType {
             name: "End".into(),
@@ -478,10 +472,7 @@ fn constructor_match_computation_visits_shared_terms_once() {
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
                 [(
-                    AlgebraicValueType::Algebraic {
-                        name: "Boxed".into(),
-                        arguments: vec![],
-                    },
+                    AlgebraicValueType::application("Boxed".into(), vec![]),
                     variants,
                 )],
             ))),

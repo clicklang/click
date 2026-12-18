@@ -171,10 +171,7 @@ impl EnumTypes {
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let nominal = AlgebraicValueType::Algebraic {
-                name: spec_name.clone(),
-                arguments: arguments.clone(),
-            };
+            let nominal = AlgebraicValueType::application(spec_name.clone(), arguments.clone());
             nested.insert(nominal, variants.clone());
             let algebraic_type = AlgebraicType {
                 rigid: false,
@@ -220,7 +217,7 @@ fn nested_enum_field_type(
     index: usize,
 ) -> Result<Option<InterfaceType>, String> {
     let enum_type = EnumTypes::get(name)?.algebraic_type();
-    let Some(AlgebraicValueType::Algebraic { name: field, .. }) = enum_type
+    let Some(AlgebraicValueType::Application(field)) = enum_type
         .variants
         .iter()
         .find(|declared| declared.name == variant)
@@ -228,7 +225,9 @@ fn nested_enum_field_type(
     else {
         return Ok(None);
     };
-    Ok(Some(InterfaceType::Parameter(EnumTypes::get(field)?)))
+    Ok(Some(InterfaceType::Parameter(EnumTypes::get(
+        field.name(),
+    )?)))
 }
 
 fn enum_construct(

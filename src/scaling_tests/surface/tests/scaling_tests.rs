@@ -5390,10 +5390,7 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "Color".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("Color".into(), vec![]),
             variants,
         )]))),
     };

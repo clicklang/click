@@ -1,6 +1,9 @@
 //! The outer constructor of a program type. See design/kernel-types.md.
 //! Children still use the compact program encoding. Inspecting one layer
 //! never opens a declaration or walks through a child.
+mod application;
+mod intern;
+pub use application::TypeApplication;
 mod domains;
 pub use domains::{KernelType, Sort};
 

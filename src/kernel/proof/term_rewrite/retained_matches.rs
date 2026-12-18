@@ -96,7 +96,7 @@ fn retained_match_replacements(
             }
         } else if let (
             KernelTermNode::Variable(variable),
-            AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_),
+            AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_),
             KernelType::Algebraic(ty),
         ) = (binding.node(), expected, binding.ty())
             && ty.value_type() == *expected
@@ -1353,10 +1353,7 @@ mod tests {
             original, replacement,
             "value equality intentionally omits pointer evidence"
         );
-        let key = AlgebraicValueType::Algebraic {
-            name: "PointerBox".into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application("PointerBox".into(), vec![]);
         let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
             name: "Box".into(),
             fields: vec![AlgebraicValueType::Program(ProgramType::Int32Pointer)],

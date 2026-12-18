@@ -14,10 +14,7 @@ fn wide_matched_instance_projection_keeps_native_loadability() {
         arguments: vec![],
         variants: variants.clone(),
         schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            AlgebraicValueType::Algebraic {
-                name: "WideModel".into(),
-                arguments: vec![],
-            },
+            AlgebraicValueType::application("WideModel".into(), vec![]),
             variants,
         )]))),
     };

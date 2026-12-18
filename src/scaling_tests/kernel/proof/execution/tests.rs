@@ -145,10 +145,7 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
         crate::kernel::Producer::AlgebraicBinder,
         1,
     ));
-    let inner_key = AlgebraicValueType::Algebraic {
-        name: "Cases".into(),
-        arguments: vec![],
-    };
+    let inner_key = AlgebraicValueType::application("Cases".into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
         name: "Pair".into(),
         fields: vec![inner_key.clone(), inner_key.clone()],
@@ -168,10 +165,7 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
             schemas: Arc::new(AlgebraicSchemas::new(BTreeMap::from([
                 (inner_key, payload.algebraic_type.variants.clone()),
                 (
-                    AlgebraicValueType::Algebraic {
-                        name: "Wrapper".into(),
-                        arguments: vec![],
-                    },
+                    AlgebraicValueType::application("Wrapper".into(), vec![]),
                     variants,
                 ),
             ]))),

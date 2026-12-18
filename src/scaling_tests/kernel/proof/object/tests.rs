@@ -429,10 +429,7 @@ fn pure_match_value(variants_count: usize) -> crate::kernel::AlgebraicTerm {
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValueType,
         AlgebraicVariantType, ProgramType,
     };
-    let key = AlgebraicValueType::Algebraic {
-        name: "PureMatchScaling".into(),
-        arguments: vec![],
-    };
+    let key = AlgebraicValueType::application("PureMatchScaling".into(), vec![]);
     let variants: Arc<[AlgebraicVariantType]> = (0..variants_count)
         .map(|index| AlgebraicVariantType {
             name: format!("Case{index}"),
@@ -706,10 +703,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             variants: variants.clone(),
             schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
                 [(
-                    AlgebraicValueType::Algebraic {
-                        name: "LiteralFields".into(),
-                        arguments: vec![],
-                    },
+                    AlgebraicValueType::application("LiteralFields".into(), vec![]),
                     variants,
                 )],
             ))),

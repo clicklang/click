@@ -114,7 +114,7 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
                     Sort::Integer,
                     AlgebraicValue::Integer(IntegerTerm::var(variable)),
                 ),
-                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
                     let algebraic_type = value.algebraic_type.resolve_nested_type(field_type)?;
                     if !algebraic_type.has_consistent_root_schema() {
                         return None;
@@ -152,10 +152,7 @@ mod tests {
     use super::*;
 
     fn datatype(name: &str, variants: Vec<AlgebraicVariantType>) -> AlgebraicType {
-        let key = AlgebraicValueType::Algebraic {
-            name: name.into(),
-            arguments: vec![],
-        };
+        let key = AlgebraicValueType::application(name.into(), vec![]);
         let variants: Arc<[AlgebraicVariantType]> = variants.into();
         AlgebraicType {
             rigid: false,
@@ -167,10 +164,7 @@ mod tests {
     }
 
     fn tree_type() -> AlgebraicType {
-        let recursive = AlgebraicValueType::Algebraic {
-            name: "Tree".into(),
-            arguments: vec![],
-        };
+        let recursive = AlgebraicValueType::application("Tree".into(), vec![]);
         datatype(
             "Tree",
             vec![
@@ -440,10 +434,7 @@ mod tests {
 
     #[test]
     fn constructor_cases_reject_unresolved_and_ungrounded_recursive_fields() {
-        let reference = |name: &str| AlgebraicValueType::Algebraic {
-            name: name.into(),
-            arguments: vec![],
-        };
+        let reference = |name: &str| AlgebraicValueType::application(name.into(), vec![]);
         let missing = datatype(
             "Bad",
             vec![
@@ -546,10 +537,7 @@ mod tests {
             AlgebraicValueType::Program(ProgramType::Int64),
             AlgebraicValueType::Program(ProgramType::VoidPointer),
         ] {
-            let key = AlgebraicValueType::Algebraic {
-                name: "List".into(),
-                arguments: vec![item.clone()],
-            };
+            let key = AlgebraicValueType::application("List".into(), vec![item.clone()]);
             let variants: Arc<[AlgebraicVariantType]> = vec![
                 AlgebraicVariantType {
                     name: "Nil".into(),

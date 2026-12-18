@@ -891,10 +891,10 @@ fn nested_shared_constructors_and_named_leaf_do_not_export() {
     };
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut native = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Algebraic {
-            name: "MatchScope".into(),
-            arguments: vec![],
-        }]);
+        let mut native = KernelMatch::test_scrutinee(vec![AlgebraicValueType::application(
+            "MatchScope".into(),
+            vec![],
+        )]);
         let AlgebraicTermNode::Variable(variable) = native.node else {
             panic!("named leaf")
         };

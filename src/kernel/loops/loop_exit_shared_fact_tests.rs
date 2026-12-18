@@ -238,10 +238,7 @@ fn algebraic_exit_pins_drop_private_aliases_but_keep_constructors() {
             fields: Vec::new(),
         }]
         .into();
-    let value_type = crate::kernel::AlgebraicValueType::Algebraic {
-        name: "Model".into(),
-        arguments: Vec::new(),
-    };
+    let value_type = crate::kernel::AlgebraicValueType::application("Model".into(), Vec::new());
     let ty = AlgebraicType {
         rigid: false,
         name: "Model".into(),
