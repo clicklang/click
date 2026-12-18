@@ -279,20 +279,12 @@ impl Adapter<'_> {
                 }
                 let mut name = instance.clone();
                 super::super::names::push_path_segment(&mut name, &binder.name.0);
-                functions.push(out::Function {
-                    sites: Vec::new(),
+                functions.push(external_declaration(
                     name,
                     return_type,
                     parameters,
-                    body: vec![],
-                    mir: None,
-                    external: true,
-                    captures: 0,
-                    implements: None,
-                    instance_of: None,
-                    core_method: None,
-                    span: span(binder.item_meta.span),
-                });
+                    span(binder.item_meta.span),
+                ));
             }
         }
         Ok(functions)
@@ -352,10 +344,9 @@ impl Adapter<'_> {
         // The implementation's type parameters are abstract types while its
         // names are read.
         let callable = self.callable_type_parameters(&imp.generics)?;
-        let previous = std::mem::replace(&mut *self.callable_parameters.borrow_mut(), callable);
-        let names = self.trait_impl_method_names(f, imp, trait_id, method);
-        *self.callable_parameters.borrow_mut() = previous;
-        names
+        self.with_callable_parameters(callable, || {
+            self.trait_impl_method_names(f, imp, trait_id, method)
+        })
     }
 
     pub(super) fn trait_impl_method_names(
