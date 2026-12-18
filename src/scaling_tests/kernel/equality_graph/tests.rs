@@ -805,7 +805,7 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
                 binding_names: Default::default(),
                 bindings: vec![],
             };
-            matched = crate::kernel::KernelMatch::new(
+            matched = crate::kernel::KernelMatch::fixture(
                 program.clone(),
                 scrutinee.clone(),
                 vec![(arm, matched)],

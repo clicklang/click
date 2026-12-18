@@ -156,10 +156,8 @@ impl<'a> Names<'a> {
         self.visit();
         match expression {
             SpecIntegerExpression::Term(_) | SpecIntegerExpression::ResourceField(_) => {}
-            SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
-                for argument in arguments {
-                    self.argument(argument);
-                }
+            SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+                call.rename_arguments(|argument| self.argument(argument));
             }
             SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
                 self.algebraic(scrutinee);
@@ -288,10 +286,8 @@ impl<'a> Names<'a> {
                 self.unbind_program(b);
                 self.unbind_program(a);
             }
-            PureFunctionApplication { arguments, .. } => {
-                for a in arguments {
-                    self.argument(a);
-                }
+            PureFunctionApplication { call, .. } => {
+                call.rename_arguments(|argument| self.argument(argument));
             }
             AlgebraicMatch { scrutinee, arms } => {
                 self.algebraic(scrutinee);
@@ -324,10 +320,8 @@ impl<'a> Names<'a> {
                     }
                 }
             }
-            PureFunctionApplication { arguments, .. } => {
-                for a in arguments {
-                    self.argument(a);
-                }
+            PureFunctionApplication { call, .. } => {
+                call.rename_arguments(|argument| self.argument(argument));
             }
             If {
                 condition,

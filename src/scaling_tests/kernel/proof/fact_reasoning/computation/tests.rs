@@ -16,7 +16,8 @@ fn wide_integer_conversion_comparison_skips_the_dormant_arm() {
     let format = MachineIntegerType::Int64;
     let exact =
         KernelTerm::integer_to_machine(format, KernelTerm::integer_literal((-1).into())).unwrap();
-    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into());
+    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into())
+        .with_machine_observation_type(format);
     let one = KernelTerm::written_machine_literal(format, 1);
     let mut dormant = one.clone();
     let mut depth = 0;

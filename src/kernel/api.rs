@@ -2540,9 +2540,7 @@ pub fn program_expression_has_bool_type(
             };
             value_type
                 .algebraic_type()
-                .variants()
-                .iter()
-                .find(|declared| declared.name == *variant)
+                .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 == Some(&AlgebraicValueType::Program(ProgramType::Bool))
         }),

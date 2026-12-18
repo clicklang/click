@@ -6997,9 +6997,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                     resource_environment.struct_layouts(),
                 )?;
                 let binding_types = algebraic_type
-                    .variants()
-                    .iter()
-                    .find(|entry| entry.name == variant)
+                    .variant(&variant)
                     .ok_or_else(|| ClickError::new("unknown resource match constructor"))?
                     .fields
                     .clone();

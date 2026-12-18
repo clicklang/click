@@ -4141,13 +4141,13 @@ fn sequence_raising_and_diagnostics_keep_the_captured_word_in_each_slot() {
         MachineBinaryOp::Add,
         [KernelTerm::int32_literal(3), KernelTerm::int32_literal(4)],
     );
-    let sequence = SequenceTerm {
-        element_type: Some(ProgramType::Int32),
-        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+    let sequence = SequenceTerm::fixture(
+        Some(ProgramType::Int32),
+        SequenceTermNode::Literal(SequenceValues::from_values([
             ExecutionValue::Shared(root.clone()),
             ExecutionValue::Native(int32(9)),
-        ]))),
-    };
+        ])),
+    );
     let proposition = Proposition::SequenceMembership {
         element: int32(9).into(),
         sequence,

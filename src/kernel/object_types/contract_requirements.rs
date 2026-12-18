@@ -119,10 +119,11 @@ impl<'a> Analysis<'a> {
                 result
             }
             SpecExpression::PureFunctionApplication {
-                arguments,
+                call,
                 pointer_result: Some(result),
                 ..
             } => {
+                let arguments = call.arguments();
                 let mut origins = Vec::new();
                 for index in &result.arguments {
                     if let Some(argument) = arguments.get(*index) {
@@ -346,7 +347,8 @@ fn result_arguments_class(
     })
 }
 fn result_expression_class(value: &SpecExpression) -> Option<effective_type::CAccessClass> {
-    if let SpecExpression::PureFunctionApplication { arguments, .. } = value {
+    if let SpecExpression::PureFunctionApplication { call, .. } = value {
+        let arguments = call.arguments();
         result_arguments_class(arguments)
     } else {
         None
@@ -372,7 +374,8 @@ impl<'a> Analysis<'a> {
                     direct_result(value).then(|| class.clone())
                 })
             }
-            SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+            SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+                let arguments = call.arguments();
                 result_arguments_class(arguments)
             }
             _ => None,
@@ -392,14 +395,17 @@ mod tests {
     }
     fn typed(value: SpecExpression) -> SpecExpression {
         SpecExpression::PureFunctionApplication {
-            name: "typed".to_string(),
-            result_type: ProgramType::Int32,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "typed".to_string(),
+                crate::kernel::KernelType::Program(ProgramType::Int32),
+                vec![SpecPureFunctionArgument::ObjectPointer {
+                    argument: Box::new(SpecPureFunctionArgument::Value(value)),
+                    object_class: class(),
+                }],
+                crate::kernel::ProgramType::Int32Pointer,
+            ),
             pointer_result: None,
             result_object_class: None,
-            arguments: vec![SpecPureFunctionArgument::ObjectPointer {
-                argument: Box::new(SpecPureFunctionArgument::Value(value)),
-                object_class: class(),
-            }],
         }
     }
     fn interface(proposition: SpecProposition) -> FunctionContractInterface {

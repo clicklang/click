@@ -2336,13 +2336,13 @@ fn collect_sequence_carriers(term: &SequenceTerm, variables: &mut CarrierVariabl
     while let Some(term) = pending.pop() {
         // The sequence owns these immutable nodes for the whole walk.
         // Pointer queries return occurrences, including repeated concatenands.
-        if variables.pointer_terms.is_none() && !seen.insert(std::sync::Arc::as_ptr(&term.node)) {
+        if variables.pointer_terms.is_none() && !seen.insert(std::sync::Arc::as_ptr(term.node())) {
             continue;
         }
         if !variables.visit() {
             return;
         }
-        match term.node.as_ref() {
+        match term.node().as_ref() {
             SequenceTermNode::Literal(values) => {
                 for index in 0..values.len() {
                     if let Some(root) = values
@@ -2573,7 +2573,7 @@ fn collect_integer_substitution_term_variables(term: &Term, variables: &mut Carr
         Term::Algebraic(value) => collect_algebraic_carriers(value.old_form(), variables),
         Term::Sequence(value)
             if value
-                .element_type
+                .element_type()
                 .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
         {
             collect_sequence_carriers(value, variables)
@@ -2682,10 +2682,7 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
 }
 
 fn exhausted_sequence(term: &SequenceTerm) -> SequenceTerm {
-    SequenceTerm {
-        element_type: term.element_type,
-        node: std::sync::Arc::new(SequenceTermNode::Literal(Vec::<ProgramValue>::new().into())),
-    }
+    SequenceTerm::empty_at(term.ty())
 }
 
 fn exhausted_machine_argument(ty: MachineIntegerType) -> PureFunctionArgument {
@@ -4434,8 +4431,7 @@ impl<'a> TermRewrite<'a> {
                 }
                 Proposition::SequenceMembership {
                     element: self.rewrite_sequence_value(element.value()).into(),
-                    sequence: sequence
-                        .map_program_values(&mut |value| self.rewrite_sequence_value(value)),
+                    sequence: self.rewrite_sequence(sequence),
                 }
             }
             Proposition::ConditionIs(condition, value) => {
@@ -4834,12 +4830,10 @@ impl<'a> TermRewrite<'a> {
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
             Term::Sequence(v)
-                if v.element_type
+                if v.element_type()
                     .is_none_or(crate::kernel::spec::retained_sequence_element_type) =>
             {
-                Term::Sequence(
-                    v.map_program_values(&mut |value| self.rewrite_sequence_value(value)),
-                )
+                Term::Sequence(self.rewrite_sequence(v))
             }
             _ => term.clone(),
         };
@@ -4988,6 +4982,14 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    fn rewrite_sequence(&mut self, sequence: &SequenceTerm) -> SequenceTerm {
+        sequence
+            .map_program_values(|value| self.rewrite_sequence_value(value))
+            .unwrap_or_else(|| {
+                self.unsupported_integer_scope = true;
+                sequence.clone()
+            })
+    }
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
         match value {
             ExecutionValue::Shared(root) => self
@@ -6567,13 +6569,7 @@ impl<'a> TermRewrite<'a> {
             body
         };
 
-        Some(KernelFold {
-            index: fold.index,
-            accumulator,
-            item,
-            arguments: [start, end, initial, body?],
-            names: fold.names.clone(),
-        })
+        fold.rewritten(accumulator, item, [start, end, initial, body?])
     }
 
     fn retained_fold_endpoint(
@@ -6676,11 +6672,7 @@ impl<'a> TermRewrite<'a> {
             return None;
         };
         let arm = arms.iter().find(|arm| arm.variant == *variant)?;
-        let schema = scrutinee
-            .algebraic_type
-            .variants()
-            .iter()
-            .find(|schema| schema.name == *variant)?;
+        let schema = scrutinee.algebraic_type.variant(variant)?;
         self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
             Some(rewrite.algebraic(&arm.body))
         })
@@ -9078,10 +9070,8 @@ impl<'a> TermRewrite<'a> {
                     if !preserve && left == right {
                         left.clone()
                     } else {
-                        KernelTerm::conditional_raw(
-                            term.ty().clone(),
-                            [guard, left.clone(), right.clone()],
-                        )
+                        KernelTerm::written_conditional([guard, left.clone(), right.clone()])
+                            .expect("type-preserving conditional")
                     }
                 }
                 Step::Arithmetic(children) => {
@@ -9938,11 +9928,11 @@ mod tests {
         ]);
         let mut import = KernelTermImport::default();
         let counted = import.match_field(&counted);
-        let scrutinee = KernelConstructor {
-            algebraic_type: schema.algebraic_type,
-            variant: "Arm".into(),
-            fields: vec![import.match_field(&pointer(&a)), counted.clone()],
-        }
+        let scrutinee = KernelConstructor::fixture(
+            schema.algebraic_type,
+            "Arm".into(),
+            vec![import.match_field(&pointer(&a)), counted.clone()],
+        )
         .into_term();
         let root = KernelMatch::test_arm(
             scrutinee,
@@ -11096,7 +11086,7 @@ mod tests {
             },
         };
         let binding = int32_var(bound);
-        let goal = KernelMatch::new(
+        let goal = KernelMatch::fixture(
             binding.ty().clone(),
             KernelTermImport::default().algebraic(&scrutinee),
             vec![(
@@ -11190,10 +11180,7 @@ mod tests {
             b.shared(),
             LoadKind::Int32,
         );
-        let sequence = |node| SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(node),
-        };
+        let sequence = |node| SequenceTerm::fixture(Some(ProgramType::Int32), node);
         let native = sequence(SequenceTermNode::Literal([int32_value(read_a)].into()));
         let retained = sequence(SequenceTermNode::Literal(SequenceValues::from_values([
             ExecutionValue::Shared(read_b.clone()),
@@ -12881,10 +12868,8 @@ mod tests {
             let [x, y] =
                 [1_007_652, 1_007_653].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
             let choose = |guard: &StoredConditionTerm, a: &KernelTerm, b: &KernelTerm| {
-                KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [guard.kernel_operand(), a.clone(), b.clone()],
-                )
+                KernelTerm::written_conditional([guard.kernel_operand(), a.clone(), b.clone()])
+                    .expect("type-preserving conditional")
             };
             let nested = choose(&inner, &x, &y);
             let root = choose(&guard, &x, &nested);
@@ -15690,7 +15675,7 @@ mod comparison_read_batch_tests {
         let format = MachineIntegerType::Int32;
         let mut import = KernelTermImport::for_exact_field_inputs();
         let scrutinee = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let original = KernelMatch::new(
+        let original = KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             scrutinee,
             vec![(

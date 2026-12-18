@@ -462,12 +462,10 @@ impl TermRewrite<'_> {
                 let value = if fields == constructor.fields {
                     child.clone()
                 } else {
-                    KernelConstructor {
-                        algebraic_type: constructor.algebraic_type.clone(),
-                        variant: constructor.variant.clone(),
-                        fields,
-                    }
-                    .into_term()
+                    let Some(rebuilt) = constructor.with_fields(fields) else {
+                        return Some(None);
+                    };
+                    rebuilt.into_term()
                 };
                 memo.borrow_mut().insert(key, value.clone());
                 Some(Some(value))
@@ -585,7 +583,7 @@ impl TermRewrite<'_> {
                 return None;
             }
         }
-        KernelMatch::new(matched.result_type.clone(), scrutinee, arms).ok()
+        matched.rewritten(scrutinee, arms)
     }
 }
 
@@ -595,12 +593,8 @@ mod tests {
     use crate::kernel::test_terms::machine_variable;
 
     fn constructor(datatype: &AlgebraicTerm, fields: Vec<KernelTerm>) -> KernelTerm {
-        KernelConstructor {
-            algebraic_type: datatype.algebraic_type.clone(),
-            variant: "Arm".into(),
-            fields,
-        }
-        .into_term()
+        KernelConstructor::fixture(datatype.algebraic_type.clone(), "Arm".into(), fields)
+            .into_term()
     }
 
     fn single_arm(
@@ -609,7 +603,7 @@ mod tests {
         binding_names: BindingNames,
         body: KernelTerm,
     ) -> KernelMatch {
-        KernelMatch::new(
+        KernelMatch::fixture(
             body.ty().clone(),
             scrutinee,
             vec![(
@@ -636,7 +630,7 @@ mod tests {
             };
             let symbolic =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-            let field = KernelMatch::new(
+            let field = KernelMatch::fixture(
                 ty.clone(),
                 symbolic,
                 vec![(
@@ -657,14 +651,11 @@ mod tests {
                     bindings.push(KernelTerm::variable(KernelType::Integer, Variable(996_025)));
                 }
                 let datatype = KernelMatch::test_scrutinee(types);
-                let known = KernelConstructor {
-                    algebraic_type: datatype.algebraic_type,
-                    variant: "Arm".into(),
-                    fields,
-                }
-                .into_term();
+                let known =
+                    KernelConstructor::fixture(datatype.algebraic_type, "Arm".into(), fields)
+                        .into_term();
                 let matched =
-                    KernelMatch::new(ty.clone(), known, vec![(arm(bindings), binding.clone())])
+                    KernelMatch::fixture(ty.clone(), known, vec![(arm(bindings), binding.clone())])
                         .unwrap();
                 let exports = KernelTermExport::machine_export_count();
                 let match_outputs = KernelMatch::scalar_output_count();
@@ -699,7 +690,7 @@ mod tests {
             let known = constructor(&symbolic, vec![payload.clone()]);
             let symbolic = KernelTermImport::default().algebraic(&symbolic);
             for (scrutinee, expected) in [(&known, &payload), (&symbolic, &binding)] {
-                let matched = KernelMatch::new(
+                let matched = KernelMatch::fixture(
                     ty.clone(),
                     scrutinee.clone(),
                     vec![(
@@ -831,7 +822,7 @@ mod tests {
         let format = MachineIntegerType::Int64;
         let ty = KernelType::Program(format.program_type());
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let left = KernelMatch::new(
+        let left = KernelMatch::fixture(
             ty.clone(),
             scrutinee,
             vec![(
@@ -892,7 +883,7 @@ mod tests {
             variant: "Arm".into(),
             fields: vec![],
         };
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty,
             KernelTermImport::default().algebraic(&scrutinee),
             vec![(
@@ -940,7 +931,7 @@ mod tests {
             fields: vec![AlgebraicValue::Program(crate::kernel::int32(7))],
         };
         let binding = KernelTerm::variable(ty.clone(), Variable(996_032));
-        let original = KernelMatch::new(
+        let original = KernelMatch::fixture(
             ty.clone(),
             KernelTermImport::default().algebraic(&from),
             vec![(
@@ -1012,11 +1003,11 @@ mod tests {
         let field = KernelTerm::variable(ty.clone(), Variable(8));
         let symbol =
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-        let known = KernelConstructor {
-            algebraic_type: symbol.algebraic_type.clone(),
-            variant: "Arm".into(),
-            fields: vec![field.clone()],
-        }
+        let known = KernelConstructor::fixture(
+            symbol.algebraic_type.clone(),
+            "Arm".into(),
+            vec![field.clone()],
+        )
         .into_term();
         let unknown = KernelTermImport::default().algebraic(&symbol);
         for (scrutinee, expected) in [(known, Some(field)), (unknown, None)] {
@@ -1084,7 +1075,7 @@ mod tests {
         let inner = KernelMatch::import_algebraic(&mut KernelTermImport::default(), &native)
             .unwrap()
             .into_term();
-        let outer = KernelMatch::new(
+        let outer = KernelMatch::fixture(
             KernelType::Algebraic(leaf.algebraic_type.clone()),
             inner.clone(),
             vec![(

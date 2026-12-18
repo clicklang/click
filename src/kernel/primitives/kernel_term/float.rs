@@ -360,14 +360,12 @@ mod tests {
             let negative_zero = format.literal_from_bits(sign);
             let symbolic = KernelTerm::variable(ty.clone(), Variable(999938));
             for chosen in [true, false] {
-                let root = KernelTerm::conditional_raw(
-                    ty.clone(),
-                    [
-                        KernelTerm::boolean_literal(chosen),
-                        negative_zero.clone(),
-                        symbolic.clone(),
-                    ],
-                );
+                let root = KernelTerm::written_conditional([
+                    KernelTerm::boolean_literal(chosen),
+                    negative_zero.clone(),
+                    symbolic.clone(),
+                ])
+                .expect("type-preserving conditional");
                 let view = FloatOperandView::Shared(&root);
                 assert_eq!(view.constant_bits(), chosen.then_some(sign));
                 assert_eq!(view.closed_arithmetic_bits(), None);

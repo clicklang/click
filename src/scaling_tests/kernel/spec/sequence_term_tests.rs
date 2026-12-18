@@ -33,7 +33,7 @@ fn evaluated_sequence_handoffs_keep_growing_dags_without_exports() {
             assert_eq!(paths.len(), 1);
             for _ in 0..32 {
                 let sequence = paths[0].value.clone();
-                let SequenceTermNode::Literal(values) = sequence.node.as_ref() else {
+                let SequenceTermNode::Literal(values) = sequence.node().as_ref() else {
                     panic!("literal")
                 };
                 assert_eq!(values.retained_value(0).unwrap().shared(), Some(&root));
@@ -77,7 +77,7 @@ fn pure_sequence_lowering_and_checking_scale_with_selected_elements() {
                 else {
                     panic!("retained sequence equality")
                 };
-                assert!(matches!(left.node.as_ref(), SequenceTermNode::Concat(..)));
+                assert!(matches!(left.node().as_ref(), SequenceTermNode::Concat(..)));
                 assert_eq!(
                     retained_sequence_equalities(&proposition).unwrap().len(),
                     size
@@ -155,5 +155,35 @@ fn pure_membership_visits_only_the_selected_sequence() {
             assert!(empty && with_ambient);
             assert_eq!(empty_work, ambient_work);
         }
+    }
+}
+
+#[test]
+fn sequence_rewriting_visits_each_shared_concatenation_once() {
+    let _session = VerificationSession::enter();
+    for depth in [16, 64, 256] {
+        let mut sequence =
+            SequenceTerm::literal([ExecutionValue::Shared(KernelTerm::int32_literal(7))]).unwrap();
+        for _ in 0..depth {
+            sequence = SequenceTerm::concatenate(sequence.clone(), sequence, true).unwrap();
+        }
+        let mut visits = 0;
+        let (mapped, work) = crate::instrumentation::measure_deterministic_work(|| {
+            sequence
+                .map_program_values(|value| {
+                    visits += 1;
+                    value.clone()
+                })
+                .unwrap()
+        });
+        assert_eq!(visits, 1);
+        assert!(
+            work >= depth && work <= depth + 16,
+            "depth {depth}, work {work}"
+        );
+        let SequenceTermNode::Concat(left, right) = mapped.node().as_ref() else {
+            panic!("expected shared concatenation")
+        };
+        assert!(std::sync::Arc::ptr_eq(left.node(), right.node()));
     }
 }

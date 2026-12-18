@@ -521,7 +521,7 @@ mod tests {
         );
 
         for root in [
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Bool,
                 "unsupported_scalar_application".into(),
                 Vec::new(),

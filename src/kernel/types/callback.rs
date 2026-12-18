@@ -162,6 +162,37 @@ impl ProgramType {
     }
 }
 
+impl CallbackSignature {
+    pub fn declaration_spelling(self) -> String {
+        let Some(parts) = self.parts() else {
+            return "a function pointer of unspecified type".to_string();
+        };
+        let spell = |(ty, constant): (ProgramType, bool)| {
+            let spelling = ty.declaration_spelling();
+            if constant {
+                format!("const {spelling}")
+            } else {
+                spelling
+            }
+        };
+        let result = spell(parts.result);
+        let parameters = parts
+            .parameters
+            .into_iter()
+            .map(spell)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let suffix = match parts.exceptional {
+            crate::kernel::ExceptionalSignature::None => "",
+            crate::kernel::ExceptionalSignature::Int32 => " throwing int32",
+            crate::kernel::ExceptionalSignature::Opaque(_) => {
+                unreachable!("no opaque callback encoding")
+            }
+        };
+        format!("{result} (*)({parameters}){suffix}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,36 +228,5 @@ mod tests {
             CallbackSignature::from_encoded(RADIX + QUALIFIED).parts(),
             None
         );
-    }
-}
-
-impl CallbackSignature {
-    pub fn declaration_spelling(self) -> String {
-        let Some(parts) = self.parts() else {
-            return "a function pointer of unspecified type".to_string();
-        };
-        let spell = |(ty, constant): (ProgramType, bool)| {
-            let spelling = ty.declaration_spelling();
-            if constant {
-                format!("const {spelling}")
-            } else {
-                spelling
-            }
-        };
-        let result = spell(parts.result);
-        let parameters = parts
-            .parameters
-            .into_iter()
-            .map(spell)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let suffix = match parts.exceptional {
-            crate::kernel::ExceptionalSignature::None => "",
-            crate::kernel::ExceptionalSignature::Int32 => " throwing int32",
-            crate::kernel::ExceptionalSignature::Opaque(_) => {
-                unreachable!("no opaque callback encoding")
-            }
-        };
-        format!("{result} (*)({parameters}){suffix}")
     }
 }

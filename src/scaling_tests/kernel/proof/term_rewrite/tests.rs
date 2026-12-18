@@ -1511,17 +1511,17 @@ fn sequence_carriers_visit_shared_concatenations_and_numeric_elements_once() {
             );
         }
         let element_type = Some(ProgramType::Int32);
-        let mut sequence = SequenceTerm {
+        let mut sequence = SequenceTerm::fixture(
             element_type,
-            node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
-                ExecutionValue::Shared(word.clone()),
-            ]))),
-        };
+            SequenceTermNode::Literal(SequenceValues::from_values([ExecutionValue::Shared(
+                word.clone(),
+            )])),
+        );
         for _ in 0..depth {
-            sequence = SequenceTerm {
+            sequence = SequenceTerm::fixture(
                 element_type,
-                node: std::sync::Arc::new(SequenceTermNode::Concat(sequence.clone(), sequence)),
-            };
+                SequenceTermNode::Concat(sequence.clone(), sequence),
+            );
         }
         let term = Term::Sequence(sequence);
         let fact = Proposition::Predicate {
@@ -1587,12 +1587,10 @@ fn stored_numeric_proposition_fields_collect_shared_arithmetic_in_linear_work() 
             })),
             Proposition::SequenceMembership {
                 element: stored,
-                sequence: SequenceTerm {
-                    element_type: Some(ProgramType::Float64),
-                    node: std::sync::Arc::new(SequenceTermNode::Literal(
-                        SequenceValues::from_values([]),
-                    )),
-                },
+                sequence: SequenceTerm::fixture(
+                    Some(ProgramType::Float64),
+                    SequenceTermNode::Literal(SequenceValues::from_values([])),
+                ),
             },
             Proposition::MemoryLoadable {
                 point: Default::default(),
@@ -1637,12 +1635,8 @@ fn algebraic_equalities_visit_shared_constructor_fields_once_for_variable_querie
         let variable = Variable(982825);
         let mut tree = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
         for _ in 0..depth {
-            tree = KernelConstructor {
-                algebraic_type: ty.clone(),
-                variant: "Pair".into(),
-                fields: vec![tree.clone(), tree],
-            }
-            .into_term();
+            tree = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![tree.clone(), tree])
+                .into_term();
         }
         let equality = KernelTerm::algebraic_equal_raw([tree.clone(), tree]);
         let exports = KernelTermExport::algebraic_export_count();
@@ -1665,12 +1659,8 @@ fn root_formed_algebraic_call_arguments_visit_shared_fields_once_without_export(
         let variable = Variable(982826);
         let mut tree = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
         for _ in 0..depth {
-            tree = KernelConstructor {
-                algebraic_type: ty.clone(),
-                variant: "Pair".into(),
-                fields: vec![tree.clone(), tree],
-            }
-            .into_term();
+            tree = KernelConstructor::fixture(ty.clone(), "Pair".into(), vec![tree.clone(), tree])
+                .into_term();
         }
         let argument =
             PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(tree));
@@ -1698,7 +1688,7 @@ fn boolean_calls_collect_shared_arithmetic_without_building_a_native_call() {
             sum =
                 KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [sum.clone(), sum]);
         }
-        let call = KernelTerm::checked_call(KernelType::Bool, "has_sum".into(), vec![sum]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "has_sum".into(), vec![sum]);
         let nested = KernelTerm::boolean_equal_raw([call.clone(), call.clone()]);
         let exports = KernelTermExport::machine_export_count();
         for condition in [call.clone(), nested] {
@@ -1964,7 +1954,8 @@ fn float_rewrite_visits_shared_conditional_arms_once() {
         let build = |mut value: KernelTerm| {
             for _ in 0..depth {
                 let other = KernelTerm::float_negate(format, value.clone()).unwrap();
-                value = KernelTerm::conditional_raw(ty.clone(), [guard.clone(), value, other]);
+                value = KernelTerm::written_conditional([guard.clone(), value, other])
+                    .expect("type-preserving conditional");
             }
             value
         };

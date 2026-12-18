@@ -1627,7 +1627,7 @@ mod pointer_argument_tests {
             ProgramType::Int32Pointer,
         );
         let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32Pointer),
                 "argument_source".into(),
                 vec![],
@@ -1737,7 +1737,7 @@ mod pointer_return_tests {
             ProgramType::Int32Pointer,
         );
         let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32Pointer),
                 "source".into(),
                 vec![],

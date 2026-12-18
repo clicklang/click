@@ -22,9 +22,7 @@ fn common_match_alpha_identity_keeps_shared_arm_body() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut left = selected_match(MachineIntegerType::Int32, 100, 1);
-        let mut right = selected_match(MachineIntegerType::Int32, 200, 1);
-        for (matched, id) in [(&mut left, 100), (&mut right, 200)] {
+        let [left, right] = [100, 200].map(|id| {
             let mut body =
                 KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
             for _ in 0..size {
@@ -34,8 +32,8 @@ fn common_match_alpha_identity_keeps_shared_arm_body() {
                     [body.clone(), body],
                 );
             }
-            matched.arguments[1] = body;
-        }
+            match_with_bodies(MachineIntegerType::Int32, id, vec![body])
+        });
         let exports = KernelTermExport::machine_export_count();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_alpha_equivalent(&left, &right)

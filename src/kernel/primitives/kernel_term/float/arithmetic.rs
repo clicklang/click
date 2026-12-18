@@ -451,8 +451,14 @@ mod tests {
                 // has the same width as the first.
                 let [yes, no] = [carrier, invalid]
                     .map(|ty| KernelTerm::written_machine_literal(ty, u128::from(bits)));
-                let choice =
-                    KernelTerm::machine_if_shared(carrier, [guard.kernel_operand(), yes, no]);
+                let arguments = [guard.kernel_operand(), yes, no];
+                assert!(KernelTerm::written_conditional(arguments.clone()).is_err());
+                // Exercise the reader at the import boundary even for a
+                // malformed payload which ordinary formation refuses.
+                let choice = KernelTerm::intern(
+                    KernelType::machine_integer(carrier),
+                    KernelTermNode::If { arguments },
+                );
                 let input = KernelTerm::owned_imported_scalar(
                     format.program_type(),
                     WrittenWordSlot::rewritten_argument(choice.clone()).unwrap(),

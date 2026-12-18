@@ -311,12 +311,15 @@ fn wide_call_identity_casts_keep_the_native_type_refusal() {
 
 fn call_expression(format: MachineIntegerType, arguments: Vec<SpecExpression>) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
-        name: "produced_call".into(),
-        arguments: arguments
-            .into_iter()
-            .map(SpecPureFunctionArgument::Value)
-            .collect(),
-        result_type: format.program_type(),
+        call: crate::kernel::SpecPureCall::fixture_with_local(
+            "produced_call".into(),
+            crate::kernel::KernelType::Program(format.program_type()),
+            arguments
+                .into_iter()
+                .map(SpecPureFunctionArgument::Value)
+                .collect(),
+            format.program_type(),
+        ),
         pointer_result: None,
         result_object_class: None,
     }
@@ -993,27 +996,30 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
         )
         .with_object_class(Some(class.clone()));
         let call = |argument| SpecExpression::PureFunctionApplication {
-            name: "pointer_select".into(),
-            arguments: vec![{
-                let argument = if mode == 0 {
-                    SpecPureFunctionArgument::Value(argument)
-                } else {
-                    SpecPureFunctionArgument::ArrayRef {
-                        point: Some(SpecPoint::Current),
-                        pointer: argument,
-                        element_type: ProgramType::Int32,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "pointer_select".into(),
+                crate::kernel::KernelType::Program(ProgramType::Int32Pointer),
+                vec![{
+                    let argument = if mode == 0 {
+                        SpecPureFunctionArgument::Value(argument)
+                    } else {
+                        SpecPureFunctionArgument::ArrayRef {
+                            point: Some(SpecPoint::Current),
+                            pointer: argument,
+                            element_type: ProgramType::Int32,
+                        }
+                    };
+                    if mode == 2 {
+                        SpecPureFunctionArgument::ObjectPointer {
+                            argument: Box::new(argument),
+                            object_class: class.clone(),
+                        }
+                    } else {
+                        argument
                     }
-                };
-                if mode == 2 {
-                    SpecPureFunctionArgument::ObjectPointer {
-                        argument: Box::new(argument),
-                        object_class: class.clone(),
-                    }
-                } else {
-                    argument
-                }
-            }],
-            result_type: ProgramType::Int32Pointer,
+                }],
+                crate::kernel::ProgramType::Int32Pointer,
+            ),
             pointer_result: Some(std::sync::Arc::new(PurePointerResult {
                 classes: BTreeSet::new(),
                 arguments: BTreeSet::from([0]),
@@ -1112,9 +1118,11 @@ fn boolean_call_value(name: &str, arguments: Vec<KernelTerm>) -> ProgramValue {
 fn actual_boolean_call_results_retain_roots_and_native_handoff_behavior() {
     let _session = VerificationSession::enter();
     let call = |arguments| SpecExpression::PureFunctionApplication {
-        name: "produced_boolean_call".into(),
-        arguments,
-        result_type: ProgramType::Bool,
+        call: crate::kernel::SpecPureCall::fixture(
+            "produced_boolean_call".into(),
+            crate::kernel::KernelType::Program(ProgramType::Bool),
+            arguments,
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -1156,9 +1164,12 @@ fn actual_boolean_call_results_retain_roots_and_native_handoff_behavior() {
 fn boolean_call_handoffs_retain_nested_boolean_arguments() {
     let _session = VerificationSession::enter();
     let call = |arguments| SpecExpression::PureFunctionApplication {
-        name: "boolean_handoff".into(),
-        arguments,
-        result_type: ProgramType::Bool,
+        call: crate::kernel::SpecPureCall::fixture_with_local(
+            "boolean_handoff".into(),
+            crate::kernel::KernelType::Program(ProgramType::Bool),
+            arguments,
+            crate::kernel::ProgramType::Bool,
+        ),
         pointer_result: None,
         result_object_class: None,
     };
@@ -1188,7 +1199,7 @@ fn boolean_call_handoffs_retain_nested_boolean_arguments() {
 #[test]
 fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
     let _session = VerificationSession::enter();
-    let call = KernelTerm::checked_call(KernelType::Bool, "byte_guard".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "byte_guard".into(), vec![]);
     let value = ProgramValue::of_stored_bool(StoredConditionTerm::from_root(call.clone()).unwrap());
     let ProgramValue::Bool(carrier) = &value else {
         unreachable!()
@@ -1208,7 +1219,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
         compare(ProgramValue::bool_constant(true)).root(),
         Some(&call)
     );
-    let right = KernelTerm::checked_call(KernelType::Bool, "other_guard".into(), vec![]);
+    let right = KernelTerm::fixture_call(KernelType::Bool, "other_guard".into(), vec![]);
     let other =
         ProgramValue::of_stored_bool(StoredConditionTerm::from_root(right.clone()).unwrap());
     assert_eq!(

@@ -281,7 +281,7 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

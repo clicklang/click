@@ -6201,7 +6201,7 @@ mod boolean_atom_tests {
     fn alpha_keys_read_boolean_connectives_without_exporting_the_call() {
         let _session = crate::kernel::VerificationSession::enter();
         let call =
-            KernelTerm::checked_call(crate::kernel::KernelType::Bool, "alpha_call".into(), vec![]);
+            KernelTerm::fixture_call(crate::kernel::KernelType::Bool, "alpha_call".into(), vec![]);
         let negation = KernelTerm::boolean_if_raw([
             call.clone(),
             KernelTerm::boolean_literal(false),

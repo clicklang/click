@@ -187,9 +187,8 @@ fn algebraic_match(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<DefinedPath>> {
-    if !spec_scalar_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-        return Err(ExecutionLimit::Paths);
-    }
+    let selected =
+        select_scalar_match_arms(&scrutinee.algebraic_type, arms).ok_or(ExecutionLimit::Paths)?;
     let mut result = Vec::new();
     for scrutinee_path in
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?
@@ -203,15 +202,8 @@ fn algebraic_match(
         let mut truth = None;
         let mut obligations = Vec::new();
         let binder_level = budget.match_binder_level();
-        for arm in arms {
+        for &(arm, schema) in &selected {
             budget.restore_match_binder_level(binder_level);
-            let schema = scrutinee_path
-                .value
-                .algebraic_type()
-                .variants()
-                .iter()
-                .find(|variant| variant.name == arm.variant)
-                .ok_or(ExecutionLimit::Paths)?;
             let mut variables = Vec::with_capacity(schema.fields.len());
             let bindings =
                 symbolic_algebraic_fields(scrutinee_path.value.algebraic_type(), schema, || {
@@ -439,7 +431,8 @@ fn operands(expression: &SpecExpression) -> Vec<Operand<'_>> {
             projection_indexes(pointer, &mut indexes);
             indexes
         }
-        E::PureFunctionApplication { arguments, .. } => {
+        E::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             arguments.iter().filter_map(argument_operand).collect()
         }
         E::ProgramExpression(fragment) => fragment_operands(fragment),
@@ -807,18 +800,11 @@ fn replace_operands(
             value_type: *value_type,
         },
         E::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => E::PureFunctionApplication {
-            name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| replace_argument(argument, replacements))
-                .collect(),
-            result_type: *result_type,
+            call: call.map(|argument| replace_argument(argument, replacements)),
             pointer_result: pointer_result.clone(),
             result_object_class: result_object_class.clone(),
         },

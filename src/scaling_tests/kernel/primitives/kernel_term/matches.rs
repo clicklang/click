@@ -26,7 +26,7 @@ fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
             .collect();
         let before = KernelTermExport::machine_export_count();
         let (payload, work) = crate::instrumentation::measure_deterministic_work(|| {
-            KernelMatch::new(KernelType::Integer, scrutinee, arms).unwrap()
+            KernelMatch::fixture(KernelType::Integer, scrutinee, arms).unwrap()
         });
         assert_eq!(payload.arms.len(), size);
         assert!(payload.arguments[1..].iter().all(|child| *child == body));
@@ -49,7 +49,7 @@ fn numeric_match_observation_walks_shared_bodies_once() {
                 [body.clone(), body],
             );
         }
-        let root = KernelMatch::new(
+        let root = KernelMatch::fixture(
             KernelType::Program(format.program_type()),
             KernelTermImport::default()
                 .argument(&PureFunctionArgument::algebraic(tests::scrutinee())),
@@ -105,7 +105,7 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
             scrutinee
         };
         let make = || {
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Program(format.program_type()),
                 KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee())),
                 vec![(
@@ -158,7 +158,7 @@ fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
                     bindings: Vec::new(),
                     binding_names: Default::default(),
                 };
-                root = KernelMatch::new(ty.clone(), source.clone(), vec![(arm, root)])
+                root = KernelMatch::fixture(ty.clone(), source.clone(), vec![(arm, root)])
                     .unwrap()
                     .into_term();
             }

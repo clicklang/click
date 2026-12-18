@@ -108,17 +108,15 @@ pub(super) fn graph_root(
                 arguments: [guard, yes, no],
             } => KernelTerm::machine_if_shared(carrier, [guard.clone(), get(yes), get(no)]),
             Node::Fold(fold) => {
-                let mut fold = fold.clone();
-                fold.arguments = fold.arguments.each_ref().map(get);
+                let fold = fold
+                    .with_arguments(fold.arguments.each_ref().map(get))
+                    .expect("typed fold inputs");
                 fold.into_term().with_machine_observation_type(carrier)
             }
-            Node::Match(matched) => {
-                let mut matched = matched.clone();
-                for arm in &mut matched.arguments[1..] {
-                    *arm = get(arm);
-                }
-                matched.into_term().with_machine_observation_type(carrier)
-            }
+            Node::Match(matched) => matched
+                .observe_bodies(carrier, get)
+                .expect("typed match inputs")
+                .into_term(),
             // The conversion consumes one mathematical Integer handle. This
             // graph coordinate can keep it without expanding its observations.
             Node::IntegerToMachine {

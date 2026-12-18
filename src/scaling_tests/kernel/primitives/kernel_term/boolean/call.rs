@@ -69,7 +69,7 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
-                let next = KernelTerm::checked_call(
+                let next = KernelTerm::fixture_call(
                     KernelType::Bool,
                     "nested_bool".into(),
                     vec![root.clone(), root.clone()],

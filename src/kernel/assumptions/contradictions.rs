@@ -538,7 +538,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let scrutinee = crate::kernel::KernelTermImport::default()
             .algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             crate::kernel::KernelType::Program(format.program_type()),
             scrutinee,
             vec![(
@@ -623,7 +623,7 @@ mod tests {
     fn opposite_stored_call_facts_conflict_incrementally_and_on_rebuild() {
         use crate::kernel::{KernelTerm, KernelType, VerificationSession};
         let _session = VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "conflict_call".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "conflict_call".into(), vec![]);
         let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
         let written = crate::kernel::SharedPureApplication::intern("conflict_call".into(), vec![]);
         let second = StoredConditionTerm::from_written_call(&written);

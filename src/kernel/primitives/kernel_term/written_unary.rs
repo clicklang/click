@@ -159,17 +159,15 @@ impl KernelTermImport {
                     match node.node() {
                         KernelTermNode::If {
                             arguments: [guard, yes, no],
-                        } => KernelTerm::conditional_raw(
-                            node.ty().clone(),
-                            [guard.clone(), body(yes).clone(), body(no).clone()],
-                        ),
-                        KernelTermNode::Match(matched) => {
-                            let mut updated = matched.clone();
-                            for root in &mut updated.arguments[1..] {
-                                *root = body(root).clone();
-                            }
-                            updated.into_term()
-                        }
+                        } => KernelTerm::written_conditional([
+                            guard.clone(),
+                            body(yes).clone(),
+                            body(no).clone(),
+                        ])
+                        .expect("type-preserving conditional"),
+                        KernelTermNode::Match(matched) => matched
+                            .map_bodies(matched.result_type.clone(), |root| body(root).clone())?
+                            .into_term(),
                         _ => unreachable!("selected float branches"),
                     }
                 };
@@ -291,12 +289,9 @@ impl KernelTermImport {
                     if arguments == fold.arguments {
                         node.with_machine_observation_type(result)
                     } else {
-                        KernelFold {
-                            arguments,
-                            ..fold.clone()
-                        }
-                        .into_term()
-                        .with_machine_observation_type(result)
+                        fold.with_arguments(arguments)?
+                            .into_term()
+                            .with_machine_observation_type(result)
                     }
                 }
                 KernelTermNode::Match(matched) if matches!(matched.result_type, KernelType::Program(ty) if MachineIntegerType::from_program_type(ty).is_some()) =>
@@ -318,12 +313,11 @@ impl KernelTermImport {
                     {
                         node.with_machine_observation_type(result)
                     } else {
-                        let mut updated = matched.clone();
-                        updated.result_type = KernelType::Program(result.program_type());
-                        for body in &mut updated.arguments[1..] {
-                            *body = memo[&(body.id(), Machine(result, retained))].clone();
-                        }
-                        updated.into_term()
+                        matched
+                            .observe_bodies(result, |body| {
+                                memo[&(body.id(), Machine(result, retained))].clone()
+                            })?
+                            .into_term()
                     }
                 }
                 KernelTermNode::MachineCast {
@@ -845,14 +839,12 @@ mod tests {
             spelling.clone(),
         )
         .unwrap();
-        let branch = KernelTerm::conditional_raw(
-            lift.ty().clone(),
-            [
-                KernelTerm::boolean_literal(true),
-                lift.clone(),
-                lift.clone(),
-            ],
-        );
+        let branch = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            lift.clone(),
+            lift.clone(),
+        ])
+        .expect("type-preserving conditional");
         let round_trip =
             KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float64, branch)
                 .unwrap();

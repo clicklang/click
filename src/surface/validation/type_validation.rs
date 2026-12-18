@@ -3012,10 +3012,7 @@ pub(super) fn is_untyped_integer_literal_expression(expression: &SyntaxTerm) -> 
 }
 
 fn sequence_element_type_supported(interface_type: InterfaceType) -> bool {
-    !matches!(
-        interface_type,
-        InterfaceType::Void | InterfaceType::FunctionPointer(_)
-    ) && !interface_type.is_non_pointer_array()
+    crate::kernel::SequenceType::of(interface_type.to_kernel_type()).is_some()
 }
 
 fn validate_resource_subject_expression_types(
@@ -4176,9 +4173,7 @@ pub(in crate::surface) fn infer_program_expression_type(
         } => match infer_program_expression_type(value, variables)? {
             InterfaceType::Parameter(enum_type) => enum_type
                 .algebraic_type()
-                .variants()
-                .iter()
-                .find(|declared| &declared.name == variant)
+                .variant(variant)
                 .and_then(|declared| declared.fields.get(*index))
                 .and_then(|field| match field {
                     crate::kernel::AlgebraicValueType::Program(interface_type) => Some(

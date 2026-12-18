@@ -950,7 +950,7 @@ mod tests {
                     arity as usize
                 ]);
             let make_match = |variable| {
-                KernelMatch::new(
+                KernelMatch::fixture(
                     KernelType::Program(ProgramType::Int32),
                     KernelTerm::variable(
                         KernelType::Algebraic(schema.algebraic_type.clone()),
@@ -1012,7 +1012,7 @@ mod tests {
                 )
             };
             let make = |scrutinee, arms| {
-                KernelMatch::new(
+                KernelMatch::fixture(
                     KernelType::Program(ProgramType::Int32),
                     KernelTermImport::for_exact_field_inputs().algebraic(scrutinee),
                     arms,

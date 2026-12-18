@@ -101,7 +101,7 @@ fn slice_construction_and_length_keep_the_written_match_count() {
     for program_type in [ProgramType::UInt64, ProgramType::Int64] {
         let ty = KernelType::Program(program_type);
         let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             ty.clone(),
             scrutinee,
             vec![(

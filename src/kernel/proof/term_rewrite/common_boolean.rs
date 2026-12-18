@@ -184,14 +184,14 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 Ok(KernelTermImport::default().stored_condition(&result))
             },
             |original, children| match original.node() {
-                KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
-                    KernelType::Bool,
-                    name.clone(),
-                    children
-                        .into_iter()
-                        .map(folded_boolean_call_operand)
-                        .collect(),
-                )),
+                KernelTermNode::Call { .. } => original
+                    .with_call_arguments(
+                        children
+                            .into_iter()
+                            .map(folded_boolean_call_operand)
+                            .collect(),
+                    )
+                    .ok_or(()),
                 KernelTermNode::BoolEqual { .. } => Ok(
                     if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
                         KernelTerm::boolean_literal(true)

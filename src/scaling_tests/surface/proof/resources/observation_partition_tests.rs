@@ -165,7 +165,7 @@ fn stored_conditions_and_counts_check_current_dependency_without_export() {
             crate::kernel::current_memory_loads_in_count(&raw_count, state.memory()).unwrap(),
             vec![(pointer.clone(), LoadKind::Bits64.byte_width())]
         );
-        let opaque = StoredConditionTerm::from_root(KernelTerm::checked_call(
+        let opaque = StoredConditionTerm::from_root(KernelTerm::fixture_call(
             KernelType::Bool,
             "opaque_test".into(),
             vec![],

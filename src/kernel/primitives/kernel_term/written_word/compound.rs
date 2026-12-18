@@ -24,7 +24,7 @@ impl WrittenWordSlot {
         {
             let ty = body.ty().clone();
             let arm = KernelMatchArm::import(&mut import, variant, &fields, body, &names);
-            body = KernelMatch::new(ty, import.algebraic(&scrutinee), vec![arm])
+            body = KernelMatch::fixture(ty, import.algebraic(&scrutinee), vec![arm])
                 .expect("machine match")
                 .into_term();
         }
@@ -141,7 +141,7 @@ mod tests {
     fn constant_selection_reads_only_the_chosen_branch_and_immediate_literal() {
         use KernelMachineLiteral as Literal;
         use MachineCastSpelling as Cast;
-        use MachineIntegerType::{Int32, UInt64};
+        use MachineIntegerType::Int32;
 
         let _session = crate::kernel::VerificationSession::enter();
         let exports = KernelTermExport::machine_export_count();
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(low, u32::MAX);
         let literal = int32_literal(low);
         let choice = |guard: StoredConditionTerm, yes: KernelTerm, no: KernelTerm| {
-            KernelTerm::machine_if_shared(UInt64, [guard.kernel_operand(), yes, no])
+            KernelTerm::written_conditional([guard.kernel_operand(), yes, no]).unwrap()
         };
         for (encoding, expected) in [
             (Cast::Int64From32, Literal::Int64(-1)),
@@ -181,13 +181,10 @@ mod tests {
             );
             let selected = choice(StoredConditionTerm::constant(false), unselected, extended);
             assert_eq!(read(selected), Some(expected));
-            let inner = KernelTerm::machine_if_shared(
+            let inner = KernelTerm::fixture_written_choice(
                 source,
-                [
-                    StoredConditionTerm::constant(true).kernel_operand(),
-                    literal.clone(),
-                    literal.clone(),
-                ],
+                StoredConditionTerm::constant(true),
+                [literal.clone(), literal.clone()],
             );
             assert!(read(cast(inner)).is_none());
             assert!(read(cast(raw.clone())).is_none());
@@ -215,7 +212,7 @@ mod tests {
         let scrutinee = KernelMatch::test_scrutinee(vec![]);
         let mut import = KernelTermImport::for_exact_field_inputs();
         let arm = KernelMatchArm::import(&mut import, "Arm", &[], value, &BindingNames::default());
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(source),
             import.algebraic(&scrutinee),
             vec![arm],
@@ -231,10 +228,8 @@ mod tests {
         let opaque = WrittenWordSlot::rewritten_argument(cast.clone())
             .unwrap()
             .numeric_operand(source);
-        let word = KernelTerm::conditional_raw(
-            KernelType::Program(source),
-            [guard.kernel_operand(), matched, opaque],
-        );
+        let word = KernelTerm::written_conditional([guard.kernel_operand(), matched, opaque])
+            .expect("type-preserving conditional");
         let call = KernelTerm::written_word_call(
             Int32,
             "c_float32_to_int32".into(),
@@ -426,7 +421,7 @@ mod tests {
             item,
             body,
         );
-        let matched = KernelMatch::new(
+        let matched = KernelMatch::fixture(
             KernelType::Program(ProgramType::Int32),
             KernelTermImport::for_exact_field_inputs().algebraic(&scrutinee),
             vec![(declaration, fold)],

@@ -381,8 +381,8 @@ impl KernelTerm {
 
     /// Build a word conditional from a Boolean guard and two branch roots.
     pub fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
-        debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
-        Self::conditional_raw(KernelType::Program(format.program_type()), arguments)
+        assert_eq!(arguments[1].ty().machine_integer_type(), Some(format));
+        Self::written_conditional(arguments).expect("machine conditional operands")
     }
     /// Certificate source matching reads typed machine arguments directly.
     /// Other argument domains retain the written compatibility policy.
@@ -589,12 +589,10 @@ impl KernelTerm {
                         pending.extend(matched.arguments[1..].iter().map(|arm| (arm, false)));
                         continue;
                     }
-                    let mut matched = matched.clone();
-                    matched.result_type = KernelType::Program(format.program_type());
-                    for body in &mut matched.arguments[1..] {
-                        *body = cache[&(body.id(), format)].clone();
-                    }
-                    matched.into_term()
+                    matched
+                        .observe_bodies(format, |body| cache[&(body.id(), format)].clone())
+                        .expect("match observation format")
+                        .into_term()
                 } else {
                     term.reread_at(format)
                 };

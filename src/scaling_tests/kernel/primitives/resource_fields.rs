@@ -49,12 +49,8 @@ fn logical_field_handoffs_keep_integer_dags_and_algebraic_children_shared() {
             .unwrap();
         }
         let ty = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]).algebraic_type;
-        let algebraic = KernelConstructor {
-            algebraic_type: ty.clone(),
-            variant: "Arm".into(),
-            fields: vec![integer.clone()],
-        }
-        .into_term();
+        let algebraic =
+            KernelConstructor::fixture(ty.clone(), "Arm".into(), vec![integer.clone()]).into_term();
         let schema = ResourceFieldSchema::new(vec![
             ("count".into(), ResourceFieldType::Integer),
             ("model".into(), ResourceFieldType::Algebraic(ty)),

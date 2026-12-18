@@ -446,14 +446,14 @@ mod tests {
                 AlgebraicValueType::Program(ProgramType::UInt128),
             ]);
             let field = |ty, variable| KernelTerm::variable(KernelType::Program(ty), variable);
-            let scrutinee = KernelConstructor {
-                algebraic_type: schema.algebraic_type,
-                variant: "Arm".into(),
-                fields: vec![
+            let scrutinee = KernelConstructor::fixture(
+                schema.algebraic_type,
+                "Arm".into(),
+                vec![
                     field(ProgramType::Int128, payload),
                     field(ProgramType::UInt128, Variable(1_006_617)),
                 ],
-            }
+            )
             .into_term();
             KernelMatch::test_arm(
                 scrutinee,

@@ -277,24 +277,12 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             }
             let normalized = match term.node() {
                 KernelTermNode::Match(matched) => {
-                    let mut matched = matched.clone();
-                    matched.arguments = matched.arguments.iter().map(&get).collect();
-                    for arm in &mut matched.arms {
-                        arm.bindings = arm.bindings.iter().map(&get).collect();
-                        arm.binding_names = BindingNames::default();
-                    }
-                    let root = matched.into_term();
+                    let root = matched.observation_identity(get).into_term();
                     if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) {
                         root.with_machine_observation_type(format)
                     } else { root }
                 }
-                KernelTermNode::Fold(fold) => KernelFold {
-                    index: fold.index,
-                    accumulator: fold.accumulator,
-                    item: fold.item,
-                    arguments: fold.arguments.each_ref().map(&get),
-                    names: fold.names.clone(),
-                }
+                KernelTermNode::Fold(fold) => fold.with_arguments(fold.arguments.each_ref().map(&get)).expect("typed fold observation")
                 .into_term()
                 .with_machine_observation_type(format),
                 KernelTermNode::ApplicationCount(count) => {
@@ -317,7 +305,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 | KernelTermNode::ArrayReference { .. } => {
                     KernelTerm::observe_pointer_argument(&term)
                 }
-                KernelTermNode::If { arguments } => KernelTerm::conditional_raw(term.ty().clone(), arguments.each_ref().map(&get)),
+                KernelTermNode::If { arguments } => KernelTerm::written_conditional(arguments.each_ref().map(&get)).expect("type-preserving conditional"),
                 KernelTermNode::AlgebraicCall(call) => {
                     let mut call = call.clone();
                     call.arguments = call.arguments.iter().map(&get).collect();
@@ -330,10 +318,8 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     call.into_term()
                 }
                 KernelTermNode::Constructor(constructor) => {
-                    let mut constructor = constructor.clone();
-                    constructor.fields =
-                        constructor.fields.iter().map(&get).collect();
-                    constructor.into_term()
+                    constructor.with_fields(constructor.fields.iter().map(&get).collect())
+                        .expect("typed constructor observation").into_term()
                 }
                 KernelTermNode::BoolCast {
                     destination,

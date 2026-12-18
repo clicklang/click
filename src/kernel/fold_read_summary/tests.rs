@@ -194,12 +194,15 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 name("hi"),
                 zero(),
                 SpecIntegerExpression::PureFunctionApplication {
-                    name: "helper".into(),
-                    arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                        point: Some(SpecPoint::Current),
-                        pointer: name("v"),
-                        element_type: ProgramType::Int32,
-                    }],
+                    call: crate::kernel::SpecPureCall::fixture(
+                        "helper".into(),
+                        crate::kernel::KernelType::Integer,
+                        vec![SpecPureFunctionArgument::ArrayRef {
+                            point: Some(SpecPoint::Current),
+                            pointer: name("v"),
+                            element_type: ProgramType::Int32,
+                        }],
+                    ),
                 },
             ),
             FoldReadDecline::UnsupportedConstruct("a function call".into()),
@@ -211,8 +214,11 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 name("hi"),
                 zero(),
                 SpecIntegerExpression::PureFunctionApplication {
-                    name: "unmarked".into(),
-                    arguments: vec![],
+                    call: crate::kernel::SpecPureCall::fixture(
+                        "unmarked".into(),
+                        crate::kernel::KernelType::Integer,
+                        vec![],
+                    ),
                 },
             ),
             FoldReadDecline::UnsupportedConstruct("a function call".into()),

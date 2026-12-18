@@ -3339,7 +3339,7 @@ mod tests {
                 roots::int32_variable(body),
                 &Default::default(),
             );
-            let matched = KernelMatch::new(
+            let matched = KernelMatch::fixture(
                 KernelType::Program(ProgramType::Int32),
                 scrutinee.clone(),
                 vec![arm],

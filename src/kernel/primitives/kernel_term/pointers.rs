@@ -1196,12 +1196,15 @@ impl KernelTermImport {
         retained: Vec<Option<KernelTerm>>,
         value: SharedPointer,
     ) -> KernelTerm {
-        let arguments = application
-            .arguments()
-            .iter()
-            .zip(retained)
+        assert_eq!(
+            application.arity(),
+            retained.len(),
+            "one producer slot per argument"
+        );
+        let arguments = retained
+            .into_iter()
             .enumerate()
-            .map(|(index, (_, retained))| {
+            .map(|(index, retained)| {
                 retained.unwrap_or_else(|| {
                     if let Some(root) = application.common_argument(index) {
                         root
@@ -1211,7 +1214,7 @@ impl KernelTermImport {
                 })
             })
             .collect();
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::logical_call(
             KernelType::Program(value.node().program_type),
             application.name().into(),
             arguments,

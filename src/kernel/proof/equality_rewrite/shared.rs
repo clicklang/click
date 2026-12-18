@@ -606,14 +606,9 @@ pub(in crate::kernel) fn transport_node(
             KernelTermNode::MachineWordCall { name, .. } => {
                 KernelTerm::machine_word_call(format(node), name.clone(), children.to_vec())
             }
-            KernelTermNode::Fold(fold) => crate::kernel::KernelFold {
-                index: fold.index,
-                accumulator: fold.accumulator,
-                item: fold.item,
-                arguments: <&[KernelTerm; 4]>::try_from(children).ok()?.clone(),
-                names: fold.names.clone(),
-            }
-            .into_term(),
+            KernelTermNode::Fold(fold) => fold
+                .with_arguments(<&[KernelTerm; 4]>::try_from(children).ok()?.clone())?
+                .into_term(),
             KernelTermNode::If { arguments } => {
                 let [left, right] = children else { return None };
                 KernelTerm::machine_if_shared(

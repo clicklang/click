@@ -1234,10 +1234,14 @@ mod tests {
         let Proposition::Equal(Term::Algebraic(new), Term::Algebraic(old)) = result else {
             unreachable!()
         };
-        let new = new.old_form().clone();
-        let mut old = old.old_form().clone();
-        old.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
-        *result = Proposition::condition_is(StoredConditionTerm::algebraic_equal(&new, &old), true);
+        // Corrupt the recorded annotation directly. Ordinary equality
+        // formation refuses the mixed domains before preservation runs.
+        let mut wrong = old.old_form().clone();
+        wrong.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
+        *old = wrong.into();
+        assert!(
+            KernelTerm::try_algebraic_equal([new.kernel_operand(), old.kernel_operand()]).is_err()
+        );
         assert!(
             preservation.apply(|_| true).is_err(),
             "abstract types must agree"

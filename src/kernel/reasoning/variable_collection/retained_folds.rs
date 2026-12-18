@@ -1305,7 +1305,7 @@ mod tests {
             )],
         );
         let common =
-            KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
+            KernelTerm::fixture_call(KernelType::Bool, application.name().into(), vec![argument]);
         let written = &application.arguments()[0];
         let checked_variables = |view| {
             let mut capture = BTreeSet::new();
@@ -1719,11 +1719,13 @@ mod tests {
         let KernelTermNode::If { arguments } = common.arguments[3].node() else {
             panic!("expected raw conditional")
         };
-        common.arguments[3] = KernelTerm::integer_if_raw([
+        let mut children = common.arguments.clone();
+        children[3] = KernelTerm::integer_if_raw([
             StoredConditionTerm::from_written_call(&guard).kernel_operand(),
             arguments[1].clone(),
             arguments[2].clone(),
         ]);
+        common = common.with_arguments(children).unwrap();
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {

@@ -3,12 +3,9 @@
 use super::*;
 
 impl KernelTerm {
-    pub(crate) fn algebraic_if_raw(ty: AlgebraicType, arguments: [Self; 3]) -> Self {
-        Self::conditional_raw(KernelType::Algebraic(ty), arguments)
-    }
-
     pub(crate) fn algebraic_if(arguments: [Self; 3]) -> Self {
-        Self::conditional(arguments[1].ty().clone(), arguments, false)
+        assert!(matches!(arguments[1].ty(), KernelType::Algebraic(_)));
+        Self::conditional(arguments).expect("algebraic conditional operands")
     }
 }
 
@@ -42,7 +39,7 @@ mod tests {
         let branches = [call.clone(), a.clone(), b];
         assert_eq!(
             KernelTerm::algebraic_if(branches.clone()),
-            KernelTerm::algebraic_if_raw(left.algebraic_type.clone(), branches)
+            KernelTerm::written_conditional(branches).expect("typed algebraic arms")
         );
         assert_eq!(
             KernelTerm::algebraic_if([call.clone(), a.clone(), a.clone()]),

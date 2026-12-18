@@ -69,11 +69,11 @@ pub(super) fn substitute(
                     _ => None,
                 },
                 |term| Ok::<_, ()>(term.clone()),
-                |term, children| {
-                    Ok(KernelTerm::conditional_raw(
-                        term.ty().clone(),
+                |_, children| {
+                    KernelTerm::written_conditional(
                         children.try_into().expect("three conditional children"),
-                    ))
+                    )
+                    .map_err(|_| ())
                 },
             )
             .ok()?;

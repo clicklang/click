@@ -1861,7 +1861,7 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32Pointer),
                 "local_source".into(),
                 vec![],

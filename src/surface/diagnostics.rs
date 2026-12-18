@@ -10509,14 +10509,12 @@ mod float_diagnostic_tests {
             crate::kernel::test_terms::int32_literal(7),
         )
         .unwrap();
-        let selection = KernelTerm::conditional_raw(
-            KernelType::Program(format.program_type()),
-            [
-                KernelTerm::boolean_literal(true),
-                from_int.clone(),
-                float_literal(format, MachineIntegerType::UInt32, 17),
-            ],
-        );
+        let selection = KernelTerm::written_conditional([
+            KernelTerm::boolean_literal(true),
+            from_int.clone(),
+            float_literal(format, MachineIntegerType::UInt32, 17),
+        ])
+        .expect("type-preserving conditional");
         let wide = KernelTerm::float_convert(
             KernelFloatType::Float64,
             format.program_type(),

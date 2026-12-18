@@ -7754,11 +7754,7 @@ fn raise_kernel_term_dispatch(
         }
         Node::Constructor(_) if let Some(field) = raise_held_algebraic_field(term, state) => field,
         Node::Constructor(constructor) => {
-            let schema = constructor
-                .algebraic_type
-                .variants()
-                .iter()
-                .find(|variant| variant.name == constructor.variant);
+            let schema = constructor.algebraic_type.variant(&constructor.variant);
             SyntaxTerm::AlgebraicConstructor {
                 algebraic_type: surface_algebraic_type(&constructor.algebraic_type),
                 variant: constructor.variant.clone(),
@@ -12306,7 +12302,7 @@ fn synthesize_surface_sequence(
     bound: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("sequence")?;
-    Some(match value.node.as_ref() {
+    Some(match value.node().as_ref() {
         crate::kernel::SequenceTermNode::Literal(values) => SyntaxTerm::SequenceLiteral(
             (0..values.len())
                 .map(|index| match values.retained_element(index) {

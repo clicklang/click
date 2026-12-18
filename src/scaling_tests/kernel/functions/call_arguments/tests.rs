@@ -93,7 +93,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "returned".into(),
                     vec![argument],

@@ -11,8 +11,8 @@ pub use super::types::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
     CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
     FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
-    Pointee, PointerArrayElement, ProgramType, ScalarPointee, SliceElement, Sort, TypeApplication,
-    TypeParameterName,
+    Pointee, PointerArrayElement, ProgramType, PureFunctionSignature, ScalarPointee, SequenceType,
+    SliceElement, Sort, SpecPureCall, TypeApplication, TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -421,7 +421,7 @@ pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
 mod sequence_values;
-pub use sequence_values::{SequenceValues, SequenceValuesIter};
+pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
     ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
@@ -3729,9 +3729,7 @@ pub enum SpecExpression {
         body: Box<SpecExpression>,
     },
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
-        result_type: ProgramType,
+        call: SpecPureCall,
         pointer_result: Option<Arc<PurePointerResult>>,
         /// The class of the object a pointer result designates, from the
         /// function's declared return type (`design/effective-types.md`).
@@ -3946,8 +3944,7 @@ pub enum SpecIntegerExpression {
     /// are evaluated for facts and definedness, while the call remains a
     /// symbolic application until an explicit unfold step.
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
+        call: SpecPureCall,
     },
     AlgebraicMatch {
         scrutinee: Box<SpecAlgebraicExpression>,
@@ -4016,8 +4013,7 @@ pub enum SpecAlgebraicExpressionNode {
         arms: Vec<SpecAlgebraicResultMatchArm>,
     },
     PureFunctionApplication {
-        name: String,
-        arguments: Vec<SpecPureFunctionArgument>,
+        call: SpecPureCall,
     },
     If {
         condition: Box<SpecProposition>,
@@ -4783,11 +4779,7 @@ impl AlgebraicTerm {
         let AlgebraicTermNode::Constructor { variant, fields } = &self.node else {
             return None;
         };
-        let schema = self
-            .algebraic_type
-            .variants()
-            .iter()
-            .find(|schema| schema.name == *variant)?;
+        let schema = self.algebraic_type.variant(variant)?;
         (schema.fields.len() == fields.len()
             && schema.fields.iter().zip(fields).all(|(expected, field)| {
                 field.is_well_formed_for(expected, &self.algebraic_type.schemas)
@@ -5246,46 +5238,6 @@ pub enum SpecProposition {
     /// operand's own domain is an ordinary obligation of the term, not part
     /// of the claim (`kernel::spec::operation_defined`).
     OperationDefined(SpecExpression),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct SequenceTerm {
-    pub element_type: Option<ProgramType>,
-    pub node: std::sync::Arc<SequenceTermNode>,
-}
-
-impl SequenceTerm {
-    pub(crate) fn map_program_values(
-        &self,
-        map: &mut impl FnMut(&ExecutionValue) -> ExecutionValue,
-    ) -> Self {
-        let node = match self.node.as_ref() {
-            SequenceTermNode::Literal(values) => {
-                SequenceTermNode::Literal(SequenceValues::from_values((0..values.len()).map(
-                    |index| match values.retained_value_ref(index) {
-                        Some(value) => map(value),
-                        None => map(&ExecutionValue::Native(
-                            values.get(index).expect("sequence element").clone(),
-                        )),
-                    },
-                )))
-            }
-            SequenceTermNode::Concat(left, right) => SequenceTermNode::Concat(
-                left.map_program_values(map),
-                right.map_program_values(map),
-            ),
-        };
-        Self {
-            element_type: self.element_type,
-            node: std::sync::Arc::new(node),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum SequenceTermNode {
-    Literal(SequenceValues),
-    Concat(SequenceTerm, SequenceTerm),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -8286,6 +8238,11 @@ pub enum ExecutionLimit {
     /// phase binds it.
     LoopIterationsUnbound,
     UnsupportedPureFunctionResult(ProgramType),
+    PureFunctionArity {
+        expected: usize,
+        actual: usize,
+    },
+    PureFunctionArgumentType(usize),
     /// Stage 5 (`design/machine-integers.md`, decision D2): a `Bool`
     /// compared with an integer. `Bool` has no integer value.
     BoolComparedWithInteger,
@@ -8399,6 +8356,10 @@ impl ExecutionLimit {
             Self::Paths => "no single evaluation path".to_string(),
             Self::LoopIterationsUnbound => {
                 "`iterations` outside a loop phase that binds its pass count".to_string()
+            }
+            Self::PureFunctionArity {expected,actual} => format!("pure function expects {expected} arguments, got {actual}"),
+            Self::PureFunctionArgumentType(position) => {
+                format!("pure function argument {position} has the wrong type")
             }
             Self::UnsupportedPureFunctionResult(result_type) => {
                 format!("unsupported pure-function result type {result_type:?}")
@@ -15506,6 +15467,23 @@ pub enum Term {
 }
 
 impl Term {
+    /// A proof can mention values and also non-value arguments. A raw
+    /// word has no selected signedness. A read point, an offset and an
+    /// execution state each keep their own proof role.
+    pub fn value_type(&self) -> Option<KernelType> {
+        Some(match self {
+            Self::Condition(_) => KernelType::Bool,
+            Self::Integer(_) => KernelType::Integer,
+            Self::ProgramValue(v) => KernelType::Program(v.program_type()),
+            Self::Algebraic(v) => KernelType::Algebraic(v.algebraic_type().clone()),
+            Self::Sequence(v) => KernelType::Sequence(v.ty()),
+            Self::Bitvector32(_)
+            | Self::ArrayReadPoint(_)
+            | Self::PointerOffset(_)
+            | Self::ExecutionState(_) => return None,
+        })
+    }
+
     #[cfg(test)]
     /// Consume an owned payload without cloning its native expression prefix.
     pub(crate) fn into_program_value_native(self) -> Option<ProgramValue> {

@@ -375,8 +375,11 @@ fn algebraic_lowering_retains_program_envelopes_and_handoff_roots() {
         let expected = AlgebraicValue::Program(ProgramValue::Parameter(Box::new(native.clone())));
         let exports = KernelTermExport::algebraic_export_count();
         let field = AlgebraicFieldResult::from_program(SpecValue::Shared(root.clone()));
-        assert!(field.has_type(&AlgebraicValueType::Program(program_type)));
-        assert!(!field.has_type(&native.algebraic_type.value_type()));
+        assert_eq!(field.root().ty(), &KernelType::Program(program_type));
+        assert_ne!(
+            field.root().ty(),
+            &KernelType::Algebraic(native.algebraic_type.clone())
+        );
         let envelope = field.clone().into_kernel();
         assert!(
             matches!(envelope.node(), KernelTermNode::ProgramParameter { operand } if operand == &root)
@@ -832,9 +835,12 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     ];
     for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
         let expression = SpecExpression::PureFunctionApplication {
-            name: "mixed_roots".into(),
-            arguments: arguments.clone(),
-            result_type,
+            call: crate::kernel::SpecPureCall::fixture_with_local(
+                "mixed_roots".into(),
+                crate::kernel::KernelType::Program(result_type),
+                arguments.clone(),
+                ProgramType::UInt32,
+            ),
             pointer_result: None,
             result_object_class: None,
         };
@@ -962,9 +968,12 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();
     let call = |name: &str, arguments| SpecExpression::PureFunctionApplication {
-        name: name.into(),
-        arguments,
-        result_type: ProgramType::Bool,
+        call: crate::kernel::SpecPureCall::fixture_with_local(
+            name.into(),
+            crate::kernel::KernelType::Program(ProgramType::Bool),
+            arguments,
+            ProgramType::UInt32,
+        ),
         pointer_result: None,
         result_object_class: None,
     };

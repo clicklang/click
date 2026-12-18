@@ -473,9 +473,7 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
 }
 
 fn sequence_terms_equal_by_elements(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    if let (Some(left_type), Some(right_type)) = (left.element_type, right.element_type)
-        && left_type != right_type
-    {
+    if left.ty().common(right.ty()).is_none() {
         return false;
     }
     let mut left = crate::kernel::spec::sequence_elements(left);
@@ -490,9 +488,7 @@ fn sequence_terms_equal_by_elements(left: &SequenceTerm, right: &SequenceTerm) -
 }
 
 fn sequence_terms_definitely_distinct(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    if let (Some(left_type), Some(right_type)) = (left.element_type, right.element_type)
-        && left_type != right_type
-    {
+    if left.ty().common(right.ty()).is_none() {
         return true;
     }
     let mut left = crate::kernel::spec::sequence_elements(left);
@@ -2640,19 +2636,17 @@ mod sequence_equality_tests {
     use super::*;
 
     fn singleton(value: u32) -> SequenceTerm {
-        SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(SequenceTermNode::Literal(
-                vec![crate::kernel::api::int32(value)].into(),
-            )),
-        }
+        SequenceTerm::fixture(
+            Some(ProgramType::Int32),
+            SequenceTermNode::Literal(vec![crate::kernel::api::int32(value)].into()),
+        )
     }
 
     fn concatenate(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-        SequenceTerm {
-            element_type: Some(ProgramType::Int32),
-            node: std::sync::Arc::new(SequenceTermNode::Concat(left, right)),
-        }
+        SequenceTerm::fixture(
+            Some(ProgramType::Int32),
+            SequenceTermNode::Concat(left, right),
+        )
     }
 
     #[test]

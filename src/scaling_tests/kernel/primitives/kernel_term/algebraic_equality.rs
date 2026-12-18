@@ -33,12 +33,8 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
         });
         for _ in 0..size {
             roots = roots.map(|root| {
-                KernelConstructor {
-                    algebraic_type: ty.clone(),
-                    variant: "Branch".into(),
-                    fields: vec![root.clone(), root],
-                }
-                .into_term()
+                KernelConstructor::fixture(ty.clone(), "Branch".into(), vec![root.clone(), root])
+                    .into_term()
             });
         }
         assert_ne!(roots[0], roots[1]);

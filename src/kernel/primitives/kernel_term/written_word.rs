@@ -1174,10 +1174,12 @@ mod tests {
             let literal = format.written_literal(carrier, 0x8000_0001);
             let conversion =
                 KernelTerm::float_convert(format, ProgramType::Int32, integer.clone()).unwrap();
-            let choice = KernelTerm::conditional_raw(
-                literal.ty().clone(),
-                [guard.clone(), literal.clone(), conversion.clone()],
-            );
+            let choice = KernelTerm::written_conditional([
+                guard.clone(),
+                literal.clone(),
+                conversion.clone(),
+            ])
+            .expect("type-preserving conditional");
             let called =
                 KernelTerm::float_call(format, "float_input".into(), vec![(choice.clone(), None)]);
             let inputs = [&literal, &conversion, &choice, &called];

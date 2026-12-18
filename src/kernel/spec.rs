@@ -315,7 +315,7 @@ impl<'a> SpecEvaluation<'a> {
     ) -> ExecutionResult<T> {
         if variables.len() != fields.len()
             || variables.iter().zip(fields).any(|(variable, field)| {
-                variable.is_some() && !field.has_type(&AlgebraicValueType::Integer)
+                variable.is_some() && field.root().ty() != &KernelType::Integer
             })
         {
             return Err(ExecutionLimit::Paths);
@@ -703,8 +703,8 @@ pub fn algebraic_argument_evaluation_guards(
                 | SpecAlgebraicExpressionNode::Binding(_)
                 | SpecAlgebraicExpressionNode::ResourceField(_) => return Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => return Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     return Visit::Descend;
                 }
@@ -1968,11 +1968,10 @@ fn evaluate_spec_integer_expression_paths_in(
                 obligations: Vec::new(),
             }])
         }
-        SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+        SpecIntegerExpression::PureFunctionApplication { call } => {
             evaluate_spec_integer_pure_function_application_paths_in(
                 scope,
-                name,
-                arguments,
+                call,
                 assumptions,
                 budget,
             )
@@ -2577,7 +2576,7 @@ fn integer_carrier_in_algebraic(value: &AlgebraicTerm, _variable: Variable) -> b
 }
 
 fn sequence_contains_integer_variable(sequence: &SequenceTerm, variable: Variable) -> bool {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => values
             .iter()
             .any(|value| integer_carrier_in_program_value(value, variable)),
@@ -2884,42 +2883,24 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let selected = scrutinee
+        .algebraic_type
+        .match_variants(
+            arms,
+            |arm| &arm.variant,
+            |arm, schema| spec_integer_match_arm_is_well_formed(schema, arm),
+        )
+        .ok_or(ExecutionLimit::Paths)?;
     let scrutinee_paths =
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?;
     let mut result = Vec::new();
     for scrutinee_path in scrutinee_paths {
         let mut facts = scrutinee_path.facts;
         let mut obligations = scrutinee_path.obligations;
-        if arms.len() != scrutinee_path.value.algebraic_type().variants().len()
-            || scrutinee_path
-                .value
-                .algebraic_type()
-                .variants()
-                .iter()
-                .any(|schema| arms.iter().filter(|arm| arm.variant == schema.name).count() != 1)
-            || arms.iter().any(|arm| {
-                scrutinee_path
-                    .value
-                    .algebraic_type()
-                    .variants()
-                    .iter()
-                    .find(|schema| schema.name == arm.variant)
-                    .is_none_or(|schema| !spec_integer_match_arm_is_well_formed(schema, arm))
-            })
-        {
-            return Err(ExecutionLimit::Paths);
-        }
         let mut lowered_arms = Vec::with_capacity(arms.len());
         let binder_level = budget.match_binder_level();
-        for arm in arms {
+        for &(arm, schema) in &selected {
             budget.restore_match_binder_level(binder_level);
-            let schema = scrutinee_path
-                .value
-                .algebraic_type()
-                .variants()
-                .iter()
-                .find(|schema| schema.name == arm.variant)
-                .ok_or(ExecutionLimit::Paths)?;
             let bindings = symbolic_algebraic_match_binders_in(
                 scrutinee_path.value.algebraic_type(),
                 schema,
@@ -2989,12 +2970,9 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
         budget.restore_match_binder_level(binder_level);
         // A constructor scrutinee keeps the match as written; checking
         // selects its arm.
-        let matched = KernelMatch::new(
-            KernelType::Integer,
-            scrutinee_path.value.clone().into_kernel(),
-            lowered_arms,
-        )
-        .map_err(|_| ExecutionLimit::Paths)?;
+        let matched =
+            KernelMatch::from_selected_arms(scrutinee_path.value.into_kernel(), lowered_arms)
+                .map_err(|_| ExecutionLimit::Paths)?;
         let value = IntegerResult::from_kernel(matched.into_term());
         result.push(SpecIntegerPath {
             value,
@@ -3278,14 +3256,11 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
     budget.consume_expression_step()?;
     // Keep recursive pure calls outside the larger constructor/match evaluator's
     // stack frame. The same expression step and path rules apply to both routes.
-    if let SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } =
-        &expression.node
-    {
+    if let SpecAlgebraicExpressionNode::PureFunctionApplication { call } = &expression.node {
         evaluate_spec_algebraic_call_in(
             scope,
             &expression.algebraic_type,
-            name,
-            arguments,
+            call,
             assumptions,
             budget,
         )
@@ -3297,13 +3272,16 @@ fn evaluate_spec_algebraic_at_state_with_bindings_in(
 fn evaluate_spec_algebraic_call_in(
     scope: SpecScope<'_>,
     algebraic_type: &AlgebraicType,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecAlgebraicPath>> {
+    let name = call.name();
+    if !matches!(call.function().result(), KernelType::Algebraic(ty) if ty == algebraic_type) {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -3325,6 +3303,12 @@ fn evaluate_spec_algebraic_call_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -3529,9 +3513,12 @@ fn evaluate_spec_algebraic_non_call_in(
             false,
         ),
         SpecAlgebraicExpressionNode::Match { scrutinee, arms } => {
-            if !spec_algebraic_result_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_algebraic_match_arms(
+                &scrutinee.algebraic_type,
+                &expression.algebraic_type,
+                arms,
+            )
+            .ok_or(ExecutionLimit::Paths)?;
             let mut result = Vec::new();
             let mut pure_match = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -3556,17 +3543,8 @@ fn evaluate_spec_algebraic_non_call_in(
                     let facts = scrutinee_path.facts.clone();
                     let obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants()
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let bindings = symbolic_algebraic_match_binders_in(
                             scrutinee_path.value.algebraic_type(),
                             schema,
@@ -3621,12 +3599,11 @@ fn evaluate_spec_algebraic_non_call_in(
                     budget.restore_match_binder_level(binder_level);
                     result.push(SpecAlgebraicPath {
                         value: AlgebraicResult::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(expression.algebraic_type.clone()),
+                            KernelMatch::from_selected_arms(
                                 scrutinee_path.value.into_kernel(),
                                 lowered_arms,
                             )
-                            .expect("algebraic match producer")
+                            .map_err(|_| ExecutionLimit::Paths)?
                             .into_term(),
                         ),
                         facts,
@@ -3696,80 +3673,78 @@ fn evaluate_spec_algebraic_non_call_in(
             Ok(result)
         }
         SpecAlgebraicExpressionNode::Constructor { variant, fields } => {
-            let Some(schema) = expression
-                .algebraic_type
-                .variants()
-                .iter()
-                .find(|schema| schema.name == *variant)
-            else {
-                return Err(ExecutionLimit::Paths);
-            };
-            if schema.fields.len() != fields.len() {
-                return Err(ExecutionLimit::Paths);
-            }
-            let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-            for (field, expected) in fields.iter().zip(&schema.fields) {
+            let constructor = crate::kernel::KernelConstructor::select(
+                &expression.algebraic_type,
+                variant,
+                fields.len(),
+            )
+            .ok_or(ExecutionLimit::Paths)?;
+            let mut paths = vec![(constructor, ExecutionFacts::new(), Vec::new())];
+            for field in fields {
                 let mut next = Vec::new();
                 for (values, facts, obligations) in paths {
                     let path_assumptions =
                         assumptions_with_path_context(assumptions, &facts, &obligations);
-                    for mut field_path in evaluate_spec_algebraic_value_at_state_in(
+                    let mut choices = evaluate_spec_algebraic_value_at_state_in(
                         scope,
                         field,
                         &path_assumptions,
                         budget,
-                    )? {
-                        if !field_path.value.has_type(expected) {
-                            // The same original-class check governs model
-                            // fields and calls. It also handles known null
-                            // aliases and a declared object's block class.
-                            let (AlgebraicValueType::ObjectPointer(ty, class), Some(mut value)) =
-                                (expected, field_path.value.program_compat())
-                            else {
-                                continue;
-                            };
-                            if value.program_type() != *ty {
-                                continue;
-                            }
-                            let context = assumptions_with_path_context(
-                                &path_assumptions,
-                                &field_path.facts,
-                                &field_path.obligations,
-                            );
-                            if !refine_object_pointer_argument(
-                                &mut value,
-                                class,
-                                scope.state.memory(),
-                                &context,
-                            ) {
-                                if !matches!(&value, ProgramValue::Pointer(pointer)
-                                    if pointer.object_type_evidence().is_none())
-                                {
-                                    budget.record_dropped_object_pointer_class(class);
-                                    continue;
+                    )?
+                    .into_iter()
+                    .peekable();
+                    let mut prefix = Some(values);
+                    while let Some(mut field_path) = choices.next() {
+                        let mut next_values = if choices.peek().is_none() {
+                            prefix
+                                .take()
+                                .expect("last constructor path owns its prefix")
+                        } else {
+                            prefix.as_ref().unwrap().clone()
+                        };
+                        let attached = next_values.push(
+                            field_path.value.into_kernel(),
+                            |original, class, refined| {
+                                if budget.recover_resource_call_types {
+                                    field_path.facts.push(ExecutionPureFact::certified(
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &ProgramValue::Pointer(refined.clone()),
+                                            class,
+                                        ),
+                                    ));
+                                    return Some(());
                                 }
-                                // Require the input's domain before attaching
-                                // the checked type to the constructor field.
-                                if !budget.recover_resource_call_types {
+                                let context = assumptions_with_path_context(
+                                    &path_assumptions,
+                                    &field_path.facts,
+                                    &field_path.obligations,
+                                );
+                                if !object_class_at_point(
+                                    original,
+                                    class,
+                                    scope.state.memory(),
+                                    &context,
+                                    proves_null_argument,
+                                ) {
                                     let domain =
                                         crate::kernel::object_types::checked_call_type_fact(
-                                            &value, class,
+                                            &ProgramValue::Pointer(original.clone()),
+                                            class,
                                         );
                                     field_path
                                         .obligations
                                         .push(ProofObligation::evaluation_domain(domain));
                                 }
-                                value =
-                                    value.clone().with_pointer_object_class(Some(class.clone()));
+                                Some(())
+                            },
+                        );
+                        if attached.is_none() {
+                            if let Some(AlgebraicValueType::ObjectPointer(_, class)) =
+                                next_values.next_field()
+                            {
+                                budget.record_dropped_object_pointer_class(class);
                             }
-                            if budget.recover_resource_call_types {
-                                field_path.facts.push(ExecutionPureFact::certified(
-                                    crate::kernel::object_types::checked_call_type_fact(
-                                        &value, class,
-                                    ),
-                                ));
-                            }
-                            field_path.value = field_path.value.with_checked_program(value);
+                            continue;
                         }
                         let Some((merged_facts, merged_obligations)) =
                             merge_execution_pure_facts_and_obligations_under(
@@ -3783,12 +3758,6 @@ fn evaluate_spec_algebraic_non_call_in(
                         else {
                             continue;
                         };
-                        let mut next_values = values.clone();
-                        // A field's type is a pointer type with no qualifier,
-                        // so the stored pointer carries none: a `const`
-                        // parameter and a plain one build the same value,
-                        // whichever route evaluated the field.
-                        next_values.push(field_path.value);
                         next.push((next_values, merged_facts, merged_obligations));
                     }
                 }
@@ -3796,33 +3765,22 @@ fn evaluate_spec_algebraic_non_call_in(
             }
             let paths = paths
                 .into_iter()
-                .map(|(fields, facts, obligations)| SpecAlgebraicPath {
-                    value: if budget.machine_result_production_disabled {
-                        AlgebraicResult::from(AlgebraicTerm {
-                            algebraic_type: expression.algebraic_type.clone(),
-                            node: AlgebraicTermNode::Constructor {
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_native)
-                                    .collect(),
-                            },
-                        })
-                    } else {
-                        AlgebraicResult::Shared(
-                            crate::kernel::KernelConstructor {
-                                algebraic_type: expression.algebraic_type.clone(),
-                                variant: variant.clone(),
-                                fields: fields
-                                    .into_iter()
-                                    .map(AlgebraicFieldResult::into_kernel)
-                                    .collect(),
-                            }
-                            .into_term(),
-                        )
-                    },
-                    facts,
-                    obligations,
+                .map(|(builder, facts, obligations)| {
+                    let root = builder
+                        .finish()
+                        .expect("one operand per constructor field")
+                        .into_term();
+                    // The origin still selects the existing equality policy.
+                    // Each field already retained its own exact producer.
+                    SpecAlgebraicPath {
+                        value: if budget.machine_result_production_disabled {
+                            AlgebraicResult::Imported(root)
+                        } else {
+                            AlgebraicResult::Shared(root)
+                        },
+                        facts,
+                        obligations,
+                    }
                 })
                 .collect::<Vec<_>>();
             budget.check_path_width(paths.len())?;
@@ -3929,7 +3887,7 @@ pub(in crate::kernel) fn one_variant_field_match(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<SpecValue>> {
-    let [variant] = term.algebraic_type.variants().as_ref() else {
+    let [variant] = term.algebraic_type.variants() else {
         return Ok(None);
     };
     if index >= variant.fields.len() {
@@ -4016,24 +3974,20 @@ fn evaluate_spec_algebraic_value_at_state_in(
     }
 }
 
-fn spec_algebraic_result_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicResultMatchArm],
-) -> bool {
-    !algebraic_type.is_rigid()
-        && arms.len() == algebraic_type.variants().len()
-        && algebraic_type.variants().iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.binding_types == variant.fields && arm.bindings_are_well_formed()
-                    })
-        })
+fn select_algebraic_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    result: &AlgebraicType,
+    arms: &'a [SpecAlgebraicResultMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicResultMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| {
+            arm.body.algebraic_type == *result
+                && arm.binding_types == variant.fields
+                && arm.bindings_are_well_formed()
+        },
+    )
 }
 
 /// Store evaluated operands and newly produced arm witnesses in their common form.
@@ -4165,25 +4119,20 @@ fn spec_scalar_match_is_pure_int32(
         && super::functions::spec_algebraic_expression_is_obligation_free(scrutinee)
 }
 
-fn spec_scalar_match_arms_are_well_formed(
-    algebraic_type: &AlgebraicType,
-    arms: &[SpecAlgebraicMatchArm],
-) -> bool {
-    !algebraic_type.is_rigid()
-        && arms.len() == algebraic_type.variants().len()
-        && algebraic_type.variants().iter().all(|variant| {
-            arms.iter()
-                .filter(|arm| arm.variant == variant.name)
-                .count()
-                == 1
-                && arms
-                    .iter()
-                    .find(|arm| arm.variant == variant.name)
-                    .is_some_and(|arm| {
-                        arm.bindings.len() == variant.fields.len()
-                            && arm.binding_types == variant.fields
-                    })
-        })
+fn select_scalar_match_arms<'d, 'a>(
+    algebraic_type: &'d AlgebraicType,
+    arms: &'a [SpecAlgebraicMatchArm],
+) -> Option<Vec<(&'a SpecAlgebraicMatchArm, &'d AlgebraicVariantType)>> {
+    algebraic_type.match_variants(
+        arms,
+        |arm| &arm.variant,
+        |arm, variant| {
+            let mut names = BTreeSet::new();
+            arm.bindings.len() == variant.fields.len()
+                && arm.binding_types == variant.fields
+                && arm.bindings.iter().all(|name| names.insert(name))
+        },
+    )
 }
 
 fn algebraic_case_paths_in(
@@ -4268,10 +4217,10 @@ fn lower_spec_sequence_membership_at_state_in(
             budget,
             retain && retained_sequence_element_type(element_path.value.program_type()),
         )? {
-            if sequence_path
+            if !sequence_path
                 .value
-                .element_type
-                .is_some_and(|element_type| element_type != element_path.value.program_type())
+                .ty()
+                .accepts(element_path.value.program_type())
             {
                 continue;
             }
@@ -4384,10 +4333,7 @@ fn sequence_member_comparisons<'a>(
                 };
                 KernelTermImport::for_exact_field_inputs().algebraic(term)
             };
-            if left.ty() != right.ty() {
-                return None;
-            }
-            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            let equality = KernelTerm::try_algebraic_equal([left, right]).ok()?;
             return Some(Proposition::condition_is(
                 StoredConditionTerm::from_root(equality)?,
                 true,
@@ -4458,7 +4404,7 @@ impl<'a> SequenceElements<'a> {
                 }
                 self.current = None;
             }
-            let node = self.pending.pop()?.node.as_ref();
+            let node = self.pending.pop()?.node().as_ref();
             crate::instrumentation::record_deterministic_work(1);
             match node {
                 SequenceTermNode::Literal(values) => self.current = Some((values, 0..values.len())),
@@ -4497,10 +4443,7 @@ fn lower_spec_sequence_comparison_at_state_in(
         for right_path in
             evaluate_spec_sequence_at_state_in(scope, right, &right_assumptions, budget, retain)?
         {
-            if !sequence_element_types_compatible(
-                left_path.value.element_type,
-                right_path.value.element_type,
-            ) {
+            if left_path.value.ty().common(right_path.value.ty()).is_none() {
                 continue;
             }
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
@@ -4533,9 +4476,10 @@ pub(crate) fn retained_sequence_element_type(ty: ProgramType) -> bool {
 }
 
 fn retained_sequence_types(left: &SequenceTerm, right: &SequenceTerm) -> bool {
-    [left, right]
-        .iter()
-        .all(|term| term.element_type.is_none_or(retained_sequence_element_type))
+    [left, right].iter().all(|term| {
+        term.element_type()
+            .is_none_or(retained_sequence_element_type)
+    })
 }
 
 /// Scalar consequences of one explicitly selected finite sequence equation.
@@ -4741,20 +4685,11 @@ fn evaluate_spec_sequence_at_state_in(
             Ok(paths
                 .into_iter()
                 .filter_map(|(values, facts, obligations)| {
-                    let element_type = values.first().map(ExecutionValue::program_type);
-                    values
-                        .iter()
-                        .all(|value| Some(value.program_type()) == element_type)
-                        .then(|| SpecSequencePath {
-                            value: SequenceTerm {
-                                element_type,
-                                node: std::sync::Arc::new(SequenceTermNode::Literal(
-                                    SequenceValues::from_values(values),
-                                )),
-                            },
-                            facts,
-                            obligations,
-                        })
+                    Some(SpecSequencePath {
+                        value: SequenceTerm::literal(values)?,
+                        facts,
+                        obligations,
+                    })
                 })
                 .collect())
         }
@@ -4775,12 +4710,15 @@ fn evaluate_spec_sequence_at_state_in(
                     budget,
                     retain_concat,
                 )? {
-                    if !sequence_element_types_compatible(
-                        left_path.value.element_type,
-                        right_path.value.element_type,
-                    ) {
+                    let retain = retain_concat
+                        && retained_sequence_types(&left_path.value, &right_path.value);
+                    let Some(value) = SequenceTerm::concatenate(
+                        left_path.value.clone(),
+                        right_path.value,
+                        retain,
+                    ) else {
                         continue;
-                    }
+                    };
                     let Some((facts, obligations)) =
                         merge_execution_pure_facts_and_obligations_under(
                             &left_path.facts,
@@ -4794,13 +4732,7 @@ fn evaluate_spec_sequence_at_state_in(
                         continue;
                     };
                     paths.push(SpecSequencePath {
-                        value: if retain_concat
-                            && retained_sequence_types(&left_path.value, &right_path.value)
-                        {
-                            sequence_concat_node(left_path.value.clone(), right_path.value)
-                        } else {
-                            concatenate_sequence_terms(left_path.value.clone(), right_path.value)
-                        },
+                        value,
                         facts,
                         obligations,
                     });
@@ -4808,30 +4740,6 @@ fn evaluate_spec_sequence_at_state_in(
             }
             Ok(paths)
         }
-    }
-}
-
-fn sequence_element_types_compatible(
-    left: Option<ProgramType>,
-    right: Option<ProgramType>,
-) -> bool {
-    left.is_none() || right.is_none() || left == right
-}
-
-fn concatenate_sequence_terms(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    if matches!(left.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return right;
-    }
-    if matches!(right.node.as_ref(), SequenceTermNode::Literal(values) if values.is_empty()) {
-        return left;
-    }
-    sequence_concat_node(left, right)
-}
-
-fn sequence_concat_node(left: SequenceTerm, right: SequenceTerm) -> SequenceTerm {
-    SequenceTerm {
-        element_type: left.element_type.or(right.element_type),
-        node: std::sync::Arc::new(SequenceTermNode::Concat(left, right)),
     }
 }
 
@@ -5504,13 +5412,16 @@ fn lower_spec_memory_loadable_at_state_in(
 
 fn evaluate_spec_integer_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
+    call: &crate::kernel::SpecPureCall,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    let name = call.name();
+    if call.function().result() != &KernelType::Integer {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -5547,7 +5458,13 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                 .collect::<Vec<_>>();
             let single_path = argument_paths.len() == 1;
             let mut prefix = Some(values);
-            for (index, argument_path) in argument_paths.into_iter().enumerate() {
+            for (path_index, argument_path) in argument_paths.into_iter().enumerate() {
+                if !argument_path
+                    .value
+                    .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations(
                         &facts,
@@ -5557,7 +5474,7 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                         assumptions,
                     )
                 {
-                    let mut merged_values = if single_path && index == 0 {
+                    let mut merged_values = if single_path && path_index == 0 {
                         prefix.take().expect("single argument path owns its prefix")
                     } else {
                         prefix
@@ -7170,9 +7087,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             obligations: Vec::new(),
         }],
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
-            if !spec_scalar_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
-                return Err(ExecutionLimit::Paths);
-            }
+            let selected = select_scalar_match_arms(&scrutinee.algebraic_type, arms)
+                .ok_or(ExecutionLimit::Paths)?;
             let mut paths = Vec::new();
             let mut pure_int32 = None;
             for scrutinee_path in evaluate_spec_algebraic_at_state_with_bindings_in(
@@ -7194,17 +7110,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
                     let binder_level = budget.match_binder_level();
-                    for arm in arms {
+                    for &(arm, schema) in &selected {
                         budget.restore_match_binder_level(binder_level);
-                        let Some(schema) = scrutinee_path
-                            .value
-                            .algebraic_type()
-                            .variants()
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                        else {
-                            return Err(ExecutionLimit::Paths);
-                        };
                         let mut variables = Vec::with_capacity(schema.fields.len());
                         let bindings = symbolic_algebraic_fields(
                             scrutinee_path.value.algebraic_type(),
@@ -7313,18 +7220,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         return Err(ExecutionLimit::Paths);
                     };
                     let value = if let ProgramType::Parameter(name) = result_type
-                        && !budget.machine_result_production_disabled
+                        && budget.machine_result_production_disabled
                     {
-                        SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Algebraic(name.algebraic_type()),
-                                scrutinee_path.value.into_kernel(),
-                                lowered_arms,
-                            )
-                            .expect("algebraic program match producer")
-                            .into_term(),
-                        )
-                    } else if let ProgramType::Parameter(name) = result_type {
                         SpecValue::from(ProgramValue::Parameter(Box::new(AlgebraicTerm {
                             algebraic_type: name.algebraic_type(),
                             node: AlgebraicTermNode::Match {
@@ -7335,13 +7232,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     } else {
                         let scrutinee = scrutinee_path.value.into_kernel();
                         SpecValue::Shared(
-                            crate::kernel::KernelMatch::new(
-                                KernelType::Program(result_type),
-                                scrutinee,
-                                lowered_arms,
-                            )
-                            .expect("scalar match producer")
-                            .into_term(),
+                            KernelMatch::from_selected_arms(scrutinee, lowered_arms)
+                                .map_err(|_| ExecutionLimit::Paths)?
+                                .into_term(),
                         )
                     };
                     paths.push(SpecExpressionPath {
@@ -7917,16 +7810,12 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             bindings::evaluate(scope, expression, assumptions, budget, comparison_operand)?
         }
         SpecExpression::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => evaluate_spec_pure_function_application_paths_in(
             SpecScope { state, ..scope },
-            name,
-            arguments,
-            *result_type,
+            call,
             pointer_result.as_deref(),
             result_object_class.as_ref(),
             assumptions,
@@ -8197,16 +8086,23 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
 
 fn evaluate_spec_pure_function_application_paths_in(
     scope: SpecScope<'_>,
-    name: &str,
-    arguments: &[SpecPureFunctionArgument],
-    result_type: ProgramType,
+    call: &crate::kernel::SpecPureCall,
     pointer_result: Option<&PurePointerResult>,
     result_object_class: Option<&crate::kernel::effective_type::CAccessClass>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    let name = call.name();
+    let KernelType::Program(result_type) = *call.function().result() else {
+        return Err(ExecutionLimit::Paths);
+    };
+    // Common scalar operands are typed as they enter KernelTerm::call.
+    // Native and evidence-bearing applications select the descriptor here.
+    let scalar_call = !budget.machine_result_production_disabled
+        && (result_type == ProgramType::Bool
+            || MachineIntegerType::from_program_type(result_type).is_some());
     let mut paths = vec![(Vec::new(), ExecutionFacts::new(), Vec::new())];
-    for argument in arguments {
+    for (index, argument) in call.arguments().iter().enumerate() {
         let mut next = Vec::new();
         for (values, facts, obligations) in paths {
             let path_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
@@ -8219,6 +8115,13 @@ fn evaluate_spec_pure_function_application_paths_in(
             let mut argument_paths = argument_paths.into_iter().peekable();
             let mut prefix = Some(values);
             while let Some(argument_path) = argument_paths.next() {
+                if !scalar_call
+                    && !argument_path
+                        .value
+                        .has_parameter_type(&call.function().parameters()[index])
+                {
+                    return Err(ExecutionLimit::PureFunctionArgumentType(index + 1));
+                }
                 if let Some((merged_facts, merged_obligations)) =
                     merge_execution_pure_facts_and_obligations_under(
                         &facts,
@@ -8243,21 +8146,21 @@ fn evaluate_spec_pure_function_application_paths_in(
     }
     let mut results = Vec::new();
     for (arguments, facts, obligations) in paths {
+        if scalar_call {
+            let value =
+                KernelTerm::call(call.function(), SpecCallArgument::call_operands(arguments))?;
+            results.push(SpecExpressionPath {
+                value: value.into(),
+                facts,
+                obligations,
+            });
+            continue;
+        }
         if let Some(format) = MachineIntegerType::from_program_type(result_type) {
-            let value = if budget.machine_result_production_disabled {
-                SpecValue::Native(
-                    ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
-                        .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
-                )
-            } else {
-                KernelTerm::declared_call(
-                    KernelType::Program(result_type),
-                    name.to_owned(),
-                    SpecCallArgument::call_operands(arguments),
-                    KernelType::Program(result_type),
-                )
-                .into()
-            };
+            let value = SpecValue::Native(
+                ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
+                    .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
+            );
             results.push(SpecExpressionPath {
                 value,
                 facts,
@@ -8287,23 +8190,14 @@ fn evaluate_spec_pure_function_application_paths_in(
             continue;
         }
         if result_type == ProgramType::Bool {
-            let value = if budget.machine_result_production_disabled {
-                // Keep the native byte result while retaining the Boolean call and its written arguments.
-                let application = SharedPureApplication::intern_declared(
-                    name.to_owned(),
-                    call_arguments(arguments),
-                    crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
-                );
+            let application = SharedPureApplication::intern_declared(
+                name.to_owned(),
+                call_arguments(arguments),
+                crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+            );
+            let value =
                 ProgramValue::of_stored_bool(StoredConditionTerm::from_written_call(&application))
-                    .into()
-            } else {
-                KernelTerm::checked_call(
-                    KernelType::Bool,
-                    name.to_owned(),
-                    SpecCallArgument::call_operands(arguments),
-                )
-                .into()
-            };
+                    .into();
             results.push(SpecExpressionPath {
                 value,
                 facts,
@@ -8516,9 +8410,14 @@ pub(super) fn pure_pointer_result_class_from<'a>(
     (all_null, class)
 }
 
+fn proves_null_argument(facts: &PureFactContext, pointer: &Address) -> bool {
+    facts.decide_boolean_operand(
+        StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
+    ) == Some(true)
+}
+
 /// Retain original-class evidence, recover it at an exact declared block
-/// base, or prove null. Incompatible evidence is replaced only for null;
-/// a destination cast supplies no class.
+/// base, or prove null. A destination cast supplies no class.
 pub(crate) fn refine_object_pointer_argument(
     value: &mut ProgramValue,
     object_class: &crate::kernel::effective_type::CAccessClass,
@@ -8530,11 +8429,7 @@ pub(crate) fn refine_object_pointer_argument(
         object_class,
         memory,
         assumptions,
-        |facts, pointer| {
-            facts.decide_boolean_operand(
-                StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
-            ) == Some(true)
-        },
+        proves_null_argument,
     )
 }
 
@@ -8577,6 +8472,26 @@ fn refine_object_pointer_argument_with_null(
     {
         return true;
     }
+    if pointer.object_type_evidence().is_some()
+        || !object_class_at_point(pointer, object_class, memory, assumptions, proves_null)
+    {
+        return false;
+    }
+    *pointer = pointer
+        .clone()
+        .with_object_class(Some(object_class.clone()));
+    true
+}
+
+/// Discharge a missing domain from its selected memory and path facts.
+/// Callers retain the original address and supply the applicable null rule.
+fn object_class_at_point(
+    pointer: &Pointer,
+    object_class: &crate::kernel::effective_type::CAccessClass,
+    memory: &SymbolicMemory,
+    assumptions: &PureFactContext,
+    proves_null: impl FnOnce(&PureFactContext, &Address) -> bool,
+) -> bool {
     let names_declared_object = |value: &Pointer| {
         [value.address(), value.provenance()]
             .into_iter()
@@ -8585,40 +8500,31 @@ fn refine_object_pointer_argument_with_null(
                     && memory.declared_class(object).as_ref() == Some(object_class)
             })
     };
-    if pointer.object_type_evidence().is_none()
-        && (assumptions
-            .equality_graph
-            .has_object_type(pointer.address(), object_class)
-            || names_declared_object(pointer)
-            || {
-                // Complete-value equality can identify the declared object
-                // even when strict replay carries a symbolic result. Use
-                // the retained witness only for this class check.
-                let witness = assumptions
-                    .equality_graph
-                    .admitted
-                    .pointer_value_classes
-                    .representative(pointer);
-                witness != *pointer && names_declared_object(&witness)
-            }
-            // A proved `is_a<T>(p)` names its pointer without evidence of its
-            // own, so it is found as that exact fact, in its pointer's class.
-            || assumptions.equality_graph.knows_pointer_predicate(
-                &crate::kernel::object_types::checked_call_type_fact(
-                    &ProgramValue::Pointer(pointer.clone()),
-                    object_class,
-                ),
-            )
-            // A pointer the facts prove null meets the requirement too. It
-            // keeps its written address rather than being respelled as null.
-            || proves_null(assumptions, pointer.address()))
+    if assumptions
+        .equality_graph
+        .has_object_type(pointer.address(), object_class)
+        || names_declared_object(pointer)
     {
-        *pointer = pointer
-            .clone()
-            .with_object_class(Some(object_class.clone()));
         return true;
     }
-    false
+    // Complete-value equality can identify the declared object even when
+    // strict replay carries a symbolic result. Only this class query uses it.
+    let witness = assumptions
+        .equality_graph
+        .admitted
+        .pointer_value_classes
+        .representative(pointer);
+    if witness != *pointer && names_declared_object(&witness) {
+        return true;
+    }
+    // A proved `is_a<T>(p)` names its pointer without evidence of its own.
+    // A proved null keeps its written address.
+    assumptions.equality_graph.knows_pointer_predicate(
+        &crate::kernel::object_types::checked_call_type_fact(
+            &ProgramValue::Pointer(pointer.clone()),
+            object_class,
+        ),
+    ) || proves_null(assumptions, pointer.address())
 }
 
 fn evaluate_spec_algebraic_argument_paths_in(
@@ -10100,8 +10006,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
                 SpecAlgebraicExpressionNode::Variable(_)
                 | SpecAlgebraicExpressionNode::Binding(_) => Visit::Skip,
                 SpecAlgebraicExpressionNode::Constructor { .. } => Visit::Descend,
-                SpecAlgebraicExpressionNode::PureFunctionApplication { name, .. }
-                    if name != "to_nat" =>
+                SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. }
+                    if call.name() != "to_nat" =>
                 {
                     Visit::Descend
                 }
@@ -10167,7 +10073,7 @@ fn evaluate_spec_algebraic_if_paths_in(
                         else_value.into_kernel(),
                     ];
                     AlgebraicResult::Shared(if retain_closed {
-                        KernelTerm::algebraic_if_raw(algebraic_type.clone(), arguments)
+                        KernelTerm::written_conditional(arguments).expect("typed algebraic arms")
                     } else {
                         KernelTerm::algebraic_if(arguments)
                     })

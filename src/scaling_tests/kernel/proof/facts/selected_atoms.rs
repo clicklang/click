@@ -103,7 +103,7 @@ fn predicate_atoms_follow_shared_match_bodies_once() {
             let arms = ["Left", "Right"].map(|name| {
                 KernelMatchArm::import(&mut import, name, &[], root.clone(), &Default::default())
             });
-            root = KernelMatch::new(root.ty().clone(), scrutinee.clone(), arms.into())
+            root = KernelMatch::fixture(root.ty().clone(), scrutinee.clone(), arms.into())
                 .unwrap()
                 .into_term();
         }

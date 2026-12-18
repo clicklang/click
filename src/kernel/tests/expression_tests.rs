@@ -61,7 +61,7 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = crate::kernel::eval::ConditionValueScope::enter();
     let calls = ["left_guard", "right_guard"]
-        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+        .map(|name| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]));
     let [left, right] = calls.each_ref().map(|call| {
         let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
         Box::new(ProgramExpression::value(ProgramValue::of_stored_bool(
@@ -1708,7 +1708,7 @@ fn symbolic_condition_theorems_keep_the_written_match() {
     let format = MachineIntegerType::Int32;
     let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(
@@ -2426,7 +2426,7 @@ fn dereferences_refuse_a_scalar_match_without_exporting_its_arms() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
     let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-    let matched = KernelMatch::new(
+    let matched = KernelMatch::fixture(
         ty.clone(),
         scrutinee,
         vec![(

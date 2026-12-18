@@ -105,7 +105,7 @@ fn pointer_branch_handoffs_retain_selected_dags_without_export() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "selected".into(),
                     vec![argument],
@@ -166,7 +166,7 @@ fn pointer_local_bindings_preserve_prepared_dags_at_constant_work() {
                 );
             }
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "local_source".into(),
                     vec![argument],
@@ -231,7 +231,7 @@ fn retained_pointer_cells_do_not_export_prepared_dags_or_scan_sibling_cells() {
                 ProgramType::Int32Pointer,
             );
             let root = KernelTerm::shared_pointer_call(
-                KernelTerm::checked_call(
+                KernelTerm::fixture_call(
                     KernelType::Program(ProgramType::Int32Pointer),
                     "stored".into(),
                     vec![argument],
@@ -570,11 +570,11 @@ fn algebraic_storage_keys_keep_growing_dags_shared_and_session_scoped() {
         let native = KernelMatch::test_scrutinee(vec![]);
         let mut root = KernelTermImport::default().algebraic(&native);
         for _ in 0..size {
-            root = KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Shared".into(),
-                fields: vec![root.clone(), root],
-            }
+            root = KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Shared".into(),
+                vec![root.clone(), root],
+            )
             .into_term();
         }
         let mut cold = Vec::new();
@@ -626,23 +626,23 @@ fn algebraic_storage_comparison_is_constant_for_equal_dags() {
             )
         };
         let mut roots = [pointer(998740), pointer(998740), pointer(998741)].map(|pointer| {
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Pointer".into(),
-                fields: vec![
+            KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Pointer".into(),
+                vec![
                     ExecutionValue::retain_formed_pointer(ProgramValue::Pointer(pointer))
                         .common_operand(),
                 ],
-            }
+            )
             .into_term()
         });
         for _ in 0..size {
             roots = roots.map(|root| {
-                KernelConstructor {
-                    algebraic_type: native.algebraic_type.clone(),
-                    variant: "Shared".into(),
-                    fields: vec![root.clone(), root],
-                }
+                KernelConstructor::fixture(
+                    native.algebraic_type.clone(),
+                    "Shared".into(),
+                    vec![root.clone(), root],
+                )
                 .into_term()
             });
         }
@@ -685,11 +685,11 @@ fn algebraic_storage_keys_from_an_earlier_epoch_compare_structurally() {
     let native = KernelMatch::test_scrutinee(vec![]);
     let mut root = KernelTermImport::default().algebraic(&native);
     for _ in 0..16 {
-        root = KernelConstructor {
-            algebraic_type: native.algebraic_type.clone(),
-            variant: "Shared".into(),
-            fields: vec![root.clone(), root],
-        }
+        root = KernelConstructor::fixture(
+            native.algebraic_type.clone(),
+            "Shared".into(),
+            vec![root.clone(), root],
+        )
         .into_term();
     }
     let earlier = {
@@ -723,11 +723,11 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
             .common_operand()
         };
         let leaf = |variable| {
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Pointer".into(),
-                fields: vec![pointer(variable)],
-            }
+            KernelConstructor::fixture(
+                native.algebraic_type.clone(),
+                "Pointer".into(),
+                vec![pointer(variable)],
+            )
             .into_term()
         };
         let fields = (0..width)
@@ -736,12 +736,8 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
         let wide = |child| {
             let mut fields = fields.clone();
             fields.push(child);
-            KernelConstructor {
-                algebraic_type: native.algebraic_type.clone(),
-                variant: "Shared".into(),
-                fields,
-            }
-            .into_term()
+            KernelConstructor::fixture(native.algebraic_type.clone(), "Shared".into(), fields)
+                .into_term()
         };
         let key = |root| {
             StoredExecutionValue::from(ExecutionValue::Shared(root))

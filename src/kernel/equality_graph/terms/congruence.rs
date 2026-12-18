@@ -3226,7 +3226,7 @@ mod root_bool_call_tests {
             let _session = crate::kernel::VerificationSession::enter();
             let arguments = root_call_arguments(992_101);
             let call =
-                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), arguments.clone());
+                KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), arguments.clone());
             assert!(call.written_boolean_application().is_none());
             let mut graph = TermClasses::default();
             let from_root = |graph: &mut TermClasses| {
@@ -3424,7 +3424,7 @@ mod root_bool_call_tests {
             let _session = crate::kernel::VerificationSession::enter();
             let arguments = mixed_call_arguments(993_101, 3);
             let call =
-                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), arguments.clone());
+                KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), arguments.clone());
             let mut graph = TermClasses::default();
             let bool_application = || KernelTermExport::written_boolean_call(&call).unwrap();
             let machine_application = || {
@@ -3479,7 +3479,7 @@ mod root_bool_call_tests {
             KernelTermImport::default().algebraic(&value),
         ];
         let call = |root: &KernelTerm| {
-            KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), vec![root.clone()])
+            KernelTerm::fixture_call(KernelType::Bool, "root_guard".into(), vec![root.clone()])
         };
         let calls = [call(&roots[0]), call(&roots[1])];
         let mut graph = TermClasses::default();

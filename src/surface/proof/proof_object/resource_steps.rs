@@ -3835,9 +3835,7 @@ fn bound_function_body(
         };
         let field_types =
             crate::surface::lowering::algebraic_kernel_type(functions, algebraic_type)?
-                .variants()
-                .iter()
-                .find(|candidate| candidate.name == *variant)
+                .variant(variant)
                 .map(|candidate| {
                     candidate
                         .fields

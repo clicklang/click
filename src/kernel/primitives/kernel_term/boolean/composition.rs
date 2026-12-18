@@ -48,11 +48,13 @@ impl KernelTerm {
     }
 
     pub fn boolean_if(arguments: [Self; 3]) -> Self {
-        Self::conditional(KernelType::Bool, arguments, false)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, false).expect("Boolean conditional operands")
     }
 
     pub(in crate::kernel) fn boolean_if_preserving_equal_arms(arguments: [Self; 3]) -> Self {
-        Self::conditional(KernelType::Bool, arguments, true)
+        assert_eq!(arguments[1].ty(), &KernelType::Bool);
+        Self::conditional_preserving(arguments, true).expect("Boolean conditional operands")
     }
 
     pub(in crate::kernel::primitives::kernel_term) fn boolean_choice(
@@ -77,16 +79,39 @@ impl KernelTerm {
                 Self::float_compare(*format, opposite, arguments.clone())
                     .expect("existing floating-point operands")
             }
-            _ => Self::boolean_if_raw([guard, yes, no]),
+            _ => Self::intern(
+                KernelType::Bool,
+                KernelTermNode::If {
+                    arguments: [guard, yes, no],
+                },
+            ),
         }
     }
-    pub fn boolean_equal([left, right]: [Self; 2]) -> Self {
-        if BooleanOperandView::Shared(&left).syntax_equal(BooleanOperandView::Shared(&right)) {
-            Self::boolean_literal(true)
-        } else {
-            Self::boolean_equal_raw([left, right])
+
+    fn form_boolean_equality(arguments: [Self; 2], reduce: bool) -> Result<Self, &'static str> {
+        let [left, right] = &arguments;
+        if left.ty() != &KernelType::Bool || right.ty() != &KernelType::Bool {
+            return Err("Boolean equality requires two logical Bool operands");
         }
+        if reduce
+            && BooleanOperandView::Shared(left).syntax_equal(BooleanOperandView::Shared(right))
+        {
+            return Ok(Self::boolean_literal(true));
+        }
+        Ok(Self::intern(
+            KernelType::Bool,
+            KernelTermNode::BoolEqual { arguments },
+        ))
     }
+
+    pub fn boolean_equal(arguments: [Self; 2]) -> Self {
+        Self::form_boolean_equality(arguments, true).expect("Boolean equality operands")
+    }
+
+    pub fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
+        Self::form_boolean_equality(arguments, false).expect("Boolean equality operands")
+    }
+
     pub fn boolean_cast(destination: MachineIntegerType, operand: Self) -> Self {
         if let Some(value) = BooleanOperandView::Shared(&operand).constant() {
             KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
@@ -102,6 +127,22 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boolean_equality_checks_both_operands_before_reflexivity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = KernelTerm::machine_word(MachineIntegerType::UInt8, 1);
+        let yes = KernelTerm::boolean_literal(true);
+        for pair in [
+            [word.clone(), word.clone()],
+            [word.clone(), yes.clone()],
+            [yes, word],
+        ] {
+            assert!(KernelTerm::form_boolean_equality(pair.clone(), false).is_err());
+            assert!(KernelTerm::form_boolean_equality(pair, true).is_err());
+        }
+    }
+
     #[test]
     fn bool_word_truth_folds_byte_literals_and_preserves_symbolic_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -157,7 +198,7 @@ mod tests {
         let no = KernelTerm::boolean_literal(false);
         let yes = KernelTerm::boolean_literal(true);
         let variable = KernelTerm::variable(KernelType::Bool, Variable(999420));
-        let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "bool_composed".into(), vec![]);
         let roots = [no.clone(), yes.clone(), variable, call.clone()];
         for guard in &roots {
             for left in &roots {

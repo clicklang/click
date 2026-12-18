@@ -250,7 +250,7 @@ fn check_binder_bodies(scalar: bool) {
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
     let binding = AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(51));
-    let machine_match = KernelMatch::new(
+    let machine_match = KernelMatch::fixture(
         KernelType::Program(ProgramType::Int32),
         KernelTermImport::default().algebraic(&scrutinee),
         vec![(
@@ -352,7 +352,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
         Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
             .with_element_count(uint64_literal(count))
     });
-    let after = KernelTerm::checked_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
+    let after = KernelTerm::fixture_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
         KernelTerm::address_offset_equal_raw(offsets.each_ref().map(|a| a.shared().clone())),
@@ -408,8 +408,8 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
 
 #[test]
 fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
-    let from = KernelTerm::checked_call(KernelType::Bool, "before".into(), vec![]);
-    let after = KernelTerm::checked_call(KernelType::Bool, "after".into(), vec![]);
+    let from = KernelTerm::fixture_call(KernelType::Bool, "before".into(), vec![]);
+    let after = KernelTerm::fixture_call(KernelType::Bool, "after".into(), vec![]);
     let replacement = KernelTerm::boolean_if_raw([
         after.clone(),
         KernelTerm::boolean_literal(false),
@@ -436,7 +436,7 @@ fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
 #[test]
 fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
     let _session = VerificationSession::enter();
-    let call = |name: &str| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]);
+    let call = |name: &str| KernelTerm::fixture_call(KernelType::Bool, name.into(), vec![]);
     let before = call("before_stored");
     let after = call("after_stored");
     let other = call("other_stored");
@@ -520,7 +520,7 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
 #[test]
 fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
     let _session = VerificationSession::enter();
-    let call = KernelTerm::checked_call(KernelType::Bool, "selected_guard".into(), vec![]);
+    let call = KernelTerm::fixture_call(KernelType::Bool, "selected_guard".into(), vec![]);
     let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
     let proposition = Proposition::condition_is(guard.clone(), true);
     assert_eq!(

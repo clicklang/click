@@ -14,7 +14,7 @@ impl KernelTermImport {
         enum Task<'a> {
             Term(&'a AlgebraicTerm),
             ProgramParameter,
-            If(&'a AlgebraicType, &'a StoredConditionTerm),
+            If(&'a StoredConditionTerm),
             Field(&'a AlgebraicValue),
             Argument(&'a PureFunctionArgument),
             Call(&'a AlgebraicType, &'a str, &'a [PureFunctionArgument]),
@@ -40,7 +40,7 @@ impl KernelTermImport {
                         then_term,
                         else_term,
                     } => {
-                        pending.push(Task::If(&term.algebraic_type, condition));
+                        pending.push(Task::If(condition));
                         pending.push(Task::Term(else_term));
                         pending.push(Task::Term(then_term));
                     }
@@ -69,13 +69,17 @@ impl KernelTermImport {
                         pointer.shared().clone(),
                     )),
                 },
-                Task::If(ty, condition) => {
+                Task::If(condition) => {
                     let else_term = values.pop().expect("else branch");
                     let then_term = values.pop().expect("then branch");
-                    values.push(KernelTerm::algebraic_if_raw(
-                        ty.clone(),
-                        [self.stored_condition(condition), then_term, else_term],
-                    ));
+                    values.push(
+                        KernelTerm::written_conditional([
+                            self.stored_condition(condition),
+                            then_term,
+                            else_term,
+                        ])
+                        .expect("typed algebraic arms"),
+                    );
                 }
                 Task::Match(ty, arms) => {
                     let count =
@@ -91,12 +95,7 @@ impl KernelTermImport {
                         })
                         .collect();
                     values.push(
-                        KernelMatch {
-                            result_type: KernelType::Algebraic(ty.clone()),
-                            arguments,
-                            arms,
-                        }
-                        .into_term(),
+                        KernelMatch::imported_algebraic(ty.clone(), arguments, arms).into_term(),
                     );
                 }
                 Task::Argument(PureFunctionArgument::Algebraic(term)) => {
@@ -139,12 +138,7 @@ impl KernelTermImport {
                 Task::Finish(ty, variant, count) => {
                     let fields = values.split_off(values.len() - count);
                     values.push(
-                        KernelConstructor {
-                            algebraic_type: ty.clone(),
-                            variant: variant.into(),
-                            fields,
-                        }
-                        .into_term(),
+                        KernelConstructor::imported(ty.clone(), variant.into(), fields).into_term(),
                     );
                 }
             }
@@ -445,12 +439,8 @@ mod tests {
                 crate::kernel::test_terms::int32_variable(999612),
             ],
         );
-        let root = KernelConstructor {
-            algebraic_type: ty.algebraic_type,
-            variant: "Arm".into(),
-            fields: vec![field],
-        }
-        .into_term();
+        let root =
+            KernelConstructor::fixture(ty.algebraic_type, "Arm".into(), vec![field]).into_term();
         let exported = KernelTermExport::default().algebraic(&root).unwrap();
         let AlgebraicTermNode::Constructor { fields, .. } = exported.node else {
             panic!("expected a constructor");
@@ -499,7 +489,7 @@ mod tests {
                 roots::int32_variable(999622),
                 &Default::default(),
             );
-            KernelMatch::new(
+            KernelMatch::fixture(
                 KernelType::Program(ProgramType::Int32),
                 scrutinee,
                 vec![arm],

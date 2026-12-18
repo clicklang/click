@@ -208,18 +208,18 @@ impl<'a> BitvectorSubstitution<'a> {
             body = self.fold_child(&body);
         }
         let [accumulator, item] = binders;
-        let result = KernelFold {
-            index: fold.index,
-            accumulator,
-            item,
-            arguments: [
-                self.fold_child(start),
-                self.fold_child(end),
-                self.fold_child(initial),
-                body,
-            ],
-            names: fold.names.clone(),
-        };
+        let result = fold
+            .rewritten(
+                accumulator,
+                item,
+                [
+                    self.fold_child(start),
+                    self.fold_child(end),
+                    self.fold_child(initial),
+                    body,
+                ],
+            )
+            .expect("type-preserving fold substitution");
         result
             .simplify_machine()
             .unwrap_or_else(|| result.into_term())
@@ -2210,19 +2210,10 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
 }
 
 fn walk_sequence<S: VariableSubstitution + ?Sized>(sequence: &SequenceTerm, s: &S) -> SequenceTerm {
-    let node = match sequence.node.as_ref() {
-        SequenceTermNode::Literal(values) => SequenceTermNode::Literal(values.map_values(
-            |value| s.program_value(value),
-            |value| s.stored_program_value(value),
-        )),
-        SequenceTermNode::Concat(left, right) => {
-            SequenceTermNode::Concat(walk_sequence(left, s), walk_sequence(right, s))
-        }
-    };
-    SequenceTerm {
-        element_type: sequence.element_type,
-        node: std::sync::Arc::new(node),
-    }
+    sequence.map_values(
+        |value| s.program_value(value),
+        |value| s.stored_program_value(value),
+    )
 }
 
 fn walk_memory_range<S: VariableSubstitution + ?Sized>(range: &MemoryRange, s: &S) -> MemoryRange {
@@ -3387,7 +3378,7 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
 }
 
 fn collect_sequence_bound_variables(sequence: &SequenceTerm, variables: &mut BTreeSet<Variable>) {
-    match sequence.node.as_ref() {
+    match sequence.node().as_ref() {
         SequenceTermNode::Literal(values) => {
             for index in 0..values.len() {
                 if let Some(value) = values.retained_value_ref(index) {
@@ -5524,7 +5515,7 @@ fn rewrite_integer_memory_loadable_with_walker(
 }
 
 fn integer_atomic_term_supported(term: &Term) -> bool {
-    matches!(term, Term::Sequence(sequence) if sequence.element_type.is_none_or(crate::kernel::spec::retained_sequence_element_type))
+    matches!(term, Term::Sequence(sequence) if sequence.element_type().is_none_or(crate::kernel::spec::retained_sequence_element_type))
         || matches!(
             term,
             Term::Integer(_)
@@ -8130,15 +8121,11 @@ fn substitute_pointer_variable_in_spec_algebraic_expression(
                     .collect(),
             }
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { name, arguments } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call } => {
             SpecAlgebraicExpressionNode::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                    })
-                    .collect(),
+                call: call.map(|argument| {
+                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+                }),
             }
         }
         SpecAlgebraicExpressionNode::If {
@@ -8307,20 +8294,13 @@ fn substitute_pointer_variable_in_spec_expression(
             body: boxed_expression(body),
         },
         SpecExpression::PureFunctionApplication {
-            name,
-            arguments,
-            result_type,
+            call,
             pointer_result,
             result_object_class,
         } => SpecExpression::PureFunctionApplication {
-            name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| {
-                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                })
-                .collect(),
-            result_type: *result_type,
+            call: call.map(|argument| {
+                substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+            }),
             pointer_result: pointer_result.clone(),
             result_object_class: result_object_class.clone(),
         },
@@ -8433,15 +8413,11 @@ fn substitute_pointer_variable_in_spec_integer(
                     .collect(),
             }
         }
-        SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
+        SpecIntegerExpression::PureFunctionApplication { call } => {
             SpecIntegerExpression::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitute_pointer_variable_in_spec_function_argument(argument, from, to)
-                    })
-                    .collect(),
+                call: call.map(|argument| {
+                    substitute_pointer_variable_in_spec_function_argument(argument, from, to)
+                }),
             }
         }
         SpecIntegerExpression::Term(term) => {

@@ -1,10 +1,9 @@
 # A canonical type language for Kernel Click
 
-Status — stages 1–5 implemented. Expression results, machine formats and
-binder domains now live in [kernel types](../src/kernel/types.rs).
-Program types encode their immediate children. Datatype declarations compile
-to lexical slots and instantiate into shared definitions. The remaining
-stages cover typed expression builders and retirement of old forms.
+Status — stages 1–6 implemented. The [kernel types module](../src/kernel/types.rs)
+owns type identity and formation. [Term constructors](../src/kernel/primitives/kernel_term.rs)
+select the result from the declaration and the immediate operands.
+The remaining stage retires redundant representations.
 
 ## Design check
 
@@ -21,9 +20,10 @@ stages cover typed expression builders and retirement of old forms.
 - **Slow** — no search, budget or expansion changes.
 - **Fact-stable** — formation reads no path facts. Neither proving an
   equality nor learning a layout changes an existing term's type.
-- **Failure** — existing partial queries still return `None` for unsupported
-  forms. Future constructors report the offending operand and expected
-  domain at formation. Surface supplies the source location.
+- **Failure** — a partial projection returns `None` outside its domain.
+  A declaration or expression builder rejects malformed input before
+  reduction. For a scoped operand the evaluator can check its actual
+  type only after resolving the binding. Surface supplies source locations.
 
 ## One type, several uses
 
@@ -63,11 +63,11 @@ type can still be outside the supported domain of a particular operation.
 | `Param(binder)` | Rigid type introduced by a declaration. Scope determines identity. |
 | `App(decl, args)` | Application of a checked datatype declaration at its declared arity, with admissible arguments. Tuples use the existing tuple declarations. |
 
-The proposed `Bool` is a target for logical expressions. Preserve the current
-distinction between `KernelType::Bool` and `Program(Bool)` until each use
-has an explicit conversion or a demonstrated identical meaning. Retain
-the normalization of C Boolean values and their one-byte storage.
-Likewise keep the raw `Bitvector32` binder distinct from signed arithmetic.
+`KernelType::Bool` is the type of a logical truth value. `Program(Bool)`
+retains the storage role of a C Boolean. The latter admits a truth value
+as an operand through `KernelType::accepts_operand`. This bridge never
+equates the types or suppresses Boolean normalization at a byte boundary.
+The raw `Bitvector32` binder has no implicit signed interpretation.
 
 ### Identity and declarations
 
@@ -216,24 +216,38 @@ the reverse direction the caller must select the role.
 | Logical datatype or rigid variable | resolved algebraic type | same resolved type |
 
 Contract lets use `Sort::for_program_value`. Floating-point values, ordinary
-fixed arrays and void have no such binder. The legacy pointer-array case
-follows the pointer operations above. A proof's execution state and the
-element choice of a sequence stay in their respective proof argument types.
+fixed arrays and void have no such binder. A pointer array can bind an
+address. Execution states keep their own proof syntax.
 
 ### Construction
 
-Surface resolves names, infers arguments and inserts conversions. The kernel
-forms the expression from those inputs. For a conditional, require a Boolean
-guard and two arms of the same result type after explicit conversions.
-Derive the result from the arms before simplifying a decided guard. For a
-call, obtain parameter and result types from the selected declaration.
-Keep synthetic keys distinct from declared calls. A fold already shows this
-pattern in [KernelFold::new](../src/kernel/primitives/kernel_term/folds.rs).
+Surface resolves names, instantiates generic arguments and inserts conversions.
+Each builder consumes its immediate inputs once. The table gives the checks
+that matter when adding a producer or a rewrite.
 
-A rewrite preserving type should carry that invariant in its construction
-API. Restrict raw rebuilders to the implementations that own it. Never
-re-walk a finished term to rediscover its typing derivation. Formation
-does not discharge definedness, arithmetic overflow or access obligations.
+| Operation | Formation | Reconstruction |
+| --- | --- | --- |
+| [Conditional](../src/kernel/primitives/kernel_term/conditional.rs) | Check the logical guard and both arm types before selecting either arm. | `written_conditional` preserves both written operands. The reducing constructor can select an arm or simplify equal arms. |
+| Logical equality | A Boolean equation requires two logical conditions even when the operands are identical. An algebraic equation requires one resolved datatype. | The written operation keeps both sides. The Boolean constructor can reduce a reflexive equation to true. |
+| [Pure application](../src/kernel/types/function.rs) | Select the monomorphized signature. Check arity before lowering operands. Check explicit argument types at binding and scoped values at evaluation. | [Call rewrites](../src/kernel/primitives/kernel_term/call.rs) preserve slot types, the declared result and the current observation. A synthetic arithmetic key never acquires a declaration. |
+| [Constructor](../src/kernel/primitives/kernel_term/matches.rs) | Select a variant and its arity. Check each arriving field against the selected declaration, including nested types and original pointer classes. Finish only after the last field. | Retain the declaration. A same-typed pointer replacement must still carry the required evidence. |
+| [Match](../src/kernel/primitives/kernel_term/matches.rs) | Select every variant exactly once. Bind its fields in the arm's own scope. Derive the result from the first body and check the others against it. | Preserve the variant, number and types of binders, scrutinee domain and result. Renaming stays local to each arm. |
+| [Fold](../src/kernel/primitives/kernel_term/folds.rs) | Check both bounds against the index domain and the body against the initializer. Reject coincident binders in one domain. | Reuse the checked constructor after scoped substitution. A rewrite preserves the accumulator type. |
+| [Sequence](../src/kernel/primitives/sequence_values.rs) | Select an element type as each literal element enters storage. Check concatenands before dropping an empty side. | A substitution visits each shared node once in its environment and preserves the element type. |
+
+The empty literal has `SequenceType::EMPTY`. Its use alongside a typed
+sequence selects a common element type without mutating the literal.
+A typed empty sequence retains its choice. Concatenating an empty
+`Seq(UInt8)` with `Seq(Int32)` fails even though dropping the empty
+operand would leave a valid expression. Sequence nodes remain a shared
+tree. `Term::value_type` exposes their type as `KernelType::Sequence`.
+Execution states and raw words stay in their proof-specific syntax.
+
+A callee that returns a pointer needs bounds, provenance and access
+metadata. The evaluator obtains these from its existing pointer producer
+after checking the arguments. A signature alone cannot establish a memory
+fact. Likewise, constructing a typed arithmetic expression never discharges
+overflow, definedness or ownership obligations.
 
 ## Incremental migration
 
@@ -276,10 +290,9 @@ identity, accepted operations, refusals and diagnostics.
    applications. Test shadowing, generic tuples, mutually recursive schemas,
    forged fields and abstract layouts. Substitute once per distinct visited
    node and substitution environment, sharing unchanged children.
-6. **Typed expression constructors.** Migrate conditionals and calls first,
-   then matches, folds and rewrites. Exercise wrong arity, wrong arm types,
-   decided guards, declared versus observed results and exact raise/lower
-   round trips. Keep typed reconstruction local to the operation.
+6. **Typed expressions.** Constructors and rewrites use the formation rules
+   above. [Call scaling](../src/scaling_tests/kernel/types/function.rs)
+   distinguishes a wide argument list from deep shared operands.
 7. **Retirement.** Remove parallel tables and adapters once callers use the
    canonical operations. Keep distinct source and memory semantics. Review
    any externally visible identity change for certificate versioning before

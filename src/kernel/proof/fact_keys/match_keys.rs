@@ -245,7 +245,7 @@ mod tests {
                 )
             })
             .collect();
-        KernelMatch::new(KernelType::Program(format.program_type()), scrutinee, arms).unwrap()
+        KernelMatch::fixture(KernelType::Program(format.program_type()), scrutinee, arms).unwrap()
     }
 
     /// `count` arms, each returning its binder `bound`.

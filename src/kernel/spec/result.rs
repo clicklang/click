@@ -106,11 +106,9 @@ impl SpecValue {
         let no = operand(no)?;
         let (condition, expected) = conditional_guard(proposition)?;
         let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-        Some(Self::Shared(KernelTerm::conditional(
-            KernelType::Program(ty),
-            [condition.kernel_operand(), yes, no],
-            false,
-        )))
+        Some(Self::Shared(
+            KernelTerm::conditional([condition.kernel_operand(), yes, no]).ok()?,
+        ))
     }
 
     pub(super) fn pointer_arms(&self) -> Option<&[KernelTerm; 3]> {
@@ -220,11 +218,9 @@ impl SpecValue {
                 (right, left)
             };
             let condition = condition.kernel_operand();
-            let result = KernelTerm::conditional(
-                KernelType::Program(format.program_type()),
-                [condition, left, right],
-                preserve_equal_arms,
-            );
+            let result =
+                KernelTerm::conditional_preserving([condition, left, right], preserve_equal_arms)
+                    .expect("typed conditional operands");
             return Ok(Some(Self::Shared(result)));
         }
         if !retain {
@@ -913,6 +909,13 @@ pub(super) enum SpecCallArgument {
 }
 
 impl SpecCallArgument {
+    pub(super) fn has_parameter_type(&self, expected: &KernelType) -> bool {
+        match self {
+            Self::Shared(root) => expected.accepts_operand(root.ty()),
+            Self::Native(argument) => expected.accepts_operand(&argument.value_type()),
+        }
+    }
+
     pub(super) fn from_value(value: SpecValue) -> Self {
         match value {
             SpecValue::Native(value @ crate::kernel::integer_c_value!(_)) => {

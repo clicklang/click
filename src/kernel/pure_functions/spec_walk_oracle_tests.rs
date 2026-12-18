@@ -89,7 +89,8 @@ fn old_collect_body_reads(
                 old_collect_body_reads(body, bound, reads)
             })
         }
-        SpecExpression::PureFunctionApplication { arguments, .. } => {
+        SpecExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_argument_body_reads(arguments, bound, reads)
         }
         SpecExpression::LoopEntryState(_) => Err(UninspectedForm("a loop-entry state")),
@@ -113,7 +114,8 @@ fn old_collect_integer_body_reads(
 ) -> Result<(), UninspectedForm> {
     match expression {
         SpecIntegerExpression::ResourceField(_) | SpecIntegerExpression::Term(_) => Ok(()),
-        SpecIntegerExpression::PureFunctionApplication { arguments, .. } => {
+        SpecIntegerExpression::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_argument_body_reads(arguments, bound, reads)
         }
         SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } => {
@@ -203,7 +205,8 @@ fn old_collect_algebraic_body_reads(
             }
             Ok(())
         }
-        SpecAlgebraicExpressionNode::PureFunctionApplication { arguments, .. } => {
+        SpecAlgebraicExpressionNode::PureFunctionApplication { call, .. } => {
+            let arguments = call.arguments();
             old_collect_argument_body_reads(arguments, bound, reads)
         }
     }

@@ -6168,10 +6168,12 @@ mod operand_equality_view_tests {
                     "choose_float".into(),
                     vec![(integer, Some(observation)), (conversion.clone(), None)],
                 );
-                let choice = KernelTerm::conditional_raw(
-                    call.ty().clone(),
-                    [guard.clone(), call.clone(), format.literal_from_bits(0)],
-                );
+                let choice = KernelTerm::written_conditional([
+                    guard.clone(),
+                    call.clone(),
+                    format.literal_from_bits(0),
+                ])
+                .expect("type-preserving conditional");
                 let matched = KernelMatch::test_arm(
                     scrutinee.clone(),
                     vec![],

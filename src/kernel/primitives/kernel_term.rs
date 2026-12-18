@@ -6,6 +6,8 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarStorageKey};
 mod boolean;
+mod call;
+mod conditional;
 pub use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
 pub use boolean::RetainedBool;
@@ -2276,50 +2278,6 @@ impl KernelTerm {
     pub fn variable(ty: KernelType, variable: Variable) -> Self {
         Self::intern(ty, KernelTermNode::Variable(variable))
     }
-    /// Select a decided branch and collapse redundant choices using the
-    /// result sort's own notion of syntax. Callers retaining an exact rewrite
-    /// can keep equal arms. A pointer choice may collapse only if the complete
-    /// producers agree, including their provenance and access metadata.
-    pub(in crate::kernel) fn conditional(
-        ty: KernelType,
-        [guard, yes, no]: [Self; 3],
-        preserve_equal_arms: bool,
-    ) -> Self {
-        if let KernelTermNode::BoolLiteral(value) = guard.node() {
-            return if *value { yes } else { no };
-        }
-        if !preserve_equal_arms {
-            let same = match &ty {
-                KernelType::Bool => {
-                    BooleanOperandView::Shared(&yes).syntax_equal(BooleanOperandView::Shared(&no))
-                }
-                KernelType::Integer => yes.integer_native_syntax_equal(&no),
-                KernelType::Algebraic(_) => yes.algebraic_syntax_equal(&no),
-                KernelType::Program(program)
-                    if MachineIntegerType::from_program_type(*program).is_some() =>
-                {
-                    crate::kernel::shared_machine_syntax_equal(&yes, &no)
-                }
-                _ => yes == no,
-            };
-            if same {
-                return yes;
-            }
-        }
-        if ty == KernelType::Bool {
-            return Self::boolean_choice([guard, yes, no]);
-        }
-        Self::conditional_raw(ty, [guard, yes, no])
-    }
-
-    /// Raw imports and exact rewrites preserve all three children.
-    pub fn conditional_raw(ty: KernelType, arguments: [Self; 3]) -> Self {
-        debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
-        Self::intern(ty, KernelTermNode::If { arguments })
-    }
-    pub(crate) fn integer_if_raw(arguments: [Self; 3]) -> Self {
-        Self::conditional_raw(KernelType::Integer, arguments)
-    }
     pub fn integer_operation(
         operator: KernelIntegerOperator,
         arguments: Vec<Self>,
@@ -2356,23 +2314,9 @@ impl KernelTerm {
         }
         Self::intern(ty, self.node().clone())
     }
-    /// This call with rewritten arguments. The callee, and so its declared
-    /// result type, is unchanged.
-    pub(crate) fn with_call_arguments(&self, arguments: Vec<Self>) -> Option<Self> {
-        let KernelTermNode::Call { name, .. } = self.node() else {
-            return None;
-        };
-        Some(Self::charged_call_node(
-            self.ty().clone(),
-            name.clone(),
-            arguments,
-            self.declared_result().clone(),
-        ))
-    }
-    /// A call whose callee declares no machine result: a Boolean or other
-    /// non-machine call, or a named synthetic key. Called after the existing
-    /// declaration checker resolves the signature.
-    pub fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
+    /// The original result of a logical or pointer producer, with no
+    /// independently observable machine format.
+    fn logical_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::charged_call_node(
             ty,
             name,
@@ -2381,8 +2325,8 @@ impl KernelTerm {
         )
     }
 
-    /// A call made where its callee's declaration is in hand: `declared` is
-    /// that declaration's result type, part of the node's key.
+    /// Fixtures sometimes need an already-observed result.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn declared_call(
         ty: KernelType,
         name: String,
@@ -3877,7 +3821,7 @@ mod tests {
     #[test]
     fn borrowed_integer_conditional_preserves_the_call_guard() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "integer_guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "integer_guard".into(), vec![]);
         let yes: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
         let no: SharedIntegerTerm = IntegerTerm::constant_i64(4).into();
         let conditional =
@@ -3898,7 +3842,7 @@ mod tests {
     #[test]
     fn machine_and_algebraic_conditional_outputs_keep_their_call_guard() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "guard".into(), vec![]);
         let mut import = KernelTermImport::for_exact_field_inputs();
         let format = MachineIntegerType::Int32;
         let machine = KernelTerm::machine_if_shared(
@@ -3918,7 +3862,8 @@ mod tests {
         assert_eq!(import.argument(&output), machine);
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let arm = |id| KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(id));
-        let algebraic = KernelTerm::algebraic_if_raw(ty.clone(), [call.clone(), arm(7), arm(8)]);
+        let algebraic = KernelTerm::written_conditional([call.clone(), arm(7), arm(8)])
+            .expect("typed algebraic arms");
         let output = KernelTermExport::default().algebraic(&algebraic).unwrap();
         let AlgebraicTermNode::If { condition, .. } = &output.node else {
             panic!("algebraic conditional")
@@ -3989,7 +3934,7 @@ mod tests {
     fn structural_identity_preserves_operations_types_and_call_arguments() {
         let a = KernelTerm::variable(KernelType::Integer, Variable(71));
         let b = KernelTerm::variable(KernelType::Integer, Variable(72));
-        let call = KernelTerm::checked_call(KernelType::Integer, "foo".into(), vec![b.clone()]);
+        let call = KernelTerm::fixture_call(KernelType::Integer, "foo".into(), vec![b.clone()]);
         let sum = KernelTerm::integer_operation(
             KernelIntegerOperator::Add,
             vec![a.clone(), call.clone()],

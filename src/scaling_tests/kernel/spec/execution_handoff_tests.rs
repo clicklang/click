@@ -243,14 +243,16 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
                 .unwrap();
             }
             let expression = SpecExpression::PureFunctionApplication {
-                name: "mixed_float_prefix".into(),
-                arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
-                        value,
-                    ))),
-                    SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
-                ],
-                result_type,
+                call: crate::kernel::SpecPureCall::fixture(
+                    "mixed_float_prefix".into(),
+                    crate::kernel::KernelType::Program(result_type),
+                    vec![
+                        SpecPureFunctionArgument::Value(SpecExpression::value(
+                            crate::kernel::float32(value),
+                        )),
+                        SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
+                    ],
+                ),
                 pointer_result: None,
                 result_object_class: None,
             };
