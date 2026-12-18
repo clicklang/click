@@ -1,6 +1,6 @@
 # Canonical kernel term design
 
-Proposed. This plan builds on [kernel types](kernel-types.md). The central
+Implementation in progress. This plan builds on [kernel types](kernel-types.md). The central
 requirement is substitution. Once the kernel knows two values are equal,
 every well-typed predicate on those values must respect that equality.
 
@@ -30,6 +30,26 @@ every well-typed predicate on those values must respect that equality.
 - **Failure** — Reject ill-typed input at formation with the expected and
   actual types. Leave an unsupported equality undecided. Preserve the
   specific failed access or definedness obligation.
+
+## Implementation boundaries
+
+The [input log](../src/kernel/equality_graph/inputs.rs) retains checked
+premises for restriction and replay. The [union worklist](../src/kernel/equality_graph/terms/unions.rs)
+labels each local consequence at its producer. A test-only sort index
+tracks the result and remaining arity of each graph node. Before every
+union it checks both endpoints and the rule's permitted domain. The
+index is local to the same persistent branch as the nodes. This catches
+sort errors. Each semantic justification still belongs to its producer.
+
+| Producer | Evidence and permitted conclusion |
+| --- | --- |
+| Checked premises | Equality of the selected offsets, structured addresses, complete pointers, provenance, mathematical integers, same-width words or same-datatype values. A true logical Boolean equality joins its Boolean operands. |
+| Address definitions | Affine normalization, named displacements and definitions of typed pointer reads stay within the structured address or exact offset domain. Projecting a numeric address gives a 64-bit equation. Cancellation needs the same block. A product used as an exact displacement needs a non-wrapping witness. |
+| Application signatures | Same head applied to the same argument classes. This is the only rule allowed to merge partial applications. |
+| Datatypes | The same constructor in one class gives equal fields. Different variants give a contradiction. A known constructor lets a match reduce to its selected arm with scoped bindings. |
+| Pointer components | Equality of complete values transports provenance, bounds and any wide count. A checked read bridge links the corresponding read domains. Neither rule follows from equality of numerical addresses. |
+| Machine and Integer rules | Constant evaluation, units, modular projection, round trips and the guarded conversion laws in [machine relations](../src/kernel/equality_graph/terms/machine_relations.rs). A Boolean cast retains its zero and one equations. |
+| Read transport | Same-kind versioned read congruence, signed and unsigned conversion at an identified cell, or an explicit unchanged source for the selected byte range. |
 
 ## The contract
 

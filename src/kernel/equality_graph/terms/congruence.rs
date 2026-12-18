@@ -6,6 +6,7 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
 use crate::kernel::equality_graph::AlgebraicOperand;
+use crate::kernel::execution_value::storage_keys::AddressKey;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
@@ -236,7 +237,7 @@ impl TermClasses {
         let a = self.intern_shared_integer(left);
         let b = self.intern_shared_integer(right);
         self.register_pending_loads();
-        self.close(vec![(a, b)])
+        self.join(MergeRule::IntegerEquality, (a, b))
     }
 
     /// Read an admitted observation through its carrier without exporting it.
@@ -283,7 +284,7 @@ impl TermClasses {
         if relation == CompareRelation::Equal && truth {
             let width = Self::machine_comparison_width(format, relation, operands);
             let [left, right] = self.machine_classes(width, operands);
-            self.close(vec![(left, right)])
+            self.join(MergeRule::MachineEquality, (left, right))
         } else {
             self.admit_machine_comparison(format, relation, operands, truth)
         }
@@ -298,7 +299,7 @@ impl TermClasses {
         right: &crate::kernel::SharedIntegerTerm,
     ) -> bool {
         let (mut remaining, mut observed) = (64, false);
-        let mut pending = Vec::new();
+        let mut pending = PendingUnions::default();
         let Some(left) =
             self.modular_integer_word32(left, &mut remaining, &mut observed, &mut pending)
         else {
@@ -313,8 +314,8 @@ impl TermClasses {
             return false;
         }
         self.register_pending_loads();
-        pending.push((left, right));
-        self.close(pending)
+        pending.push(MergeRule::Residue, (left, right));
+        self.close_pending(pending)
     }
 
     fn intern_modular_constant(&mut self, bits: u32) -> u64 {
@@ -329,7 +330,7 @@ impl TermClasses {
         term: &crate::kernel::SharedIntegerTerm,
         remaining: &mut usize,
         observed: &mut bool,
-        pending: &mut Vec<(u64, u64)>,
+        pending: &mut PendingUnions,
     ) -> Option<u64> {
         use crate::kernel::IntegerNode as I;
         use crate::kernel::machine_integer::Operation;
@@ -374,7 +375,7 @@ impl TermClasses {
         op: MachineBinaryOp,
         mut left: u64,
         mut right: u64,
-        pending: &mut Vec<(u64, u64)>,
+        pending: &mut PendingUnions,
     ) -> u64 {
         use MachineBinaryOp::{Add, Multiply, Subtract};
         let mut visited = Vec::new();
@@ -393,7 +394,7 @@ impl TermClasses {
                 )
             });
             if let Some(&known) = self.modular_word_operations.get(&key) {
-                pending.push((raw, known));
+                pending.push(MergeRule::Residue, (raw, known));
                 break known;
             }
             visited.push((key, raw));
@@ -535,7 +536,7 @@ impl TermClasses {
         };
         for (key, raw) in visited {
             self.modular_word_operations.insert(key, result);
-            pending.push((raw, result));
+            pending.push(MergeRule::Residue, (raw, result));
         }
         result
     }
@@ -627,10 +628,9 @@ impl TermClasses {
         )
     }
 
-    /// The class of a `-> Bool` pure function's application: its head and
-    /// argument classes, so applications to equal arguments are congruent.
-    /// A pointer argument's class: its metadata head applied to its
-    /// provenance, bounds, address and (for a wide pointer) count.
+    /// A complete pointer is determined by its allocation origin, bounds,
+    /// numerical address and optional count. The declared pointee type is
+    /// part of the enclosing term, as for `Pointer::identity`.
     fn intern_pointer_argument(&mut self, pointer: &crate::kernel::Pointer) -> u64 {
         let address = self.numeric_address(pointer.address());
         // Address, allocation origin and selected bounds are
@@ -639,18 +639,14 @@ impl TermClasses {
         let root = self.provenance_node(pointer.provenance());
         let bounds = self.bounds_node(pointer);
         // A wide pointer's element count is one more
-        // operand, so equal counts are congruent; the head
-        // holds the thin remainder.
+        // operand, so equal counts are congruent.
         let count = pointer
             .shared()
             .element_count_root()
             .map(|root| self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64));
-        let metadata = pointer
-            .as_ptr()
-            .with_address(crate::kernel::Address::null())
-            .with_provenance(crate::kernel::Address::null())
-            .with_root_bounds();
-        let head = self.opaque_argument(&A::from(ProgramValue::Pointer(metadata)));
+        let head = self.intern_node(Node::PointerConstructor {
+            wide: count.is_some(),
+        });
         let node = self.intern_node(Node::Apply(head, root));
         let node = self.intern_node(Node::Apply(node, bounds));
         let mut node = self.intern_node(Node::Apply(node, address));
@@ -720,7 +716,7 @@ impl TermClasses {
         let observed = self.intern_node(Node::Apply(observe, operand));
         let convert = self.intern_node(Node::IntegerToMachine(format));
         let converted = self.intern_node(Node::Apply(convert, observed));
-        self.close(vec![(converted, operand)]);
+        self.join(MergeRule::ObservationRoundTrip, (converted, operand));
         converted
     }
 
@@ -916,7 +912,7 @@ impl TermClasses {
                     if let Some(other) =
                         equivalent.and_then(|root| integer_values.get(&child(root)))
                     {
-                        self.close(vec![(value, *other)]);
+                        self.join(MergeRule::IntegerIdentity, (value, *other));
                     }
                     // The same identities for an operand whose class holds the
                     // literal now or learns it later.
@@ -933,7 +929,7 @@ impl TermClasses {
                         )
                         && let Some(union) = self.register_integer_identity(value, operation, a, b)
                     {
-                        self.close(vec![union]);
+                        self.join(MergeRule::IntegerIdentity, union);
                     }
                     // Surface writes a negative literal as one constant, while
                     // theorem substitution retains Negate(Constant). Connect
@@ -948,7 +944,7 @@ impl TermClasses {
                         let literal = self.intern_node(Node::IntegerAtom(
                             crate::kernel::IntegerTerm::Constant(-number).into(),
                         ));
-                        self.close(vec![(value, literal)]);
+                        self.join(MergeRule::IntegerIdentity, (value, literal));
                     }
                     integer_values.insert(term, value);
                     continue;
@@ -1204,7 +1200,7 @@ impl TermClasses {
                         // A conditional is an atom by its whole identity, as a
                         // scalar conditional is.
                         N::Match { .. } => {
-                            let node = self.opaque_argument(&A::algebraic(term.clone()));
+                            let node = self.algebraic_atom(ty, A::algebraic(term.clone()));
                             if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
                                 &mut crate::kernel::KernelTermImport::default(),
                                 term,
@@ -1219,7 +1215,7 @@ impl TermClasses {
                             continue;
                         }
                         N::If { .. } => {
-                            values.push(self.opaque_argument(&A::algebraic(term.clone())));
+                            values.push(self.algebraic_atom(ty, A::algebraic(term.clone())));
                             continue;
                         }
                     }
@@ -1494,9 +1490,15 @@ impl TermClasses {
                         // interns them: one opaque node keyed by the value's
                         // storage key, which the root and its export share.
                         K::Match(_) | K::If { .. } => {
-                            let node = self.opaque_argument(&A::Algebraic(
-                                crate::kernel::AlgebraicArgument::from_root(root.clone()),
-                            ));
+                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
+                                unreachable!("algebraic root")
+                            };
+                            let node = self.algebraic_atom(
+                                ty.clone(),
+                                A::Algebraic(crate::kernel::AlgebraicArgument::from_root(
+                                    root.clone(),
+                                )),
+                            );
                             if matches!(root.node(), K::Match(_)) {
                                 self.queue_constructor_match(
                                     node,
@@ -1606,7 +1608,13 @@ impl TermClasses {
                         values.push(self.intern_pointer_argument(pointer));
                         continue;
                     } else {
-                        values.push(self.opaque_argument(&A::from(value.clone())));
+                        values.push(self.intern_node(Node::OpaqueArgument(
+                            value.program_type(),
+                            SharedPureApplication::intern(
+                                String::new(),
+                                vec![A::from(value.clone())],
+                            ),
+                        )));
                         continue;
                     }
                 }
@@ -1655,7 +1663,7 @@ impl TermClasses {
         inverse: bool,
     ) -> u64 {
         let (node, unions) = self.narrow_cast_with_word(source, destination, value, inverse);
-        self.close(unions.to_vec());
+        self.join(MergeRule::NarrowRepresentation, unions[0]);
         node
     }
 
@@ -1670,7 +1678,7 @@ impl TermClasses {
     ) -> u64 {
         let (node, unions) = self.narrow_cast_with_word(source, destination, value, false);
         for union in unions {
-            pending.push(union);
+            pending.push(MergeRule::NarrowRepresentation, union);
         }
         node
     }
@@ -1817,7 +1825,7 @@ impl TermClasses {
         let Some((left, right)) = self.algebraic_nodes(a, b) else {
             return false;
         };
-        let changed = self.close(vec![(left, right)]);
+        let changed = self.join(MergeRule::AlgebraicEquality, (left, right));
         for (node, operand) in [(left, a), (right, b)] {
             match operand {
                 AlgebraicOperand::Written(term) => {
@@ -1869,10 +1877,14 @@ impl TermClasses {
         let a = self.intern_expression(None, None, Some(&ProgramValue::Pointer(a.clone())), None);
         let b = self.intern_expression(None, None, Some(&ProgramValue::Pointer(b.clone())), None);
         self.register_pending_loads();
-        let mut pending = vec![roots, bounds];
-        pending.extend(counts);
-        pending.push((a, b));
-        self.close(pending)
+        let mut pending = PendingUnions::default();
+        pending.push(MergeRule::PointerProjection, roots);
+        pending.push(MergeRule::PointerProjection, bounds);
+        if let Some(counts) = counts {
+            pending.push(MergeRule::PointerProjection, counts);
+        }
+        pending.push(MergeRule::PointerEquality, (a, b));
+        self.close_pending(pending)
     }
 
     /// The element-count pair of two equal wide pointers. A thin pair has
@@ -1909,7 +1921,7 @@ impl TermClasses {
         // A source registration need not manufacture congruence applications.
         // Merge just the domain nodes that selected consumers already named;
         // later consumers select the retained domain representative directly.
-        let mut pending = Vec::new();
+        let mut pending = PendingUnions::default();
         for nodes in [
             &mut self.read_provenance_nodes,
             &mut self.bounds_origin_nodes,
@@ -1922,10 +1934,10 @@ impl TermClasses {
                 nodes.insert(joined.clone(), node);
             }
             if let (Some(a), Some(b)) = (a, b) {
-                pending.push((a, b));
+                pending.push(MergeRule::ReadDomain, (a, b));
             }
         }
-        self.close(pending);
+        self.close_pending(pending);
         true
     }
 
@@ -1936,7 +1948,7 @@ impl TermClasses {
     ) -> bool {
         let a = self.provenance_node(a);
         let b = self.provenance_node(b);
-        self.close(vec![(a, b)])
+        self.join(MergeRule::Provenance, (a, b))
     }
 
     pub(in crate::kernel::equality_graph) fn provenance_equal(
@@ -1977,10 +1989,10 @@ impl TermClasses {
             self.provenance_node(b.provenance()),
         );
         let bounds = (self.bounds_node(a), self.bounds_node(b));
-        pending.push(roots);
-        pending.push(bounds);
+        pending.push(MergeRule::PointerProjection, roots);
+        pending.push(MergeRule::PointerProjection, bounds);
         if let Some(counts) = self.count_nodes(a, b) {
-            pending.push(counts);
+            pending.push(MergeRule::PointerProjection, counts);
         }
         self.pointer_address_merges
             .push_back((a.address().clone(), b.address().clone()));
@@ -2067,13 +2079,7 @@ impl TermClasses {
             self.bounds_origin_nodes.insert(origin, node);
             return node;
         }
-        let node = self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
-            "<pointer-bounds-origin>".into(),
-            vec![A::from(ProgramValue::Pointer(crate::kernel::Pointer::new(
-                origin.clone(),
-                ProgramType::VoidPointer,
-            )))],
-        )));
+        let node = self.intern_node(Node::BoundsOrigin(Arc::new(AddressKey::native(&origin))));
         self.bounds_origin_nodes.insert(origin, node);
         node
     }
@@ -2149,7 +2155,7 @@ impl TermClasses {
         let identity = self.pointer_call_identity(application);
         let head = self.intern_node(Node::ArgumentTag(tag));
         let projected = self.intern_node(Node::Apply(head, identity));
-        self.close_with_affine_definition(vec![(component, projected)], true);
+        self.join(MergeRule::PointerCallDefinition, (component, projected));
     }
 
     /// The identity node of a pointer- or slice-valued application, keyed by
@@ -2198,16 +2204,16 @@ impl TermClasses {
             self.read_provenance_nodes.insert(origin, node);
             return node;
         }
-        self.opaque_argument(&A::from(ProgramValue::Pointer(
-            crate::kernel::Pointer::new(origin.clone(), ProgramType::VoidPointer),
-        )))
+        self.intern_node(Node::ProvenanceOrigin(Arc::new(AddressKey::native(
+            &origin,
+        ))))
     }
 
-    fn opaque_argument(&mut self, argument: &A) -> u64 {
-        self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(
-            String::new(),
-            vec![argument.clone()],
-        )))
+    fn algebraic_atom(&mut self, ty: crate::kernel::AlgebraicType, argument: A) -> u64 {
+        self.intern_node(Node::AlgebraicAtom(
+            ty,
+            SharedPureApplication::intern(String::new(), vec![argument]),
+        ))
     }
 
     fn machine_comparison_kind(
@@ -2413,7 +2419,7 @@ impl TermClasses {
             let a = self.intern(&a.offset);
             let b = self.intern(&b.offset);
             let offsets = self.intern_node(Node::Condition(OffsetEq, a, b));
-            self.close(vec![(node, offsets)]);
+            self.join(MergeRule::SameBasePredicate, (node, offsets));
         }
         node
     }
@@ -2612,7 +2618,7 @@ impl TermClasses {
             && let Some(Application::Condition(_, left, right)) =
                 self.applications.get(&node).copied()
         {
-            self.close(vec![(left, right)]);
+            self.join(MergeRule::BoolEquality, (left, right));
         }
         self.retain_condition_truth(node, if value { 1 } else { 2 });
     }
@@ -2791,7 +2797,7 @@ impl TermClasses {
             && let Some(Application::Condition(ConditionKind::Int32Eq, left, right)) =
                 self.applications.get(&node).copied()
         {
-            self.close(vec![(left, right)]);
+            self.join(MergeRule::MachineEquality, (left, right));
         }
         true
     }

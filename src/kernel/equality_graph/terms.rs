@@ -31,20 +31,8 @@ use integer_identities::IntegerUnit;
 mod machine_relations;
 mod shared_machine;
 
-/// The producer distinguishes affine definitions from assumed equalities.
-/// Keep that distinction on each edge through iterative congruence closure.
-#[derive(Default)]
-struct PendingUnions(Vec<(u64, u64, bool)>);
-
-impl PendingUnions {
-    fn push(&mut self, (left, right): (u64, u64)) {
-        self.0.push((left, right, false));
-    }
-
-    fn push_definition(&mut self, (left, right): (u64, u64)) {
-        self.0.push((left, right, true));
-    }
-}
+mod unions;
+use unions::{MergeRule, PendingUnions};
 
 #[cfg(test)]
 thread_local! {
@@ -248,8 +236,21 @@ enum Node {
         usize,
     ),
     ArgumentTag(congruence::ArgumentTag),
-    OpaqueArgument(crate::kernel::SharedPureApplication),
-    OpaqueMachineCount(MachineAtom),
+    // Keep the constructor, its two origin domains and ordinary arguments
+    // disjoint even for a null address and an empty application name.
+    PointerConstructor {
+        wide: bool,
+    },
+    ProvenanceOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
+    BoundsOrigin(Arc<crate::kernel::execution_value::storage_keys::AddressKey>),
+    AlgebraicAtom(
+        crate::kernel::AlgebraicType,
+        crate::kernel::SharedPureApplication,
+    ),
+    OpaqueArgument(
+        crate::kernel::ProgramType,
+        crate::kernel::SharedPureApplication,
+    ),
     Condition(congruence::ConditionKind, u64, u64),
     UInt64(MachineAtom),
     UInt64Binary(UInt64Binary, u64, u64),
@@ -440,6 +441,8 @@ pub(super) fn byte_product_stride(
 
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
+    #[cfg(test)]
+    sorts: unions::Sorts,
     // Derived residue operations use shallow graph IDs. Repeated cancellation
     // of shared prefixes reuses this cache; a restriction starts a new graph.
     modular_word_operations: PersistentMap<(MachineBinaryOp, u64, u64), u64>,
@@ -494,7 +497,7 @@ pub(super) struct TermClasses {
     bool_cast_links: PersistentMap<u64, BoolCastLink>,
     condition_casts: PersistentMap<u64, PersistentSet<u64>>,
     // Unions a truth asked for while a merge was running, made once it ends.
-    pending_cast_unions: Vec<(u64, u64)>,
+    pending_cast_unions: PendingUnions,
     closing: bool,
     // The cross-format relations R0, R-dist and R-comp (`machine_relations`):
     // the head each machine operator or conversion node names; per class,
@@ -830,7 +833,7 @@ impl TermClasses {
         {
             let base = self.address_without_shift(block.clone(), base).0;
             let shifted = self.intern_node(Node::AddressShift(base, bytes));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            self.join(MergeRule::AddressDefinition, (address, shifted));
             if !self.numeric_shifts.contains_key(&address) {
                 self.numeric_shifts = self.numeric_shifts.with_inserted(address, (base, bytes));
             }
@@ -857,7 +860,7 @@ impl TermClasses {
             {
                 let displacement = self.intern(displacement);
                 let shifted = self.intern_node(Node::AddressOffset(base, displacement));
-                self.close_with_affine_definition(vec![(address, shifted)], true);
+                self.join(MergeRule::AddressDefinition, (address, shifted));
                 self.registered_address_shifts = self
                     .registered_address_shifts
                     .with_value((address, raw_offset));
@@ -879,7 +882,7 @@ impl TermClasses {
     ) {
         let address = self.read_address(address);
         let read = self.intern_node(Node::PointerRead(retained_state, address, kind));
-        self.close_with_affine_definition(vec![(value, read)], true);
+        self.join(MergeRule::AddressDefinition, (value, read));
         self.retain_pointer_value_witness(self.root(value), block);
     }
 
@@ -906,7 +909,7 @@ impl TermClasses {
                 numeric_base,
                 displacement,
             ));
-            self.close_with_affine_definition(vec![(numeric, sum)], true);
+            self.join(MergeRule::CoordinateDefinition, (numeric, sum));
         }
         numeric
     }
@@ -1004,7 +1007,7 @@ impl TermClasses {
             .and_then(|a| self.intern_affine_offset(a))
             .unwrap_or(raw);
         self.register_pending_loads();
-        self.close_with_affine_definition(vec![(raw, normalized)], true);
+        self.join(MergeRule::OffsetDefinition, (raw, normalized));
         let block = *self
             .load_blocks
             .get(&base.base)
@@ -1016,7 +1019,7 @@ impl TermClasses {
             && bytes != 0
         {
             let shifted = self.intern_node(Node::AddressShift(base_address, bytes));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            self.join(MergeRule::AddressDefinition, (address, shifted));
         }
 
         if !zero_base
@@ -1025,7 +1028,7 @@ impl TermClasses {
                 .contains_key(&self.root(base_address))
         {
             let shifted = self.intern_node(Node::AddressOffset(base_address, displacement));
-            self.close_with_affine_definition(vec![(address, shifted)], true);
+            self.join(MergeRule::AddressDefinition, (address, shifted));
         }
         if representative != base.base
             && let Some(delta_node) = self.intern_affine_offset(delta)
@@ -1037,7 +1040,7 @@ impl TermClasses {
                 .and_then(|a| a.checked_add(delta))
                 .and_then(|a| self.intern_affine_offset(&a))
                 .unwrap_or(translated);
-            self.close_with_affine_definition(vec![(translated, normalized)], true);
+            self.join(MergeRule::OffsetDefinition, (translated, normalized));
             let block = *self
                 .load_blocks
                 .get(&representative)
@@ -1067,7 +1070,7 @@ impl TermClasses {
             .and_then(|value| self.intern_affine_offset(&value))
             .unwrap_or(raw);
         self.register_pending_loads();
-        self.close_with_affine_definition(vec![(raw, operand)], true);
+        self.join(MergeRule::OffsetDefinition, (raw, operand));
         let next_block = self.load_blocks.len() as u64;
         let new_block = !self.load_blocks.contains_key(&block);
         let block_id = match self.load_blocks.get(&block) {
@@ -1136,7 +1139,7 @@ impl TermClasses {
         for (block, offset) in moved_offsets.iter() {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(previous) = kept_offsets.get(block) {
-                pending.push((*previous, *offset));
+                pending.push(MergeRule::BaseCancellation, (*previous, *offset));
             } else {
                 kept_offsets.insert(*block, *offset);
             }
@@ -1359,7 +1362,7 @@ impl TermClasses {
             crate::instrumentation::record_deterministic_work(1);
             let translated = AddressOffset::raw_add((**offset).clone(), delta.clone());
             let (new, _) = self.address(kept.clone(), translated);
-            self.close(vec![(*id, new)]);
+            self.join(MergeRule::AddressEquality, (*id, new));
         }
     }
 
@@ -1368,7 +1371,7 @@ impl TermClasses {
     pub(super) fn add_address_equality(&mut self, left: u64, right: u64) -> bool {
         debug_assert!(self.address_nodes.contains(&left));
         debug_assert!(self.address_nodes.contains(&right));
-        self.close(vec![(left, right)])
+        self.join(MergeRule::AddressEquality, (left, right))
     }
 
     pub(super) fn class_root(&self, id: u64) -> u64 {
@@ -1591,7 +1594,7 @@ impl TermClasses {
         }
         if let Some((_, index, stride)) = self.defined_byte_products.get(&key).cloned() {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
-            self.close(vec![(id, element)]);
+            self.join(MergeRule::DefinedProduct, (id, element));
         }
     }
 
@@ -1612,7 +1615,7 @@ impl TermClasses {
             .insert(key, (product.clone(), index.clone(), stride));
         if let Some(&(_, node)) = self.byte_product_nodes.get(&key) {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
-            self.close(vec![(node, element)]);
+            self.join(MergeRule::DefinedProduct, (node, element));
         }
     }
 
@@ -1736,6 +1739,8 @@ impl TermClasses {
         if let Node::IntegerOperation(IntegerOperation::Observe(ty)) = &node {
             self.integer_observe_heads.insert(id, *ty);
         }
+        #[cfg(test)]
+        self.sorts.record(id, &node);
         self.nodes.insert(node, id);
         self.markers.insert(id, Arc::new(()));
         if let Some(application) = application {
@@ -1854,11 +1859,11 @@ impl TermClasses {
                     let numeric = self.read_address(value);
                     let bits =
                         self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64);
-                    self.close_with_affine_definition(vec![(numeric, bits)], true);
+                    self.join(MergeRule::CoordinateDefinition, (numeric, bits));
                     continue;
                 }
                 let call = self.intern_pointer_call(&application);
-                self.close_with_affine_definition(vec![(value, call)], true);
+                self.join(MergeRule::AddressDefinition, (value, call));
                 self.retain_pointer_value_witness(
                     self.root(value),
                     AddressBase::PureFunctionApplication(application),
@@ -1868,7 +1873,7 @@ impl TermClasses {
             if let Some((identity, application)) = self.pending_pointer_identities.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 let value = self.intern_pointer_call_identity(&application);
-                self.close_with_affine_definition(vec![(identity, value)], true);
+                self.join(MergeRule::PointerCallDefinition, (identity, value));
                 continue;
             }
             // R-mem at 32 bits: a `uint32` read is σ of its cell's `int32`
@@ -1891,7 +1896,7 @@ impl TermClasses {
                     ),
                     signed,
                 ));
-                self.close(vec![(unsigned, cast)]);
+                self.join(MergeRule::ReadTransport, (unsigned, cast));
                 continue;
             }
             // R-mem at 8, 16 and 128 bits: a signed read is the sign cast
@@ -1928,7 +1933,7 @@ impl TermClasses {
                 } else {
                     self.narrow_cast_node(from, to, unsigned, false)
                 };
-                self.close(vec![(signed, cast)]);
+                self.join(MergeRule::ReadTransport, (signed, cast));
                 continue;
             }
             // A read whose version is a call the caller kept the cell across
@@ -1942,7 +1947,7 @@ impl TermClasses {
                     continue;
                 };
                 let source = self.intern_selected_read(&source);
-                self.close(vec![(id, source)]);
+                self.join(MergeRule::ReadTransport, (id, source));
                 continue;
             }
             if let Some((id, point, pointer, kind)) = self.pending_narrow_loads.pop() {
@@ -2077,7 +2082,7 @@ impl TermClasses {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> bool {
         let [left, right] = self.machine_classes(width, operands);
-        left != right && self.close(vec![(left, right)])
+        left != right && self.join(MergeRule::MachineEquality, (left, right))
     }
 
     pub(super) fn scalar_class_root(&self, id: u64) -> u64 {
@@ -2243,7 +2248,7 @@ impl TermClasses {
     ) -> bool {
         let left = self.shared_int32_class(left);
         let right = self.shared_int32_class(right);
-        left != right && self.close(vec![(left, right)])
+        left != right && self.join(MergeRule::WordIdentity, (left, right))
     }
 
     fn root(&self, mut id: u64) -> u64 {
@@ -2278,7 +2283,7 @@ impl TermClasses {
         self.retain_additive_offset(left_id, left);
         self.retain_additive_offset(right_id, right);
         self.register_pending_loads();
-        self.close(vec![(left_id, right_id)])
+        self.join(MergeRule::OffsetEquality, (left_id, right_id))
     }
 
     fn weight(&self, id: u64) -> usize {
@@ -2383,7 +2388,7 @@ impl TermClasses {
         }
         for (left, right) in left_fields.into_iter().zip(right_fields) {
             crate::instrumentation::record_deterministic_work(1);
-            pending.push((left, right));
+            pending.push(MergeRule::ConstructorField, (left, right));
             if let (
                 Some(Application::Apply(left_tag, left)),
                 Some(Application::Apply(right_tag, right)),
@@ -2391,7 +2396,7 @@ impl TermClasses {
                 && left_tag == right_tag
                 && self.argument_tags.contains(left_tag)
             {
-                pending.push((*left, *right));
+                pending.push(MergeRule::ConstructorField, (*left, *right));
             }
         }
     }
@@ -2447,7 +2452,8 @@ impl TermClasses {
                     crate::instrumentation::record_deterministic_work(1);
                     if let Some(link) = self.bool_cast_links.get(&self.root(*cast)).copied() {
                         let constant = if combined == 1 { link.one } else { link.zero };
-                        self.pending_cast_unions.push((*cast, constant));
+                        self.pending_cast_unions
+                            .push(MergeRule::BoolCast, (*cast, constant));
                     }
                 }
                 self.flush_cast_unions();
@@ -2465,7 +2471,8 @@ impl TermClasses {
             // Two casts in one class: `a as F == b as F` holds exactly when
             // `a` and `b` have the same truth.
             Some(link) if self.root(link.condition) != condition_root => {
-                self.pending_cast_unions.push((link.condition, condition));
+                self.pending_cast_unions
+                    .push(MergeRule::BoolCast, (link.condition, condition));
             }
             Some(_) => {}
             None => {
@@ -2487,8 +2494,12 @@ impl TermClasses {
             .with_value(cast);
         self.condition_casts.insert(condition_root, casts);
         match self.condition_truth.get(&condition_root).copied() {
-            Some(1) => self.pending_cast_unions.push((cast, one)),
-            Some(2) => self.pending_cast_unions.push((cast, zero)),
+            Some(1) => self
+                .pending_cast_unions
+                .push(MergeRule::BoolCast, (cast, one)),
+            Some(2) => self
+                .pending_cast_unions
+                .push(MergeRule::BoolCast, (cast, zero)),
             _ => {}
         }
         self.cast_value_truth(cast_root);
@@ -2575,7 +2586,7 @@ impl TermClasses {
             return;
         }
         let unions = std::mem::take(&mut self.pending_cast_unions);
-        self.close(unions);
+        self.close_pending(unions);
     }
 
     /// A class stores a narrow constant by its low bits. Interpret those bits
@@ -2700,7 +2711,7 @@ impl TermClasses {
             && let Some(bytes) = i64::from(*value).checked_mul(width)
         {
             let constant = self.intern_node(Node::Constant(bytes));
-            pending.push((id, constant));
+            pending.push(MergeRule::ScaleConstant, (id, constant));
         }
         // Full-word equality selects the index value. Scaling is exact
         // offset arithmetic: preserve signedness and reject products outside
@@ -2715,7 +2726,7 @@ impl TermClasses {
             && let Some(bytes) = index.checked_mul(width)
         {
             let constant = self.intern_node(Node::Constant(bytes));
-            pending.push((id, constant));
+            pending.push(MergeRule::ScaleConstant, (id, constant));
         }
         // AddressOffset removes zero addends at construction. Retain
         // that identity when a selected scaled index learns zero later;
@@ -2725,18 +2736,18 @@ impl TermClasses {
         {
             let zero = self.root(zero);
             if left == zero {
-                pending.push_definition((id, right));
+                pending.push(MergeRule::OffsetDefinition, (id, right));
             } else if right == zero {
-                pending.push_definition((id, left));
+                pending.push(MergeRule::OffsetDefinition, (id, left));
             }
         }
         // The checking constructor removes a zero addend. Keep that same
         // equality on shared word nodes, including when an operand learns zero.
         if let Application::Int32Add(left, right) = signature {
             if self.int32_constants.get(&left) == Some(&0) {
-                pending.push((id, right));
+                pending.push(MergeRule::WordIdentity, (id, right));
             } else if self.int32_constants.get(&right) == Some(&0) {
-                pending.push((id, left));
+                pending.push(MergeRule::WordIdentity, (id, left));
             }
         }
         // Folding this sum wraps at 32 bits. C signed definedness remains
@@ -2752,7 +2763,7 @@ impl TermClasses {
                 MachineIntegerType::Int32,
                 value.into(),
             )));
-            pending.push((id, constant));
+            pending.push(MergeRule::WordIdentity, (id, constant));
         }
         // Root-local identities formerly supplied by the boxed checking
         // constructors. Each firing reads the two selected operand summaries;
@@ -2780,13 +2791,13 @@ impl TermClasses {
                 _ => None,
             };
             if let Some(other) = identity {
-                pending.push((id, other));
+                pending.push(MergeRule::WordIdentity, (id, other));
             } else if let Some(value) = constant {
                 let other = self.intern_node(Node::Int32(MachineAtom::literal(
                     MachineIntegerType::Int32,
                     value.into(),
                 )));
-                pending.push((id, other));
+                pending.push(MergeRule::WordIdentity, (id, other));
             }
             if let (Some(a), Some(b)) = (a, b)
                 && let Some(value) = operation.evaluate_word32(format, a, b)
@@ -2795,14 +2806,14 @@ impl TermClasses {
                     MachineIntegerType::Int32,
                     value.into(),
                 )));
-                pending.push((id, literal));
+                pending.push(MergeRule::WordIdentity, (id, literal));
             }
         }
         if let Application::Int32Unary(op, value) = signature
             && let Some(node) = self.unary_constant(op, value)
         {
             let literal = self.intern_node(node);
-            pending.push((id, literal));
+            pending.push(MergeRule::WordIdentity, (id, literal));
         }
         if let Application::UInt64Binary(op, left, right) = signature
             && let (Some(a), Some(b)) = (
@@ -2825,7 +2836,7 @@ impl TermClasses {
                     MachineIntegerType::UInt64,
                     value.into(),
                 )));
-                pending.push((id, literal));
+                pending.push(MergeRule::WordIdentity, (id, literal));
             }
         }
         // A widening of a 32-bit class that holds a constant is that
@@ -2842,7 +2853,7 @@ impl TermClasses {
                 MachineIntegerType::UInt64,
                 bits.into(),
             )));
-            pending.push((id, literal));
+            pending.push(MergeRule::WordIdentity, (id, literal));
         }
         // An Integer observation of a machine class holding a constant joins
         // that canonical Integer literal on demand, without eagerly interning
@@ -2865,12 +2876,12 @@ impl TermClasses {
                 self.record_integer_unit_literal(literal, unit);
             }
             if self.root(id) != self.root(literal) {
-                pending.push((id, literal));
+                pending.push(MergeRule::IntegerIdentity, (id, literal));
             }
         }
         if let Some(other) = self.signatures.get(&signature) {
             if *other != id {
-                pending.push((id, *other));
+                pending.push(MergeRule::Congruence, (id, *other));
             }
         } else {
             self.signatures.insert(signature, id);
@@ -2879,37 +2890,18 @@ impl TermClasses {
         self.relate_machine_application(id);
     }
 
-    fn close(&mut self, pending: Vec<(u64, u64)>) -> bool {
-        self.close_with_affine_definition(pending, false)
-    }
-
-    fn close_with_affine_definition(
-        &mut self,
-        pending: Vec<(u64, u64)>,
-        affine_definition: bool,
-    ) -> bool {
-        let last = pending.len().checked_sub(1);
-        self.close_pending(PendingUnions(
-            pending
-                .into_iter()
-                .enumerate()
-                .map(|(index, (left, right))| {
-                    (left, right, affine_definition && Some(index) == last)
-                })
-                .collect(),
-        ))
+    fn join(&mut self, rule: MergeRule, pair: (u64, u64)) -> bool {
+        let mut pending = PendingUnions::default();
+        pending.push(rule, pair);
+        self.close_pending(pending)
     }
 
     fn close_pending(&mut self, mut pending: PendingUnions) -> bool {
         let mut changed = false;
         let was_closing = std::mem::replace(&mut self.closing, true);
         loop {
-            pending.0.extend(
-                self.pending_cast_unions
-                    .drain(..)
-                    .map(|(left, right)| (left, right, false)),
-            );
-            let Some((left, right, definitional)) = pending.0.pop() else {
+            pending.append(&mut self.pending_cast_unions);
+            let Some((left, right, rule)) = pending.pop() else {
                 if !self.pending_machine_relations.is_empty() && !self.relating_machine_terms {
                     self.fire_machine_relation(&mut pending);
                     continue;
@@ -2921,6 +2913,8 @@ impl TermClasses {
                 break;
             };
             crate::instrumentation::record_deterministic_work(1);
+            #[cfg(test)]
+            self.sorts.check(rule, left, right);
             let mut kept = self.root(left);
             let mut moved = self.root(right);
             if kept == moved {
@@ -2933,7 +2927,7 @@ impl TermClasses {
                 .nodes
                 .get(&Node::Constant(0))
                 .is_some_and(|zero| self.root(*zero) == moved);
-            let non_affine = (!definitional && !self.address_nodes.contains(&kept))
+            let non_affine = (!rule.is_definition() && !self.address_nodes.contains(&kept))
                 || self.non_affine_classes.contains(&kept)
                 || self.non_affine_classes.contains(&moved);
             if non_affine {
@@ -3041,7 +3035,7 @@ impl TermClasses {
                 match self.bool_cast_links.get(&kept).copied() {
                     Some(kept_link) => self
                         .pending_cast_unions
-                        .push((kept_link.condition, link.condition)),
+                        .push(MergeRule::BoolCast, (kept_link.condition, link.condition)),
                     None => {
                         self.bool_cast_links.insert(kept, link);
                     }

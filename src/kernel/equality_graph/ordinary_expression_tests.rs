@@ -5,29 +5,13 @@ use crate::kernel::test_terms::{
     integer_to_machine, legacy_cast, machine_value, machine_variable, uint32_literal,
 };
 use crate::kernel::{
-    BitvectorBinaryOp as B, BitvectorUnaryOp as U, CarrierWidth as W, IntegerTerm as I,
-    MachineIntegerType as M, MachineOperandView as V,
+    BitvectorUnaryOp as U, CarrierWidth as W, IntegerTerm as I, MachineIntegerType as M,
+    MachineOperandView as V,
 };
 
 /// The variable `v` at `format`.
 fn word(format: M, v: u64) -> KernelTerm {
     machine_variable(format, Variable(v))
-}
-
-/// The format of a machine binary operator's operands.
-fn binary_format(op: B) -> M {
-    let B::Machine(format, _) = op else {
-        panic!("a machine operator");
-    };
-    format
-}
-
-/// The bare operator node over two roots.
-fn build_binary(op: B, left: KernelTerm, right: KernelTerm) -> KernelTerm {
-    let B::Machine(format, op) = op else {
-        panic!("a machine operator");
-    };
-    binary(format, op, left, right)
 }
 
 /// The format a unary machine operator reads its operand at.
@@ -59,82 +43,6 @@ fn build_unary(op: U, value: KernelTerm) -> KernelTerm {
         U::Cast { spelling, .. } => legacy_cast(spelling, value),
         _ => panic!("a machine operator"),
     }
-}
-fn binary_operations() -> Vec<B> {
-    vec![
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Add,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Subtract,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Multiply,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Divide,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::UInt32,
-            crate::kernel::MachineBinaryOp::Divide,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Remainder,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::UInt32,
-            crate::kernel::MachineBinaryOp::Remainder,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::ShiftLeft,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::ShiftRight,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::UInt32,
-            crate::kernel::MachineBinaryOp::ShiftRight,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::BitwiseAnd,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::BitwiseOr,
-        ),
-        B::Machine(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::BitwiseXor,
-        ),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::Add),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::Subtract),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::Multiply),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::Divide),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::Remainder),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::ShiftLeft),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::ShiftRight),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::BitwiseAnd),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::BitwiseOr),
-        B::Machine(MachineIntegerType::Int64, MachineBinaryOp::BitwiseXor),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::Add),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::Subtract),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::Multiply),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::Divide),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::Remainder),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::ShiftLeft),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::ShiftRight),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::BitwiseOr),
-        B::Machine(MachineIntegerType::UInt64, MachineBinaryOp::BitwiseXor),
-    ]
 }
 fn unary_operations() -> Vec<(U, bool, bool)> {
     let mut ops = vec![
@@ -246,24 +154,54 @@ fn merge(graph: &mut EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) 
 fn every_integer_operator_propagates_early_and_late_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     for early in [false, true] {
-        for op in binary_operations() {
-            let wide = !op.is_bitvector32();
-            let f = binary_format(op);
-            let a = build_binary(op, word(f, 940_001), word(f, 940_003));
-            let b = build_binary(op, word(f, 940_002), word(f, 940_003));
-            let mut graph = EqualityGraph::default();
-            if !early {
-                assert!(!equal(&graph, &a, &b, wide), "{op:?}");
-            }
-            let sibling = graph.clone();
-            merge(&mut graph, &word(f, 940_001), &word(f, 940_002), wide);
-            assert!(equal(&graph, &a, &b, wide), "{op:?} early={early}");
-            assert!(!equal(&sibling, &a, &b, wide));
-            if op.is_bitvector32() {
-                let c = build_binary(op, word(f, 940_002), word(f, 940_004));
-                assert!(!equal(&graph, &a, &c, wide));
-                merge(&mut graph, &word(f, 940_003), &word(f, 940_004), false);
-                assert!(equal(&graph, &a, &c, wide));
+        use MachineBinaryOp::*;
+        for f in [
+            M::Int8,
+            M::UInt8,
+            M::Int16,
+            M::UInt16,
+            M::Int32,
+            M::UInt32,
+            M::Int64,
+            M::UInt64,
+        ] {
+            for op in [
+                Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight, BitwiseAnd,
+                BitwiseOr, BitwiseXor,
+            ] {
+                if f.bits() < 32 && !crate::kernel::primitives::is_native_narrow_operator(op) {
+                    continue;
+                }
+                let right_formats: &[M] = match (op.is_shift(), f.bits()) {
+                    (true, 8 | 16) => &[M::Int32],
+                    (true, 64) => &[M::Int32, M::UInt32, M::Int64, M::UInt64],
+                    _ => std::slice::from_ref(&f),
+                };
+                for &right in right_formats {
+                    for position in 0..2 {
+                        let arg = [f, right][position];
+                        let [x, y] = [940_001, 940_002].map(|id| word(arg, id));
+                        let [a, b] = [&x, &y].map(|v| {
+                            if position == 0 {
+                                binary(f, op, v.clone(), word(right, 940_003))
+                            } else {
+                                binary(f, op, word(f, 940_003), v.clone())
+                            }
+                        });
+                        let mut graph = EqualityGraph::default();
+                        let same = |graph: &EqualityGraph| equal(graph, &a, &b, f.bits() == 64);
+                        if !early {
+                            assert!(!same(&graph));
+                        }
+                        let sibling = graph.clone();
+                        merge(&mut graph, &x, &y, arg.bits() == 64);
+                        assert!(
+                            same(&graph),
+                            "{f:?} {op:?} {right:?} position={position} early={early}"
+                        );
+                        assert!(!same(&sibling));
+                    }
+                }
             }
         }
         for (op, source_wide, destination_wide) in unary_operations() {
@@ -525,4 +463,34 @@ fn common_call_operands_register_complete_pointer_arguments() {
     graph.add_pointer_equality(&p, &q);
     assert!(graph.are_int32_equal(V::Shared(&a), V::Shared(&b)));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn equal_low_bits_do_not_identify_shift_counts_or_results() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut graph = EqualityGraph::default();
+    let [x, y] = [940_051, 940_052].map(|id| word(M::UInt64, id));
+    let [a, b] = [&x, &y].map(|v| {
+        binary(
+            M::UInt64,
+            MachineBinaryOp::ShiftRight,
+            word(M::UInt64, 940_053),
+            v.clone(),
+        )
+    });
+    // Both 2 and 4 are legal counts with the same low bit.
+    let [low_x, low_y] = [&x, &y].map(|v| {
+        binary(
+            M::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            v.clone(),
+            crate::kernel::test_terms::uint64_literal(1),
+        )
+    });
+    merge(&mut graph, &low_x, &low_y, true);
+    assert!(equal(&graph, &low_x, &low_y, true));
+    assert!(!equal(&graph, &x, &y, true));
+    assert!(!equal(&graph, &a, &b, true));
+    merge(&mut graph, &x, &y, true);
+    assert!(equal(&graph, &a, &b, true));
 }

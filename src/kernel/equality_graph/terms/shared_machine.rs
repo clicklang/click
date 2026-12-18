@@ -251,23 +251,20 @@ impl TermClasses {
                     operator,
                     arguments: [left, right],
                 } => {
-                    // A native narrow left shift's count is a 32-bit word,
-                    // as the legacy registration interns it (rule N).
-                    let word_count = matches!(width, W::Bits8 | W::Bits16)
-                        && *operator == MachineBinaryOp::ShiftLeft;
-                    let right_width = if word_count { W::Bits32 } else { width };
-                    let opaque_count = width != W::Bits32
-                        && format.bits() != 128
-                        && !word_count
-                        && matches!(
-                            operator,
-                            MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
-                        );
+                    // Shift counts are independently promoted. Keep the count's
+                    // own carrier so aliases propagate without equating a word
+                    // with its truncation or synthesizing a cast.
+                    let right_width = if operator.is_shift() {
+                        W::of_machine_type(
+                            crate::kernel::MachineOperandView::Shared(right)
+                                .binary_right_format(*operator, *format),
+                        )
+                    } else {
+                        width
+                    };
                     if !finish {
                         pending.push((term, width, true));
-                        if !opaque_count {
-                            pending.push((right, right_width, false));
-                        }
+                        pending.push((right, right_width, false));
                         pending.push((left, width, false));
                         continue;
                     }
@@ -276,19 +273,11 @@ impl TermClasses {
                         .get(&(left.id(), width))
                         .unwrap()
                         .1;
-                    let b = if opaque_count {
-                        let operand = crate::kernel::SharedMachineIntegerTerm::from_shared(
-                            MachineIntegerType::UInt64,
-                            right.with_machine_observation_type(MachineIntegerType::UInt64),
-                        )
-                        .expect("shared count");
-                        self.intern_node(Node::OpaqueMachineCount(MachineAtom(operand)))
-                    } else {
-                        self.shared_machine_classes
-                            .get(&(right.id(), right_width))
-                            .unwrap()
-                            .1
-                    };
+                    let b = self
+                        .shared_machine_classes
+                        .get(&(right.id(), right_width))
+                        .unwrap()
+                        .1;
                     // Reuse the selected operands' current classes. Keeping
                     // old alias IDs here would create a fresh congruent node
                     // for every `(x + 0) + 0` prefix and repeatedly merge the
@@ -312,7 +301,7 @@ impl TermClasses {
                             }
                             _ => Node::Int32Binary(Int32Binary::other(*format, *operator), a, b),
                         }
-                    } else if *format == MachineIntegerType::UInt64 && !opaque_count {
+                    } else if *format == MachineIntegerType::UInt64 && !operator.is_shift() {
                         let op = match operator {
                             MachineBinaryOp::Add => UInt64Binary::Add,
                             MachineBinaryOp::Subtract => UInt64Binary::Subtract,
@@ -369,7 +358,7 @@ impl TermClasses {
                         None
                     };
                     if let Some(other) = equivalent {
-                        self.close(vec![(class, other)]);
+                        self.join(MergeRule::WordIdentity, (class, other));
                     }
                     if let N::MachineBinary {
                         format: inner_format,
@@ -396,7 +385,7 @@ impl TermClasses {
                             .get(&(base.id(), width))
                             .unwrap()
                             .1;
-                        self.close(vec![(class, other)]);
+                        self.join(MergeRule::WordIdentity, (class, other));
                     }
                     class
                 }

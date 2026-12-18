@@ -352,7 +352,7 @@ impl TermClasses {
                 else {
                     return None;
                 };
-                // A 64-bit shift's count is an opaque argument, not a word.
+                // Distribution currently requires a promoted 32-bit count.
                 let op = SignFree::of(op)
                     .filter(|op| *op != SignFree::ShiftLeft || format.bits() <= 32)?;
                 operator(OperatorFormat::of(format), op, left, Some(argument))
@@ -601,7 +601,7 @@ impl TermClasses {
             // its operands, before R-comp merges them, without end.
             self.fired_machine_relations =
                 self.fired_machine_relations.with_value((result, result));
-            pending.push((cast, result));
+            pending.push(MergeRule::Distribution, (cast, result));
         }
     }
 
@@ -632,7 +632,7 @@ impl TermClasses {
                 self.fired_machine_relations =
                     self.fired_machine_relations.with_value((outer, inner));
                 crate::instrumentation::record_deterministic_work(1);
-                pending.push((outer, inner));
+                pending.push(MergeRule::Composition, (outer, inner));
             }
             return;
         };
@@ -657,11 +657,11 @@ impl TermClasses {
         // word of no signedness: the low word of a 32-bit value's extension
         // is that value's word, whichever signedness reads it.
         if outer_key.source == CastSource::Word64 && source.bits() == 32 {
-            pending.push((outer, operand));
+            pending.push(MergeRule::Composition, (outer, operand));
             return;
         }
         if let Some(result) = self.intern_conversion(source, destination, operand, pending) {
-            pending.push((outer, result));
+            pending.push(MergeRule::Composition, (outer, result));
         }
     }
 
@@ -688,7 +688,7 @@ impl TermClasses {
         if let Some(back) = self.intern_conversion(key.destination, source, class, pending)
             && back != class
         {
-            pending.push((back, operand));
+            pending.push(MergeRule::Reinterpretation, (back, operand));
         }
     }
 
@@ -715,7 +715,7 @@ impl TermClasses {
             Int32Unary::Cast(other.destination, key.destination),
             self.root(sibling),
         ));
-        pending.push((sigma, widening));
+        pending.push(MergeRule::Reinterpretation, (sigma, widening));
     }
 
     /// Rule N for the native 8- or 16-bit operator `operator`: it is the
@@ -773,7 +773,7 @@ impl TermClasses {
                 self.intern_machine_operator(OperatorFormat::Word32, op, right, Some(left))
             && self.root(other) != self.root(word)
         {
-            pending.push((word, other));
+            pending.push(MergeRule::Promotion, (word, other));
             swapped = Some(other);
         }
         let narrowed =
@@ -787,7 +787,7 @@ impl TermClasses {
             self.fired_machine_relations =
                 self.fired_machine_relations.with_value((narrowed, word));
         }
-        pending.push((operator, narrowed));
+        pending.push(MergeRule::Promotion, (operator, narrowed));
     }
 
     /// The conversion `cast` applies, applied to the class `value`.
@@ -934,7 +934,7 @@ impl TermClasses {
                 Node::UInt64Binary(op, left, right)
             }
             (OperatorFormat::Format(format), op, Some(right)) => {
-                // A 64-bit shift's count is an opaque argument.
+                // Do not invent a count conversion for a wider shift.
                 if op == SignFree::ShiftLeft && format.bits() > 32 {
                     return None;
                 }

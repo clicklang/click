@@ -181,7 +181,7 @@ impl TermClasses {
                 continue;
             };
             self.register_pending_loads();
-            self.close(vec![(node, arm_node)]);
+            self.join(super::MergeRule::MatchArm, (node, arm_node));
         }
         self.constructor_matches.firing = false;
     }

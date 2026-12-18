@@ -112,7 +112,7 @@ impl TermClasses {
             u128::from(value as i8 as u8),
         )));
         for byte in bytes.iter() {
-            pending.push((*byte, value));
+            pending.push(super::MergeRule::ByteInverse, (*byte, value));
         }
     }
 

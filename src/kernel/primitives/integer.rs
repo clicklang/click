@@ -555,9 +555,11 @@ impl PureApplicationInterner {
                 bucket
                     .iter()
                     .find_map(|(old_name, old_arguments, identity)| {
-                        (old_name == name && old_arguments == &argument_keys)
-                            .then(|| identity.upgrade())
-                            .flatten()
+                        // A dead identity cannot be reused. In particular, do
+                        // not walk an old session's argument tree just because
+                        // bounded cleanup has not reached this bucket yet.
+                        let live = identity.upgrade()?;
+                        (old_name == name && old_arguments == &argument_keys).then_some(live)
                     })
             })
             .unwrap_or_else(|| {

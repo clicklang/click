@@ -109,7 +109,7 @@ impl TermClasses {
         for value in revisit.iter().flat_map(|uses| uses.iter()) {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(union) = self.integer_identity_union(*value) {
-                pending.push(union);
+                pending.push(super::MergeRule::IntegerIdentity, union);
             }
         }
     }
