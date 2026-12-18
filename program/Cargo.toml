@@ -7,11 +7,10 @@ publish = false
 
 [lib]
 path = "../src/program_lib.rs"
-test = false
-doctest = false
 
 [features]
-fast-gate = []
+fast-gate = ["click-kernel/fast-gate"]
+test-support = []
 
 [dependencies]
 click-kernel.workspace = true
@@ -27,3 +26,6 @@ syn.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+click-kernel = { workspace = true, features = ["test-support"] }

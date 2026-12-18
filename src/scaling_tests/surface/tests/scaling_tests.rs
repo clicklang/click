@@ -446,9 +446,9 @@ int32 probe(int32* p) {{
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn refined_pure_arithmetic_does_not_rescan_unrelated_parameters() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md");
-    let fixture = crate::cli::parse_mdtest(
+    let path =
+        crate::workspace_root().join("mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md");
+    let fixture = crate::inputs::parse_mdtest(
         &path,
         include_str!("../../../../mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md"),
     )
@@ -637,12 +637,11 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
         ),
         ("nested_loop_preserve", "    ensures result == 1;\n} ‸by"),
     ] {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
+        let path = crate::workspace_root().join(format!("mdtests/{fixture}.md"));
         let markdown = std::fs::read_to_string(&path).unwrap();
-        let input = crate::cli::parse_mdtest(&path, &markdown).unwrap();
+        let input = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
         let source = input.click_source.as_deref().unwrap();
-        let sources = crate::cli::source_refs(&input.c_sources);
+        let sources = crate::source::source_refs(&input.c_sources);
         let selected = crate::surface::claim_labels::claim(source, &sources, claim);
         let expanded =
             crate::surface::expand_c_claim_source_by_label(source, &sources, &selected).unwrap();
@@ -1757,7 +1756,7 @@ fn simple_unrelated_functions_have_a_deterministic_scaling_control() {
         .into_iter()
         .map(|size| {
             let (c_sources, click_source) = unrelated_identity_project(size);
-            let source_refs = crate::cli::source_refs(&c_sources);
+            let source_refs = crate::source::source_refs(&c_sources);
             let (verified, sample) =
                 scaling_sample(size, || verify_c_sources(&click_source, &source_refs));
             let verified = verified.unwrap_or_else(|error| {
@@ -6202,7 +6201,7 @@ fn a_constant_view_costs_the_same_whatever_its_length() {
 #[ignore = "nightly: 4s in the parallel gate"]
 fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
     let markdown = include_str!("../../../../mdtests/search_terminates_by_unmarked_count.md");
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("search_terminates_by_unmarked_count.md"),
         markdown,
     )
@@ -6211,7 +6210,7 @@ fn the_back_edge_without_the_explicit_transport_costs_a_small_multiple() {
         "import \"unmarked_count_lemmas.click\";",
         include_str!("../../../../mdtests/unmarked_count_lemmas.click"),
     );
-    let c_sources = crate::cli::source_refs(&mdtest.c_sources);
+    let c_sources = crate::source::source_refs(&mdtest.c_sources);
     // The per-element proof of next[cur]'s bound uses the loop-entry fact
     // and preservation, so dropping this block changes only the back edge.
     let bound_restoration = concat!(
@@ -8882,11 +8881,10 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 10.1s in the parallel gate"]
 fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/rb_augment_callbacks_helper_owns.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/rb_augment_callbacks_helper_owns.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let click = fixture.click_source.unwrap();
-    let baseline_sources = crate::cli::source_refs(&fixture.c_sources);
+    let baseline_sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(&click, &baseline_sources).unwrap();
     let samples = [1, 2, 4, 8].map(|count| {
         let statements = "    augment->propagate(parent, 0);\n".repeat(count);
@@ -8900,7 +8898,7 @@ fn callback_parsing_and_explicit_steps_scale_with_written_calls() {
                 )
             })
             .collect::<Vec<_>>();
-        let sources = crate::cli::source_refs(&sources);
+        let sources = crate::source::source_refs(&sources);
         let source = click.replace(
             "step_until(function.exit);",
             &"step(); ".repeat(3 * (count + 2) + 1),
@@ -9018,7 +9016,7 @@ fn explicit_byte_view_narrowing_rejects_missing_authority_and_bounds() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s for four explicit frame refusals"]
 fn explicit_frame_refusal_scales_with_unrelated_facts() {
-    let mdtest = crate::cli::parse_mdtest(
+    let mdtest = crate::inputs::parse_mdtest(
         std::path::Path::new("explicit_preserve_failure_is_prompt.md"),
         include_str!("../../../../mdtests/explicit_preserve_failure_is_prompt.md"),
     )
@@ -9088,9 +9086,8 @@ fn explicit_frame_refusal_scales_with_unrelated_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s across four complete named-resource callers"]
 fn consecutive_resource_closers_attempt_one_transition() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/call_frames_pointer_after_named_unfolds.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/call_frames_pointer_after_named_unfolds.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let original = fixture.click_source.unwrap();
     let (c_name, original_c) = &fixture.c_sources[0];
     let mut previous = None;
@@ -9544,10 +9541,9 @@ fold(node0(p));
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7.2s in the parallel gate"]
 fn guarded_unfold_cell_preparation_scales_linearly_with_surrounding_owners() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/c_guarded_resource_disjoint_store.md");
+    let path = crate::workspace_root().join("mdtests/c_guarded_resource_disjoint_store.md");
     let markdown = std::fs::read_to_string(&path).unwrap();
-    let input = crate::cli::parse_mdtest(&path, &markdown).unwrap();
+    let input = crate::inputs::parse_mdtest(&path, &markdown).unwrap();
     let mut work = Vec::new();
     for size in [4usize, 8, 16, 32, 64] {
         let parameters = (0..size)
@@ -9998,10 +9994,10 @@ fn exact_fact_lookup_does_not_reconstruct_unrelated_integer_facts() {
 #[ignore = "nightly: four modular pointer-field branch joins"]
 fn pointer_field_call_branch_join_scales_with_unrelated_caller_facts() {
     let path = std::path::Path::new("c_pointer_field_preserving_calls_join_branches.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "/mdtests/c_pointer_field_preserving_calls_join_branches.md"
         )),
     )
@@ -11145,13 +11141,13 @@ fn early_return_finishing_shares_path_prefixes_through_64_returns() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: four post-return unfold sizes take 0.94s in the parallel gate"]
 fn post_return_function_equations_scale_with_explicit_unfolds() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("return_fold_retains_post_return_function_unfold.md"),
         include_str!("../../../../mdtests/return_fold_retains_post_return_function_unfold.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     // Pay the one-time standard-library setup before sampling the proof.
     verify_c_sources(source, &sources).unwrap();
     let samples = [4, 8, 16, 32].map(|size| {

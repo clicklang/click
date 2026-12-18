@@ -106,8 +106,8 @@ fn index_functions(export: &RustExport) -> std::collections::BTreeMap<String, Op
     index
 }
 
-#[cfg(test)]
-pub(super) fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport, String> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport, String> {
     super::lowering::lower(&export)?;
     Ok(PreparedRustImport {
         inner: Arc::new(Inner {
@@ -643,14 +643,12 @@ pub(crate) fn load_unit(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn rust_entries_load_only_under_their_own_front_end() {
         assert_eq!(super::super::profile::get().identity, "click-rust-v1");
         let root = tempfile::tempdir().unwrap();
-        let example =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("design/charon-trial/gate-fixtures/basic");
+        let example = crate::workspace_root().join("design/charon-trial/gate-fixtures/basic");
         for name in ["borrow.rs", "click.project.json"] {
             fs::copy(example.join(name), root.path().join(name)).unwrap();
         }
@@ -718,119 +716,48 @@ mod unit_tests {
             assert!(load_unit(&unit, &mixed).is_err(), "{field}");
         }
     }
+}
 
-    /// A project unit for an external crate, locked by hand from the
-    /// committed adler2 artifact: the sidecar names the crate root by its own
-    /// relative path, verifies, and a changed crate file is refused by name.
-    #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn project_unit_loads_an_external_crate_offline() {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = fs::canonicalize(std::env::temp_dir())
+/// Write the lock for an offline copy of the external adler2 project.
+#[cfg(feature = "test-support")]
+pub fn adler_lock(proofs: &Path, artifact: &[u8]) {
+    let project_file = proofs.join(crate::project::FILE_NAME);
+    let project = crate::project::Project::load(&project_file).unwrap();
+    let unit = project.rust_unit("adler2").unwrap();
+    let (config, unit_root, _) = unit.config().unwrap();
+    let files = sources(&config, &unit_root).unwrap();
+    let source = source_digest(&config, &files);
+    let (exporter, driver, artifact_hash) = (
+        hex_digest(b"charon"),
+        hex_digest(b"driver"),
+        hex_digest(&artifact),
+    );
+    let lock = Lock {
+        schema: LEGACY_LOCK_SCHEMA,
+        frontend: None,
+        config: unit.unit_digest.clone(),
+        source,
+        exporter,
+        artifact: artifact_hash,
+        charon_driver: Some(driver),
+        source_files: files
+            .iter()
+            .map(|(name, bytes)| (name.clone(), hex_digest(bytes)))
+            .collect(),
+    };
+    fs::write(
+        proofs.join(crate::project::LOCK_NAME),
+        serde_json::json!({"schema": 1, "units": {"adler2": {
+            "language": "rust",
+            "lock": lock_entry(
+                &unit,
+                &lock,
+                artifact.len(),
+                Some(super::profile::get().semantic_identity()),
+            )
             .unwrap()
-            .join(format!(
-                "click-rust-unit-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-        let trial = Path::new(env!("CARGO_MANIFEST_DIR")).join("design/adler32/project/adler2");
-        let upstream =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("design/adler32/vendor/adler2-2.0.1");
-        let crate_root = root.join("vendor/adler2-2.0.1");
-        let proofs = root.join("proofs");
-        fs::create_dir_all(crate_root.join("src")).unwrap();
-        fs::create_dir_all(proofs.join(".click/captures/adler2/src")).unwrap();
-        for file in ["src/lib.rs", "src/algo.rs"] {
-            fs::copy(upstream.join(file), crate_root.join(file)).unwrap();
-        }
-        let artifact = fs::read(trial.join("../.click/captures/adler2/src/lib.rs.ullbc")).unwrap();
-        fs::write(
-            proofs.join(".click/captures/adler2/src/lib.rs.ullbc"),
-            &artifact,
-        )
-        .unwrap();
-        let proof = fs::read_to_string(trial.join("restoration.click"))
-            .unwrap()
-            .replace(
-                "verifying \"../../vendor/adler2-2.0.1/src/lib.rs\";",
-                "verifying \"../vendor/adler2-2.0.1/src/lib.rs\";",
-            );
-        let sidecar = proofs.join("restoration.click");
-        fs::write(&sidecar, &proof).unwrap();
-        let project_file = proofs.join(crate::project::FILE_NAME);
-        fs::write(
-            &project_file,
-            serde_json::json!({"units": {"adler2": {
-                "language": "rust",
-                "root": "../vendor/adler2-2.0.1",
-                "crate": {"name": "adler2", "edition": "2021", "features": ["std"],
-                    "roots": ["adler2::adler32_slice", "adler2::Adler32::from_checksum"],
-                    "files": ["src/lib.rs", "src/algo.rs"]},
-                "sources": {"src/lib.rs": {}}
-            }}})
-            .to_string(),
-        )
-        .unwrap();
-        let project = crate::project::Project::load(&project_file).unwrap();
-        let unit = project.rust_unit("adler2").unwrap();
-        let (config, unit_root, _) = unit.config().unwrap();
-        let files = sources(&config, &unit_root).unwrap();
-        let source = source_digest(&config, &files);
-        let (exporter, driver, artifact_hash) = (
-            hex_digest(b"charon"),
-            hex_digest(b"driver"),
-            hex_digest(&artifact),
-        );
-        let lock = Lock {
-            schema: LEGACY_LOCK_SCHEMA,
-            frontend: None,
-            config: unit.unit_digest.clone(),
-            source,
-            exporter,
-            artifact: artifact_hash,
-            charon_driver: Some(driver),
-            source_files: files
-                .iter()
-                .map(|(name, bytes)| (name.clone(), hex_digest(bytes)))
-                .collect(),
-        };
-        fs::write(
-            proofs.join(crate::project::LOCK_NAME),
-            serde_json::json!({"schema": 1, "units": {"adler2": {
-                "language": "rust",
-                "lock": lock_entry(
-                    &unit,
-                    &lock,
-                    artifact.len(),
-                    Some(super::super::profile::get().semantic_identity()),
-                )
-                .unwrap()
-            }}})
-            .to_string(),
-        )
-        .unwrap();
-
-        let load = || match crate::cli::read_verification_inputs(&sidecar, &proof)? {
-            crate::cli::VerificationInput::PreparedProgram(program) => Ok(program),
-            _ => Err("expected the unit's prepared crate".to_string()),
-        };
-        let program = load().unwrap();
-        assert_eq!(
-            program.logical_sources(),
-            ["../vendor/adler2-2.0.1/src/lib.rs"]
-        );
-        let click_project = crate::cli::read_click_project(&sidecar, &proof).unwrap();
-        let verified =
-            crate::surface::verify_program_prepared_project(&click_project, &program).unwrap();
-        assert!(!verified.is_empty());
-
-        fs::write(crate_root.join("src/algo.rs"), "// edited\n").unwrap();
-        let error = load().unwrap_err();
-        assert!(
-            error.contains("algo.rs") && error.contains("differs from its import lock"),
-            "{error}"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
+        }}})
+        .to_string(),
+    )
+    .unwrap();
 }

@@ -95,8 +95,10 @@ about which obligations to generate in the verifier.
 `kernel/lib.rs` uses the existing `src/kernel/` and shared source files.
 This preserves the paths used by the build-time proof-operation inventory
 and the matching `src/scaling_tests/` hierarchy. Keep the kernel's raw proof
-state and authority constructors private. Cross-layer regression tests live
-in `src/kernel_integration_tests.rs`.
+state and authority constructors private. Surface regressions involving the kernel live
+in `src/kernel_integration_tests.rs`. The verifier owns the sidecar and
+markdown input loaders in `src/inputs.rs`. The CLI re-exports these entry
+points so existing callers can keep using `click::cli`.
 
 | Path | Responsibility |
 | --- | --- |

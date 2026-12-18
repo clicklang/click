@@ -196,9 +196,7 @@ void check_span(uint8 *p, uint64 len) {
 // Read proof fixtures at runtime, as the markdown harness does, so editing a
 // fixture does not invalidate the Rust test executable.
 fn mdtest_markdown(name: &str) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests")
-        .join(name);
+    let path = crate::workspace_root().join("mdtests").join(name);
     std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read `{}`: {error}", path.display()))
 }
@@ -208,10 +206,10 @@ fn mdtest_markdown(name: &str) -> String {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn c_builtin_constant_p_expands_using_its_source_region() {
     let name = "c_builtin_constant_p.md";
-    let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+    let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the builtin's proof fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let expanded = expand_c_claim_source_by_label(
         source,
         &sources,
@@ -238,10 +236,10 @@ fn c_builtin_constant_p_expands_using_its_source_region() {
 #[ignore = "nightly: expansion re-verifies the claim"]
 fn a_struct_local_array_member_element_expands_through_its_member() {
     let name = "a_struct_local_array_member_element_is_named_through_its_member.md";
-    let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+    let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the member element fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result <= 5000u32;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
     assert!(
@@ -262,10 +260,10 @@ fn a_struct_local_array_member_element_expands_through_its_member() {
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn a_load_address_case_expands_as_the_address_comparison() {
     let name = "an_unplaced_store_keeps_a_local_array_initialized.md";
-    let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+    let fixture = crate::inputs::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
         .expect("read the unplaced store fixture");
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let claim =
         crate::surface::claim_labels::claim(source, &sources, "ensures result >= 5;\n} ‸by {");
     let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
@@ -278,12 +276,11 @@ fn a_load_address_case_expands_as_the_address_comparison() {
 
 #[test]
 fn cpp_reference_binding_expands_with_its_source_path() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_class_object_state.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/cpp_class_object_state.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
-    let project = crate::cli::read_mdtest_project_if_needed(&path, source, &inputs)
+    let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
+    let project = crate::inputs::read_mdtest_project_if_needed(&path, source, &inputs)
         .unwrap()
         .unwrap();
     let expanded = expand_project_claim_source_by_label(
@@ -314,12 +311,12 @@ fn cpp_reference_binding_expands_with_its_source_path() {
 
 #[test]
 fn cpp_virtual_method_call_expands_and_replays() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = crate::workspace_root()
         .join("mdtests/cpp_virtual_call_through_a_derived_class_reference.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
-    let project = crate::cli::read_mdtest_project_if_needed(&path, source, &inputs)
+    let inputs = crate::inputs::prepare_mdtest_inputs(&fixture).unwrap();
+    let project = crate::inputs::read_mdtest_project_if_needed(&path, source, &inputs)
         .unwrap()
         .unwrap();
     let claim = crate::surface::claim_in_project(
@@ -602,13 +599,13 @@ theorem list_has_typed_heads(xs: List<struct node*>) {
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn callback_refinement_preserves_generated_address_obligations() {
     let path = std::path::Path::new("rb_augment_callbacks_const_suite.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         &mdtest_markdown("rb_augment_callbacks_const_suite.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).unwrap_or_else(|error| panic!("{}", error.message()));
     let incompatible = source.replacen(
         "ensures node->left == old(node->left);",
@@ -632,9 +629,10 @@ fn callback_refinement_preserves_generated_address_obligations() {
 fn aggregate_leaf_resources_retain_enclosing_subobject_bounds() {
     let path = std::path::Path::new("struct_aggregate_resources.md");
     let fixture =
-        crate::cli::parse_mdtest(path, &mdtest_markdown("struct_aggregate_resources.md")).unwrap();
+        crate::inputs::parse_mdtest(path, &mdtest_markdown("struct_aggregate_resources.md"))
+            .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources_functions(source, &sources, ["read_inner".to_string()])
         .unwrap_or_else(|error| panic!("{}", error.message()));
     let changed =
@@ -660,13 +658,13 @@ fn aggregate_leaf_resources_retain_enclosing_subobject_bounds() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_00")]
 fn retained_caller_expansion_preserves_declared_object_return_evidence() {
     let path = std::path::Path::new("model_pointer_c_returns_keep_declared_object_evidence.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         &mdtest_markdown("model_pointer_c_returns_keep_declared_object_evidence.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let (session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
     let claim = crate::surface::claim_labels::claim(
         source,
@@ -689,13 +687,13 @@ fn retained_caller_expansion_preserves_declared_object_return_evidence() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_00")]
 fn grouped_expansion_keeps_postexecution_closers_in_source_order() {
     let path = std::path::Path::new("solve_after_execution_acts_on_the_first_open_claim.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         &mdtest_markdown("solve_after_execution_acts_on_the_first_open_claim.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let (_session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
     let expanded = expand_verified_function_claim_source_by_label(
         source,
@@ -4131,13 +4129,13 @@ int32 client(int32 x) {
 #[ignore = "nightly: 1.3s in the parallel gate"]
 fn load_equality_chain_across_a_call_expands_and_replays() {
     let path = std::path::Path::new("solve_composes_a_pointer_field_chain_across_a_call.md");
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         path,
         &mdtest_markdown("solve_composes_a_pointer_field_chain_across_a_call.md"),
     )
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let selected_claim =
         crate::surface::claim_labels::claim(source, &sources, "ensures result == 0;\n} ‸by");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
@@ -4216,7 +4214,7 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
 fn tuple_proof_matches_expand_and_replay() {
     let filename = "tuples_construct_project_and_compare.md";
     let fixture =
-        crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
+        crate::inputs::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let label = "ensures swap(swap(p)) == p by {";
@@ -4234,10 +4232,10 @@ fn tuple_proof_matches_expand_and_replay() {
 fn conditional_match_identity_expands_and_replays() {
     let filename = "shared_conditional_match_identity.md";
     let fixture =
-        crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
+        crate::inputs::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let label = "ensures joined(x, a) == joined(x, b) by {";
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, label);
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
@@ -4256,7 +4254,7 @@ fn conditional_match_identity_expands_and_replays() {
 fn nested_machine_arms_replay_with_only_the_cited_guards() {
     let filename = "nested_machine_conditionals.md";
     let fixture =
-        crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
+        crate::inputs::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     // Exercise the guards directly, without the earlier theorem proving
@@ -4307,11 +4305,10 @@ fn nested_machine_arms_replay_with_only_the_cited_guards() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn specification_pointer_load_equality_expands_to_known() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/egraph_resource_pointer_load_alias.md");
-    let fixture = crate::cli::read_mdtest(&path).expect("pointer-load fixture");
+    let path = crate::workspace_root().join("mdtests/egraph_resource_pointer_load_alias.md");
+    let fixture = crate::inputs::read_mdtest(&path).expect("pointer-load fixture");
     let source = fixture.click_source.as_deref().expect("Click source");
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("original specification equality verifies");
     let equality = source
         .find("have p->next == id->next")
@@ -4337,11 +4334,10 @@ fn specification_pointer_load_equality_expands_to_known() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn recursive_child_alias_fold_expands_and_rechecks_without_load_claims() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/egraph_recursive_child_alias.md");
-    let fixture = crate::cli::read_mdtest(&path).expect("recursive child fixture");
+    let path = crate::workspace_root().join("mdtests/egraph_recursive_child_alias.md");
+    let fixture = crate::inputs::read_mdtest(&path).expect("recursive child fixture");
     let source = fixture.click_source.as_deref().expect("Click source");
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("unfold/refold through an equal address");
     let expanded = expand_c_claim_source_by_label(
         source,
@@ -4360,11 +4356,10 @@ fn recursive_child_alias_fold_expands_and_rechecks_without_load_claims() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn pointer_read_single_store_normalization_expands_and_rechecks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/egraph_pointer_read_single_store.md");
-    let fixture = crate::cli::read_mdtest(&path).expect("single-store fixture");
+    let path = crate::workspace_root().join("mdtests/egraph_pointer_read_single_store.md");
+    let fixture = crate::inputs::read_mdtest(&path).expect("single-store fixture");
     let source = fixture.click_source.as_deref().expect("Click source");
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("ordinary pointer claim verifies");
     let expanded = expand_c_claim_source_by_label(
         source,
@@ -4375,7 +4370,7 @@ fn pointer_read_single_store_normalization_expands_and_rechecks() {
     verify_c_sources(&expanded, &sources).expect("expanded claim independently rechecks");
     let mut changed_sources = fixture.c_sources.clone();
     changed_sources[0].1 = changed_sources[0].1.replace("p->tag = 1", "p->left = 0");
-    let changed = crate::cli::source_refs(&changed_sources);
+    let changed = crate::source::source_refs(&changed_sources);
     assert!(
         verify_c_sources(&expanded, &changed).is_err(),
         "a write to the pointer field cannot reuse sibling-write equality"
@@ -4386,11 +4381,10 @@ fn pointer_read_single_store_normalization_expands_and_rechecks() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn recursive_child_sibling_write_fold_expands_and_rechecks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/egraph_recursive_child_sibling_write.md");
-    let fixture = crate::cli::read_mdtest(&path).expect("sibling-write fixture");
+    let path = crate::workspace_root().join("mdtests/egraph_recursive_child_sibling_write.md");
+    let fixture = crate::inputs::read_mdtest(&path).expect("sibling-write fixture");
     let source = fixture.click_source.as_deref().expect("Click source");
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("unfold/write/refold verifies");
     let expanded = expand_c_claim_source_by_label(
         source,
@@ -4401,7 +4395,7 @@ fn recursive_child_sibling_write_fold_expands_and_rechecks() {
     verify_c_sources(&expanded, &sources).expect("expanded sibling-write fold rechecks");
     let mut changed_sources = fixture.c_sources.clone();
     changed_sources[0].1 = changed_sources[0].1.replace("p->tag = 1", "p->left = 0");
-    assert!(verify_c_sources(&expanded, &crate::cli::source_refs(&changed_sources)).is_err());
+    assert!(verify_c_sources(&expanded, &crate::source::source_refs(&changed_sources)).is_err());
 }
 
 /// A declaration is a name followed by `(` outside every brace. A use of the
@@ -4972,11 +4966,11 @@ fn common_machine_call_expansion_rechecks_selected_call_premises() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: aggregate call and conditional results expand and independently recheck"]
 fn aggregate_step_result_fields_expand_and_recheck_without_generated_locals() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = crate::workspace_root()
         .join("mdtests/aggregate_expression_results_are_named_by_their_source_steps.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("aggregate result source proof");
     for label in [
         "step_until(call(make, 0).entry); step();",
@@ -5002,18 +4996,17 @@ fn aggregate_step_result_fields_expand_and_recheck_without_generated_locals() {
             )
         })
         .collect::<Vec<_>>();
-    assert!(verify_c_sources(source, &crate::cli::source_refs(&changed)).is_err());
+    assert!(verify_c_sources(source, &crate::source::source_refs(&changed)).is_err());
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: source literal names expand and independently recheck"]
 fn string_literal_source_references_raise_expand_and_recheck() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/string_literal_source_reference.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/string_literal_source_reference.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("source literal proof");
     for label in [
         "ensures result == text.string_literal(0)",
@@ -5150,7 +5143,7 @@ fn solve_expands_excluded_middle_to_if_without_extract() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: memory disjunction expansion and cold replay"]
 fn solve_expands_refuted_memory_disjunction_without_extract() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/sequence-transform");
+    let root = crate::workspace_root().join("examples/sequence-transform");
     let source = std::fs::read_to_string(root.join("sequence_transform.click")).unwrap();
     let c = std::fs::read_to_string(root.join("sequence_transform.c")).unwrap();
     let sources = [("sequence_transform.c", c.as_str())];
@@ -5181,11 +5174,11 @@ fn solve_expands_refuted_memory_disjunction_without_extract() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: loop exit projection expansion and cold replay"]
 fn solve_expands_loop_exit_projection_without_extract() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = crate::workspace_root()
         .join("mdtests/authority_loop_exit_disjunction_ignores_a_closed_guard.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).unwrap();
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "decreases 0;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
@@ -5229,11 +5222,10 @@ fn c_declaration_references_raise_expand_and_recheck() {
             "step_until(statement(7).entry);",
         ),
     ] {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join(format!("mdtests/{fixture}.md"));
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let source = fixture.click_source.as_deref().unwrap();
-        let sources = crate::cli::source_refs(&fixture.c_sources);
+        let sources = crate::source::source_refs(&fixture.c_sources);
         verify_c_sources(source, &sources).expect("declaration reference proof");
         let expanded = crate::surface::claim_labels::expand_claim(source, &sources, label);
         assert!(!expanded.contains("#scope"), "{expanded}");
@@ -5406,11 +5398,10 @@ theorem fold_case(end: int32) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/unfold_fold_function_appends_last_cell.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/unfold_fold_function_appends_last_cell.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let sources = crate::cli::source_refs(&fixture.c_sources);
+    let sources = crate::source::source_refs(&fixture.c_sources);
     let selected_claim = crate::surface::claim_labels::claim(
         source,
         &sources,
@@ -5593,10 +5584,11 @@ fn every_claim_name_selects_its_claim() {
         // Exceptional ensures.
         "execute_splits_a_throwing_call_inside_a_c_if.md",
     ] {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
-            .expect("read the fixture");
+        let fixture =
+            crate::inputs::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+                .expect("read the fixture");
         let source = fixture.click_source.as_deref().unwrap();
-        let c_sources = crate::cli::source_refs(&fixture.c_sources);
+        let c_sources = crate::source::source_refs(&fixture.c_sources);
         let inputs = ProgramInputs::Bundle(c_sources);
         let context = ProgramSourceContext::of(&inputs).unwrap();
         let file = parse_source_with_program_layouts_context(source, &context).unwrap();
@@ -5651,10 +5643,11 @@ fn implicit_covering_proofs_have_source_position_regions() {
         ),
         ("single_wide_element_int64_views.md", "f"),
     ] {
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
-            .expect("read the fixture");
+        let fixture =
+            crate::inputs::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+                .expect("read the fixture");
         let source = fixture.click_source.as_deref().unwrap();
-        let c_sources = crate::cli::source_refs(&fixture.c_sources);
+        let c_sources = crate::source::source_refs(&fixture.c_sources);
         let inputs = ProgramInputs::Bundle(c_sources);
         let context = ProgramSourceContext::of(&inputs).unwrap();
         let file = parse_source_with_program_layouts_context(source, &context).unwrap();

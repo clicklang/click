@@ -110,22 +110,22 @@ fn context_with_member_view(
             "factory".into(),
             parameters(),
         )
-        .with_struct_return("Node".into(), nominal.clone())
-        .with_prelowered_kernel_function(factory),
+        .with_test_struct_return("Node".into(), nominal.clone())
+        .with_test_body(factory),
         crate::languages::interface::ImportedFunction::external(
             InterfaceType::Int32Pointer,
             "forward".into(),
             parameters(),
         )
-        .with_struct_return("Node".into(), nominal.clone())
-        .with_prelowered_kernel_function(forward),
+        .with_test_struct_return("Node".into(), nominal.clone())
+        .with_test_body(forward),
         crate::languages::interface::ImportedFunction::external(
             InterfaceType::Int32,
             "probe".into(),
             parameters(),
         )
-        .with_prelowered_kernel_function(caller)
-        .with_local_struct_values(BTreeMap::from([("node".into(), "Node".into())])),
+        .with_test_body(caller)
+        .with_test_local_struct_values(BTreeMap::from([("node".into(), "Node".into())])),
     ];
     sources
         .parsed_units

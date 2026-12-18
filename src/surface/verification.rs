@@ -9303,10 +9303,9 @@ mod retained_caller_tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn retained_session_reverifies_unchanged_static_array_caller() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/static_local_arrays.md");
+        let path = crate::workspace_root().join("mdtests/static_local_arrays.md");
         let fixture =
-            crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+            crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
         let sources = crate::source::source_refs(&fixture.c_sources);
         let (session, _) = ProgramVerificationSession::new(&click, &sources).unwrap();
@@ -9330,10 +9329,9 @@ mod retained_caller_tests {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 3s in the parallel gate"]
     fn resumed_kernel_reverifies_static_array_caller_without_a_cached_environment() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/static_local_arrays.md");
+        let path = crate::workspace_root().join("mdtests/static_local_arrays.md");
         let fixture =
-            crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+            crate::inputs::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         let click = fixture.click_source.unwrap();
         let sources = crate::source::source_refs(&fixture.c_sources);
         let position =

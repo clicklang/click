@@ -4948,8 +4948,8 @@ impl CHeadTypedef {
 }
 
 /// [`parse_translation_unit_for_target`] under the default target.
-#[cfg(test)]
-pub(crate) fn parse_translation_unit_for_source(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_translation_unit_for_source(
     source: &str,
     source_identity: &str,
     line_map: &ExpandedLineMap,
@@ -5073,8 +5073,8 @@ fn optimizer_promise(attribute: &str) -> Option<&'static str> {
     })
 }
 
-#[cfg(test)]
-pub(crate) fn parse_functions_for_source(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_functions_for_source(
     source: &str,
     source_identity: &str,
 ) -> Result<Vec<ImportedFunction>, CSyntaxError> {
@@ -5084,8 +5084,8 @@ pub(crate) fn parse_functions_for_source(
 
 /// [`parse_functions`] under `target`, whose plain `char` signedness its
 /// types take.
-#[cfg(test)]
-pub(crate) fn parse_functions_for_target(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_functions_for_target(
     source: &str,
     target: super::target::CTarget,
 ) -> Result<Vec<ImportedFunction>, CSyntaxError> {

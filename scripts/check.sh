@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The budgeted gate: both library test targets, with production/CLI
+# The budgeted gate: all library test targets, with production/CLI
 # coverage and slow audits in --nightly. Local checks and CI use this script.
 #
 # Judge pass/fail from this script's exit status, never from piped `cargo test`
@@ -361,7 +361,7 @@ if [[ -n "$nightly" ]]; then
     keep_junit fixtures
     [[ "$phase_status" -eq 0 ]] || suite_status=$phase_status
 else
-    # Keep this file for both runs. nextest uses both executables directly;
+    # Keep this file for both runs. nextest uses the executables directly;
     # it does not ask Cargo to compile them again for each selected suite.
     metadata="$(mktemp)"
     trap 'rm -f "$metadata"' EXIT

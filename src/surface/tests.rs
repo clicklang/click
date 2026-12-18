@@ -2943,14 +2943,13 @@ fn automatic_scope_exit_preserves_expanded_execution() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn bounded_population_increment_expands_and_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/population_symbolic_increment_bounded.md");
+    let path = crate::workspace_root().join("mdtests/population_symbolic_increment_bounded.md");
     // The Markdown loader carries its explicit resource semantics through
     // verification, expansion, and certificate verification.
-    let loaded = crate::cli::load_target_inputs(&path, None).unwrap();
+    let loaded = crate::inputs::load_target_inputs(&path, None).unwrap();
     let fixture = loaded.mdtest.as_ref().unwrap();
     let project = &loaded.project;
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     verify_c_project(project, &inputs).unwrap();
     let expanded = expand_project_claim_source_by_label(
         project,
@@ -2969,11 +2968,10 @@ fn bounded_population_increment_expands_and_checks() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn aggregate_parameter_values_expand_and_check() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/aggregate_parameter_value_fields.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/aggregate_parameter_value_fields.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     for (_, expanded) in
         expand_checked_grouped_claims(source, &verified_for_expansion, ["nested", "copy"])
@@ -2986,11 +2984,10 @@ fn aggregate_parameter_values_expand_and_check() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn aggregate_parameter_symbolic_index_expands_and_checks() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("mdtests/aggregate_parameter_symbolic_index.md");
-    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let path = crate::workspace_root().join("mdtests/aggregate_parameter_symbolic_index.md");
+    let fixture = crate::inputs::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let inputs = crate::cli::source_refs(&fixture.c_sources);
+    let inputs = crate::source::source_refs(&fixture.c_sources);
     let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
     let expanded =
         expand_checked_grouped_claim(source, &verified_for_expansion, "indexed").unwrap();
@@ -3014,11 +3011,10 @@ fn resource_contract_regressions_expand_and_check() {
         ("separation_span_composite_split_bounds", "split_length"),
         ("owned_symbolic_separation_certificate", "attach"),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("mdtests/{fixture_name}.md"));
-        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let path = crate::workspace_root().join(format!("mdtests/{fixture_name}.md"));
+        let fixture = crate::inputs::read_mdtest(&path).unwrap();
         let source = fixture.click_source.as_deref().unwrap();
-        let inputs = crate::cli::source_refs(&fixture.c_sources);
+        let inputs = crate::source::source_refs(&fixture.c_sources);
         let verified_for_expansion = verify_c_sources(source, &inputs).unwrap();
         let expanded =
             expand_checked_grouped_claim(source, &verified_for_expansion, function_name).unwrap();

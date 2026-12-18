@@ -1,7 +1,4 @@
-// Scaling tests of `src/languages/rust/charon/slice_into_iteration_tests.rs`: deterministic work measured at several
-// input sizes. Included into its `scaling_tests` module; see "Scaling
-// tests" in `docs/internals/testing.md`.
-
+// Scaling tests of src/program_tests/slice_into_iteration_tests.rs.
 use super::*;
 
 #[test]
@@ -9,7 +6,7 @@ use super::*;
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn charon_slice_into_iter_work_does_not_depend_on_slice_length() {
     let export = decode(ARTIFACT, "iteration.rs", SOURCE).unwrap();
-    let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+    let prepared = prepared_for_test(export).unwrap();
     let mut previous = None;
     for length in [8, 128, 1024] {
         let sidecar = format!(
@@ -41,9 +38,7 @@ fn charon_slice_into_iter_many_slice_parameters_lower_with_linear_charged_work()
             parameter.name = format!("extra_{index}").into();
             function.parameters.push(parameter);
         }
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::super::lowering::lower(&export)
-        });
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| lower(&export));
         let (functions, _) = result.unwrap();
         // Each slice parameter is one wide value.
         assert_eq!(functions[0].parameters().len(), count + 1);

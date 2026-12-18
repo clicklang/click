@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build both library test targets with the ordinary Rust compiler.
+# Build the workspace library test targets with the ordinary Rust compiler.
 # Output is nextest's reusable binary metadata, or a CI archive when requested.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -40,12 +40,15 @@ if [[ "${CLICK_LOW_MEMORY:-}" == 1 ]] || small_machine; then
     export CARGO_PROFILE_TEST_OPT_LEVEL=0
     export CARGO_PROFILE_TEST_CODEGEN_UNITS=128
 
-    # Compile the kernel dependency and then the Surface test executable.
-    # Nextest reuses them and builds the kernel test executable separately.
-    # Two compiler workers can share a crate but the large builds cannot
-    # overlap. Leave test execution in check.sh at its usual concurrency.
+    # Keep two workers for the dependencies and facade. The verifier tests
+    # enable program fixtures, so prebuild that same feature set here.
     if [[ "${CARGO_BUILD_JOBS:-}" != 1 ]]; then export CARGO_BUILD_JOBS=2; fi
-    cargo test -p clicklang "${targets[@]}" "${kernel_profile[@]}" --no-run >&2
+    cargo test -p clicklang "${targets[@]}" --features click-program/test-support \
+        "${kernel_profile[@]}" --no-run >&2
+
+    # Compile the three remaining test binaries one at a time. This applies
+    # only to the build, leaving nextest's test execution concurrency intact.
+    export CARGO_BUILD_JOBS=1
 fi
 
 exec cargo nextest "${command[@]}" "${kernel_profile[@]}"

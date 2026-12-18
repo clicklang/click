@@ -1,7 +1,4 @@
-// Scaling tests of `src/languages/rust/charon.rs` (module `tests`): deterministic work measured at several
-// input sizes. Included into its `scaling_tests` module; see "Scaling
-// tests" in `docs/internals/testing.md`.
-
+// Scaling tests of src/program_tests/charon.rs.
 use super::*;
 
 #[test]
@@ -29,9 +26,8 @@ fn charon_shared_iterator_lowering_and_first_read_work_are_independent_of_length
         {
             resize(&mut local.value_type, length);
         }
-        let (prepared, lowering_work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::super::import::prepared_for_test(export)
-        });
+        let (prepared, lowering_work) =
+            crate::instrumentation::measure_deterministic_work(|| prepared_for_test(export));
         let prepared = prepared.unwrap();
         let claim = format!(
             "verifying \"iteration.rs\"; fn signed(words: &[i32; {length}]) -> i32 {{ views words[0..{length}]; ensures result == old(words[0]); }}"
@@ -120,7 +116,7 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_lengths(
                 *n = u64::from(length);
             }
         }
-        let (functions, layouts) = super::super::super::lowering::lower(&export).unwrap();
+        let (functions, layouts) = lower(&export).unwrap();
         assert_eq!(
             layouts["Packet"]
                 .to_kernel_aggregate_layout()
@@ -141,7 +137,7 @@ fn charon_owned_array_construction_and_moves_have_bounded_work_at_large_lengths(
             }
         }
         let shape = nodes(functions[0].to_kernel_function().body());
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+        let prepared = prepared_for_test(export).unwrap();
         let claim = format!(
             "verifying \"owned.rs\"; fn moved(value: u32, index: usize) -> u32 {{ requires index < {length}u64; ensures result == value; }}"
         );
@@ -168,10 +164,10 @@ fn charon_nonuniform_sparse_states_have_bounded_work_at_large_lengths() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut export = decode(
             include_bytes!(
-                "../../../../../design/charon-trial/array-states/.click/captures/states/states.rs.ullbc"
+                "../../../design/charon-trial/array-states/.click/captures/states/states.rs.ullbc"
             ),
             "states.rs",
-            include_bytes!("../../../../../design/charon-trial/array-states/states.rs"),
+            include_bytes!("../../../design/charon-trial/array-states/states.rs"),
         )
         .unwrap();
         export.functions.retain(|f| f.name == "sparse");
@@ -216,7 +212,7 @@ fn charon_nonuniform_sparse_states_have_bounded_work_at_large_lengths() {
                 *n = u64::from(length);
             }
         }
-        let (functions, _) = super::super::super::lowering::lower(&export).unwrap();
+        let (functions, _) = lower(&export).unwrap();
         fn nodes(statement: &crate::kernel::ProgramStatement) -> usize {
             match statement {
                 crate::kernel::ProgramStatement::Seq(sequence) => {
@@ -230,7 +226,7 @@ fn charon_nonuniform_sparse_states_have_bounded_work_at_large_lengths() {
             }
         }
         let shape = nodes(functions[0].to_kernel_function().body());
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+        let prepared = prepared_for_test(export).unwrap();
         let claim =
             "verifying \"states.rs\"; fn sparse(a: u32, b: u32) -> u32 { ensures result == b; }";
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -273,12 +269,12 @@ fn charon_array_field_layout_and_verification_work_are_independent_of_length() {
                 field.offset = length * 4;
             }
         }
-        let (_, layouts) = super::super::super::lowering::lower(&export).unwrap();
+        let (_, layouts) = lower(&export).unwrap();
         assert_eq!(
             layouts["Lanes"].to_kernel_aggregate_layout().fields().len(),
             2
         );
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+        let prepared = prepared_for_test(export).unwrap();
         let sidecar = format!(
             "verifying \"fields.rs\"; fn read(state: &Lanes, index: usize) -> u32 {{ requires index == 0u64; views state.values[0..{length}]; ensures result == old(state.values[index]); }}"
         );
@@ -299,7 +295,7 @@ fn charon_array_field_layout_and_verification_work_are_independent_of_length() {
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn charon_chunk_metadata_work_is_independent_of_input_length() {
     let export = decode(CHUNK_ARTIFACT, "chunks.rs", CHUNK_SOURCE).unwrap();
-    let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+    let prepared = prepared_for_test(export).unwrap();
     let claim = |length: u64| {
         format!(
             "verifying \"chunks.rs\"; fn tail(bytes: &[u8], size: usize) -> usize {{ requires bytes.len() == {length}u64; requires size == 4u64; ensures result == {}u64; }} by {{ step_until(function.exit); close(); }}",
@@ -344,7 +340,7 @@ fn charon_chunk_metadata_work_is_independent_of_input_length() {
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn charon_slice_metadata_verification_work_is_independent_of_length() {
     let export = decode(SLICE_ARTIFACT, "slices.rs", SLICE_SOURCE).unwrap();
-    let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+    let prepared = prepared_for_test(export).unwrap();
     let mut samples = Vec::new();
     for length in [0u64, 8, 1024, 1_000_000, u64::MAX] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -432,7 +428,7 @@ fn charon_array_lowering_and_verification_work_do_not_expand_with_length() {
                 *value = length - 1;
             }
         }
-        let (functions, _) = super::super::super::lowering::lower(&export).unwrap();
+        let (functions, _) = lower(&export).unwrap();
         let function = functions
             .iter()
             .find(|f| f.name() == "large_array")
@@ -440,7 +436,7 @@ fn charon_array_lowering_and_verification_work_do_not_expand_with_length() {
             .to_kernel_function();
         let shape = shape(function.body());
         assert_eq!(shape.1, 0);
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
+        let prepared = prepared_for_test(export).unwrap();
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
             ProgramVerificationSession::new_program_prepared(
                 "verifying \"arrays.rs\"; fn large_array() -> u8 { ensures result == 7; }",

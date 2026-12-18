@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CrateConfig {
+pub struct CrateConfig {
     pub name: String,
     pub edition: String,
     pub features: Vec<String>,
@@ -206,7 +206,7 @@ pub(super) fn resolve_parents(root: &Path, relative: &Path) -> Result<PathBuf, S
     Ok(resolved)
 }
 
-pub(super) type SourceFiles = BTreeMap<String, Vec<u8>>;
+pub type SourceFiles = BTreeMap<String, Vec<u8>>;
 
 pub(super) fn check_closure(
     configured: &[String],

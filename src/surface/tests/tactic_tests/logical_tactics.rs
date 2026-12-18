@@ -4,7 +4,7 @@ use super::*;
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: composite native arithmetic proofs and missing-definedness controls"]
 fn solve_composite_machine_equalities_require_defined_operations() {
-    let fixture = crate::cli::parse_mdtest(
+    let fixture = crate::inputs::parse_mdtest(
         std::path::Path::new("solve_proves_a_conservation_equation.md"),
         include_str!("../../../../mdtests/solve_proves_a_conservation_equation.md"),
     )

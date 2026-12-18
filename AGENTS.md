@@ -29,7 +29,7 @@ operations that move `HEAD`, such as bisecting. See the
 Choose local checks appropriate to the change and report what ran. A full local
 gate is not required before every PR; CI and the merge queue run it for code
 changes. `scripts/check.sh` is the budgeted test-configuration verdict; it combines
-unit/API/proof fixtures across both library test targets. Clippy, production and CLI
+unit/API/proof fixtures across all four library test targets. Clippy, production and CLI
 coverage run in `--nightly`. Bare `cargo test --lib` omits the gate feature and
 proof fixtures. Read the actual command's exit status; preserve it when piping output.
 For prose-only changes, use `scripts/check.sh --docs-only`.

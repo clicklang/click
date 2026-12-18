@@ -1511,8 +1511,8 @@ impl RecordLayout {
     /// the initial C++ object slice admits only scalar `int` and `int*` fields
     /// and carries their already-decided ABI offsets across the frontend
     /// boundary without reconstructing source text.
-    #[cfg(test)]
-    pub(crate) fn from_explicit_fields(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_explicit_fields(
         fields: Vec<(String, InterfaceType, u32, u32)>,
         size_bytes: u32,
         alignment_bytes: u32,
@@ -2716,4 +2716,51 @@ pub enum RustIteratorKind {
     /// whose `next` the loop calls. A proof reads its fields as the
     /// program's local `iter` holds them, `iter.n`.
     User,
+}
+
+#[cfg(feature = "test-support")]
+impl ImportedFunction {
+    pub fn with_test_body(self, function: crate::kernel::ProgramFunction) -> Self {
+        self.with_prelowered_kernel_function(function)
+    }
+
+    pub fn with_test_struct_return(self, name: String, layout: RecordLayout) -> Self {
+        self.with_struct_return(name, layout)
+    }
+
+    pub fn with_test_local_struct_values(
+        self,
+        values: BTreeMap<crate::kernel::BindingName, String>,
+    ) -> Self {
+        self.with_local_struct_values(values)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl RecordLayout {
+    pub fn symbolic_for_test(
+        name: &str,
+        fields: Vec<(String, InterfaceType, Option<String>)>,
+        alignment_bytes: u32,
+    ) -> Result<Self, String> {
+        Self::symbolic(name, fields, alignment_bytes)
+    }
+
+    pub fn with_structs_for_test(
+        fields: Vec<(String, InterfaceType, Option<String>, u32, u32)>,
+        size_bytes: u32,
+        alignment_bytes: u32,
+        structs: &BTreeMap<String, Self>,
+    ) -> Result<Self, String> {
+        Self::from_explicit_fields_with_structs(fields, size_bytes, alignment_bytes, structs)
+    }
+
+    pub fn with_test_boxed_field(self, field: &str, boxed: BoxedField) -> Self {
+        self.with_boxed_field(field, boxed)
+    }
+}
+
+#[test]
+fn interface_types_remain_compact() {
+    assert!(std::mem::size_of::<InterfaceType>() <= 16);
 }

@@ -1,4 +1,4 @@
-//! API and corpus checks in the Surface library test executable.
+//! API and corpus checks in the facade library test executable.
 //! Executable/installation checks are compiled only by the production nightly.
 
 // Shared fixtures retain helpers used only by their standalone nightly targets.

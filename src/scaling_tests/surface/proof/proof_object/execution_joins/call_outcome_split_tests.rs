@@ -78,7 +78,7 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
             ),
         ],
     )
-    .with_prelowered_kernel_function(function.clone());
+    .with_test_body(function.clone());
     let click_file = crate::surface::parse(
         "int32 caller(bool construct, bool should_throw) { ensures result == result; }",
     )

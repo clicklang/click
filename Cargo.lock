@@ -349,27 +349,26 @@ dependencies = [
 name = "click-verifier"
 version = "0.1.0"
 dependencies = [
+ "charon",
  "click-kernel",
  "click-program",
  "imbl",
  "num-bigint",
  "num-traits",
+ "serde",
+ "serde_json",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]
 name = "clicklang"
 version = "0.1.0"
 dependencies = [
- "charon",
  "click-kernel",
  "click-program",
  "click-verifier",
  "flate2",
- "imbl",
- "libc",
- "num-bigint",
- "num-traits",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -377,7 +376,6 @@ dependencies = [
  "syn 2.0.119",
  "tar",
  "tempfile",
- "toml",
 ]
 
 [[package]]

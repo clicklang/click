@@ -165,9 +165,8 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
 #[ignore = "nightly: arena free loop closure work regression"]
 fn expanded_arena_loop_reuses_published_invariant_facts() {
     use crate::instrumentation::{VerificationEvent, collect};
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/arena/arena_cells.click");
-    let (_, project, input) = crate::cli::load_sidecar_inputs(&path, None).unwrap();
+    let path = crate::workspace_root().join("examples/arena/arena_cells.click");
+    let (_, project, input) = crate::inputs::load_sidecar_inputs(&path, None).unwrap();
     let (result, events) = collect(|| {
         crate::surface::verify_project_functions(
             &project,

@@ -171,37 +171,7 @@ mod tests {
         )
     }
     #[test]
-    fn charon_default_executes_body_and_checks_resolved_identity() {
-        let artifact: ExtractionArtifact = serde_json::from_slice(ARTIFACT).unwrap();
-        let export = decode_fixture(&artifact).unwrap();
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
-        let proof = "verifying \"lib.rs\"; impl Default for demo::Value { fn default() -> demo::Value { ensures result.a == 1u32; ensures result.b == 0u32; } } impl demo::Value { fn new() -> demo::Value { ensures result.a == 1u32; ensures result.b == 0u32; } } fn demo::entry() -> u32 { ensures result == 1u32; }";
-        crate::surface::ProgramVerificationSession::new_program_prepared(proof, &prepared).unwrap();
-        assert!(
-            crate::surface::ProgramVerificationSession::new_program_prepared(
-                &proof.replace("1u32", "0u32"),
-                &prepared
-            )
-            .is_err()
-        );
-        // A `default` that never initializes its result is refused. A
-        // duplicated move, which the compiler never emits, is not checked:
-        // rustc decides which values are live.
-        let artifact: ExtractionArtifact = serde_json::from_slice(ARTIFACT).unwrap();
-        let mut export = decode_fixture(&artifact).unwrap();
-        let f = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name.ends_with("_default"))
-            .unwrap();
-        for block in &mut f.mir.as_mut().unwrap().blocks {
-            block.statements.clear();
-        }
-        let prepared = super::super::super::import::prepared_for_test(export).unwrap();
-        assert!(
-            crate::surface::ProgramVerificationSession::new_program_prepared(proof, &prepared)
-                .is_err()
-        );
+    fn charon_default_checks_resolved_identity() {
         for mutation in 0..14 {
             let mut artifact: ExtractionArtifact = serde_json::from_slice(ARTIFACT).unwrap();
             let k = &mut artifact.data.translated;
