@@ -1411,8 +1411,6 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             if !matches!(
                 sort,
                 Sort::Integer
-                    | Sort::ProgramInt32
-                    | Sort::ProgramInt64
                     | Sort::ProgramInteger(_)
                     | Sort::ProgramPointer(_)
                     | Sort::ProgramObjectPointer(_, _)
@@ -1430,16 +1428,14 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     )
                     .map_err(|_| PropositionCloseError::IntegerChoiceFresheningExhausted)?
                 }
-                Sort::ProgramInt32 | Sort::ProgramInt64 | Sort::ProgramInteger(_) => {
-                    crate::kernel::substitute_int32_variable_in_proposition(
-                        &body,
-                        *var,
-                        crate::kernel::StoredMachineTerm::variable(
-                            crate::kernel::MachineIntegerType::Int32,
-                            chosen,
-                        ),
-                    )
-                }
+                Sort::ProgramInteger(_) => crate::kernel::substitute_int32_variable_in_proposition(
+                    &body,
+                    *var,
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        chosen,
+                    ),
+                ),
                 Sort::ProgramPointer(program_type)
                 | Sort::ProgramObjectPointer(program_type, _) => {
                     let pointer =
@@ -3559,7 +3555,7 @@ mod tests {
         let source = crate::kernel::quantifiers::test_exists(
             "machine".into(),
             Variable(43),
-            Sort::ProgramInt32,
+            Sort::INT32,
             inner,
         );
         let proof = integer_choice_proof(
@@ -3734,7 +3730,7 @@ mod tests {
         let reserving = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramInt32,
+            Sort::INT32,
             body.clone(),
         );
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&reserving));
@@ -3836,7 +3832,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 variable,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::Implies(
                     Box::new(Proposition::And(
                         Box::new(Proposition::condition_is(
@@ -4101,7 +4097,7 @@ mod tests {
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             body.clone(),
         );
         let branch = ProofBranch::new(

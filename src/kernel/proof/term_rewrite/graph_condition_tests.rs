@@ -276,7 +276,7 @@ fn check_binder_bodies(scalar: bool) {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         Variable(51),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(guard(), true),
     );
     // Both cited facts and graph facts are from the enclosing scope.

@@ -1604,7 +1604,7 @@ fn external_byte_range_requirement(
     crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -2278,7 +2278,7 @@ fn strlen_quantified_element_range_requirement_round_trips() {
     let requirement = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -2688,7 +2688,7 @@ fn exists_loadable_range_call_requirement_is_spellable() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         witness,
-        Sort::ProgramInt32,
+        Sort::INT32,
         external_byte_range_requirement(Variable(3_100_001), &int32_var(witness)),
     );
     let _budget = SurfaceSynthesisScope::enter();
@@ -3685,7 +3685,7 @@ fn strlen_existential_guard_round_trips_without_duplicate_guard() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         variable,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::And(
             Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
@@ -3728,7 +3728,7 @@ fn strlen_guard_is_retained_when_the_sibling_does_not_regenerate_it() {
     let requirement = crate::kernel::quantifiers::test_exists(
         "len".to_string(),
         variable,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::And(
             Box::new(Proposition::signed_arithmetic_domain_views(
                 MachineIntegerType::Int32,
@@ -3791,12 +3791,7 @@ fn strlen_guard_prefix_synthesis_scales_linearly_and_fails_closed() {
         for _ in 0..guard_count {
             body = Proposition::And(Box::new(guard.clone()), Box::new(body));
         }
-        crate::kernel::quantifiers::test_exists(
-            "len".to_string(),
-            variable,
-            Sort::ProgramInt32,
-            body,
-        )
+        crate::kernel::quantifiers::test_exists("len".to_string(), variable, Sort::INT32, body)
     }
 
     let samples = [1, 2, 4, 8].map(|guard_count| {

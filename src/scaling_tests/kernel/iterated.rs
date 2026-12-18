@@ -177,7 +177,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                         facts = facts.assume_proposition(crate::kernel::quantifiers::test_forall(
                             Default::default(),
                             var,
-                            Sort::ProgramInt32,
+                            Sort::INT32,
                             Proposition::Implies(
                                 Box::new(Proposition::And(
                                     Box::new(Proposition::condition_is(lower, true)),
@@ -211,7 +211,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     facts = facts.assume_proposition(crate::kernel::quantifiers::test_forall(
                         Default::default(),
                         var,
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         Proposition::Implies(
                             Box::new(Proposition::And(
                                 Box::new(Proposition::condition_is(lower, true)),

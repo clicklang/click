@@ -1275,7 +1275,7 @@ impl PureFactStore {
         binder: Variable,
         body: &Proposition,
     ) -> Option<(Variable, Proposition)> {
-        self.opened_forall_body(binder, &Sort::ProgramInt32, body)
+        self.opened_forall_body(binder, &Sort::INT32, body)
     }
 
     pub(crate) fn freshen_integer_forall_body(
@@ -3751,7 +3751,7 @@ mod integer_equality_fact_index_tests {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
@@ -3777,7 +3777,7 @@ mod integer_equality_fact_index_tests {
         crate::kernel::quantifiers::test_exists(
             name.into(),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
@@ -4117,7 +4117,7 @@ mod integer_equality_fact_index_tests {
             crate::kernel::quantifiers::test_exists(
                 name.to_string(),
                 binder,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::Predicate {
                     name: "sample".to_string(),
                     arguments: vec![
@@ -5087,7 +5087,7 @@ mod quantified_conjunct_projection_tests {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(var),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(Box::new(at_most(var, bound)), Box::new(conclusion(var))),
         )
     }

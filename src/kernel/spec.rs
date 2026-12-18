@@ -4106,7 +4106,7 @@ fn guard_match_arm_proposition(
             AlgebraicValue::Program(value) => {
                 let ty = value.program_type();
                 if let Some(integer) = MachineIntegerType::from_program_type(ty) {
-                    Sort::machine_integer(integer)
+                    Sort::ProgramInteger(integer)
                 } else if ty == ProgramType::Bool {
                     Sort::Condition
                 } else if let ProgramValue::Parameter(value) = value {

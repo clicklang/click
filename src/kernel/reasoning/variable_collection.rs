@@ -7762,7 +7762,7 @@ mod shared_read_walker_tests {
                     let quantified = Proposition::ForAll {
                         name: BinderName::written("index"),
                         var: bound,
-                        sort: Sort::ProgramInt32,
+                        sort: Sort::INT32,
                         body: Box::new(Proposition::condition_is(condition.clone(), true)),
                     };
                     variables.clear();

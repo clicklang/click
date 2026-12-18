@@ -324,9 +324,7 @@ impl<'a> ProofScope<'a> {
                     };
                     let expected = match sort {
                         crate::kernel::Sort::Integer => (false, true),
-                        crate::kernel::Sort::ProgramInt32
-                        | crate::kernel::Sort::ProgramInt64
-                        | crate::kernel::Sort::ProgramInteger(_)
+                        crate::kernel::Sort::ProgramInteger(_)
                         | crate::kernel::Sort::Algebraic(_) => (false, false),
                         crate::kernel::Sort::ProgramPointer(_)
                         | crate::kernel::Sort::ProgramObjectPointer(_, _) => (true, false),

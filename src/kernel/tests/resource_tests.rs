@@ -4378,7 +4378,7 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
         PureFactContext::new().assume_proposition(crate::kernel::quantifiers::test_exists(
             "v".to_string(),
             Variable(77),
-            Sort::ProgramInt32,
+            Sort::INT32,
             equal(&model, &witness),
         ));
     assert_eq!(

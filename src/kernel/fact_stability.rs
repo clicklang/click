@@ -455,7 +455,7 @@ mod tests {
             crate::kernel::quantifiers::test_exists(
                 name.into(),
                 var,
-                crate::kernel::Sort::ProgramInt32,
+                crate::kernel::Sort::INT32,
                 Proposition::MemoryLoadable {
                     point: Default::default(),
                     memory: crate::kernel::SymbolicMemory::new().with_declared_scalar_block(

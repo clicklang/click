@@ -8364,7 +8364,7 @@ fn universally_close_pure_implication(
         });
     let binders = variables
         .into_iter()
-        .map(|var| (Default::default(), var, Sort::ProgramInt32))
+        .map(|var| (Default::default(), var, Sort::INT32))
         .collect::<Vec<_>>();
     let proposition = crate::kernel::quantifiers::close_foralls(&binders, &implication)?;
     Some(VerifiedPureTheorem {

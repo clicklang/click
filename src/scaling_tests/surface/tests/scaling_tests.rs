@@ -7994,7 +7994,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
     let quantified = crate::kernel::quantifiers::test_forall(
         Default::default(),
         index,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(less(variable(480_000), variable(480_001), true)),
             Box::new(equal(

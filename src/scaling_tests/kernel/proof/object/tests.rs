@@ -551,7 +551,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
     let goal = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::machine_integer(MachineIntegerType::UInt8),
+        Sort::ProgramInteger(MachineIntegerType::UInt8),
         body,
     );
     let sample = |size: u64, related: bool| {
@@ -1297,7 +1297,7 @@ fn known_quantified_identity_uses_selected_keys() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(binder),
-            crate::kernel::Sort::ProgramInt32,
+            crate::kernel::Sort::INT32,
             Proposition::Predicate {
                 name: "quantified_identity".into(),
                 arguments: vec![
@@ -1375,7 +1375,7 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
         crate::kernel::quantifiers::test_exists(
             Default::default(),
             Variable(binder),
-            crate::kernel::Sort::ProgramInt32,
+            crate::kernel::Sort::INT32,
             Proposition::Predicate {
                 name: "selected_body".into(),
                 arguments: vec![

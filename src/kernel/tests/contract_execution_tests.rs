@@ -3444,12 +3444,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     );
     // A quantifier folds its body, and over a constant body is the constant.
     let quantified = |body: Proposition| {
-        crate::kernel::quantifiers::test_forall(
-            Default::default(),
-            Variable(3),
-            Sort::ProgramInt32,
-            body,
-        )
+        crate::kernel::quantifiers::test_forall(Default::default(), Variable(3), Sort::INT32, body)
     };
     assert_eq!(
         completion_key(&quantified(equal(&x, &x, true))),
@@ -4275,7 +4270,7 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
     let goal = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
@@ -4318,7 +4313,7 @@ fn conditional_path_universal(
         Box::new(crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(binder + 1),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 root_condition::int32_equal(int32_var(Variable(binder + 1)), int32_literal(0)),
                 true,

@@ -783,8 +783,7 @@ impl Printer<'_> {
     fn sort(&self, sort: &Sort) -> String {
         match sort {
             Sort::Condition => "bool".into(),
-            Sort::Bitvector32 | Sort::ProgramInt32 => "int32".into(),
-            Sort::ProgramInt64 => "int64".into(),
+            Sort::Bitvector32 => "int32".into(),
             Sort::Integer => "Integer".into(),
             Sort::ProgramInteger(ty) => ty.name().into(),
             Sort::ProgramObjectPointer(_, class) => format!("{}*", class.spelling()),

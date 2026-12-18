@@ -5339,7 +5339,7 @@ void child_release(struct child* obj) {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                crate::kernel::Sort::ProgramInt32,
+                crate::kernel::Sort::INT32,
                 Proposition::Implies(
                     Box::new(guard),
                     Box::new(Proposition::MemoryReadDefined {

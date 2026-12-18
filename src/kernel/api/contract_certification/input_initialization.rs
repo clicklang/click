@@ -62,11 +62,7 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
     let binder = crate::kernel::quantifiers::innermost_binder();
     let format = range.kind().machine_format();
     let wide = format == MachineIntegerType::UInt64;
-    let sort = if wide {
-        Sort::ProgramInteger(format)
-    } else {
-        Sort::ProgramInt32
-    };
+    let sort = Sort::ProgramInteger(format);
     let index = KernelTerm::variable(KernelType::Program(format.program_type()), *binder);
     let index_view = MachineOperandView::Shared(&index);
     let (lo, hi) = range.retained_bounds();

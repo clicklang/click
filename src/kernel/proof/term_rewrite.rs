@@ -4352,8 +4352,6 @@ impl<'a> TermRewrite<'a> {
             Sort::Integer => Some(BindingCarrier::Integer),
             Sort::Algebraic(_) => Some(BindingCarrier::Algebraic),
             Sort::Bitvector32
-            | Sort::ProgramInt32
-            | Sort::ProgramInt64
             | Sort::ProgramInteger(_)
             | Sort::ProgramPointer(_)
             | Sort::ProgramObjectPointer(_, _)
@@ -15782,7 +15780,7 @@ mod comparison_read_batch_tests {
         let input = crate::kernel::quantifiers::test_forall(
             BinderName::written("k"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
@@ -15831,7 +15829,7 @@ mod comparison_read_batch_tests {
         let scoped = crate::kernel::quantifiers::test_forall(
             BinderName::written("address"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(scoped_read.clone()),
         );
         assert_eq!(
@@ -15852,7 +15850,7 @@ mod comparison_read_batch_tests {
         let scoped_named = crate::kernel::quantifiers::test_forall(
             BinderName::written("address"),
             binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(scoped_name.clone()),
         );
         for written in [scoped_name, read(binder.0)] {
@@ -15904,7 +15902,7 @@ mod comparison_read_batch_tests {
         let shadowed = crate::kernel::quantifiers::test_exists(
             "read".into(),
             source,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(int32_var(source)),
         );
         assert_eq!(

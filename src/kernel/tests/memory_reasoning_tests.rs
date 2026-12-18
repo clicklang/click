@@ -3748,7 +3748,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_materialized_load_index() {
                     Box::new(crate::kernel::quantifiers::test_forall(
                         Default::default(),
                         k,
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         body,
                     )),
                 )),
@@ -3840,7 +3840,7 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
                 Box::new(crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     k,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     body,
                 )),
             )),
@@ -4651,7 +4651,7 @@ mod stated_range_guard_derivation {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             bound,
-            Sort::ProgramInt32,
+            Sort::INT32,
             body.clone(),
         );
         assert!(
@@ -6653,14 +6653,14 @@ fn existential_obligation_ignores_unrelated_facts() {
             ),
         )
     };
-    let obligation = existential(97_001, Sort::ProgramInt32);
+    let obligation = existential(97_001, Sort::INT32);
     let work = [16_u64, 64, 256]
         .into_iter()
         .map(|unrelated| {
             // Keep term-bridge imports cold at every sample size.
             crate::kernel::clear_machine_observation_memo();
             let mut assumptions =
-                PureFactContext::new().assume_proposition(existential(97_000, Sort::ProgramInt32));
+                PureFactContext::new().assume_proposition(existential(97_000, Sort::INT32));
             for index in 0..unrelated {
                 let block = Address::new(
                     format!("existential-unrelated-{index}").into(),

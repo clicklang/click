@@ -117,7 +117,7 @@ pub(crate) fn collect_forall_chain<'a>(
         // (`uint64_antecedent_ranges`); the finite tables read both.
         Proposition::ForAll {
             var,
-            sort: Sort::ProgramInt32 | Sort::ProgramInteger(MachineIntegerType::UInt64),
+            sort: Sort::ProgramInteger(MachineIntegerType::Int32 | MachineIntegerType::UInt64),
             body,
             ..
         } => {

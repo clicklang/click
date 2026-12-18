@@ -4184,7 +4184,7 @@ mod tests {
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
             variable,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 observed_condition(
                     MachineIntegerType::Int32,
@@ -5592,12 +5592,7 @@ mod tests {
         let atom = equality;
         let variable = roots::int32_var;
         let quantified = |body| {
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                bound,
-                Sort::ProgramInt32,
-                body,
-            )
+            crate::kernel::quantifiers::test_forall(Default::default(), bound, Sort::INT32, body)
         };
 
         let shadowed = atom(variable(bound), roots::int32_literal(0));
@@ -5628,7 +5623,7 @@ mod tests {
         let existential = crate::kernel::quantifiers::test_exists(
             "witness".to_string(),
             bound,
-            Sort::ProgramInt32,
+            Sort::INT32,
             atom(variable(free), roots::int32_literal(0)),
         );
         assert!(

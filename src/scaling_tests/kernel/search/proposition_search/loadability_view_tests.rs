@@ -51,7 +51,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
                 crate::kernel::search::ProofSearch::derive_exists_from_witness(
                     &(context),
                     Variable(690_000),
-                    &Sort::ProgramInt32,
+                    &Sort::INT32,
                     &body,
                 )
             })

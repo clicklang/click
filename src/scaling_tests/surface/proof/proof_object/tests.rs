@@ -2299,7 +2299,7 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(0),
-                Sort::machine_integer(MachineIntegerType::UInt8),
+                Sort::ProgramInteger(MachineIntegerType::UInt8),
                 truth.clone(),
             ),
             SyntaxProposition::ForAll {

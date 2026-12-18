@@ -870,7 +870,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
     let Proposition::ForAll { sort, .. } = proposition else {
         let Proposition::Exists {
             var,
-            sort: Sort::ProgramInt32,
+            sort: Sort::INT32,
             body,
             ..
         } = proposition
@@ -907,8 +907,7 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
         };
         return source_range_universal_is_supported(range).then_some(true);
     };
-    (*sort == Sort::ProgramInt32 && source_range_universal_is_supported(proposition))
-        .then_some(false)
+    (*sort == Sort::INT32 && source_range_universal_is_supported(proposition)).then_some(false)
 }
 
 fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
@@ -921,7 +920,7 @@ fn source_range_universal_is_supported(proposition: &Proposition) -> bool {
     let Proposition::MemoryLoadable { base, bytes, .. } = consequent.as_ref() else {
         return false;
     };
-    *sort == Sort::ProgramInt32
+    *sort == Sort::INT32
         && matches!(base.base, crate::kernel::AddressBase::ExternalArgument)
         && is_one_byte_external_range(bytes.operand_view())
 }
@@ -937,7 +936,7 @@ fn has_explicit_existential_byte_range(proposition: &Proposition) -> bool {
     };
     let Proposition::Exists {
         var,
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body,
         ..
     } = proposition
@@ -1602,7 +1601,7 @@ mod tests {
         let quantified = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(3_100_000),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(true),
@@ -1625,7 +1624,7 @@ mod tests {
         let guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1642,7 +1641,7 @@ mod tests {
         let existential_range = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             quantified.clone(),
         );
         assert!(
@@ -1654,7 +1653,7 @@ mod tests {
         let unsupported_polarity = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1672,7 +1671,7 @@ mod tests {
         let load_variable_guard = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             *Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(1 << 40)),
@@ -1694,7 +1693,7 @@ mod tests {
         let wrong_width = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt64,
+            Sort::INT64,
             *guarded_body.clone(),
         );
         assert!(
@@ -1711,7 +1710,7 @@ mod tests {
         let wide_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1737,7 +1736,7 @@ mod tests {
         let unregistered_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),
@@ -1754,7 +1753,7 @@ mod tests {
         let nested_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
                     successor_overflows(Variable(3_100_001)),

@@ -44,11 +44,11 @@ fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(1),
-            Sort::ProgramInt32,
+            Sort::INT32,
             crate::kernel::quantifiers::test_exists(
                 name,
                 Variable(2),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::int32_equal(
                         int32_var(Variable(1)),
@@ -98,7 +98,7 @@ fn quantified_nested_matching_work_is_linear_and_context_indexed() {
             p = crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(base + index as u64),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 p,
             );
         }
@@ -121,7 +121,7 @@ fn quantified_nested_matching_work_is_linear_and_context_indexed() {
             facts = facts.with_fact(crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(9000),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::int32_equal(
                         int32_var(Variable(9000)),

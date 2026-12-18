@@ -154,7 +154,7 @@ fn fold_item_domains_retain_growing_endpoints_at_each_width() {
                     assert_eq!(
                         sort,
                         if format == MachineIntegerType::Int32 {
-                            Sort::ProgramInt32
+                            Sort::INT32
                         } else {
                             Sort::ProgramInteger(format)
                         }

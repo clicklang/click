@@ -129,7 +129,7 @@ pub(crate) fn forall_loadable_range_parts(
     proposition: &Proposition,
 ) -> Option<(Vec<Proposition>, &Proposition)> {
     let Proposition::ForAll {
-        sort: Sort::ProgramInt32,
+        sort: Sort::INT32,
         body,
         ..
     } = proposition
@@ -876,10 +876,7 @@ impl PureFactContext {
         if alpha {
             return true;
         }
-        if !matches!(
-            sort,
-            Sort::ProgramInt32 | Sort::ProgramInt64 | Sort::ProgramInteger(_) | Sort::Bitvector32
-        ) {
+        if !matches!(sort, Sort::ProgramInteger(_) | Sort::Bitvector32) {
             return false;
         }
         let mut conjuncts = Vec::new();
@@ -896,13 +893,13 @@ impl PureFactContext {
             let matching_carrier = matches!(
                 (sort, format),
                 (
-                    Sort::ProgramInt64 | Sort::ProgramInteger(MachineIntegerType::UInt64),
+                    Sort::ProgramInteger(MachineIntegerType::Int64 | MachineIntegerType::UInt64),
                     MachineIntegerType::Int64
                 ) | (
-                    Sort::ProgramInt32
-                        | Sort::Bitvector32
+                    Sort::Bitvector32
                         | Sort::ProgramInteger(
-                            MachineIntegerType::Int8
+                            MachineIntegerType::Int32
+                                | MachineIntegerType::Int8
                                 | MachineIntegerType::Int16
                                 | MachineIntegerType::UInt8
                                 | MachineIntegerType::UInt16
@@ -980,7 +977,7 @@ impl PureFactContext {
         ) {
             let Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } = quantified
@@ -1947,7 +1944,7 @@ impl SelectedFacts<'_> {
         if let AtomicPropositionDerivationEvidence::ForallInt32Instantiation(selected) = evidence {
             let Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } = &selected.quantified
@@ -3087,7 +3084,7 @@ impl PureFactContext {
     pub(super) fn index_universal_equality(&mut self, proposition: &Proposition) {
         let Proposition::ForAll {
             var,
-            sort: Sort::ProgramInt32,
+            sort: Sort::INT32,
             body,
             ..
         } = proposition
@@ -3144,7 +3141,7 @@ impl PureFactContext {
         crate::kernel::quantifiers::forall_over(
             Default::default(),
             var,
-            Sort::ProgramInt32,
+            Sort::INT32,
             &Proposition::Implies(
                 Box::new(antecedent),
                 Box::new(Proposition::condition_is(
@@ -4711,7 +4708,7 @@ mod guided_condition_instantiation_tests {
             let quantified = crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(998_100),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             );
             let context = PureFactContext::new().assume_proposition(quantified.clone());

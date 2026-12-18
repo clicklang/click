@@ -685,11 +685,7 @@ pub(super) fn pure_induction_hypothesis(
     crate::kernel::quantifiers::close_forall(
         Default::default(),
         variable,
-        if unsigned {
-            Sort::ProgramInteger(MachineIntegerType::UInt64)
-        } else {
-            Sort::ProgramInt32
-        },
+        Sort::ProgramInteger(format),
         &body,
     )
     .ok_or_else(|| ClickError::new("the induction hypothesis's quantifier does not close"))

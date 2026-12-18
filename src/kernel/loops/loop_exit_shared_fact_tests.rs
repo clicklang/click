@@ -106,7 +106,7 @@ fn scoped_join_ignores_the_names_of_quantified_witnesses() {
         crate::kernel::quantifiers::test_exists(
             name.to_owned(),
             Variable(variable),
-            Sort::ProgramInt32,
+            Sort::INT32,
             fact(variable, 7),
         )
     };

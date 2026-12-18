@@ -2429,6 +2429,13 @@ impl Renderer<'_> {
 
     fn sort(&mut self, sort: &Sort) {
         match sort {
+            // Preserve the established low-level trace spelling.
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::Int32) => {
+                self.push("ProgramInt32")
+            }
+            Sort::ProgramInteger(crate::kernel::MachineIntegerType::Int64) => {
+                self.push("ProgramInt64")
+            }
             Sort::Algebraic(ty) => {
                 self.push(ty.name());
                 self.algebraic_type_arguments(ty.arguments());

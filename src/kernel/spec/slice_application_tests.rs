@@ -258,7 +258,7 @@ fn rewriting_a_count_rewrites_its_application() {
     let closed = crate::kernel::quantifiers::close_forall(
         BinderName::default(),
         x,
-        Sort::ProgramInt32,
+        Sort::INT32,
         &fact(967_010),
     )
     .expect("an int32 quantifier closes");
@@ -271,7 +271,7 @@ fn rewriting_a_count_rewrites_its_application() {
         "closing rewrites the count's argument"
     );
     let renamed =
-        crate::kernel::quantifiers::rename_quantified_variable(body, **var, y, &Sort::ProgramInt32)
+        crate::kernel::quantifiers::rename_quantified_variable(body, **var, y, &Sort::INT32)
             .expect("renames");
     assert_eq!(renamed, fact(967_011));
 }

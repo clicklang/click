@@ -313,7 +313,7 @@ impl super::ProofSearch<PureFactContext> {
             }
             Proposition::ForAll {
                 var,
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body,
                 ..
             } => {
@@ -1504,7 +1504,7 @@ impl super::ProofSearch<PureFactContext> {
     ) -> Option<PropositionDerivationRule> {
         #[cfg(any(test, feature = "test-support"))]
         crate::kernel::search::record_discovery("derive_exists_from_witness");
-        if sort != &Sort::ProgramInt32 {
+        if sort != &Sort::INT32 {
             return None;
         }
         let mut variables = BTreeSet::new();
@@ -1853,12 +1853,8 @@ mod monotone_forall_tests {
             crate::kernel::test_terms::int32_var(other),
             crate::kernel::test_terms::int32_literal(0),
         );
-        let goal = crate::kernel::quantifiers::test_forall(
-            Default::default(),
-            outer,
-            Sort::ProgramInt32,
-            body,
-        );
+        let goal =
+            crate::kernel::quantifiers::test_forall(Default::default(), outer, Sort::INT32, body);
         let facts = PureFactContext::new()
             .assume_proposition(old_is_zero.clone())
             .assume_proposition(old_equals_other);
@@ -1869,7 +1865,7 @@ mod monotone_forall_tests {
         let invalid = crate::kernel::quantifiers::test_forall(
             Default::default(),
             outer,
-            Sort::ProgramInt32,
+            Sort::INT32,
             old_is_zero,
         );
         assert!(
@@ -2984,7 +2980,7 @@ mod shared_atomic_premise_tests {
             let source = crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(900_000),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             );
             let (context, clones) = crate::kernel::count_proposition_clone_nodes(|| {

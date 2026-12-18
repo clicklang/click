@@ -782,7 +782,7 @@ fn invariant_bundle_leaf_fixture() -> (Proposition, Proposition) {
     let loadable = crate::kernel::quantifiers::test_forall(
         Default::default(),
         Variable(30),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::Implies(
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
@@ -1368,7 +1368,7 @@ fn both_and_preserves_exact_binders_and_saved_states() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(binder),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 raw_root_comparison(
                     MachineIntegerType::Int32,
@@ -2288,7 +2288,7 @@ fn have_scope_matches_renamed_existential_display_name_and_binder() {
     let reported = crate::kernel::quantifiers::test_exists(
         "different_display_name".to_string(),
         Variable(8_765_432),
-        Sort::ProgramInt32,
+        Sort::INT32,
         Proposition::condition_is(
             raw_root_comparison(
                 MachineIntegerType::Int32,
@@ -2868,7 +2868,7 @@ fn outcome_fact_deltas_share_ambient_universal_facts() {
         crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(index),
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::condition_is(
                 // Each universal differs in content: facts that differ
                 // only in their binder are one fact.
@@ -3598,7 +3598,7 @@ fn fixed_state_witness_refines_existential_transactionally_with_constant_local_w
     let goal = crate::kernel::quantifiers::test_exists(
         "chosen".to_string(),
         variable,
-        Sort::ProgramInt32,
+        Sort::INT32,
         expected,
     );
     let witness = ProofWitness::single(SyntaxTerm::ProgramExpression(ProgramExpression::value(
@@ -4582,7 +4582,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                     crate::kernel::quantifiers::test_forall(
                         Default::default(),
                         Variable(9_000_000 + u64::from(index)),
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         indexed_fact(100_000 + index),
                     ),
                 ]

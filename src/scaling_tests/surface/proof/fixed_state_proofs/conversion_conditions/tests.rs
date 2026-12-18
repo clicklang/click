@@ -95,7 +95,7 @@ fn check_obligation_collection_scaling(owing: bool) {
                 context = context.assume_proposition(crate::kernel::quantifiers::test_forall(
                     crate::kernel::BinderName::written("other"),
                     Variable(785_000 + i),
-                    crate::kernel::Sort::ProgramInt32,
+                    crate::kernel::Sort::INT32,
                     Proposition::Implies(Box::new(condition.clone()), Box::new(condition)),
                 ));
             }
@@ -115,7 +115,9 @@ fn check_obligation_collection_scaling(owing: bool) {
                     crate::kernel::quantifiers::test_forall(
                         crate::kernel::BinderName::written("k"),
                         Variable(790_000 + i),
-                        crate::kernel::Sort::ProgramInt32,
+                        crate::kernel::Sort::ProgramInteger(
+                            crate::kernel::MachineIntegerType::Int32,
+                        ),
                         Proposition::condition_is(
                             raw_root_comparison(
                                 MachineIntegerType::Int32,

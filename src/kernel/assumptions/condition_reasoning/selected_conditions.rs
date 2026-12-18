@@ -1479,7 +1479,7 @@ mod retained_order_tests {
         let source = crate::kernel::quantifiers::test_forall(
             Default::default(),
             k,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::Implies(
                 Box::new(guard),
                 Box::new(Proposition::condition_is(bound(&body, &b, false), true)),

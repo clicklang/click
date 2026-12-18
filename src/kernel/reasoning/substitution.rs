@@ -2405,7 +2405,7 @@ mod resource_frame_substitution_tests {
                 let quantified = crate::kernel::quantifiers::close_forall(
                     BinderName::written("i"),
                     index,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     &body,
                 )
                 .unwrap();
@@ -2535,7 +2535,7 @@ mod resource_frame_substitution_tests {
             let quantified = crate::kernel::quantifiers::close_forall(
                 BinderName::written("index"),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 &body,
             )
             .unwrap();
@@ -2543,7 +2543,7 @@ mod resource_frame_substitution_tests {
                 &quantified,
                 free,
                 renamed,
-                &Sort::ProgramInt32,
+                &Sort::INT32,
             )
             .unwrap();
             let Proposition::ForAll { var, body, .. } = &mapped else {
@@ -5061,8 +5061,6 @@ fn validate_integer_pure_proposition(
                 sort,
                 Sort::Integer
                     | Sort::Algebraic(_)
-                    | Sort::ProgramInt32
-                    | Sort::ProgramInt64
                     | Sort::ProgramInteger(_)
                     | Sort::ProgramPointer(_)
                     | Sort::ProgramObjectPointer(_, _)
@@ -5079,8 +5077,6 @@ fn validate_integer_pure_proposition(
                 sort,
                 Sort::Integer
                     | Sort::Algebraic(_)
-                    | Sort::ProgramInt32
-                    | Sort::ProgramInt64
                     | Sort::ProgramInteger(_)
                     | Sort::ProgramPointer(_)
                     | Sort::ProgramObjectPointer(_, _)
@@ -5400,11 +5396,7 @@ fn queue_integer_quantifier_rewrite<'a>(
     let is_algebraic = matches!(sort, Sort::Algebraic(_));
     let is_c = matches!(
         sort,
-        Sort::ProgramInt32
-            | Sort::ProgramInt64
-            | Sort::ProgramInteger(_)
-            | Sort::ProgramPointer(_)
-            | Sort::ProgramObjectPointer(_, _)
+        Sort::ProgramInteger(_) | Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _)
     );
     if !is_integer && !is_c && !is_algebraic {
         return Err(IntegerPureSubstitutionError::UnsupportedSort);
@@ -10191,7 +10183,7 @@ mod integer_mixed_quantifier_tests {
         let proposition = crate::kernel::quantifiers::test_forall(
             Default::default(),
             c_binder,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::Equal(
                     Term::Integer(IntegerTerm::var(source).into()),
@@ -10226,7 +10218,7 @@ mod integer_mixed_quantifier_tests {
         let proposition = crate::kernel::quantifiers::test_forall(
             Default::default(),
             source,
-            Sort::ProgramInt32,
+            Sort::INT32,
             Proposition::And(
                 Box::new(Proposition::Equal(
                     Term::Integer(IntegerTerm::var(source).into()),
@@ -10284,7 +10276,7 @@ mod integer_mixed_quantifier_tests {
         let proposition = crate::kernel::quantifiers::test_forall(
             Default::default(),
             outer_c,
-            Sort::ProgramInt32,
+            Sort::INT32,
             crate::kernel::quantifiers::test_exists(
                 "inner".into(),
                 inner_integer,
@@ -11150,7 +11142,7 @@ mod checked_singleton_substitution_tests {
                 Term::Integer(IntegerTerm::var(variable).into()),
             )
         );
-        for sort in [Sort::ProgramInt32, Sort::Integer] {
+        for sort in [Sort::INT32, Sort::Integer] {
             for exists in [false, true] {
                 let wrap = |body| {
                     if exists {
@@ -11169,7 +11161,7 @@ mod checked_singleton_substitution_tests {
                         )
                     }
                 };
-                let expected = if sort == Sort::ProgramInt32 {
+                let expected = if sort == Sort::INT32 {
                     leaf.clone()
                 } else {
                     replaced.clone()
@@ -11261,7 +11253,7 @@ mod checked_singleton_substitution_tests {
             crate::kernel::quantifiers::close_forall(
                 Default::default(),
                 variable,
-                crate::kernel::Sort::ProgramInt32,
+                crate::kernel::Sort::INT32,
                 &source,
             )
         };
@@ -11358,7 +11350,7 @@ mod checked_singleton_substitution_tests {
         for index in 0..2048 {
             source = Proposition::ForAll {
                 var: QuantifierBinder::of_height(index),
-                sort: Sort::ProgramInt32,
+                sort: Sort::INT32,
                 body: Box::new(source),
                 name: Default::default(),
             };

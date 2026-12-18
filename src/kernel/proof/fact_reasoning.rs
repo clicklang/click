@@ -3139,7 +3139,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 Variable(v),
-                Sort::ProgramInt32,
+                Sort::INT32,
                 body,
             )
         };
@@ -3173,7 +3173,7 @@ mod tests {
         let exists = crate::kernel::quantifiers::test_exists(
             "witness".into(),
             Variable(2),
-            Sort::ProgramInt32,
+            Sort::INT32,
             eq(2, 2),
         );
         assert!(!quantified_binder_equivalent(&forall(1, eq(1, 1)), &exists));
@@ -3181,7 +3181,7 @@ mod tests {
         let wrong_sort = crate::kernel::quantifiers::test_forall(
             Default::default(),
             Variable(1),
-            Sort::ProgramInt64,
+            Sort::INT64,
             eq(1, 1),
         );
         assert!(!quantified_binder_equivalent(&reflexive, &wrong_sort));
@@ -3201,7 +3201,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 outer,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::And(
                     Box::new(Proposition::condition_is(
                         crate::kernel::test_terms::root_condition::written_comparison(
@@ -3217,7 +3217,7 @@ mod tests {
                     Box::new(crate::kernel::quantifiers::test_exists(
                         name.to_string(),
                         inner,
-                        Sort::ProgramInt32,
+                        Sort::INT32,
                         Proposition::condition_is(
                             crate::kernel::test_terms::root_condition::written_comparison(
                                 MachineIntegerType::Int32,
@@ -3286,7 +3286,7 @@ mod tests {
                 Box::new(crate::kernel::quantifiers::test_forall(
                     Default::default(),
                     binder,
-                    Sort::ProgramInt32,
+                    Sort::INT32,
                     Proposition::condition_is(
                         crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int32,
@@ -3399,7 +3399,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::written_comparison(
                         MachineIntegerType::Int32,
@@ -3444,7 +3444,7 @@ mod tests {
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
                 index,
-                Sort::ProgramInt32,
+                Sort::INT32,
                 Proposition::condition_is(
                     crate::kernel::test_terms::root_condition::int32_equal(fold, int32_literal(0)),
                     true,

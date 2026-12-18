@@ -10927,7 +10927,7 @@ impl ProofObligation {
                 crate::instrumentation::record_deterministic_work(1);
                 match goal {
                     Proposition::ForAll {
-                        sort: Sort::ProgramInt32,
+                        sort: Sort::INT32,
                         body,
                         ..
                     } => pending.push(body),

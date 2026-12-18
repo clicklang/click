@@ -1907,11 +1907,11 @@ impl<'a> Proof<'a> {
                         crate::kernel::symbolic_call_result(interface_type, variable),
                     ))
                 }
-                Sort::ProgramInt32 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::symbolic_call_result(ProgramType::Int32, variable),
-                )),
-                Sort::ProgramInt64 => SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::symbolic_call_result(ProgramType::Int64, variable),
+                Sort::ProgramInteger(
+                    format @ (crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::Int64),
+                ) => SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    crate::kernel::symbolic_call_result(format.program_type(), variable),
                 )),
                 _ => return Err(proof.step_error("unsupported match field sort")),
             };

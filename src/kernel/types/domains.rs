@@ -33,8 +33,6 @@ pub enum Sort {
     Condition,
     Bitvector32,
     Integer,
-    ProgramInt32,
-    ProgramInt64,
     ProgramInteger(MachineIntegerType),
     ProgramPointer(ProgramType),
     ProgramObjectPointer(ProgramType, crate::kernel::effective_type::CAccessClass),
@@ -42,6 +40,11 @@ pub enum Sort {
 }
 
 impl Sort {
+    /// Common signed index domains. These constants are the same machine
+    /// binders a declaration selects at the corresponding format.
+    pub const INT32: Self = Self::ProgramInteger(MachineIntegerType::Int32);
+    pub const INT64: Self = Self::ProgramInteger(MachineIntegerType::Int64);
+
     pub fn pointer_type(&self) -> Option<ProgramType> {
         match self {
             Self::ProgramPointer(ty) | Self::ProgramObjectPointer(ty, _) => Some(*ty),
@@ -71,20 +74,29 @@ impl Sort {
         )
     }
 
-    pub fn machine_integer(integer_type: MachineIntegerType) -> Self {
-        match integer_type {
-            MachineIntegerType::Int32 => Self::ProgramInt32,
-            MachineIntegerType::Int64 => Self::ProgramInt64,
-            other => Self::ProgramInteger(other),
+    pub fn machine_integer_type(&self) -> Option<MachineIntegerType> {
+        match self {
+            Self::ProgramInteger(integer_type) => Some(*integer_type),
+            _ => None,
         }
     }
 
-    pub fn machine_integer_type(&self) -> Option<MachineIntegerType> {
-        match self {
-            Self::ProgramInt32 => Some(MachineIntegerType::Int32),
-            Self::ProgramInt64 => Some(MachineIntegerType::Int64),
-            Self::ProgramInteger(integer_type) => Some(*integer_type),
-            _ => None,
+    /// An enum field stores Boolean values in a byte. An abstract program
+    /// carrier binds an algebraic value. An object class, when the declaration
+    /// supplies one, is part of the binder's domain.
+    pub(crate) fn for_program_field(
+        ty: ProgramType,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+    ) -> Option<Self> {
+        if let Some(class) = class {
+            return ty
+                .is_pointer()
+                .then_some(Self::ProgramObjectPointer(ty, class));
+        }
+        match ty {
+            ProgramType::Bool => Some(Self::ProgramInteger(MachineIntegerType::UInt8)),
+            ProgramType::Parameter(name) => Some(Self::Algebraic(name.algebraic_type())),
+            _ => Self::for_program_value(ty),
         }
     }
 
@@ -92,7 +104,7 @@ impl Sort {
     /// roles can call for a different carrier (e.g. a byte for a Bool field).
     pub fn for_program_value(ty: ProgramType) -> Option<Self> {
         if let Some(format) = MachineIntegerType::from_program_type(ty) {
-            Some(Self::machine_integer(format))
+            Some(Self::ProgramInteger(format))
         } else if ty == ProgramType::Bool {
             Some(Self::Condition)
         } else if ty.is_pointer() || ty.is_slice_pointer() {
@@ -117,9 +129,7 @@ impl Sort {
                 }
                 KernelType::Program(*ty)
             }
-            Self::ProgramInt32 | Self::ProgramInt64 | Self::ProgramInteger(_) => {
-                KernelType::machine_integer(self.machine_integer_type()?)
-            }
+            Self::ProgramInteger(format) => KernelType::machine_integer(*format),
         })
     }
 }
@@ -131,6 +141,15 @@ mod tests {
     #[test]
     fn binder_domains_keep_their_roles() {
         assert_eq!(Sort::Bitvector32.value_type(), None);
+        assert_eq!(
+            Sort::for_program_field(ProgramType::Bool, None),
+            Some(Sort::ProgramInteger(MachineIntegerType::UInt8))
+        );
+        let name = crate::kernel::TypeParameterName::intern("field::T");
+        assert_eq!(
+            Sort::for_program_field(ProgramType::Parameter(name), None),
+            Some(Sort::Algebraic(name.algebraic_type()))
+        );
         assert_eq!(Sort::Integer.value_type(), Some(KernelType::Integer));
         assert_eq!(
             Sort::for_program_value(ProgramType::Bool),
