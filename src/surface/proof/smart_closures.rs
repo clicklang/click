@@ -3351,10 +3351,9 @@ impl<'a> Proof<'a> {
         if let Some(surface) = &requirement.surface {
             return Ok(self
                 .lower_surface_goal(surface, "tactic requirement")
-                .is_ok_and(|lowered| lowered_covers_recorded_requirement(&lowered, requirement))
-                .then(|| RequirementSpelling {
-                    surface: surface.clone(),
-                }));
+                .ok()
+                .filter(|lowered| lowered_covers_recorded_requirement(lowered, requirement))
+                .map(|lowered| RequirementSpelling::from_lowered(surface.clone(), lowered)));
         }
         // Reuse an exact recorded source by its proposition key. This keeps
         // proof-local binders and opaque function calls that structural
@@ -3395,7 +3394,7 @@ impl<'a> Proof<'a> {
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling { surface }));
+            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
         }
         if requirement.call_site.is_none()
             && let Some(spelling) = literal_requirement_spelling(requirement)
@@ -3464,7 +3463,7 @@ impl<'a> Proof<'a> {
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling { surface }));
+            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
         }
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Ok(None);
@@ -3481,11 +3480,11 @@ impl<'a> Proof<'a> {
         );
         let admit = |candidate: SyntaxProposition| {
             let candidate = self.anchor_shadowed_entry_slice_ranges(candidate, requirement);
-            let lowered = self.lower_surface_goal(&candidate, "step obligation");
-            match lowered {
-                Ok(lowered) if lowered_states_requirement(&lowered, requirement) => Some(candidate),
-                _ => None,
-            }
+            let lowered = self
+                .lower_surface_goal(&candidate, "step obligation")
+                .ok()?;
+            lowered_states_requirement(&lowered, requirement)
+                .then(|| RequirementSpelling::from_lowered(candidate, lowered))
         };
         // An `assert`'s false-path truthiness obligation (`0 == 1`) holds only
         // where that path is unreachable; at the pre-state, the requirement it
@@ -3496,8 +3495,8 @@ impl<'a> Proof<'a> {
             let surface = asserted_condition_proposition(condition);
             return Ok(self
                 .lower_surface_goal(&surface, "asserted condition")
-                .is_ok()
-                .then_some(RequirementSpelling { surface }));
+                .ok()
+                .map(|lowered| RequirementSpelling::from_lowered(surface, lowered)));
         }
         if requirement.call_site.is_some() && !generated_separation {
             // A call requirement must retain its authoritative call source.
@@ -3523,8 +3522,8 @@ impl<'a> Proof<'a> {
                 None => registry_surface.proposition,
             };
 
-            if let Some(surface) = admit(candidate) {
-                return Ok(Some(RequirementSpelling { surface }));
+            if let Some(spelling) = admit(candidate) {
+                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -3549,22 +3548,20 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
             ),
         };
-        Ok(synthesized
-            .and_then(|surface| {
-                // Synthesis spells a conjunction conjunct by conjunct, but one
-                // conjunct's spelling can already state the whole requirement:
-                // `defined(owner->len + 1)` over a read through a resource lowers
-                // to the sum's overflow condition and the read's definedness, so
-                // spelling the read's definedness again changes the lowering.
-                let conjuncts = match &surface {
-                    SyntaxProposition::And(left, right) => {
-                        vec![left.as_ref().clone(), right.as_ref().clone()]
-                    }
-                    _ => Vec::new(),
-                };
-                admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
-            })
-            .map(|surface| RequirementSpelling { surface }))
+        Ok(synthesized.and_then(|surface| {
+            // Synthesis spells a conjunction conjunct by conjunct, but one
+            // conjunct's spelling can already state the whole requirement:
+            // `defined(owner->len + 1)` over a read through a resource lowers
+            // to the sum's overflow condition and the read's definedness, so
+            // spelling the read's definedness again changes the lowering.
+            let conjuncts = match &surface {
+                SyntaxProposition::And(left, right) => {
+                    vec![left.as_ref().clone(), right.as_ref().clone()]
+                }
+                _ => Vec::new(),
+            };
+            admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
+        }))
     }
 
     /// Keep an incoming slice descriptor at function entry when a local
@@ -3935,6 +3932,8 @@ fn literal_requirement_spelling(
     // comparison such as `0 == 1` is retained by lowering instead.
     let literal = SyntaxProposition::Value(crate::surface::bool_literal(value));
     Some(RequirementSpelling {
+        #[cfg(debug_assertions)]
+        lowered: None,
         surface: if polarity {
             literal
         } else {
@@ -5679,6 +5678,47 @@ fn unsigned_order_parts(
 /// A step requirement spelled in Surface syntax.
 pub(in crate::surface::proof) struct RequirementSpelling {
     pub(in crate::surface::proof) surface: SyntaxProposition,
+    // A literal is spelled directly. Every other spelling was lowered
+    // at selection, in the original pre-state. Only the debug check needs
+    // that result. Opening a have still lowers at the current frontier.
+    #[cfg(debug_assertions)]
+    lowered: Option<Box<Proposition>>,
+}
+
+impl RequirementSpelling {
+    fn from_lowered(surface: SyntaxProposition, _lowered: Proposition) -> Self {
+        Self {
+            surface,
+            #[cfg(debug_assertions)]
+            lowered: Some(Box::new(_lowered)),
+        }
+    }
+
+    /// Expansion writes this spelling in a requires entry. Check it against
+    /// the written-entry matcher using the lowering that selected it.
+    pub(in crate::surface::proof) fn into_implicit_goal(
+        self,
+        _proof: &Proof<'_>,
+        _requirement: &UnresolvedRequirement,
+    ) -> SyntaxProposition {
+        #[cfg(debug_assertions)]
+        crate::instrumentation::uncharged_debug_check(|| {
+            let lowered = match self.lowered {
+                Some(proposition) => Ok(*proposition),
+                None => _proof.lower_surface_goal(&self.surface, "requirement spelling"),
+            };
+            assert!(
+                lowered.as_ref().is_ok_and(
+                    |proposition| _proof.written_states_requirement(proposition, _requirement)
+                ),
+                "the spelling `{}` of requirement {:?} lowers to {:?}",
+                crate::surface::printing::source_click_proposition(&self.surface),
+                _requirement.proposition,
+                lowered.map_err(|error| error.to_string())
+            );
+        });
+        self.surface
+    }
 }
 
 /// The disjuncts of a disjunction, flattened.
@@ -5700,6 +5740,10 @@ fn flattened_disjuncts(proposition: &Proposition) -> Vec<&Proposition> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/surface/proof/smart_closures/indexed_arithmetic_tests.rs");
+    #[cfg(debug_assertions)]
+    mod requirement_spelling {
+        include!("../../scaling_tests/surface/proof/smart_closures/requirement_spelling.rs");
+    }
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }

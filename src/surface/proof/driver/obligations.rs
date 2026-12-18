@@ -703,8 +703,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     },
                 }));
             };
-            let surface = spelling.surface.clone();
-            driver_proof.debug_assert_spelling_relowers(requirement, &surface);
+            let surface = spelling.into_implicit_goal(driver_proof, requirement);
             let checkpoint = current.checkpoint();
             let have = match current.driver().open_have(surface.clone()) {
                 Ok(have) => have,
