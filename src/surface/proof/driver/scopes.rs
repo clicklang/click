@@ -4,6 +4,17 @@ use crate::surface::proof::ProofSearch;
 use crate::surface::proof::driver::ProofDriver;
 
 impl<'a> Proof<'a> {
+    pub(in crate::surface::proof) fn close_return_scope(
+        &self,
+        resource: &OpenTarget,
+        restoration: &OpenResourceRestoration,
+    ) -> Result<(Self, Option<ProofCertificate>), ClickError> {
+        self.driver()
+            .close_scope_with_body_fact_proof(resource, restoration, &|proof| {
+                proof.close_outcome_resource_scope(resource, restoration, false, true)
+            })
+    }
+
     pub(in crate::surface::proof) fn check_return_scope(
         &self,
         resource: &Arc<OpenTarget>,
@@ -16,11 +27,7 @@ impl<'a> Proof<'a> {
             body.iter(),
             crate::surface::proof::claim_proofs::check_return_operation,
         )?;
-        let (closed, tail) =
-            end.driver()
-                .close_scope_with_body_fact_proof(resource, &restoration, &|proof| {
-                    proof.close_outcome_resource_scope(resource, &restoration, false, true)
-                })?;
+        let (closed, tail) = end.close_return_scope(resource, &restoration)?;
         let steps = steps
             .into_iter()
             .chain(tail)

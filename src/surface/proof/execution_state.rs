@@ -2417,6 +2417,17 @@ pub(super) struct DeferredPostExecutionTactic {
 }
 
 impl DeferredPostExecutionTactic {
+    pub(super) fn scope_body(&self) -> Option<(&[Self], &Self)> {
+        match &self.tactic {
+            PostExecutionTactic::Open {
+                body: Some(body),
+                close,
+                ..
+            } => Some((body, close)),
+            _ => None,
+        }
+    }
+
     pub(super) fn interface_check(
         assertions: Option<&[ProofAssertion]>,
         tactic_index: usize,
