@@ -187,11 +187,10 @@ fn lock_entry(
 /// The lock and artifact recorded for `logical`.
 fn entry_lock<'a>(
     entry: &'a Entry,
+    section: &Section,
     logical: &str,
 ) -> Result<(Lock, &'a envelope::Artifact), String> {
-    let mut section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
-        .map_err(|error| format!("parse the C++ lock section: {error}"))?;
-    let part = section.sources.remove(logical).ok_or_else(|| {
+    let part = section.sources.get(logical).ok_or_else(|| {
         format!("the project lock has no source `{logical}`; run `click capture`")
     })?;
     let recorded = entry.sources.get(logical).ok_or_else(|| {
@@ -199,10 +198,10 @@ fn entry_lock<'a>(
     })?;
     let lock = Lock {
         schema: part.schema,
-        compilation_database_sha256: part.compilation_database_sha256,
-        source_sha256: part.source_sha256,
-        logical_source_sha256: part.logical_source_sha256,
-        dependencies: part.dependencies,
+        compilation_database_sha256: part.compilation_database_sha256.clone(),
+        source_sha256: part.source_sha256.clone(),
+        logical_source_sha256: part.logical_source_sha256.clone(),
+        dependencies: part.dependencies.clone(),
         preprocessor_files: recorded
             .inputs
             .iter()
@@ -220,8 +219,8 @@ fn entry_lock<'a>(
                 )
             })
             .collect(),
-        profile: part.profile,
-        prepared_roots: part.prepared_roots,
+        profile: part.profile.clone(),
+        prepared_roots: part.prepared_roots.clone(),
     };
     Ok((lock, &recorded.artifact))
 }
@@ -237,7 +236,11 @@ struct ExportInputs<'a> {
 
 /// Runs the exporter twice on `config` and returns the lock and the
 /// artifact, without writing either.
-fn export(config: Config<'_>, inputs: &ExportInputs<'_>) -> Result<(Lock, Vec<u8>), String> {
+fn export(
+    config: Config<'_>,
+    inputs: &ExportInputs<'_>,
+    compilation_database_sha256: String,
+) -> Result<(Lock, Vec<u8>), String> {
     let ExportInputs {
         exporter,
         compilation_database,
@@ -358,7 +361,6 @@ fn export(config: Config<'_>, inputs: &ExportInputs<'_>) -> Result<(Lock, Vec<u8
             .values()
             .map(|file| ("preprocessor", Path::new(&file.canonical_path))),
     )?;
-    let compilation_database_sha256 = hex_digest(&compilation_database_before);
     let source_sha256 = hex_digest(&source_before);
     let logical_source_sha256 = hex_digest(&logical_source_before);
     let lock = Lock {
@@ -1454,7 +1456,7 @@ pub(crate) fn prepare_unit(
     unit: &UnitConfig,
     sources: &[UnitSource],
     exporter: &Path,
-) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
+) -> Result<(Entry, Vec<(PathBuf, Vec<u8>)>), String> {
     if !exporter.is_absolute() {
         return Err("C++ exporter must be an absolute installation path".into());
     }
@@ -1489,6 +1491,11 @@ pub(crate) fn prepare_unit(
             let database_bytes = unit.compilation_database(source, &working_directory)?;
             write_file_atomically(&database, &database_bytes)?;
             let outputs = [artifact_path(config), unit.lock_path.clone()];
+            let database_digest = hex_digest(
+                labels
+                    .to_portable(&String::from_utf8_lossy(&database_bytes))
+                    .as_bytes(),
+            );
             let (lock, artifact) = export(
                 config,
                 &ExportInputs {
@@ -1497,17 +1504,13 @@ pub(crate) fn prepare_unit(
                     working_directory: &working_directory,
                     outputs: &outputs,
                 },
+                database_digest,
             )
             .map_err(bounded_error)?;
             // The lock and artifact name the unit's own files by their root's
             // label, so they read the same from any checkout.
             let (mut lock, artifact) = relabel(&labels, &lock, &artifact, true)?;
             lock.prepared_roots = vec!["$unit".into(), "$project".into()];
-            lock.compilation_database_sha256 = hex_digest(
-                labels
-                    .to_portable(&String::from_utf8_lossy(&database_bytes))
-                    .as_bytes(),
-            );
             locks.insert(
                 source.logical_source.clone(),
                 (
@@ -1521,32 +1524,50 @@ pub(crate) fn prepare_unit(
             );
             artifacts.push((outputs[0].clone(), artifact));
         }
-        let entry = lock_entry(unit, locks)?;
-        Ok((
-            serde_json::to_value(entry).map_err(|error| error.to_string())?,
-            artifacts,
-        ))
+        Ok((lock_entry(unit, locks)?, artifacts))
     })();
     let _ = fs::remove_dir_all(&scratch);
     result
 }
 
-/// Loads one logical source of a project unit from the unit's lock entry.
-pub(crate) fn load_unit(
+/// Validate sources in sidecar order. Parse the shared lock only after the
+/// first configuration has passed validation, preserving diagnostic order.
+pub(crate) fn load_unit<'a>(
     unit: &UnitConfig,
-    source: &UnitSource,
+    sources: impl Iterator<Item = (UnitSource, &'a str)>,
     lock: &serde_json::Value,
+) -> Result<Vec<PreparedCppImport>, String> {
+    let parsed = std::cell::LazyCell::new(|| -> Result<_, String> {
+        let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
+        let section = Section::deserialize(entry.section(LANGUAGE_NAME).expect("parsed for C++"))
+            .map_err(|error| format!("parse the C++ lock section: {error}"))?;
+        let matches_unit = entry.unit == unit.unit_digest || entry.unit == unit.capture_digest();
+        Ok((entry, section, matches_unit))
+    });
+    sources
+        .map(|(source, spelling)| {
+            let config = unit.config(&source)?;
+            let (entry, section, matches_unit) = parsed.as_ref().map_err(Clone::clone)?;
+            let (lock, recorded) = entry_lock(entry, section, &source.logical_source)?;
+            if !matches_unit {
+                return Err(format!(
+                    "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
+                    unit.unit_name
+                ));
+            }
+            load_source(config, entry, lock, recorded, spelling)
+        })
+        .collect()
+}
+
+fn load_source(
+    config: Config<'_>,
+    entry: &Entry,
+    lock: Lock,
+    recorded: &envelope::Artifact,
     spelling: &str,
 ) -> Result<PreparedCppImport, String> {
-    let config = unit.config(source)?;
-    let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
-    let (lock, recorded) = entry_lock(&entry, &source.logical_source)?;
-    if entry.unit != unit.unit_digest && entry.unit != unit.capture_digest() {
-        return Err(format!(
-            "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
-            unit.unit_name
-        ));
-    }
+    let Config { unit, source } = config;
     let artifact = read_stable(
         &artifact_path(config),
         MAX_ARTIFACT_BYTES,

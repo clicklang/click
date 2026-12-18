@@ -77,24 +77,6 @@ impl PreparedCImport {
         self.inner.promises
     }
 
-    /// This import under the name a sidecar's `verifying` declaration gives
-    /// it; a project unit's source is named by its path in the unit.
-    pub(crate) fn named(&self, logical_source: &str) -> Self {
-        if self.logical_source() == logical_source {
-            return self.clone();
-        }
-        Self {
-            inner: Arc::new(PreparedInner {
-                target: self.inner.target,
-                logical_source: logical_source.to_string(),
-                source: self.inner.source.clone(),
-                source_map: self.inner.source_map.clone(),
-                identity: self.inner.identity.clone(),
-                promises: self.inner.promises,
-            }),
-        }
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(logical_source: &str, source: &str) -> Self {
         Self::for_test_with(logical_source, source, PromiseAttributes::Accept)
@@ -397,7 +379,6 @@ impl Drop for ClickHeaderDir {
 struct Context<'a> {
     config: &'a Config<'a>,
     click_headers: &'a ClickHeaderDir,
-    invocation_sha256: String,
     toolchain: ToolchainIdentity,
     toolchain_generation: BTreeMap<String, FileState>,
     roots: Vec<PathBuf>,
@@ -454,19 +435,15 @@ pub(crate) struct UnitSource {
 }
 
 /// Prepares a project unit: its lock entry and the artifacts to write.
-pub(crate) fn prepare_unit(
-    unit: &UnitConfig,
-) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
+pub(crate) fn prepare_unit(unit: &UnitConfig) -> Result<(Entry, Vec<(PathBuf, Vec<u8>)>), String> {
     let config = unit_config(unit, ConfigUse::Prepare).map_err(bounded_error)?;
     let (lock, artifacts) = build_lock(&config).map_err(bounded_error)?;
     let lock = portable_lock(&config, lock)?;
-    let value =
-        serde_json::to_value(lock_entry(lock)).map_err(|e| format!("encode import lock: {e}"))?;
-    Ok((value, artifacts))
+    Ok((lock_entry(lock), artifacts))
 }
 
 /// The lock with the project and unit roots it records replaced by their
-/// labels, and the invocation digest that binds those paths recomputed over
+/// labels, and the invocation digest that binds those paths computed over
 /// the labels. Loading compares that digest only with the lock's own
 /// recorded fields and resolves dependencies by stripping the recorded root,
 /// so the labelled lock loads from any checkout.
@@ -481,7 +458,7 @@ fn portable_lock(config: &Config<'_>, lock: Lock) -> Result<Lock, String> {
     let text = serde_json::to_string(&lock).map_err(|e| format!("encode import lock: {e}"))?;
     let mut lock: Lock = serde_json::from_str(&labels.to_portable(&text))
         .map_err(|e| format!("encode import lock: {e}"))?;
-    lock.invocation_sha256 = invocation_digest_parts(
+    lock.invocation_sha256 = invocation_digest(
         config.unit.target,
         config.unit.optimization,
         &lock.compiler_path,
@@ -496,7 +473,8 @@ fn portable_lock(config: &Config<'_>, lock: Lock) -> Result<Lock, String> {
 pub(crate) fn load_unit(
     unit: &UnitConfig,
     lock: &serde_json::Value,
-) -> Result<Vec<PreparedCImport>, String> {
+    spellings: &BTreeMap<&str, (usize, &str)>,
+) -> Result<Vec<(usize, PreparedCImport)>, String> {
     let config = unit_config(unit, ConfigUse::Load).map_err(bounded_error)?;
     let entry = Entry::parse(LANGUAGE, &unit.unit_name, lock)?;
     let lock = entry_lock(&entry)?;
@@ -504,20 +482,24 @@ pub(crate) fn load_unit(
         .map_err(bounded_error)?
         .into_iter()
         .map(|(logical_source, clean, map)| {
-            Ok(PreparedCImport {
-                inner: Arc::new(PreparedInner {
-                    target: unit.target,
-                    identity: entry.checked_identity(LANGUAGE, &logical_source)?,
-                    logical_source,
-                    source: clean,
-                    source_map: map,
-                    promises: if unit.optimization.optimizes() {
-                        PromiseAttributes::Refuse
-                    } else {
-                        PromiseAttributes::Accept
-                    },
-                }),
-            })
+            let (index, spelling) = spellings[logical_source];
+            Ok((
+                index,
+                PreparedCImport {
+                    inner: Arc::new(PreparedInner {
+                        target: unit.target,
+                        identity: entry.checked_identity(LANGUAGE, logical_source)?,
+                        logical_source: spelling.to_owned(),
+                        source: clean,
+                        source_map: map,
+                        promises: if unit.optimization.optimizes() {
+                            PromiseAttributes::Refuse
+                        } else {
+                            PromiseAttributes::Accept
+                        },
+                    }),
+                },
+            ))
         })
         .collect()
 }
@@ -564,10 +546,10 @@ fn unit_config(unit: &UnitConfig, use_for: ConfigUse) -> Result<Config<'_>, Stri
     Ok(config)
 }
 
-fn load_locked(
-    config: &Config<'_>,
+fn load_locked<'a>(
+    config: &Config<'a>,
     lock: &Lock,
-) -> Result<Vec<(String, String, CSourceMap)>, String> {
+) -> Result<Vec<(&'a str, String, CSourceMap)>, String> {
     let locked_by_name = validate_lock_shape(lock, config)?;
     if lock.option_profile != config.unit.option_profile {
         return Err("import lock option profile does not match the import config".into());
@@ -582,7 +564,7 @@ fn load_locked(
         return Err("import lock unit root does not match the project".into());
     }
     if lock.invocation_sha256
-        != invocation_digest_parts(
+        != invocation_digest(
             config.unit.target,
             config.unit.optimization,
             &lock.compiler_path,
@@ -650,7 +632,7 @@ fn load_locked(
             })?
             .text;
         }
-        prepared.push((source.path.clone(), clean, map));
+        prepared.push((source.path.as_str(), clean, map));
     }
     Ok(prepared)
 }
@@ -697,7 +679,8 @@ fn build_lock(config: &Config<'_>) -> Result<(Lock, Vec<(PathBuf, Vec<u8>)>), St
         compiler_path: config.compiler.to_string_lossy().into_owned(),
         working_directory: config.working_directory.clone(),
         config_directory: config_directory.to_string_lossy().into_owned(),
-        invocation_sha256: context.invocation_sha256,
+        // Filled by portable_lock once the paths have their final spellings.
+        invocation_sha256: String::new(),
         option_profile: config.unit.option_profile.clone(),
         click_header_catalog_sha256: Some(click_headers.catalog_sha256.clone()),
         unit_directory: config
@@ -720,7 +703,6 @@ fn make_context<'a>(
     let roots = canonicalize_roots(&explicit_roots(config)?)?;
     let exclusions = output_exclusions(config)?;
     let (toolchain, toolchain_generation) = discover_toolchain(config)?;
-    let invocation_sha256 = invocation_digest(config, &toolchain);
     let before = inventory_roots(&roots, &exclusions)?;
     if current_config_digest(config)? != config.unit.unit_digest {
         return Err("import config changed while the source inventory was recorded".into());
@@ -728,7 +710,6 @@ fn make_context<'a>(
     Ok(Context {
         config,
         click_headers,
-        invocation_sha256,
         toolchain,
         toolchain_generation,
         roots,
@@ -1928,18 +1909,7 @@ fn limits() -> CompilerLimits {
         max_stderr_bytes: 2 << 20,
     }
 }
-fn invocation_digest(config: &Config<'_>, toolchain: &ToolchainIdentity) -> String {
-    invocation_digest_parts(
-        config.unit.target,
-        config.unit.optimization,
-        &config.compiler.to_string_lossy(),
-        &config.working_directory,
-        &config.unit.environment,
-        toolchain,
-    )
-}
-
-fn invocation_digest_parts(
+fn invocation_digest(
     target: CTarget,
     optimization: COptimization,
     compiler_path: &str,
@@ -2106,7 +2076,7 @@ pub fn external_unit_lock(
         abi_probe_sha256: hex_digest(b"abi"),
     };
     let compiler_path = config.compiler.to_string_lossy().into_owned();
-    let invocation_sha256 = invocation_digest_parts(
+    let invocation_sha256 = invocation_digest(
         config.unit.target,
         config.unit.optimization,
         &compiler_path,

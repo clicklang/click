@@ -350,9 +350,7 @@ impl UnitConfig {
 
 /// Extracts a project unit with the selected pinned Rust frontend: its lock entry and
 /// the artifact to write.
-pub(crate) fn prepare_unit(
-    unit: &UnitConfig,
-) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
+pub(crate) fn prepare_unit(unit: &UnitConfig) -> Result<(Entry, Vec<(PathBuf, Vec<u8>)>), String> {
     let runtime = super::runtime::resolve()?;
     let cargo = unit
         .manifest
@@ -434,8 +432,7 @@ pub(crate) fn prepare_unit(
         .map(|(name, bytes)| (name, hex_digest(&bytes)))
         .collect();
     let entry = lock_entry(unit, &section, inputs, &output_bytes)?;
-    let value = serde_json::to_value(entry).map_err(|e| e.to_string())?;
-    Ok((value, vec![(unit.artifact.clone(), output_bytes)]))
+    Ok((entry, vec![(unit.artifact.clone(), output_bytes)]))
 }
 
 /// Loads a project unit from its lock entry.

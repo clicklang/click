@@ -79,11 +79,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
     let mut incoming = vec![0usize; mir.blocks.len()];
     let mut predecessor = vec![None; mir.blocks.len()];
     for (index, block) in mir.blocks.iter().enumerate() {
-        for successor in successors(&block.terminator) {
-            if let Some(count) = incoming.get_mut(successor) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut incoming);
         if let T::Goto { target }
         | T::Call {
             target,
@@ -308,11 +304,7 @@ pub(super) fn substitute_pure_values(
         if let Some(destination) = call_destination(&block.terminator) {
             named.insert(destination.clone());
         }
-        for successor in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(successor) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut predecessors);
     }
     let single_read = |name: &MirLocalId| {
         temporaries.contains(name)
@@ -533,14 +525,7 @@ pub(super) fn substitute_pure_values(
     for block in blocks.iter_mut() {
         fold_scalar_condition(block, &substitutable, &mut removed);
         fold_borrowed_enum_switch(block, &single_read, &mut removed);
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            S::Assign {
-                target: E::Local { name },
-                ..
-            } => !removed.contains(name),
-            _ => true,
-        });
+        remove_folded_statements(block, &removed);
     }
     locals.retain(|local| !removed.contains(&local.name));
 }
@@ -642,7 +627,15 @@ impl<'a> BorrowUses<'a> {
     }
 }
 
-fn remove_folded_borrows(
+fn is_storage_or_site(statement: &S) -> bool {
+    matches!(
+        statement,
+        S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
+    )
+}
+
+/// These passes have already rewritten the definitions they eliminate.
+fn remove_local_storage(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     removed: &BTreeSet<MirLocalId>,
@@ -652,16 +645,38 @@ fn remove_folded_borrows(
     }
     for block in blocks {
         block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            }
-            | S::BeginStorage { local: name }
-            | S::EndStorage { local: name } => !removed.contains(name),
+            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
             _ => true,
         });
     }
     locals.retain(|local| !removed.contains(&local.name));
+}
+
+/// Also discard assignments whose values have been folded or proved unused.
+fn remove_folded_locals(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    removed: &BTreeSet<MirLocalId>,
+) {
+    if removed.is_empty() {
+        return;
+    }
+    for block in blocks {
+        remove_folded_statements(block, removed);
+    }
+    locals.retain(|local| !removed.contains(&local.name));
+}
+
+fn remove_folded_statements(block: &mut MirBlock, removed: &BTreeSet<MirLocalId>) {
+    block.statements.retain(|statement| match statement {
+        S::Assign {
+            target: E::Local { name },
+            ..
+        }
+        | S::BeginStorage { local: name }
+        | S::EndStorage { local: name } => !removed.contains(name),
+        _ => true,
+    });
 }
 
 /// Match constructor operands after earlier passes have simplified the
@@ -686,7 +701,7 @@ pub(super) fn fold_constructor_reborrows(
     for block in blocks.iter_mut() {
         fold_constructor_reborrow(block, &uses, &mut removed);
     }
-    remove_folded_borrows(locals, blocks, &removed);
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 /// A tuple takes a shared borrow its aggregate moves in directly, `(k,
@@ -710,12 +725,6 @@ pub(super) fn fold_tuple_borrows(
         return;
     }
     let uses = BorrowUses::collect(blocks, temporaries);
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
-        )
-    };
     let mut removed = BTreeSet::new();
     for block in blocks.iter_mut() {
         for position in 0..block.statements.len() {
@@ -731,7 +740,7 @@ pub(super) fn fold_tuple_borrows(
             }
             let (name, borrow) = (name.clone(), borrow.clone());
             let Some(consumer) = (position + 1..block.statements.len())
-                .find(|later| !transparent(&block.statements[*later]))
+                .find(|later| !is_storage_or_site(&block.statements[*later]))
             else {
                 continue;
             };
@@ -752,7 +761,7 @@ pub(super) fn fold_tuple_borrows(
             removed.insert(name);
         }
     }
-    remove_folded_borrows(locals, blocks, &removed);
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 /// The local a tuple component place is rooted at: `pair` of `pair.1` or of
@@ -981,21 +990,7 @@ pub(super) fn bind_component_places(
             removed.insert(name);
         }
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            }
-            | S::BeginStorage { local: name }
-            | S::EndStorage { local: name } => !removed.contains(name),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 /// A constructor can take a reborrow in its first field directly. A local
@@ -2112,20 +2107,7 @@ pub(super) fn remove_unused(
         })
         .cloned()
         .collect();
-    if unused.is_empty() {
-        return;
-    }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !unused.contains(local),
-            S::Assign {
-                target: E::Local { name },
-                ..
-            } => !unused.contains(name),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !unused.contains(&local.name));
+    remove_folded_locals(locals, blocks, &unused);
 }
 
 /// Whether `name` is named only as a call's destination.
@@ -2160,14 +2142,7 @@ pub(super) fn fold_returned_slice_lengths(
     if slices.is_empty() {
         return;
     }
-    let mut predecessors = vec![0usize; blocks.len()];
-    for block in blocks.iter() {
-        for target in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(target) {
-                *count += 1;
-            }
-        }
-    }
+    let predecessors = predecessor_counts(blocks);
     let mut folds = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         let continuation = match &block.terminator {
@@ -2234,12 +2209,7 @@ pub(super) fn fold_returned_slice_lengths(
                 *mentions.entry(name).or_default() += 1;
             }
         }
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(reads.into_keys());
-        named.extend(call_destination(&block.terminator).cloned());
-        for name in named {
+        for name in mentioned_terminator_locals(&block.terminator) {
             *mentions.entry(name).or_default() += 1;
         }
     }
@@ -2254,17 +2224,7 @@ pub(super) fn fold_returned_slice_lengths(
             removed.insert(name);
         }
     }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            } => !removed.contains(name),
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 /// Returns the value MIR writes to the return place where nothing runs
@@ -2292,12 +2252,6 @@ pub(super) fn return_values(
     if !returned_directly(&place.value_type) {
         return;
     }
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-        )
-    };
     // The one place that writes the return place: a statement, or a call.
     let mut write = None;
     for (index, block) in blocks.iter().enumerate() {
@@ -2314,7 +2268,7 @@ pub(super) fn return_values(
             write = Some((index, None));
         }
         for (position, statement) in block.statements.iter().enumerate() {
-            if transparent(statement)
+            if is_storage_or_site(statement)
                 || !mentioned_locals(statement)
                     .iter()
                     .any(|name| name == return_place)
@@ -2330,14 +2284,7 @@ pub(super) fn return_values(
     let Some((block, position)) = write else {
         return;
     };
-    let mut predecessors = vec![0usize; blocks.len()];
-    for candidate in blocks.iter() {
-        for target in successors(&candidate.terminator) {
-            if let Some(count) = predecessors.get_mut(target) {
-                *count += 1;
-            }
-        }
-    }
+    let predecessors = predecessor_counts(blocks);
     // Whether the end of block `from` reaches `Return` past nothing else.
     let reaches_return = |from: usize| {
         let mut next = from;
@@ -2350,7 +2297,7 @@ pub(super) fn return_values(
                 T::Return => return true,
                 T::Goto { target }
                     if predecessors.get(*target) == Some(&1)
-                        && blocks[*target].statements.iter().all(transparent) =>
+                        && blocks[*target].statements.iter().all(is_storage_or_site) =>
                 {
                     next = *target;
                 }
@@ -2370,7 +2317,7 @@ pub(super) fn return_values(
             if name != return_place
                 || !blocks[block].statements[position + 1..]
                     .iter()
-                    .all(transparent)
+                    .all(is_storage_or_site)
                 || !reaches_return(block)
             {
                 return;
@@ -2422,15 +2369,7 @@ pub(super) fn return_values(
                 })
                 .max()
                 .unwrap_or(0);
-            if let T::Call {
-                destination,
-                result,
-                ..
-            } = &mut blocks[block].terminator
-            {
-                *destination = None;
-                *result = Some(call);
-            }
+            blocks[block].terminator.retain_call_result(call);
             blocks[target].terminator = T::ReturnValue {
                 value: E::CallResult {
                     call,
@@ -2533,12 +2472,6 @@ pub(super) fn bind_slice_payloads(
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
 ) {
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
-        )
-    };
     // A block that tests the `Option`'s tag, which the split replaced.
     let tests = |block: &MirBlock, option: &MirLocalId| {
         matches!(
@@ -2577,7 +2510,7 @@ pub(super) fn bind_slice_payloads(
         // Some).0`, each at most once; a `Some(_)` arm binds nothing.
         let mut bindings = Vec::<(usize, Yielded, MirLocalId)>::new();
         for (position, statement) in blocks[target].statements.iter().enumerate() {
-            if transparent(statement) {
+            if is_storage_or_site(statement) {
                 continue;
             }
             match statement {
@@ -2603,7 +2536,7 @@ pub(super) fn bind_slice_payloads(
         for (number, block) in blocks.iter().enumerate() {
             let replaced = tests(block, &option);
             for (place, statement) in block.statements.iter().enumerate() {
-                if transparent(statement) || !mentioned_locals(statement).contains(&option) {
+                if is_storage_or_site(statement) || !mentioned_locals(statement).contains(&option) {
                     continue;
                 }
                 if split_next(statement).is_some_and(|(_, taken, _)| taken.is_some()) {
@@ -2697,16 +2630,7 @@ pub(super) fn bind_slice_payloads(
         }
         removed.insert(option);
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 /// The original iterator and reference binding, plus an enumeration's
@@ -2767,11 +2691,7 @@ pub(super) fn bind_copied_slice_elements(
         if let Some(name) = call_destination(&block.terminator) {
             named.insert(name.clone());
         }
-        for successor in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(successor) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut predecessors);
     }
     let mut removed = BTreeSet::new();
     for index in 0..blocks.len() {
@@ -2868,16 +2788,7 @@ pub(super) fn bind_copied_slice_elements(
         }
         removed.insert(reference);
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 /// Starts the storage of the locals the taken `next` ending block `next`
@@ -2895,12 +2806,7 @@ fn start_storage_at_next<'a>(
         let Some(position) = blocks[arm]
             .statements
             .iter()
-            .take_while(|statement| {
-                matches!(
-                    statement,
-                    S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
-                )
-            })
+            .take_while(|statement| is_storage_or_site(statement))
             .position(|statement| matches!(statement, S::BeginStorage { local } if local == name))
         else {
             continue;
@@ -2934,23 +2840,10 @@ pub(super) fn bind_range_payloads(
                 *mentions.entry(name).or_default() += 1;
             }
         }
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        if let Some(destination) = call_destination(&block.terminator) {
-            named.insert(destination.clone());
-        }
-        named.extend(reads.into_keys());
-        for name in named {
+        for name in mentioned_terminator_locals(&block.terminator) {
             *mentions.entry(name).or_default() += 1;
         }
     }
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
-        )
-    };
     let mut removed = BTreeSet::new();
     for index in 0..blocks.len() {
         let (option, target) = match (blocks[index].statements.last(), &blocks[index].terminator) {
@@ -2973,7 +2866,7 @@ pub(super) fn bind_range_payloads(
         let Some(position) = blocks[target]
             .statements
             .iter()
-            .position(|statement| !transparent(statement))
+            .position(|statement| !is_storage_or_site(statement))
         else {
             continue;
         };
@@ -3020,16 +2913,7 @@ pub(super) fn bind_range_payloads(
         }
         removed.insert(option);
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 fn iterator_move(statement: &S) -> Option<(IteratorKind, &MirLocalId, &MirLocalId)> {
@@ -3080,11 +2964,7 @@ pub(super) fn collapse_iterator_moves(
         for name in named.into_iter().chain(reads.into_keys()) {
             *mentions.entry(name).or_default() += 1;
         }
-        for target in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(target) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut predecessors);
     }
     // The block that only jumps to `block`, when `block` has no other way in.
     let jumped_from = |blocks: &[MirBlock], block: usize| {
@@ -3094,12 +2974,6 @@ pub(super) fn collapse_iterator_moves(
         blocks
             .iter()
             .position(|other| matches!(other.terminator, T::Goto { target } if target == block))
-    };
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
-        )
     };
     let mut removed = BTreeSet::new();
     for block in 0..blocks.len() {
@@ -3133,7 +3007,7 @@ pub(super) fn collapse_iterator_moves(
                 match position.checked_sub(1) {
                     Some(previous) => {
                         let statement = &blocks[here].statements[previous];
-                        if transparent(statement) {
+                        if is_storage_or_site(statement) {
                             at = (here, previous);
                             continue;
                         }
@@ -3171,13 +3045,7 @@ pub(super) fn collapse_iterator_moves(
             removed.insert(source);
         }
     }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 /// A source drop that moves its argument into a fresh, addressable place.
@@ -3219,12 +3087,7 @@ pub(in crate::languages::rust) fn moved_drop_operands(mir: &MirBody) -> BTreeMap
                 }
             }
         }
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(reads.into_keys());
-        named.extend(call_destination(&block.terminator).cloned());
-        for name in named {
+        for name in mentioned_terminator_locals(&block.terminator) {
             if let Some((_, mentions)) = candidates.get_mut(&name) {
                 *mentions += 1;
             }
@@ -3331,12 +3194,7 @@ pub(super) fn bind_owned_call_arguments(
                 }
             }
         }
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(reads.into_keys());
-        named.extend(call_destination(&block.terminator).cloned());
-        for key in named {
+        for key in mentioned_terminator_locals(&block.terminator) {
             if let Some(count) = mentions.get_mut(&key) {
                 *count += 1;
             }
@@ -3368,13 +3226,7 @@ pub(super) fn bind_owned_call_arguments(
         block.statements.remove(position);
         removed.insert(target);
     }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 fn contains_call(expression: &E) -> bool {
@@ -3456,7 +3308,7 @@ pub(super) fn fold_callback_copies(
         if let Some(destination) = call_destination(&block.terminator) {
             *writes.entry(destination.clone()).or_default() += 1;
         }
-        for target in successors(&block.terminator) {
+        for target in block.terminator.successors(None) {
             if let Some((predecessor, count)) = predecessors.get_mut(target) {
                 *predecessor = Some(index);
                 *count += 1;
@@ -3493,17 +3345,23 @@ pub(super) fn fold_callback_copies(
             removed.insert(std::mem::replace(function, source.clone()));
         }
     }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            } => !removed.contains(name),
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
+    remove_folded_locals(locals, blocks, &removed);
+}
+
+impl T {
+    /// Keep the call's result as a numbered step in place of a local.
+    fn retain_call_result(&mut self, step: u32) {
+        let Self::Call {
+            destination,
+            result,
+            ..
+        } = self
+        else {
+            unreachable!("selected a direct call");
+        };
+        *destination = None;
+        *result = Some(step);
     }
-    locals.retain(|local| !removed.contains(&local.name));
 }
 
 /// The local a call terminator assigns its result to, unless the call is
@@ -3562,11 +3420,7 @@ pub(super) fn call_steps(
                 pointer_destinations.insert(destination.clone());
             }
         }
-        for target in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(target) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut predecessors);
     }
     // Each local's mentions apart from storage markers and the call that
     // defines it: a tested-then-read result has exactly its test and its read.
@@ -3683,15 +3537,7 @@ pub(super) fn call_steps(
                 S::Assign { value, .. } => *value = result(false),
                 _ => unreachable!("selected a payload read"),
             }
-            if let T::Call {
-                destination,
-                result,
-                ..
-            } = &mut blocks[index].terminator
-            {
-                *destination = None;
-                *result = Some(call);
-            }
+            blocks[index].terminator.retain_call_result(call);
             next_step += 1;
             removed.insert(destination);
             continue;
@@ -3715,15 +3561,7 @@ pub(super) fn call_steps(
                 mentions.get(&destination).copied().unwrap_or_default(),
             )
         {
-            if let T::Call {
-                destination: slot,
-                result,
-                ..
-            } = &mut blocks[index].terminator
-            {
-                *slot = None;
-                *result = Some(next_step);
-            }
+            blocks[index].terminator.retain_call_result(next_step);
             next_step += 1;
             removed.insert(destination);
             continue;
@@ -3764,16 +3602,7 @@ pub(super) fn call_steps(
                 keeps: false,
             };
             argument.local = None;
-            let T::Call {
-                destination: slot,
-                result,
-                ..
-            } = &mut producer.terminator
-            else {
-                unreachable!("selected a direct call");
-            };
-            *slot = None;
-            *result = Some(next_step);
+            producer.terminator.retain_call_result(next_step);
             next_step += 1;
             removed.insert(destination);
             continue;
@@ -3814,15 +3643,7 @@ pub(super) fn call_steps(
                 function,
                 keeps: false,
             };
-            if let T::Call {
-                destination: slot,
-                result,
-                ..
-            } = &mut blocks[index].terminator
-            {
-                *slot = None;
-                *result = Some(next_step);
-            }
+            blocks[index].terminator.retain_call_result(next_step);
             next_step += 1;
             removed.insert(destination);
             continue;
@@ -3909,25 +3730,11 @@ pub(super) fn call_steps(
         if !values.is_empty() {
             continue;
         }
-        if let T::Call {
-            destination,
-            result,
-            ..
-        } = &mut blocks[index].terminator
-        {
-            *destination = None;
-            *result = Some(call);
-        }
+        blocks[index].terminator.retain_call_result(call);
         next_step += 1;
         removed.insert(destination);
     }
-    for block in blocks.iter_mut() {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 /// A `?` carrier relays a call result to the variant test and to one use
@@ -3939,12 +3746,6 @@ pub(super) fn fold_try_result_aliases(
     temporaries: &BTreeSet<MirLocalId>,
 ) {
     use super::super::schema::SwitchLabel;
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-        )
-    };
     if !blocks
         .iter()
         .flat_map(|block| &block.statements)
@@ -3960,24 +3761,15 @@ pub(super) fn fold_try_result_aliases(
     let mut mentions = BTreeMap::<MirLocalId, usize>::new();
     let mut predecessors = vec![0usize; blocks.len()];
     for block in blocks.iter() {
-        for statement in block.statements.iter().filter(|s| !transparent(s)) {
+        for statement in block.statements.iter().filter(|s| !is_storage_or_site(s)) {
             for name in mentioned_locals(statement) {
                 *mentions.entry(name).or_default() += 1;
             }
         }
-        let mut reads = BTreeMap::new();
-        let mut named = BTreeSet::new();
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(reads.into_keys());
-        named.extend(call_destination(&block.terminator).cloned());
-        for name in named {
+        for name in mentioned_terminator_locals(&block.terminator) {
             *mentions.entry(name).or_default() += 1;
         }
-        for successor in successors(&block.terminator) {
-            if let Some(count) = predecessors.get_mut(successor) {
-                *count += 1;
-            }
-        }
+        count_incoming_edges(&block.terminator, &mut predecessors);
     }
     let mut removed = BTreeSet::new();
     for index in 0..blocks.len() {
@@ -3992,7 +3784,7 @@ pub(super) fn fold_try_result_aliases(
             .statements
             .iter()
             .enumerate()
-            .filter(|(_, s)| !transparent(s));
+            .filter(|(_, s)| !is_storage_or_site(s));
         let Some((
             definition,
             S::Assign {
@@ -4028,7 +3820,7 @@ pub(super) fn fold_try_result_aliases(
         };
         if tested != name
             || first.target == second.target
-            || !test.statements.iter().all(transparent)
+            || !test.statements.iter().all(is_storage_or_site)
         {
             continue;
         }
@@ -4044,7 +3836,7 @@ pub(super) fn fold_try_result_aliases(
                 .statements
                 .iter()
                 .enumerate()
-                .find(|(_, statement)| !transparent(statement))?;
+                .find(|(_, statement)| !is_storage_or_site(statement))?;
             let S::Assign {
                 target: E::Local { .. },
                 value,
@@ -4095,16 +3887,7 @@ pub(super) fn fold_try_result_aliases(
         blocks[index].statements.remove(definition);
         removed.insert(name);
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::BeginStorage { local } | S::EndStorage { local } => !removed.contains(local),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_local_storage(locals, blocks, &removed);
 }
 
 /// Retain a call result through two nested binary enum matches whose leaves
@@ -4148,14 +3931,8 @@ fn fold_nested_enum_call_match(
         (matches!(pair.0.label, SwitchLabel::Variant { .. }) && pair.0.target != pair.1)
             .then_some([pair.0.target, pair.1])
     };
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-        )
-    };
     if !matches!(&blocks[outer].terminator, T::Switch { scrutinee: E::Local { name }, .. } if name == destination)
-        || !blocks[outer].statements.iter().all(transparent)
+        || !blocks[outer].statements.iter().all(is_storage_or_site)
     {
         return false;
     }
@@ -4170,7 +3947,7 @@ fn fold_nested_enum_call_match(
     };
     if inner <= outer
         || predecessors[inner] != 1
-        || !blocks[inner].statements.iter().all(transparent)
+        || !blocks[inner].statements.iter().all(is_storage_or_site)
     {
         return false;
     }
@@ -4272,13 +4049,7 @@ fn dispatch_block(
             .statements
             .iter()
             .enumerate()
-            .all(|(position, statement)| {
-                Some(position) == skip
-                    || matches!(
-                        statement,
-                        S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-                    )
-            });
+            .all(|(position, statement)| Some(position) == skip || is_storage_or_site(statement));
         match block.terminator {
             T::Goto { target }
                 if transparent && target != at && predecessors.get(target) == Some(&1) =>
@@ -4303,14 +4074,8 @@ fn tested_then_read(
     dispatch: usize,
     predecessors: &[usize],
 ) -> Option<(usize, usize)> {
-    let transparent = |statement: &S| {
-        matches!(
-            statement,
-            S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
-        )
-    };
     let block = blocks.get(dispatch)?;
-    if !block.statements.iter().all(transparent) {
+    if !block.statements.iter().all(is_storage_or_site) {
         return None;
     }
     let payload_read = |arm: usize, variant: &str| {
@@ -4321,7 +4086,7 @@ fn tested_then_read(
         let position = arm_block
             .statements
             .iter()
-            .position(|statement| !transparent(statement))?;
+            .position(|statement| !is_storage_or_site(statement))?;
         let S::Assign {
             value:
                 E::EnumField {
@@ -4347,7 +4112,7 @@ fn tested_then_read(
         let position = arm_block
             .statements
             .iter()
-            .position(|statement| !transparent(statement))?;
+            .position(|statement| !is_storage_or_site(statement))?;
         matches!(&arm_block.statements[position],
             S::Assign { target: E::Local { .. }, value: E::Local { name } } if name == destination)
         .then_some((arm, position))
@@ -4385,26 +4150,20 @@ fn tested_then_read(
     }
 }
 
-fn successors(terminator: &T) -> Vec<usize> {
-    match terminator {
-        T::Goto { target }
-        | T::Drop { target, .. }
-        | T::Call { target, .. }
-        | T::BoxFree { target, .. } => vec![*target],
-        T::If {
-            then_target,
-            else_target,
-            ..
-        } => vec![*then_target, *else_target],
-        T::Switch {
-            cases, otherwise, ..
-        } => cases
-            .iter()
-            .map(|case| case.target)
-            .chain(*otherwise)
-            .collect(),
-        T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. } => Vec::new(),
+fn count_incoming_edges(terminator: &T, counts: &mut [usize]) {
+    for target in terminator.successors(None) {
+        if let Some(count) = counts.get_mut(target) {
+            *count += 1;
+        }
     }
+}
+
+fn predecessor_counts(blocks: &[MirBlock]) -> Vec<usize> {
+    let mut counts = vec![0; blocks.len()];
+    for block in blocks {
+        count_incoming_edges(&block.terminator, &mut counts);
+    }
+    counts
 }
 
 /// Whether evaluating `value` has no effect and may move to a later point in
@@ -4765,6 +4524,16 @@ fn mentioned_locals(statement: &S) -> BTreeSet<MirLocalId> {
     {
         named.insert(root.clone());
     }
+    named
+}
+
+/// Count each local once, including a call's destination.
+fn mentioned_terminator_locals(terminator: &T) -> BTreeSet<MirLocalId> {
+    let mut reads = BTreeMap::new();
+    let mut named = BTreeSet::new();
+    terminator_uses(terminator, &mut reads, &mut named);
+    named.extend(reads.into_keys());
+    named.extend(call_destination(terminator).cloned());
     named
 }
 
