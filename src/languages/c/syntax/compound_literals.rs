@@ -193,7 +193,7 @@ impl Parser {
         if parsed_type.aligned_typedef {
             return Err(self.error_here("aligned typedef compound literals are not supported"));
         }
-        let layout = self.scalar_struct_value_layout(&struct_name)?;
+        let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
         let name = self.compound_literal_binding();
         self.reserve_compound_literal_local_ordinal();
         if self

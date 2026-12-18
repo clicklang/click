@@ -86,7 +86,7 @@ impl Parser {
                 .struct_name
                 .clone()
                 .expect("plain struct global carries a struct name");
-            let layout = self.scalar_struct_value_layout(&struct_name)?;
+            let layout = self.scalar_struct_value_layout(&struct_name)?.clone();
             Some((struct_name, layout))
         } else {
             self.validate_volatile_type(&parsed_type)?;
