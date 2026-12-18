@@ -908,12 +908,12 @@ pub(in crate::kernel) fn cast_program_value_to_type(
 /// view, and every other conversion, including to `void *`, keeps the value
 /// (`design/pointer-model.md`).
 ///
-/// Click's untyped [`ProgramType::Pointer`] is not a C type, so a cast to or
+/// Click's untyped [`ProgramType::OpaquePointer`] is not a C type, so a cast to or
 /// from it is no C conversion: it keeps the value and forms no byte view.
 pub(in crate::kernel) fn cast_pointer_value(pointer: Pointer, target_type: ProgramType) -> Pointer {
     let forms_byte_view = is_character_pointer(target_type)
         && !is_character_pointer(pointer.program_type())
-        && pointer.program_type() != ProgramType::Pointer;
+        && pointer.program_type() != ProgramType::OpaquePointer;
     let pointer = pointer.with_type(target_type);
     if forms_byte_view {
         pointer.with_root_bounds()
@@ -2113,7 +2113,10 @@ fn thin_pointer_cast(
     ) && !explicit_qualification;
     let cast = if integer_mode == IntegerCastMode::PointerCoercion || implicit {
         if integer_mode != IntegerCastMode::PointerCoercion
-            || !matches!(target_type, ProgramType::VoidPointer | ProgramType::Pointer)
+            || !matches!(
+                target_type,
+                ProgramType::VoidPointer | ProgramType::OpaquePointer
+            )
             || pointer.program_type().is_object_pointer()
         {
             Ok(
@@ -2304,7 +2307,7 @@ pub(super) fn evaluate_cast_value_paths(
                                 && (integer_mode != IntegerCastMode::PointerCoercion
                                     || !matches!(
                                         target_type,
-                                        ProgramType::VoidPointer | ProgramType::Pointer
+                                        ProgramType::VoidPointer | ProgramType::OpaquePointer
                                     )
                                     || pointer.program_type().is_object_pointer()) =>
                         {
@@ -3257,9 +3260,12 @@ pub(super) fn evaluate_program_lvalue_paths_with_bounds(
                 }
                 // A struct object is an lvalue whose address is the object's
                 // slot; its value type is the byte array holding it.
-                Some(LocalBinding::AggregateObject { layout, .. }) => LValueOutcome::LValue(
-                    LValue::local(name.clone(), ProgramType::UInt8Array(layout.size_bytes())),
-                ),
+                Some(LocalBinding::AggregateObject { layout, .. }) => {
+                    LValueOutcome::LValue(LValue::local(
+                        name.clone(),
+                        ProgramType::Array(crate::kernel::ArrayCell::UInt8, layout.size_bytes()),
+                    ))
+                }
                 None => match name.static_id().and_then(|id| id.metadata()) {
                     Some(metadata) if metadata.array_shape.is_none() => LValueOutcome::LValue(
                         LValue::memory_with_qualifiers(
@@ -4594,7 +4600,7 @@ pub(in crate::kernel) fn address_of_lvalue_paths(
                         // Its address is carried as a byte pointer; no array
                         // element or record field is loaded here.
                         match lvalue.value_type() {
-                            ProgramType::UInt8Array(_) => Some(ProgramType::UInt8Pointer),
+                            ProgramType::Array(crate::kernel::ArrayCell::UInt8, _) => Some(ProgramType::UInt8Pointer),
                             value_type => value_type.pointer_to(),
                         }
                     };

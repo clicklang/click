@@ -1130,10 +1130,10 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
             &surface,
             SyntaxProposition::Comparison {
                 left: SyntaxTerm::MemoryLoad {
-                    value_type: ProgramType::Pointer,
+                    value_type: ProgramType::OpaquePointer,
                     ..
                 } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-                    value_type: ProgramType::Pointer,
+                    value_type: ProgramType::OpaquePointer,
                     ..
                 }),
                 operator: ComparisonOperator::Equal,

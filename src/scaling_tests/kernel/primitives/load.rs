@@ -97,7 +97,7 @@ fn one_load_per_cell_regardless_of_exactness_or_type() {
     const TYPES: [ProgramType; 4] = [
         ProgramType::Int32Pointer,
         ProgramType::UInt8Pointer,
-        ProgramType::Pointer,
+        ProgramType::OpaquePointer,
         ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
     ];
     let slot = Address::new(

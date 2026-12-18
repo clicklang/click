@@ -247,7 +247,7 @@ impl CAccessClass {
             ProgramType::Float64 => Self::Scalar(CScalarClass::Double),
             // Click's untyped `Pointer` reads or writes any pointer cell, as
             // `void *` may: neither names a pointee type to disagree with.
-            ProgramType::VoidPointer | ProgramType::Pointer => Self::VOID_POINTER,
+            ProgramType::VoidPointer | ProgramType::OpaquePointer => Self::VOID_POINTER,
             _ => return None,
         })
     }

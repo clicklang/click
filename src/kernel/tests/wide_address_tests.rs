@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::test_terms::*;
 
 fn normal(state: ExecutionState, statement: ProgramStatement) -> ExecutionState {
@@ -127,12 +128,12 @@ fn wide_address_scalar_address_and_pointer_slot_preserve_type_and_payload() {
 fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
     for (array_ty, ty, literal) in [
         (
-            ProgramType::Int128Array(3),
+            ProgramType::Array(ArrayCell::Int128, 3),
             ProgramType::Int128,
             crate::kernel::program_expression::int128_literal(i128::MIN),
         ),
         (
-            ProgramType::UInt128Array(3),
+            ProgramType::Array(ArrayCell::UInt128, 3),
             ProgramType::UInt128,
             crate::kernel::program_expression::uint128_literal(u128::MAX),
         ),
@@ -231,7 +232,7 @@ fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
                 program_declare("wide", ty),
                 program_seq(
                     program_assign("wide", literal.clone()),
-                    program_declare("items", ProgramType::PointerArray(element, 2)),
+                    program_declare("items", ProgramType::Array(ArrayCell::Pointer(element), 2)),
                 ),
             ),
         );
@@ -263,7 +264,10 @@ fn wide_address_pointer_arrays_scale_slots_by_eight_and_pointees_by_sixteen() {
             Some(element)
         );
         assert_eq!(element.pointer_type(), pointer_ty);
-        assert_eq!(ProgramType::PointerArray(element, 2).byte_width(), 16);
+        assert_eq!(
+            ProgramType::Array(ArrayCell::Pointer(element), 2).byte_width(),
+            16
+        );
     }
 }
 
@@ -464,7 +468,7 @@ fn wide_address_narrow_array_copy_refuses_a_wide_cell_overlapping_its_prefix() {
 fn checked_object_address_accepts_uninitialized_storage_without_reading_it() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Array(ArrayCell::Int32, 2)),
     );
     let pointer = crate::kernel::program_expression::checked_object_address(
         crate::kernel::program_expression::index(
@@ -530,7 +534,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
 fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserves_it() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Array(ArrayCell::Int32, 2)),
     );
     assert!(matches!(
         outcome(&state, element_address(2)),
@@ -569,7 +573,7 @@ fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserve
 fn checked_object_address_rejects_storage_after_its_local_lifetime_ends() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("items", ProgramType::Int32Array(2)),
+        program_declare("items", ProgramType::Array(ArrayCell::Int32, 2)),
     );
     let address = value(&state, element_address(0));
     let ProgramValue::Pointer(pointer) = &address else {
@@ -699,13 +703,13 @@ mod scaling_tests {
 fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("bytes", ProgramType::UInt8Array(16)),
+        program_declare("bytes", ProgramType::Array(ArrayCell::UInt8, 16)),
     );
     let checked = |width| {
         crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::variable("bytes"),
-                ProgramType::UInt8Array(width),
+                ProgramType::Array(ArrayCell::UInt8, width),
             ),
         )
     };
@@ -728,7 +732,7 @@ fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
 fn checked_byte_array_address_cast_preserves_retirement_checks() {
     let state = normal(
         ExecutionState::new(),
-        program_declare("bytes", ProgramType::UInt8Array(16)),
+        program_declare("bytes", ProgramType::Array(ArrayCell::UInt8, 16)),
     );
     let address = value(&state, crate::kernel::program_expression::variable("bytes"));
     let ProgramValue::Pointer(pointer) = &address else {
@@ -740,7 +744,7 @@ fn checked_byte_array_address_cast_preserves_retirement_checks() {
     let checked = crate::kernel::program_expression::checked_object_address(
         crate::kernel::program_expression::typed_load(
             ProgramExpression::value(address),
-            ProgramType::UInt8Array(16),
+            ProgramType::Array(ArrayCell::UInt8, 16),
         ),
     );
     let cast = crate::kernel::program_expression::cast(checked, ProgramType::Int32Pointer);

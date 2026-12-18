@@ -2180,7 +2180,7 @@ mod tests {
                         pointer: Box::new(ProgramExpression::Variable("p".into())),
                         bytes: 4.into(),
                     }),
-                    value_type: ProgramType::UInt32Array(3),
+                    value_type: ProgramType::Array(crate::kernel::ArrayCell::UInt32, 3),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,

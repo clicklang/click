@@ -1,7 +1,7 @@
 //! Kernel representations shared by program lowering and Surface elaboration.
+use crate::kernel::ArrayCell;
 use crate::kernel::{AlgebraicValueType, ProgramType};
 use crate::languages::{c::target::LongRank, interface::InterfaceType};
-use std::collections::BTreeMap;
 
 pub mod tuples {
     /// The largest arity the library declares, as Rust implements its standard
@@ -25,7 +25,7 @@ pub mod tuples {
     pub fn program_kernel_type(
         components: &[crate::kernel::ProgramType],
     ) -> crate::kernel::AlgebraicType {
-        use crate::kernel::{AlgebraicSchemas, AlgebraicValueType, AlgebraicVariantType};
+        use crate::kernel::{AlgebraicValueType, AlgebraicVariantType};
         let name = type_name(components.len());
         let arguments = components
             .iter()
@@ -36,97 +36,33 @@ pub mod tuples {
             fields: arguments.clone(),
         }]
         .into();
-        let nominal = AlgebraicValueType::application(name, arguments);
-        std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
-            nominal.clone(),
-            variants,
-        )])))
-        .resolve(&nominal)
-        .expect("a tuple has one constructor with program fields")
+        crate::kernel::AlgebraicType::single(name, arguments, variants)
+            .expect("a tuple has one constructor with program fields")
     }
 }
 
-/// The instances of Click library primitive types the kernel has been
-/// given, by their kernel name: each is a rigid kernel type, and this is how
-/// its kernel name reads back as the Surface application `Vec<uint32>`.
-/// Each name is a function of its parts alone, so one table serves the
-/// whole process.
-static PRIMITIVE_INSTANCES: std::sync::LazyLock<
-    std::sync::RwLock<BTreeMap<String, (String, Vec<AlgebraicValueType>)>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// The kernel type of an instance of a Click library primitive type,
-/// `Vec<uint32>`: a rigid type named by `primitive_kernel_type_name`,
-/// recorded so the name reads back as its Surface application.
+/// Retain the typed application so raising never needs a spelling registry.
 pub fn primitive_instance_type(
     name: &str,
     arguments: &[AlgebraicValueType],
 ) -> crate::kernel::AlgebraicType {
-    let kernel_name = primitive_kernel_type_name(name, arguments);
-    let known = PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .contains_key(&kernel_name);
-    if !known {
-        PRIMITIVE_INSTANCES
-            .write()
-            .expect("primitive instance table")
-            .insert(kernel_name.clone(), (name.to_string(), arguments.to_vec()));
-        crate::kernel::TypeParameterName::declare_library_instance(&kernel_name);
-    }
-    crate::kernel::AlgebraicType::parameter(kernel_name)
-}
-
-/// The kernel's name for an instance of a Click library primitive type,
-/// `Vec<uint32>`. The kernel reads each instance as a rigid type of its own:
-/// it has no constructors to case on and no structure to induct over, and
-/// two instances are one type exactly when their arguments are equal.
-fn primitive_kernel_type_name(name: &str, arguments: &[AlgebraicValueType]) -> String {
-    fn argument_name(argument: &AlgebraicValueType) -> String {
-        match argument {
-            AlgebraicValueType::Application(app) if !app.arguments().is_empty() => {
-                primitive_kernel_type_name(app.name(), app.arguments())
-            }
-            AlgebraicValueType::Application(app) => app.name().to_owned(),
-            AlgebraicValueType::Parameter(name) => format!("[rigid {name}]"),
-            AlgebraicValueType::Integer => "Integer".to_string(),
-            AlgebraicValueType::Program(interface_type) => {
-                describe_interface_type(interface_type_from_program_type(*interface_type))
-            }
-            AlgebraicValueType::ObjectPointer(interface_type, class) => {
-                format!("{interface_type:?} [{class:?}]")
-            }
-        }
-    }
-    format!(
-        "{name}<{}>",
-        arguments
-            .iter()
-            .map(argument_name)
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
-}
-
-/// The primitive type and arguments the kernel type `kernel_name` is an
-/// instance of, `("Vec", [uint32])`.
-pub fn primitive_instance_of(kernel_name: &str) -> Option<(String, Vec<AlgebraicValueType>)> {
-    PRIMITIVE_INSTANCES
-        .read()
-        .expect("primitive instance table")
-        .get(kernel_name)
-        .cloned()
+    crate::kernel::AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+        name.to_owned(),
+        arguments.to_vec(),
+    ))
 }
 
 pub fn interface_type_from_program_type(interface_type: ProgramType) -> InterfaceType {
     match interface_type {
         ProgramType::Parameter(name) => InterfaceType::Parameter(name),
-        ProgramType::ParameterPointer(name) => InterfaceType::ParameterPointer(name),
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(name)) => {
+            InterfaceType::ParameterPointer(name)
+        }
         ProgramType::Void => InterfaceType::Void,
         ProgramType::Bool => InterfaceType::Bool,
         ProgramType::VoidPointer => InterfaceType::VoidPointer,
         ProgramType::VoidPointerPointer => InterfaceType::VoidPointerPointer,
-        ProgramType::Pointer => InterfaceType::Pointer,
+        ProgramType::OpaquePointer => InterfaceType::Pointer,
         ProgramType::Int8 => InterfaceType::Int8,
         ProgramType::Int16 => InterfaceType::Int16,
         ProgramType::Int32 => InterfaceType::Int32,
@@ -164,119 +100,86 @@ pub fn interface_type_from_program_type(interface_type: ProgramType) -> Interfac
         ProgramType::Float32PointerPointer => InterfaceType::Float32PointerPointer,
         ProgramType::Float64PointerPointer => InterfaceType::Float64PointerPointer,
         ProgramType::FunctionPointer(signature) => InterfaceType::FunctionPointer(signature),
-        ProgramType::Int8Array(length) => InterfaceType::Int8Array(length),
-        ProgramType::Int16Array(length) => InterfaceType::Int16Array(length),
-        ProgramType::UInt16Array(length) => InterfaceType::UInt16Array(length),
-        ProgramType::Int32Array(length) => InterfaceType::Int32Array(length),
-        ProgramType::UInt8Array(length) => InterfaceType::UInt8Array(length),
-        ProgramType::UInt32Array(length) => InterfaceType::UInt32Array(length),
-        ProgramType::Int64Array(length) => InterfaceType::Int64Array(LongRank::Long, length),
-        ProgramType::Int128Array(length) => InterfaceType::Int128Array(length),
-        ProgramType::UInt64Array(length) => InterfaceType::UInt64Array(LongRank::Long, length),
-        ProgramType::UInt128Array(length) => InterfaceType::UInt128Array(length),
-        ProgramType::Float32Array(length) => InterfaceType::Float32Array(length),
-        ProgramType::Float64Array(length) => InterfaceType::Float64Array(length),
-        ProgramType::PointerArray(element, length) => {
+        ProgramType::Array(ArrayCell::Int8, length) => InterfaceType::Int8Array(length),
+        ProgramType::Array(ArrayCell::Int16, length) => InterfaceType::Int16Array(length),
+        ProgramType::Array(ArrayCell::UInt16, length) => InterfaceType::UInt16Array(length),
+        ProgramType::Array(ArrayCell::Int32, length) => InterfaceType::Int32Array(length),
+        ProgramType::Array(ArrayCell::UInt8, length) => InterfaceType::UInt8Array(length),
+        ProgramType::Array(ArrayCell::UInt32, length) => InterfaceType::UInt32Array(length),
+        ProgramType::Array(ArrayCell::Int64, length) => {
+            InterfaceType::Int64Array(LongRank::Long, length)
+        }
+        ProgramType::Array(ArrayCell::Int128, length) => InterfaceType::Int128Array(length),
+        ProgramType::Array(ArrayCell::UInt64, length) => {
+            InterfaceType::UInt64Array(LongRank::Long, length)
+        }
+        ProgramType::Array(ArrayCell::UInt128, length) => InterfaceType::UInt128Array(length),
+        ProgramType::Array(ArrayCell::Float32, length) => InterfaceType::Float32Array(length),
+        ProgramType::Array(ArrayCell::Float64, length) => InterfaceType::Float64Array(length),
+        ProgramType::Array(ArrayCell::Pointer(element), length) => {
             InterfaceType::PointerArray(element, LongRank::Long, length)
         }
         ProgramType::SlicePointer(element) => InterfaceType::Slice(element),
     }
 }
 
-/// The C spelling of a function-pointer type, read back from the kernel's
-/// packed signature identity: a leading one, then the return type and each
-/// parameter as a base-46 digit whose upper half marks a `const` pointee.
+/// Report the selected C declaration. Only the kernel decodes the
+/// signature's compact representation.
 pub fn describe_callback_signature(signature: crate::kernel::CallbackSignature) -> String {
-    const TYPES: [&str; 23] = [
-        "void", "int32", "uint8", "uint32", "int32*", "uint8*", "int32**", "uint8**", "int16",
-        "uint16", "int64", "uint64", "int16*", "uint16*", "uint32*", "int64*", "uint64*", "float",
-        "double", "Bool", "void*", "int8", "int8*",
-    ];
-    let Ok(mut encoded) = signature.to_string().parse::<u128>() else {
-        return "a function pointer".to_string();
-    };
-    let throws = encoded & (1 << 79) != 0;
-    encoded &= !(1 << 79);
-    let mut digits = Vec::new();
-    while encoded > 0 {
-        digits.push((encoded % 46) as usize);
-        encoded /= 46;
-    }
-    // The digits were pushed least significant first: the sentinel is last
-    // and the return type is just before it.
-    if digits.len() < 2 || digits.pop() != Some(1) {
-        return "a function pointer of unspecified type".to_string();
-    }
-    let mut spelled = digits.into_iter().rev().map(|digit| {
-        if digit >= 23 {
-            format!("const {}", TYPES[digit - 23])
-        } else {
-            TYPES[digit].to_string()
-        }
-    });
-    let return_type = spelled.next().unwrap_or_default();
-    let parameters = spelled.collect::<Vec<_>>().join(", ");
-    format!(
-        "{return_type} (*)({parameters}){}",
-        if throws { " throwing int32" } else { "" }
-    )
+    signature.declaration_spelling()
 }
 
 pub fn describe_interface_type(interface_type: InterfaceType) -> String {
+    // The source knows whether a byte was written as plain char.
     match interface_type {
-        InterfaceType::Parameter(name) => name.name().to_string(),
-        InterfaceType::ParameterPointer(name) => format!("{}*", name.name()),
-        InterfaceType::Int128 => "int128".to_string(),
-        InterfaceType::UInt128 => "uint128".to_string(),
+        InterfaceType::Char(_) => "char".into(),
+        InterfaceType::CharPointer(_) | InterfaceType::CharArray(_, _) => "char*".into(),
+        InterfaceType::CharPointerPointer(_) => "char**".into(),
+        _ => interface_type.to_kernel_type().declaration_spelling(),
+    }
+}
 
-        // Click's logical sort (Stage 5); a head's own spelling is its
-        // language's.
-        InterfaceType::Bool => "Bool".to_string(),
-        InterfaceType::Void => "void".to_string(),
-        InterfaceType::VoidPointer => "void*".to_string(),
-        InterfaceType::VoidPointerPointer => "void**".to_string(),
-        InterfaceType::Pointer => "Pointer".to_string(),
-        InterfaceType::Int8 => "int8".to_string(),
-        InterfaceType::Int16 => "int16".to_string(),
-        InterfaceType::Int32 => "int32".to_string(),
-        InterfaceType::Char(_) => "char".to_string(),
-        InterfaceType::UInt8 => "uint8".to_string(),
-        InterfaceType::UInt16 => "uint16".to_string(),
-        InterfaceType::UInt32 => "uint32".to_string(),
-        InterfaceType::Int64(_) => "int64".to_string(),
-        InterfaceType::UInt64(_) => "uint64".to_string(),
-        InterfaceType::Float32 => "float".to_string(),
-        InterfaceType::Float64 => "double".to_string(),
-        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => "int8*".to_string(),
-        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => "int16*".to_string(),
-        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => "uint16*".to_string(),
-        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => "int32*".to_string(),
-        InterfaceType::CharPointer(_) | InterfaceType::CharArray(_, _) => "char*".to_string(),
-        InterfaceType::UInt8Pointer | InterfaceType::UInt8Array(_) => "uint8*".to_string(),
-        InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => "uint32*".to_string(),
-        InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => "int64*".to_string(),
-        InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => "int128*".to_string(),
-        InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => "uint64*".to_string(),
-        InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => "uint128*".to_string(),
-        InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => "float*".to_string(),
-        InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => "double*".to_string(),
-        InterfaceType::Int8PointerPointer => "int8**".to_string(),
-        InterfaceType::Int16PointerPointer => "int16**".to_string(),
-        InterfaceType::UInt16PointerPointer => "uint16**".to_string(),
-        InterfaceType::Int32PointerPointer => "int32**".to_string(),
-        InterfaceType::CharPointerPointer(_) => "char**".to_string(),
-        InterfaceType::UInt8PointerPointer => "uint8**".to_string(),
-        InterfaceType::UInt32PointerPointer => "uint32**".to_string(),
-        InterfaceType::Int64PointerPointer(_) => "int64**".to_string(),
-        InterfaceType::Int128PointerPointer => "int128**".to_string(),
-        InterfaceType::UInt64PointerPointer(_) => "uint64**".to_string(),
-        InterfaceType::UInt128PointerPointer => "uint128**".to_string(),
-        InterfaceType::Float32PointerPointer => "float**".to_string(),
-        InterfaceType::Float64PointerPointer => "double**".to_string(),
-        InterfaceType::FunctionPointer(signature) => describe_callback_signature(signature),
-        InterfaceType::PointerArray(element, _, length) => {
-            format!("{}[{length}]", element.decayed_type_spelling())
-        }
-        InterfaceType::Slice(element) => element.slice_type_spelling().to_string(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::{CallbackSignature, ExceptionalSignature};
+
+    #[test]
+    fn opaque_identity_uses_the_application_even_when_arguments_print_alike() {
+        use crate::kernel::TypeParameterName;
+        let instance = |length| {
+            let arg = AlgebraicValueType::Program(ProgramType::Array(ArrayCell::Int32, length));
+            let ty = primitive_instance_type("Buffer", std::slice::from_ref(&arg));
+            let carrier = TypeParameterName::of(&ty);
+            assert_eq!(ty.name(), "Buffer");
+            assert_eq!(carrier.name(), "Buffer<int32*>");
+            assert_eq!(carrier.algebraic_type(), ty);
+            assert_eq!(carrier.primitive_instance().unwrap().arguments(), [arg]);
+            carrier
+        };
+        assert_ne!(instance(1), instance(2));
+        assert_eq!(instance(1), instance(1));
+    }
+
+    #[test]
+    fn callback_diagnostics_use_qualified_c_spellings() {
+        let signature = CallbackSignature::new(
+            (ProgramType::Int32Pointer, true),
+            &[
+                (ProgramType::Float32, false),
+                (ProgramType::UInt8Pointer, true),
+                (ProgramType::Bool, false),
+            ],
+            ExceptionalSignature::Int32,
+        )
+        .unwrap();
+        assert_eq!(
+            describe_callback_signature(signature),
+            "const int32* (*)(float, const uint8*, Bool) throwing int32"
+        );
+        assert_eq!(
+            describe_callback_signature(CallbackSignature::UNSPECIFIED),
+            "a function pointer of unspecified type"
+        );
     }
 }

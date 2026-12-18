@@ -203,7 +203,7 @@ impl CheckedFoldReadSummary {
         let mut array_parameter = None;
         for (index, (name, program_type)) in parameters.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
-            match program_type {
+            match *program_type {
                 ProgramType::Int32Pointer | ProgramType::UInt8Pointer => {
                     if array_parameter.replace(index).is_some() {
                         return Err(FoldReadDecline::UnsupportedParameters(format!(

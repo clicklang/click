@@ -1,6 +1,7 @@
 use super::cell_store::CellValueRef;
 use super::kernel_term::StoredFloatArithmetic;
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceDescription;
@@ -3425,8 +3426,8 @@ impl LocalEnvironment {
             let (element_type, count) = match field.program_type() {
                 ProgramType::Int32 => (ProgramType::Int32, 1),
                 ProgramType::UInt8 => (ProgramType::UInt8, 1),
-                ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-                ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
+                ProgramType::Array(ArrayCell::Int32, length) => (ProgramType::Int32, length),
+                ProgramType::Array(ArrayCell::UInt8, length) => (ProgramType::UInt8, length),
                 _ => return None,
             };
             let within = offset.checked_sub(field.offset_bytes())?;
@@ -15123,7 +15124,7 @@ mod aggregate_element_tests {
             // Listed by name, as a layout lists a nested struct's fields,
             // not by offset.
             vec![
-                AggregateField::new("inner.leaf", 4, ProgramType::Int32Array(3)),
+                AggregateField::new("inner.leaf", 4, ProgramType::Array(ArrayCell::Int32, 3)),
                 AggregateField::new("tag", 0, ProgramType::Int32),
             ],
         );

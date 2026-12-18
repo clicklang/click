@@ -164,8 +164,14 @@ fn aggregate_array_field_decay_keeps_the_element_pointer_type() {
         .with_memory(SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 16));
     let pointer = ProgramValue::typed_pointer(source, ProgramType::UInt8Pointer);
     for (array_type, pointer_type) in [
-        (ProgramType::Int32Array(2), ProgramType::Int32Pointer),
-        (ProgramType::Float64Array(2), ProgramType::Float64Pointer),
+        (
+            ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
+            ProgramType::Int32Pointer,
+        ),
+        (
+            ProgramType::Array(crate::kernel::ArrayCell::Float64, 2),
+            ProgramType::Float64Pointer,
+        ),
     ] {
         let expression = crate::kernel::program_expression::typed_load(
             ProgramExpression::value(pointer.clone()),

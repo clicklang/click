@@ -152,7 +152,11 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
         4,
         vec![
             AggregateField::new("tag", 0, ProgramType::UInt32),
-            AggregateField::new("data", 4, ProgramType::UInt32Array(4)),
+            AggregateField::new(
+                "data",
+                4,
+                ProgramType::Array(crate::kernel::ArrayCell::UInt32, 4),
+            ),
         ],
     );
     let entry = ExecutionState::new().begin_function_entry_memory();

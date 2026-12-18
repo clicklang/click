@@ -88,7 +88,7 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
             vec![AggregateField::new(
                 "words",
                 0,
-                ProgramType::UInt32Array(count),
+                ProgramType::Array(crate::kernel::ArrayCell::UInt32, count),
             )],
         );
         let memory = SymbolicMemory::new()

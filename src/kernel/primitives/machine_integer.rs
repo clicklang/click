@@ -565,9 +565,12 @@ mod tests {
         let memory =
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(slot.base.clone(), 16));
         let point = ProgramPoint::at(&memory);
-        let library_name = "load_tests::LibraryVec<uint32>";
-        TypeParameterName::declare_library_instance(library_name);
-        let library = AlgebraicType::parameter(library_name.into());
+        let library = AlgebraicType::primitive(crate::kernel::TypeApplication::new(
+            "load_tests::LibraryVec".into(),
+            vec![crate::kernel::AlgebraicValueType::Program(
+                crate::kernel::ProgramType::UInt32,
+            )],
+        ));
         let opaque = AlgebraicType::parameter("load_tests::T".into());
         assert!(!TypeParameterName::of(&library).has_abstract_size());
         assert!(TypeParameterName::of(&opaque).has_abstract_size());
@@ -636,8 +639,9 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let name = "load_tests::StoredAlgebraicModel";
-        TypeParameterName::declare_library_instance(name);
-        let parameter = TypeParameterName::intern(name);
+        let parameter = TypeParameterName::of(&crate::kernel::AlgebraicType::primitive(
+            crate::kernel::TypeApplication::new(name.into(), vec![]),
+        ));
         let algebraic_type = parameter.algebraic_type();
         let cell = Address::new(
             "local:algebraic-descriptor".into(),

@@ -163,7 +163,7 @@ mod tests {
         for ty in [
             ProgramType::Float32,
             ProgramType::Void,
-            ProgramType::Int32Array(3),
+            ProgramType::Array(crate::kernel::ArrayCell::Int32, 3),
         ] {
             assert_eq!(Sort::for_program_value(ty), None);
         }

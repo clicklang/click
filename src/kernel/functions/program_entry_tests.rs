@@ -481,13 +481,17 @@ fn node_layout(wide: u32) -> AggregateLayout {
         AggregateField::new("key", 0, ProgramType::Int32),
         AggregateField::new("tag", 4, ProgramType::UInt8),
         AggregateField::new("next", 8, ProgramType::Int32Pointer),
-        AggregateField::new("pair", 16, ProgramType::Int32Array(2)),
+        AggregateField::new(
+            "pair",
+            16,
+            ProgramType::Array(crate::kernel::ArrayCell::Int32, 2),
+        ),
     ];
     if wide > 0 {
         fields.push(AggregateField::new(
             "bytes",
             24,
-            ProgramType::UInt8Array(wide),
+            ProgramType::Array(crate::kernel::ArrayCell::UInt8, wide),
         ));
     }
     AggregateLayout::new((24 + wide).next_multiple_of(8), 8, fields)

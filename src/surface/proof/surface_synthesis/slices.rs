@@ -560,7 +560,7 @@ pub(super) fn raise_slice_count(
             let read = synthesize_point_read(
                 point,
                 cell,
-                ProgramType::Pointer,
+                ProgramType::OpaquePointer,
                 parameter_binding,
                 state,
                 bound_variables,
@@ -689,7 +689,7 @@ pub(super) fn slice_data_pointer_with_width(
         AddressBase::SliceData(load) => {
             let read = slice_read(
                 load,
-                ProgramType::Pointer,
+                ProgramType::OpaquePointer,
                 parameter_binding,
                 state,
                 bound_variables,

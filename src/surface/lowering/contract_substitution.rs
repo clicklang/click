@@ -3355,7 +3355,10 @@ pub(in crate::surface) fn pure_function_parameter_conversion(
     parameter: &FunctionParameter,
 ) -> Option<(ProgramType, crate::kernel::IntegerCastMode)> {
     let kernel_type = parameter.click_type().interface_type()?.to_kernel_type();
-    if matches!(kernel_type, ProgramType::VoidPointer | ProgramType::Pointer) {
+    if matches!(
+        kernel_type,
+        ProgramType::VoidPointer | ProgramType::OpaquePointer
+    ) {
         Some((kernel_type, crate::kernel::IntegerCastMode::PointerCoercion))
     } else {
         pure_function_parameter_scalar_type(parameter)
@@ -3413,7 +3416,8 @@ pub(in crate::surface) fn needs_character_byte_view(
     use crate::languages::c::syntax::PlainChar;
     matches!(
         expected,
-        crate::kernel::ProgramType::UInt8Pointer | crate::kernel::ProgramType::UInt8Array(_)
+        crate::kernel::ProgramType::UInt8Pointer
+            | crate::kernel::ProgramType::Array(crate::kernel::ArrayCell::UInt8, _)
     ) && matches!(
         actual,
         InterfaceType::CharPointer(PlainChar::Signed)

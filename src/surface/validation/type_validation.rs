@@ -4054,7 +4054,7 @@ fn validate_pointer_cast_operands(
                 }
                 // A cast to Click's untyped `Pointer` keeps an object
                 // pointer's value; it is no C conversion.
-                if *target_type == ProgramType::Pointer {
+                if *target_type == ProgramType::OpaquePointer {
                     let actual = infer_program_expression_type(operand, variables);
                     if actual.is_some_and(|ty| !ty.is_object_pointer())
                         || matches!(**operand, ProgramExpression::FunctionAddress(_))
@@ -4339,7 +4339,7 @@ pub(in crate::surface) fn pointee_less_pointer_spelling(
     pointer_type: crate::kernel::ProgramType,
 ) -> Option<&'static str> {
     match pointer_type {
-        crate::kernel::ProgramType::Pointer => Some("Pointer"),
+        crate::kernel::ProgramType::OpaquePointer => Some("Pointer"),
         crate::kernel::ProgramType::VoidPointer => Some("void *"),
         _ => None,
     }

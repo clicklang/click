@@ -61,7 +61,7 @@ fn logical_enum_read_uses_the_recorded_local_store() {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             slot,
-            ProgramType::ParameterPointer(parameter),
+            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
         ))),
         value_type,
         exact: false,
@@ -523,7 +523,7 @@ fn envelope_type(maybe_type: &AlgebraicType) -> AlgebraicType {
         "Envelope".to_string(),
         vec![AlgebraicValueType::Program(ProgramType::Int32)],
         variants,
-        std::sync::Arc::new(AlgebraicSchemas::new(schemas)),
+        AlgebraicSchemas::new(schemas),
     )
 }
 

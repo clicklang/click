@@ -6309,7 +6309,7 @@ fn evaluate_spec_expression_dispatch(
             SpecExpression::Cast(operand, target)
                 if !budget.pointer_cast_operand
                     && matches!(
-                        target,
+                        *target,
                         ProgramType::Int32
                             | ProgramType::UInt32
                             | ProgramType::Int64
@@ -7433,7 +7433,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     point: SpecPoint::Current,
                     pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                         slot.clone(),
-                        ProgramType::ParameterPointer(parameter),
+                        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
                     ))),
                     value_type,
                     exact: false,
@@ -7660,7 +7660,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             if target_type.is_pointer()
                                 && (!matches!(
                                     *target_type,
-                                    ProgramType::VoidPointer | ProgramType::Pointer
+                                    ProgramType::VoidPointer | ProgramType::OpaquePointer
                                 ) || pointer.program_type().is_object_pointer()) =>
                         {
                             ExpressionOutcome::Value(ProgramValue::Pointer(

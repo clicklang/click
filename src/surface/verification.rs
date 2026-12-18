@@ -5000,8 +5000,7 @@ impl parser::ProgramLayouts {
                 // An enum or a `Vec` a parameter or result holds or refers to.
                 if let InterfaceType::Parameter(enum_type)
                 | InterfaceType::ParameterPointer(enum_type) = interface_type
-                    && (enum_type.is_enum()
-                        || generics::primitive_instance_of(enum_type.name()).is_some())
+                    && (enum_type.is_enum() || enum_type.primitive_instance().is_some())
                 {
                     tables
                         .rust_enum_types
@@ -9386,7 +9385,7 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             }
             // A crate enum payload is spelled by its name.
             crate::kernel::AlgebraicValueType::Application(app) => app.name().to_owned(),
-            crate::kernel::AlgebraicValueType::Program(interface_type) => match interface_type {
+            crate::kernel::AlgebraicValueType::Program(interface_type) => match *interface_type {
                 crate::kernel::ProgramType::Int8 => "i8",
                 crate::kernel::ProgramType::Int16 => "i16",
                 crate::kernel::ProgramType::Int32 => "i32",
@@ -9412,9 +9411,9 @@ fn rust_enum_type_name(enum_type: crate::kernel::TypeParameterName) -> String {
             _ => "?".into(),
         }
     };
-    if let Some((primitive, arguments)) = generics::primitive_instance_of(algebraic_type.name())
-        && primitive == "Vec"
-        && let [element] = arguments.as_slice()
+    if let Some(instance) = algebraic_type.primitive_instance()
+        && instance.name() == "Vec"
+        && let [element] = instance.arguments()
     {
         return crate::languages::rust::names::vec_type_name(&spelling(element));
     }

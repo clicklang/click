@@ -8,8 +8,11 @@ use super::reasoning::{
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
 };
 pub use super::types::{
-    AlgebraicFieldObjectClasses, AlgebraicSchemas, AlgebraicType, AlgebraicVariantType, KernelType,
-    MachineIntegerType, MachineIntegerWidth, Sort, TypeApplication, TypeParameterName,
+    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ArrayCell,
+    CallbackParts, CallbackSignature, DatatypeDeclaration, DatatypeDeclarations, DatatypeField,
+    FieldForm, KernelFloatType, KernelType, MachineIntegerType, MachineIntegerWidth, NumericType,
+    Pointee, PointerArrayElement, ProgramType, ScalarPointee, SliceElement, Sort, TypeApplication,
+    TypeParameterName,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -327,10 +330,10 @@ pub use kernel_term::{KernelFold, KernelMatch};
 pub use kernel_term::KernelMatchArm;
 pub(crate) use kernel_term::PointerMetadataKey;
 pub use kernel_term::{
-    Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
-    KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
-    KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode,
-    KernelWrittenMachine, Pointer, RetainedBool, RetainedFloat, SubobjectBounds,
+    Address, AddressOffset, AddressParts, KernelCallArgument, KernelImportedScalar,
+    KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor, KernelObservedArgument,
+    KernelObservedPointer, KernelTerm, KernelTermNode, KernelWrittenMachine, Pointer, RetainedBool,
+    RetainedFloat, SubobjectBounds,
 };
 #[allow(unused_imports)]
 pub(crate) use kernel_term::{
@@ -1920,7 +1923,7 @@ impl PointerLoadCategory {
         match value_type {
             ProgramType::FunctionPointer(_) => Some(Self::Function),
             // An array of pointers is an aggregate, not one pointer cell.
-            ProgramType::PointerArray(_, _) => None,
+            ProgramType::Array(crate::kernel::ArrayCell::Pointer(_), _) => None,
             value_type if value_type.is_pointer() => Some(Self::Object),
             _ => None,
         }
@@ -3192,312 +3195,9 @@ pub enum ProgramValue {
     Parameter(Box<AlgebraicTerm>),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum ProgramType {
-    /// A value of the abstract type parameter with this interned name.
-    Parameter(TypeParameterName),
-    /// A pointer to a value of the abstract type parameter with this name,
-    /// a Rust `&T`.
-    ParameterPointer(TypeParameterName),
-    Void,
-    Bool,
-    /// An opaque object pointer with provenance but no modeled pointee type.
-    /// It is valid for identity-preserving casts and comparisons, but not for
-    /// dereference, indexing, or pointer arithmetic.
-    VoidPointer,
-    /// Pointer to an opaque object-pointer slot, needed to retain the exact
-    /// `pthread_join` result parameter type even in null-only calls.
-    VoidPointerPointer,
-    /// Click's untyped pointer, spelled `Pointer`: an address and a
-    /// provenance with no pointee type, like LLVM's opaque `ptr`. An access,
-    /// cast or call through it states its own type (`load<T>(p)`, `p as
-    /// (T *)`), so it cannot be dereferenced, indexed or scaled. It is not a
-    /// C type: C's `void *` rules (implicit conversions, GNU byte
-    /// arithmetic, the character view a conversion forms) do not apply to
-    /// it, and a cast to or from it keeps the value. For now it designates
-    /// objects only; function pointers keep their own signature type.
-    Pointer,
-    Int8,
-    Int16,
-    Int32,
-    UInt8,
-    UInt16,
-    UInt32,
-    Int64,
-    UInt64,
-    Int128,
-    UInt128,
-    Float32,
-    Float64,
-    Int8Pointer,
-    Int16Pointer,
-    UInt16Pointer,
-    Int32Pointer,
-    UInt8Pointer,
-    UInt32Pointer,
-    Int64Pointer,
-    Int128Pointer,
-    UInt64Pointer,
-    UInt128Pointer,
-    Float32Pointer,
-    Float64Pointer,
-    Int8PointerPointer,
-    Int16PointerPointer,
-    UInt16PointerPointer,
-    Int32PointerPointer,
-    UInt8PointerPointer,
-    UInt32PointerPointer,
-    Int64PointerPointer,
-    Int128PointerPointer,
-    UInt64PointerPointer,
-    UInt128PointerPointer,
-    Float32PointerPointer,
-    Float64PointerPointer,
-    FunctionPointer(CallbackSignature),
-    Int32Array(u32),
-    UInt8Array(u32),
-    Int8Array(u32),
-    Int16Array(u32),
-    UInt16Array(u32),
-    UInt32Array(u32),
-    Int64Array(u32),
-    Int128Array(u32),
-    UInt64Array(u32),
-    UInt128Array(u32),
-    Float32Array(u32),
-    Float64Array(u32),
-    /// Fixed array of object-pointer cells. The element kind remains typed;
-    /// an incomplete struct tag is tracked by the C frontend, not erased to
-    /// integer storage.
-    PointerArray(PointerArrayElement, u32),
-    /// A wide pointer to `[T]` or `str` (`design/rust-slice-values.md`): a
-    /// thin pointer of [`SliceElement::thin_pointer_type`] plus its element
-    /// count. Every value of this type carries the count
-    /// ([`Pointer::len`]) and no thin pointer has it. Rust's `&[T]`, `&mut
-    /// [T]`, `*const [T]`, `*mut [T]` and `Box<[T]>` are this one type, told
-    /// apart, as thin `&T`, `&mut T` and `*const T` are, by the declaration's
-    /// qualifiers and contract. It has no pointee type, so no thin pointer
-    /// operation (arithmetic, ordering, dereference, integer casts) takes
-    /// it: those read [`Pointer::as_ptr`].
-    SlicePointer(SliceElement),
-}
-
 /// The bytes a wide pointer's cell holds: its data word and its metadata
 /// word.
 pub(crate) const WIDE_POINTER_BYTE_WIDTH: u32 = 2 * C_POINTER_BYTE_WIDTH;
-
-/// The element type of a [`ProgramType::SlicePointer`]: `[T]` for a scalar
-/// or abstract `T`, or `str`, whose elements are UTF-8 bytes. `str` is its
-/// own element so the UTF-8 invariant attaches to strings and never to
-/// arbitrary bytes (`design/rust-slice-values.md`, "String slices").
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum SliceElement {
-    Int8,
-    Int16,
-    Int32,
-    Int64,
-    Int128,
-    UInt8,
-    UInt16,
-    UInt32,
-    UInt64,
-    UInt128,
-    Float32,
-    Float64,
-    /// `str`: a byte sequence whose thin part is a `u8` pointer.
-    Str,
-    /// An abstract element type, a generic `[T]`.
-    Parameter(TypeParameterName),
-}
-
-impl SliceElement {
-    /// The `[T]` whose thin part has this type, `T *`; `None` for a type
-    /// that is no slice's thin part. A `u8` pointer gives `[u8]`, never
-    /// `str`, which is reached only by retyping a wide pointer.
-    pub fn of_thin_pointer_type(program_type: ProgramType) -> Option<Self> {
-        Some(match program_type {
-            ProgramType::Int8Pointer => Self::Int8,
-            ProgramType::Int16Pointer => Self::Int16,
-            ProgramType::Int32Pointer => Self::Int32,
-            ProgramType::Int64Pointer => Self::Int64,
-            ProgramType::Int128Pointer => Self::Int128,
-            ProgramType::UInt8Pointer => Self::UInt8,
-            ProgramType::UInt16Pointer => Self::UInt16,
-            ProgramType::UInt32Pointer => Self::UInt32,
-            ProgramType::UInt64Pointer => Self::UInt64,
-            ProgramType::UInt128Pointer => Self::UInt128,
-            ProgramType::Float32Pointer => Self::Float32,
-            ProgramType::Float64Pointer => Self::Float64,
-            ProgramType::ParameterPointer(parameter) => Self::Parameter(parameter),
-            _ => return None,
-        })
-    }
-
-    /// The Click specification spelling of the slice pointer type:
-    /// `Slice<T>` for `&[T]`, `Str` for `&str`.
-    pub fn slice_type_spelling(self) -> &'static str {
-        let element = match self {
-            Self::Str => return "Str",
-            Self::Parameter(parameter) => parameter.name(),
-            Self::Int8 => "int8",
-            Self::Int16 => "int16",
-            Self::Int32 => "int32",
-            Self::Int64 => "int64",
-            Self::Int128 => "int128",
-            Self::UInt8 => "uint8",
-            Self::UInt16 => "uint16",
-            Self::UInt32 => "uint32",
-            Self::UInt64 => "uint64",
-            Self::UInt128 => "uint128",
-            Self::Float32 => "float32",
-            Self::Float64 => "float64",
-        };
-        TypeParameterName::intern(&format!("Slice<{element}>")).name()
-    }
-
-    /// The type of the thin part, `s.as_ptr()`.
-    pub fn thin_pointer_type(self) -> ProgramType {
-        match self {
-            Self::Int8 => ProgramType::Int8Pointer,
-            Self::Int16 => ProgramType::Int16Pointer,
-            Self::Int32 => ProgramType::Int32Pointer,
-            Self::Int64 => ProgramType::Int64Pointer,
-            Self::Int128 => ProgramType::Int128Pointer,
-            Self::UInt8 | Self::Str => ProgramType::UInt8Pointer,
-            Self::UInt16 => ProgramType::UInt16Pointer,
-            Self::UInt32 => ProgramType::UInt32Pointer,
-            Self::UInt64 => ProgramType::UInt64Pointer,
-            Self::UInt128 => ProgramType::UInt128Pointer,
-            Self::Float32 => ProgramType::Float32Pointer,
-            Self::Float64 => ProgramType::Float64Pointer,
-            Self::Parameter(parameter) => ProgramType::ParameterPointer(parameter),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum PointerArrayElement {
-    Void,
-    /// Plain `char` under a target where it is unsigned. Kept apart from
-    /// `UInt8` only so the C frontend recovers `char *` from the element;
-    /// its cells are `uint8*` pointers.
-    UnsignedPlainChar,
-    /// Plain `char` under a target where it is signed; its cells are
-    /// `int8*` pointers.
-    SignedPlainChar,
-    /// Pointer to plain `char` (unsigned on the target): an array of `char
-    /// **` cells, such as a table of string tables. Its cells are `uint8**`.
-    UnsignedPlainCharPointer,
-    /// Pointer to plain `char` (signed on the target); its cells are
-    /// `int8**`.
-    SignedPlainCharPointer,
-    Int8,
-    Int16,
-    Int32,
-    UInt8,
-    UInt16,
-    UInt32,
-    Int64,
-    Int128,
-    UInt64,
-    UInt128,
-    Float32,
-    Float64,
-}
-
-impl PointerArrayElement {
-    pub fn from_pointer_type(program_type: ProgramType) -> Option<Self> {
-        Some(match program_type {
-            ProgramType::VoidPointer => Self::Void,
-            ProgramType::Int8Pointer => Self::Int8,
-            ProgramType::Int16Pointer => Self::Int16,
-            ProgramType::Int32Pointer => Self::Int32,
-            ProgramType::UInt8Pointer => Self::UInt8,
-            ProgramType::UInt16Pointer => Self::UInt16,
-            ProgramType::UInt32Pointer => Self::UInt32,
-            ProgramType::Int64Pointer => Self::Int64,
-            ProgramType::Int128Pointer => Self::Int128,
-            ProgramType::UInt64Pointer => Self::UInt64,
-            ProgramType::UInt128Pointer => Self::UInt128,
-            ProgramType::Float32Pointer => Self::Float32,
-            ProgramType::Float64Pointer => Self::Float64,
-            _ => return None,
-        })
-    }
-
-    pub fn pointer_type(self) -> ProgramType {
-        match self {
-            Self::Void => ProgramType::VoidPointer,
-            Self::UnsignedPlainChar => ProgramType::UInt8Pointer,
-            Self::SignedPlainChar => ProgramType::Int8Pointer,
-            Self::UnsignedPlainCharPointer => ProgramType::UInt8PointerPointer,
-            Self::SignedPlainCharPointer => ProgramType::Int8PointerPointer,
-            Self::Int8 => ProgramType::Int8Pointer,
-            Self::Int16 => ProgramType::Int16Pointer,
-            Self::Int32 => ProgramType::Int32Pointer,
-            Self::UInt8 => ProgramType::UInt8Pointer,
-            Self::UInt16 => ProgramType::UInt16Pointer,
-            Self::UInt32 => ProgramType::UInt32Pointer,
-            Self::Int64 => ProgramType::Int64Pointer,
-            Self::Int128 => ProgramType::Int128Pointer,
-            Self::UInt64 => ProgramType::UInt64Pointer,
-            Self::UInt128 => ProgramType::UInt128Pointer,
-            Self::Float32 => ProgramType::Float32Pointer,
-            Self::Float64 => ProgramType::Float64Pointer,
-        }
-    }
-
-    pub fn decayed_type_spelling(self) -> &'static str {
-        match self {
-            Self::Void => "void**",
-            Self::UnsignedPlainChar | Self::UInt8 => "uint8**",
-            Self::SignedPlainChar | Self::Int8 => "int8**",
-            Self::UnsignedPlainCharPointer => "uint8***",
-            Self::SignedPlainCharPointer => "int8***",
-            Self::Int16 => "int16**",
-            Self::Int32 => "int32**",
-            Self::UInt16 => "uint16**",
-            Self::UInt32 => "uint32**",
-            Self::Int64 => "int64**",
-            Self::Int128 => "int128**",
-            Self::UInt64 => "uint64**",
-            Self::UInt128 => "uint128**",
-            Self::Float32 => "float32**",
-            Self::Float64 => "float64**",
-        }
-    }
-}
-
-/// Exact packed callback type identity. Byte alignment keeps the common C type
-/// enum compact; using a u128 payload would enlarge every execution frame.
-#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct CallbackSignature([u8; 10]);
-
-impl CallbackSignature {
-    pub const UNSPECIFIED: Self = Self([0; 10]);
-
-    pub fn from_encoded(encoded: u128) -> Self {
-        assert!(
-            encoded < (1u128 << 80),
-            "callback signature capacity exceeded"
-        );
-        Self(encoded.to_le_bytes()[..10].try_into().unwrap())
-    }
-}
-
-impl std::fmt::Display for CallbackSignature {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut bytes = [0; 16];
-        bytes[..10].copy_from_slice(&self.0);
-        std::fmt::Display::fmt(&u128::from_le_bytes(bytes), formatter)
-    }
-}
-
-impl std::fmt::Debug for CallbackSignature {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(self, formatter)
-    }
-}
 
 /// The exceptional result channel declared by a function signature.
 ///
@@ -4422,48 +4122,6 @@ pub struct SpecIntegerMatchArm {
     pub body: Box<SpecIntegerExpression>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum AlgebraicValueType {
-    Parameter(String),
-    Program(ProgramType),
-    /// A pointer payload with a checked original object-class guarantee.
-    /// Null is allowed; a destination cast alone does not establish the class.
-    ObjectPointer(ProgramType, crate::kernel::effective_type::CAccessClass),
-    Integer,
-    Application(TypeApplication),
-}
-
-impl AlgebraicValueType {
-    pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        match self {
-            Self::ObjectPointer(_, class) => Some(class.clone()),
-            _ => None,
-        }
-    }
-
-    pub fn accepts_program_value(&self, value: &ProgramValue) -> bool {
-        match self {
-            Self::Program(ty) => *ty == value.program_type(),
-            Self::ObjectPointer(ty, class) => {
-                matches!(value, ProgramValue::Pointer(pointer) if pointer.program_type() == *ty
-                    && pointer.supports_object_class(class))
-            }
-            _ => false,
-        }
-    }
-
-    pub(crate) fn symbolic_program_value(&self, variable: Variable) -> Option<ProgramValue> {
-        let ty = match self {
-            Self::Program(ty) | Self::ObjectPointer(ty, _) => *ty,
-            _ => return None,
-        };
-        Some(
-            crate::kernel::symbolic_call_result(ty, variable)
-                .with_pointer_object_class(self.object_class()),
-        )
-    }
-}
-
 /// A resource field has a logical type, never a C storage location.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ResourceFieldType {
@@ -5241,9 +4899,7 @@ impl AlgebraicValue {
             Self::Integer(_) => true,
             Self::Algebraic(value) => {
                 (matches!(expected, AlgebraicValueType::Parameter(_))
-                    || schemas.get(expected).is_some_and(|variants| {
-                        variants.as_ref() == value.algebraic_type.variants()
-                    }))
+                    || schemas.selects(expected, &value.algebraic_type))
                     && value.is_well_formed()
             }
         }

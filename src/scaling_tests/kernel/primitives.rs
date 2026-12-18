@@ -100,12 +100,9 @@ fn structural_type_lookup_and_algebraic_stand_in_do_not_scan_registered_types() 
             name: "Only".to_string(),
             fields: vec![],
         }]);
-        Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value.clone(),
-            variants,
-        )])))
-        .resolve(&value)
-        .unwrap()
+        AlgebraicSchemas::new(BTreeMap::from([(value.clone(), variants)]))
+            .resolve(&value)
+            .unwrap()
     };
     let target = instance("scaling::structural_target".into());
     let target_name = TypeParameterName::of(&target);
@@ -148,12 +145,9 @@ fn same_name_structural_lookup_charge_is_flat() {
             name,
             fields: vec![],
         }]);
-        Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
-            value.clone(),
-            variants,
-        )])))
-        .resolve(&value)
-        .unwrap()
+        AlgebraicSchemas::new(BTreeMap::from([(value.clone(), variants)]))
+            .resolve(&value)
+            .unwrap()
     };
     let target = variant("Target".into());
     let mut charges = Vec::new();

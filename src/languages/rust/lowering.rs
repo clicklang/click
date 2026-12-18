@@ -97,7 +97,7 @@ impl EnumTypes {
             // A library enum instance's payload of a crate enum is that enum
             // itself, `Result<u32, ParseError>`'s error a `ParseError`, whose
             // variants the instance's schemas carry.
-            let mut nested = BTreeMap::new();
+            let mut nested = Vec::new();
             let mut payload_type = |t: &Type| -> Result<Option<AlgebraicValueType>, String> {
                 let Type::Enum { name } = t else {
                     return Ok(None);
@@ -107,7 +107,7 @@ impl EnumTypes {
                 }
                 let enum_type = EnumTypes::get(name)?.algebraic_type();
                 let value_type = enum_type.value_type();
-                nested.insert(value_type.clone(), enum_type.shared_variants());
+                nested.push(enum_type);
                 Ok(Some(value_type))
             };
             let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
@@ -171,11 +171,8 @@ impl EnumTypes {
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let nominal = AlgebraicValueType::application(spec_name.clone(), arguments);
-            nested.insert(nominal.clone(), variants);
-            let algebraic_type = std::sync::Arc::new(AlgebraicSchemas::new(nested))
-                .resolve(&nominal)
-                .ok_or_else(|| format!("ungrounded Rust enum `{spec_name}`"))?;
+            let algebraic_type =
+                AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
             let duplicate = ENUM_TYPES.with(|known| {
                 known
                     .borrow_mut()
@@ -801,12 +798,8 @@ fn record_field_type(t: &Type) -> Result<InterfaceType, String> {
     })
 }
 fn array_field_parts(t: ProgramType) -> Option<(ProgramType, u32)> {
-    match t {
-        ProgramType::Int32Array(n) => Some((ProgramType::Int32, n)),
-        ProgramType::UInt8Array(n) => Some((ProgramType::UInt8, n)),
-        ProgramType::UInt32Array(n) => Some((ProgramType::UInt32, n)),
-        _ => None,
-    }
+    t.array_elements()
+        .filter(|&(element, _)| arrays::supports_element(element))
 }
 // Rust integer `as` uses the same explicit modulo policy as C++20.
 /// The Rust integer type a slice or array element of C type `element` is.
@@ -1291,12 +1284,7 @@ fn lower_function(
                         match &local.value_type {
                             Type::Array { element, length } => {
                                 let length = u32::try_from(*length).ok()?;
-                                let array_type = match element.as_ref() {
-                                    Type::I32 => ProgramType::Int32Array(length),
-                                    Type::U8 => ProgramType::UInt8Array(length),
-                                    Type::U32 => ProgramType::UInt32Array(length),
-                                    _ => return None,
-                                };
+                                let array_type = arrays::binding_type(element, length)?;
                                 id.initialize_program_type(array_type);
                                 id.initialize_array_shape(&[length]);
                             }
@@ -1336,13 +1324,8 @@ fn lower_function(
                         match &local.value_type {
                             Type::Array { element, length } => {
                                 if let Ok(length) = u32::try_from(*length) {
-                                    let array_type = match element.as_ref() {
-                                        Type::I32 => Some(ProgramType::Int32Array(length)),
-                                        Type::U8 => Some(ProgramType::UInt8Array(length)),
-                                        Type::U32 => Some(ProgramType::UInt32Array(length)),
-                                        _ => None,
-                                    };
-                                    if let Some(array_type) = array_type {
+                                    if let Some(array_type) = arrays::binding_type(element, length)
+                                    {
                                         id.initialize_program_type(array_type);
                                         id.initialize_array_shape(&[length]);
                                     }
@@ -1505,17 +1488,18 @@ fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramT
             let ty = match &local.value_type {
                 Type::Array { element, length } => {
                     let length = u32::try_from(*length).ok()?;
-                    match element.as_ref() {
-                        Type::I8 => ProgramType::Int8Array(length),
-                        Type::U8 => ProgramType::UInt8Array(length),
-                        Type::I16 => ProgramType::Int16Array(length),
-                        Type::U16 => ProgramType::UInt16Array(length),
-                        Type::I32 => ProgramType::Int32Array(length),
-                        Type::U32 => ProgramType::UInt32Array(length),
-                        Type::I64 | Type::Isize => ProgramType::Int64Array(length),
-                        Type::U64 | Type::Usize => ProgramType::UInt64Array(length),
+                    let cell = match element.as_ref() {
+                        Type::I8 => ArrayCell::Int8,
+                        Type::U8 => ArrayCell::UInt8,
+                        Type::I16 => ArrayCell::Int16,
+                        Type::U16 => ArrayCell::UInt16,
+                        Type::I32 => ArrayCell::Int32,
+                        Type::U32 => ArrayCell::UInt32,
+                        Type::I64 | Type::Isize => ArrayCell::Int64,
+                        Type::U64 | Type::Usize => ArrayCell::UInt64,
                         _ => return None,
-                    }
+                    };
+                    ProgramType::Array(cell, length)
                 }
                 other => value_program_type(other).ok()?,
             };
@@ -1970,12 +1954,7 @@ impl Context<'_> {
             {
                 return Err("fixed array assignment disagrees with destination".into());
             }
-            let pointer_type = match element {
-                ProgramType::Int32 => ProgramType::Int32Pointer,
-                ProgramType::UInt8 => ProgramType::UInt8Pointer,
-                ProgramType::UInt32 => ProgramType::UInt32Pointer,
-                _ => return Err("unsupported fixed array element".into()),
-            };
+            let pointer_type = arrays::pointer_type(element)?;
             return Ok(program_assign(
                 self.binding(name)?,
                 reference_view(pointer, pointer_type, false, constant),
@@ -2679,12 +2658,7 @@ impl Context<'_> {
                 let (element, length) =
                     array_field_parts(ty).ok_or("indexed Rust field is not a scalar array")?;
                 let constant = self.array_source_is_constant(e)?;
-                let pointer_type = match element {
-                    ProgramType::Int32 => ProgramType::Int32Pointer,
-                    ProgramType::UInt8 => ProgramType::UInt8Pointer,
-                    ProgramType::UInt32 => ProgramType::UInt32Pointer,
-                    _ => unreachable!(),
-                };
+                let pointer_type = arrays::pointer_type(element)?;
                 let pointer = self.address(e)?;
                 Ok((
                     reference_view(pointer, pointer_type, false, constant),
@@ -2700,12 +2674,7 @@ impl Context<'_> {
     }
     fn array_pointer(&self, name: &MirLocalId) -> Result<ProgramExpression, String> {
         let (_, element, constant) = self.arrays.get(name).ok_or("unknown fixed array")?;
-        let pointer_type = match element {
-            ProgramType::UInt8 => ProgramType::UInt8Pointer,
-            ProgramType::UInt32 => ProgramType::UInt32Pointer,
-            ProgramType::Int32 => ProgramType::Int32Pointer,
-            _ => return Err("unsupported fixed array element".into()),
-        };
+        let pointer_type = arrays::pointer_type(*element)?;
         Ok(reference_view(
             crate::kernel::program_expression::variable(self.binding(name)?),
             pointer_type,
@@ -2802,7 +2771,7 @@ impl Context<'_> {
                 };
                 Ok(crate::kernel::program_expression::cast(
                     crate::kernel::program_expression::variable(self.binding(name)?),
-                    ProgramType::ParameterPointer(value_type),
+                    ProgramType::PointerTo(crate::kernel::Pointee::Parameter(value_type)),
                 ))
             }
             _ => Err("only reference-backed Rust places can be borrowed or stored".into()),

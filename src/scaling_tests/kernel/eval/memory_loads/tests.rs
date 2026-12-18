@@ -1995,7 +1995,7 @@ fn differently_typed_reads_of_one_pointer_cell_intern_one_load() {
         ProgramType::Int32Pointer,
         ProgramType::UInt8Pointer,
         ProgramType::VoidPointer,
-        ProgramType::Pointer,
+        ProgramType::OpaquePointer,
         ProgramType::Int64Pointer,
         ProgramType::UInt16Pointer,
         ProgramType::Float64Pointer,

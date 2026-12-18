@@ -227,7 +227,9 @@ impl ScalarKind {
             Self::UInt32 => Some(ProgramType::UInt32Pointer),
             Self::Int8 => Some(ProgramType::Int8Pointer),
             Self::UInt8 => Some(ProgramType::UInt8Pointer),
-            Self::Parameter(name) => Some(ProgramType::ParameterPointer(name)),
+            Self::Parameter(name) => Some(ProgramType::PointerTo(
+                crate::kernel::Pointee::Parameter(name),
+            )),
             _ => None,
         }
     }

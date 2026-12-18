@@ -4,7 +4,6 @@ use super::*;
 fn pure_call_literal_array_cast_keeps_exact_arguments() {
     use crate::kernel::effective_type::{CAccessClass, CScalarClass};
     use crate::kernel::{KernelTermNode, SpecPureFunctionArgument, StringLiteralId};
-    use ProgramType::{Int8, Int8Pointer, UInt8, UInt8Pointer, UInt64};
 
     let _session = crate::kernel::VerificationSession::enter();
     let literal = |ordinal| {
@@ -13,7 +12,7 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
                 &StringLiteralId::new("report", ordinal),
                 b"%d\0",
             ),
-            Int8Pointer,
+            ProgramType::Int8Pointer,
         )
     };
     let view = |pointer, target| {
@@ -32,7 +31,7 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
                 pointer,
                 element_type,
             }],
-            result_type: UInt64,
+            result_type: ProgramType::UInt64,
             pointer_result: None,
             result_object_class: None,
         };
@@ -46,20 +45,24 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
         .value
     };
     let original = literal(0);
-    let pointer = view(original.clone(), UInt8Pointer);
-    let first = observe(&state, pointer.clone(), UInt8);
-    assert_eq!(first, observe(&state, pointer.clone(), UInt8));
-    assert_ne!(first, observe(&later, pointer, UInt8));
+    let pointer = view(original.clone(), ProgramType::UInt8Pointer);
+    let first = observe(&state, pointer.clone(), ProgramType::UInt8);
+    assert_eq!(first, observe(&state, pointer.clone(), ProgramType::UInt8));
+    assert_ne!(first, observe(&later, pointer, ProgramType::UInt8));
     assert_ne!(
         first,
-        observe(&state, view(literal(1), UInt8Pointer), UInt8)
+        observe(
+            &state,
+            view(literal(1), ProgramType::UInt8Pointer),
+            ProgramType::UInt8
+        )
     );
 
     let class = CAccessClass::Scalar(CScalarClass::Char);
     let qualified = original
         .clone()
         .with_declared_object_class(Some(class.clone()));
-    let SpecExpression::Value(qualified_view) = view(qualified, UInt8Pointer) else {
+    let SpecExpression::Value(qualified_view) = view(qualified, ProgramType::UInt8Pointer) else {
         panic!("expected a formed literal view");
     };
     let qualified_pointer = qualified_view.pointer().unwrap();
@@ -67,11 +70,19 @@ fn pure_call_literal_array_cast_keeps_exact_arguments() {
     assert_eq!(qualified_pointer.provenance(), original.provenance());
     assert_ne!(
         first,
-        observe(&state, SpecExpression::Value(qualified_view), UInt8)
+        observe(
+            &state,
+            SpecExpression::Value(qualified_view),
+            ProgramType::UInt8
+        )
     );
     assert_ne!(
         first,
-        observe(&state, view(original.clone(), Int8Pointer), Int8)
+        observe(
+            &state,
+            view(original.clone(), ProgramType::Int8Pointer),
+            ProgramType::Int8
+        )
     );
 
     let destination = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);

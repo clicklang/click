@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::constant_u32;
 use crate::kernel::{
@@ -365,9 +366,9 @@ fn field_place_at(
         let (width, length) = field.array?;
         // The whole array, read as an array, is the field itself.
         let whole = match field.value_type {
-            ProgramType::Int32 => ProgramType::Int32Array(length),
-            ProgramType::UInt32 => ProgramType::UInt32Array(length),
-            ProgramType::UInt8 => ProgramType::UInt8Array(length),
+            ProgramType::Int32 => ProgramType::Array(ArrayCell::Int32, length),
+            ProgramType::UInt32 => ProgramType::Array(ArrayCell::UInt32, length),
+            ProgramType::UInt8 => ProgramType::Array(ArrayCell::UInt8, length),
             _ => return None,
         };
         if offset_bytes == field.offset_bytes && value_type == whole {
@@ -11263,7 +11264,7 @@ mod member_array_element_tests {
                         pointer: Box::new(object),
                         width: 16,
                     }),
-                    value_type: ProgramType::UInt32Array(4),
+                    value_type: ProgramType::Array(ArrayCell::UInt32, 4),
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,

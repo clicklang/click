@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::ArrayCell;
 use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
@@ -37,14 +38,14 @@ fn cast_pure_function_array_pointer(
     destination: ProgramType,
 ) -> SpecExpression {
     use crate::kernel::{AddressBase, ExecutionValue, OffsetTree, OffsetView};
-    use ProgramType::{Int8Pointer, UInt8Pointer};
     if let SpecExpression::Value(value) = &pointer
         && let ExecutionValue::Native(ProgramValue::Pointer(literal)) = value.value()
         && matches!(literal.address().base, AddressBase::StringLiteral { .. })
         && matches!(literal.address().offset.view(), OffsetView::Constant(0))
         && matches!(
             (literal.program_type(), destination),
-            (Int8Pointer, UInt8Pointer) | (UInt8Pointer, Int8Pointer)
+            (ProgramType::Int8Pointer, ProgramType::UInt8Pointer)
+                | (ProgramType::UInt8Pointer, ProgramType::Int8Pointer)
         )
     {
         // A cast between character pointers keeps the existing byte view.
@@ -829,8 +830,8 @@ fn contract_expression_is_algebraic(
 }
 use crate::kernel::PredicateUnfolding;
 use crate::kernel::{
-    AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-    SpecAlgebraicExpression, SpecAlgebraicExpressionNode, SpecAlgebraicValue,
+    AlgebraicType, AlgebraicValueType, SpecAlgebraicExpression, SpecAlgebraicExpressionNode,
+    SpecAlgebraicValue,
 };
 
 type FunctionContractSummary = (
@@ -7911,7 +7912,7 @@ impl AnnotationLowerer<'_> {
                         point: environment.current_point.clone(),
                         pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                             pointer.clone(),
-                            ProgramType::ParameterPointer(parameter),
+                            ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
                         ))),
                         value_type,
                         exact: false,
@@ -8287,7 +8288,7 @@ impl AnnotationLowerer<'_> {
                 integer_mode,
                 ..
             } if matches!(
-                target_type,
+                *target_type,
                 ProgramType::Int32 | ProgramType::UInt32 | ProgramType::Int64
             ) || *target_type == ProgramType::UInt64
                 && (!matches!(environment.current_point, SpecPoint::Current)
@@ -8704,9 +8705,9 @@ pub(super) fn indexed_array_read(
 /// The 16-bit and pointer array forms keep their ordinary load semantics.
 pub(super) fn inline_array_element_type(ty: ProgramType) -> Option<ProgramType> {
     match ty {
-        ProgramType::Int16Array(_)
-        | ProgramType::UInt16Array(_)
-        | ProgramType::PointerArray(..) => None,
+        ProgramType::Array(ArrayCell::Int16, _)
+        | ProgramType::Array(ArrayCell::UInt16, _)
+        | ProgramType::Array(ArrayCell::Pointer(_), _) => None,
         _ => ty.array_element_type(),
     }
 }
@@ -8886,152 +8887,7 @@ fn algebraic_kernel_type_from_parts(
     name: &str,
     arguments: &[AlgebraicValueType],
 ) -> Result<AlgebraicType, String> {
-    if environment
-        .algebraic_type_definitions
-        .get(name)
-        .is_some_and(|definition| definition.is_primitive())
-    {
-        return Ok(generics::primitive_instance_type(name, arguments));
-    }
-    let root_type = AlgebraicValueType::application(name.to_string(), arguments.to_vec());
-    let mut schemas = BTreeMap::new();
-    let mut object_classes = BTreeMap::new();
-    collect_algebraic_kernel_schemas(environment, &root_type, &mut schemas, &mut object_classes)?;
-    let schemas =
-        std::sync::Arc::new(AlgebraicSchemas::new(schemas).with_object_classes(object_classes));
-    schemas
-        .resolve(&root_type)
-        .ok_or_else(|| format!("missing algebraic datatype schema for `{name}`"))
-}
-
-/// Collects the schema of `value_type` and of every algebraic type its
-/// fields name, with the declared object classes of their pointer fields
-/// (`AlgebraicSchemas::with_object_classes`). A type whose fields declare no
-/// class records none.
-fn collect_algebraic_kernel_schemas(
-    environment: &ClickFunctionEnvironment,
-    value_type: &AlgebraicValueType,
-    schemas: &mut BTreeMap<AlgebraicValueType, std::sync::Arc<[AlgebraicVariantType]>>,
-    object_classes: &mut BTreeMap<AlgebraicValueType, crate::kernel::AlgebraicFieldObjectClasses>,
-) -> Result<(), String> {
-    if schemas.contains_key(value_type) {
-        return Ok(());
-    }
-    let AlgebraicValueType::Application(app) = value_type else {
-        return Ok(());
-    };
-    let name = app.name();
-    let arguments = app.arguments();
-    let definition = environment
-        .algebraic_type_definitions
-        .get(name)
-        .ok_or_else(|| format!("unknown algebraic datatype `{name}`"))?;
-    if definition.is_primitive() {
-        return Err(format!(
-            "the Click library primitive type `{name}` cannot be the type of a datatype's field yet"
-        ));
-    }
-    let variants = definition
-        .variants()
-        .iter()
-        .map(|variant| {
-            Ok(AlgebraicVariantType {
-                name: variant.name().to_string(),
-                fields: variant
-                    .fields()
-                    .iter()
-                    .map(|field| {
-                        instantiate_algebraic_kernel_field_type(definition, arguments, field)
-                    })
-                    .collect::<Result<Vec<_>, String>>()?,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    schemas.insert(value_type.clone(), variants.clone().into());
-    let classes = definition
-        .variants()
-        .iter()
-        .filter_map(|variant| {
-            let fields = variant
-                .fields()
-                .iter()
-                .map(|field| match field {
-                    AlgebraicFieldType::C { object_class, .. } => object_class.clone(),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            fields
-                .iter()
-                .any(Option::is_some)
-                .then(|| (variant.name().to_string(), fields.into()))
-        })
-        .collect::<crate::kernel::AlgebraicFieldObjectClasses>();
-    if !classes.is_empty() {
-        object_classes.insert(value_type.clone(), classes);
-    }
-    for nested in variants
-        .iter()
-        .flat_map(|variant| variant.fields.iter())
-        .filter(|field| matches!(field, AlgebraicValueType::Application(_)))
-    {
-        collect_algebraic_kernel_schemas(environment, nested, schemas, object_classes)?;
-    }
-    Ok(())
-}
-
-fn instantiate_algebraic_kernel_field_type(
-    definition: &AlgebraicTypeDefinition,
-    arguments: &[AlgebraicValueType],
-    field: &AlgebraicFieldType,
-) -> Result<AlgebraicValueType, String> {
-    match field {
-        AlgebraicFieldType::Integer => Ok(AlgebraicValueType::Integer),
-        AlgebraicFieldType::C { interface_type, .. } => Ok(match field.pointer_object_class() {
-            Some(class) => {
-                AlgebraicValueType::ObjectPointer(interface_type.to_kernel_type(), class)
-            }
-            None => AlgebraicValueType::Program(interface_type.to_kernel_type()),
-        }),
-        AlgebraicFieldType::Parameter(name) => definition
-            .type_parameters()
-            .iter()
-            .position(|parameter| parameter == name)
-            .and_then(|index| arguments.get(index))
-            .cloned()
-            .ok_or_else(|| format!("unresolved type parameter `{name}`")),
-        AlgebraicFieldType::ParameterPointer(name) => match definition
-            .type_parameters()
-            .iter()
-            .position(|parameter| parameter == name)
-            .and_then(|index| arguments.get(index))
-        {
-            Some(AlgebraicValueType::Program(element)) => {
-                crate::surface::generics::interface_type_from_program_type(*element)
-                    .pointer_type()
-                    .map(|pointer| AlgebraicValueType::Program(pointer.to_kernel_type()))
-                    .ok_or_else(|| format!("`{name}*` needs `{name}` to be a C scalar type"))
-            }
-            Some(AlgebraicValueType::Parameter(parameter)) => Ok(AlgebraicValueType::Program(
-                crate::kernel::ProgramType::ParameterPointer(
-                    crate::kernel::TypeParameterName::intern(parameter),
-                ),
-            )),
-            Some(_) => Err(format!("`{name}*` needs `{name}` to be a C scalar type")),
-            None => Err(format!("unresolved type parameter `{name}`")),
-        },
-        AlgebraicFieldType::Algebraic {
-            name,
-            arguments: nested_arguments,
-        } => Ok(AlgebraicValueType::application(
-            name.clone(),
-            nested_arguments
-                .iter()
-                .map(|argument| {
-                    instantiate_algebraic_kernel_field_type(definition, arguments, argument)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        )),
-    }
+    environment.datatypes()?.instantiate(name, arguments)
 }
 
 #[cfg(test)]

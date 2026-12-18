@@ -161,13 +161,13 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
             "Wrapper".into(),
             vec![],
             variants.clone(),
-            Arc::new(AlgebraicSchemas::new(BTreeMap::from([
+            AlgebraicSchemas::new(BTreeMap::from([
                 (inner_key, payload.algebraic_type.shared_variants()),
                 (
                     AlgebraicValueType::application("Wrapper".into(), vec![]),
                     variants,
                 ),
-            ]))),
+            ])),
         ),
         node: AlgebraicTermNode::Constructor {
             variant: "Pair".into(),

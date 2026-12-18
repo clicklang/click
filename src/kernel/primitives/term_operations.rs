@@ -1811,213 +1811,6 @@ impl StoredConditionTerm {
 }
 
 impl ProgramType {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn function_pointer_signature(
-        return_type: Self,
-        parameter_types: &[Self],
-    ) -> CallbackSignature {
-        Self::qualified_function_pointer_signature(
-            return_type,
-            false,
-            &parameter_types
-                .iter()
-                .map(|&ty| (ty, false))
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    pub fn qualified_function_pointer_signature(
-        return_type: Self,
-        return_constant: bool,
-        parameters: &[(Self, bool)],
-    ) -> CallbackSignature {
-        Self::qualified_function_pointer_signature_with_exceptional_outcome(
-            return_type,
-            return_constant,
-            parameters,
-            ExceptionalSignature::None,
-        )
-    }
-
-    pub(crate) fn qualified_function_pointer_signature_with_exceptional_outcome(
-        return_type: Self,
-        return_constant: bool,
-        parameters: &[(Self, bool)],
-        exceptional_signature: ExceptionalSignature,
-    ) -> CallbackSignature {
-        // Exact base-46 digits: twenty-three modeled types, each with a pointee-const
-        // bit. The leading one distinguishes arities. Fourteen digits plus
-        // the sentinel use fewer than 79 bits, preserving the 13-parameter
-        // capacity without truncation or probabilistic identities.
-        fn code(program_type: ProgramType, constant: bool) -> Option<u128> {
-            if constant && !program_type.is_object_pointer() {
-                return None;
-            }
-            Some(
-                match program_type {
-                    // A function pointer over an abstract type is not encoded.
-                    ProgramType::Parameter(_) | ProgramType::ParameterPointer(_) => return None,
-                    ProgramType::Void => 0,
-                    ProgramType::Bool => 19,
-                    ProgramType::VoidPointer => 20,
-                    ProgramType::Int32 => 1,
-                    ProgramType::UInt8 => 2,
-                    ProgramType::UInt32 => 3,
-                    ProgramType::Int32Pointer => 4,
-                    ProgramType::UInt8Pointer => 5,
-                    ProgramType::Int32PointerPointer => 6,
-                    ProgramType::UInt8PointerPointer => 7,
-                    ProgramType::Int8 => 21,
-                    ProgramType::Int16 => 8,
-                    ProgramType::UInt16 => 9,
-                    ProgramType::Int64 => 10,
-                    ProgramType::UInt64 => 11,
-                    ProgramType::Int8Pointer => 22,
-                    ProgramType::Int16Pointer => 12,
-                    ProgramType::UInt16Pointer => 13,
-                    ProgramType::UInt32Pointer => 14,
-                    ProgramType::Int64Pointer => 15,
-                    ProgramType::UInt64Pointer => 16,
-                    ProgramType::Float32 => 17,
-                    ProgramType::Float64 => 18,
-                    ProgramType::Int128
-                    | ProgramType::UInt128
-                    | ProgramType::Int128Pointer
-                    | ProgramType::UInt128Pointer
-                    | ProgramType::Int8PointerPointer
-                    | ProgramType::Int8Array(_) => {
-                        return None;
-                    }
-                    ProgramType::Int16PointerPointer
-                    | ProgramType::UInt16PointerPointer
-                    | ProgramType::UInt32PointerPointer
-                    | ProgramType::Int128PointerPointer
-                    | ProgramType::Int64PointerPointer
-                    | ProgramType::UInt128PointerPointer
-                    | ProgramType::UInt64PointerPointer
-                    | ProgramType::FunctionPointer(_)
-                    | ProgramType::Int32Array(_)
-                    | ProgramType::UInt8Array(_)
-                    | ProgramType::Int16Array(_)
-                    | ProgramType::UInt16Array(_)
-                    | ProgramType::UInt32Array(_)
-                    | ProgramType::Int128Array(_)
-                    | ProgramType::Int64Array(_)
-                    | ProgramType::UInt128Array(_)
-                    | ProgramType::UInt64Array(_)
-                    | ProgramType::Float32Pointer
-                    | ProgramType::Float64Pointer
-                    | ProgramType::Float32PointerPointer
-                    | ProgramType::Float64PointerPointer
-                    | ProgramType::Float32Array(_)
-                    | ProgramType::Float64Array(_)
-                    | ProgramType::PointerArray(_, _)
-                    | ProgramType::VoidPointerPointer
-                    // No C callback passes a wide pointer.
-                    | ProgramType::SlicePointer(_)
-                    // Click's untyped pointer is a specification type; no
-                    // callback signature names it.
-                    | ProgramType::Pointer => {
-                        return None;
-                    }
-                } + if constant { 23 } else { 0 },
-            )
-        }
-
-        if parameters.len() > 13 {
-            return CallbackSignature::UNSPECIFIED;
-        }
-        let Some(return_code) = code(return_type, return_constant) else {
-            return CallbackSignature::UNSPECIFIED;
-        };
-        let mut signature = 46 + return_code;
-        for &(parameter_type, constant) in parameters {
-            let Some(parameter_code) = code(parameter_type, constant) else {
-                return CallbackSignature::UNSPECIFIED;
-            };
-            signature = signature * 46 + parameter_code;
-        }
-        // Ordinary callback signatures occupy fewer than 79 bits. Reserve a
-        // high bit for the closed int32 exceptional channel so non-throwing
-        // encodings cannot collide with it.
-        let signature = match exceptional_signature {
-            ExceptionalSignature::None => signature,
-            ExceptionalSignature::Int32 => signature | (1u128 << 79),
-            ExceptionalSignature::Opaque(_) => return CallbackSignature::UNSPECIFIED,
-        };
-        CallbackSignature::from_encoded(signature)
-    }
-
-    pub(crate) fn is_integer_up_to_64_bits(self) -> bool {
-        MachineIntegerType::from_program_type(self).is_some_and(|ty| ty.bits() <= 64)
-    }
-
-    pub fn is_bool_or_numeric_up_to_64_bits(self) -> bool {
-        matches!(self, Self::Bool | Self::Float32 | Self::Float64)
-            || self.is_integer_up_to_64_bits()
-    }
-
-    pub(in crate::kernel) fn can_reuse_shared_value_as(self, target: Self) -> bool {
-        self == target
-            && (self.is_bool_or_numeric_up_to_64_bits() || matches!(self, Self::Parameter(_)))
-    }
-
-    pub fn is_bool_or_numeric(self) -> bool {
-        matches!(self, Self::Bool | Self::Float32 | Self::Float64)
-            || MachineIntegerType::from_program_type(self).is_some()
-    }
-
-    pub fn is_pointer(self) -> bool {
-        self.pointee_type().is_some()
-            || matches!(
-                self,
-                Self::VoidPointer | Self::Pointer | Self::FunctionPointer(_)
-            )
-    }
-
-    pub fn is_object_pointer(self) -> bool {
-        self.is_pointer() && !matches!(self, Self::FunctionPointer(_))
-    }
-
-    /// Whether a pointer of type `self` is a value of type `other`. `void *`
-    /// converts to and from any object pointer type; so does Click's
-    /// untyped [`Self::Pointer`], which states no pointee type at all.
-    pub fn pointer_types_compatible(self, other: Self) -> bool {
-        let untyped = |ty| matches!(ty, Self::VoidPointer | Self::Pointer);
-        self == other
-            || (self.is_object_pointer()
-                && other.is_object_pointer()
-                && (untyped(self) || untyped(other)))
-    }
-
-    /// Whether this is a wide pointer type, whose values carry an element
-    /// count ([`ProgramType::SlicePointer`]).
-    pub fn is_slice_pointer(self) -> bool {
-        matches!(self, Self::SlicePointer(_))
-    }
-
-    /// `unsigned char *` or `signed char *` (plain `char *` is one of them).
-    pub fn is_character_pointer(self) -> bool {
-        matches!(self, Self::UInt8Pointer | Self::Int8Pointer)
-    }
-
-    /// Whether `self` and `other` are pointers to the two signednesses of
-    /// one integer width, or the same pointer type: GCC and Clang convert
-    /// between them with at most a `-Wpointer-sign` warning, and C11 6.5p7
-    /// lets the signed or unsigned type corresponding to an object's type
-    /// read it. A load through either reads the cell's bits in its own
-    /// signedness ([`Self::read_cell`]).
-    pub(crate) fn is_signedness_view_of(self, other: Self) -> bool {
-        let width_class = |ty| match ty {
-            Self::Int8Pointer | Self::UInt8Pointer => Some(1),
-            Self::Int16Pointer | Self::UInt16Pointer => Some(2),
-            Self::Int32Pointer | Self::UInt32Pointer => Some(4),
-            Self::Int64Pointer | Self::UInt64Pointer => Some(8),
-            _ => None,
-        };
-        self == other || width_class(self).is_some_and(|width| width_class(other) == Some(width))
-    }
-
     /// The value a load of this type reads from a cell holding `stored`, or
     /// `None` when the cell holds nothing this load can read.
     ///
@@ -2157,75 +1950,9 @@ impl ProgramType {
         }
     }
 
-    pub fn byte_width(self) -> u32 {
-        match self {
-            // An abstract value stored in memory, as a generic struct's
-            // field, takes a word: no program reads its bytes, so its
-            // width is the model's choice. A local holds one in its binding.
-            Self::Parameter(_) => ABSTRACT_VALUE_WIDTH,
-            Self::ParameterPointer(_) => C_POINTER_BYTE_WIDTH,
-            Self::Void => 0,
-            Self::Bool => 1,
-            Self::VoidPointer => C_POINTER_BYTE_WIDTH,
-            Self::VoidPointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int8 => 1,
-            Self::Int16 => 2,
-            Self::Int32 => 4,
-            Self::UInt8 => 1,
-            Self::UInt16 => 2,
-            Self::UInt32 => 4,
-            Self::Int64 => 8,
-            Self::UInt64 => 8,
-            Self::Int128 | Self::UInt128 => 16,
-            Self::Float32 => 4,
-            Self::Float64 => 8,
-            Self::Int8Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int16Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int32Pointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt8Pointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt16Pointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt32Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int64Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int128Pointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt64Pointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt128Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Float32Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Float64Pointer => C_POINTER_BYTE_WIDTH,
-            Self::Int8PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Int16PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Int32PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt8PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt16PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt32PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Int64PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Int128PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt64PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::UInt128PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Float32PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::Float64PointerPointer => C_POINTER_BYTE_WIDTH,
-            Self::FunctionPointer(_) => C_POINTER_BYTE_WIDTH,
-            Self::SlicePointer(_) => WIDE_POINTER_BYTE_WIDTH,
-            array => {
-                let (element, length) = array.array_elements().expect("remaining type is an array");
-                length.saturating_mul(element.byte_width())
-            }
-        }
-    }
-
     pub(crate) fn supports_scalar_array_write(self, copy: bool) -> bool {
         matches!(self, Self::Int32 | Self::UInt8 | Self::UInt32)
-            || (!copy
-                && (MachineIntegerType::from_program_type(self).is_some()
-                    || matches!(self, Self::Float32 | Self::Float64)))
-    }
-
-    pub fn is_non_pointer_array(self) -> bool {
-        !matches!(self, Self::PointerArray(..)) && self.array_elements().is_some()
-    }
-
-    pub fn array_element_type(self) -> Option<Self> {
-        self.array_elements().map(|(element, _)| element)
+            || (!copy && matches!(self, Self::Number(_)))
     }
 
     fn is_function_pointer(self) -> bool {
@@ -4516,7 +4243,7 @@ mod untyped_pointer_type_tests {
     /// `void *` meaning of its own.
     #[test]
     fn every_program_type_query_answers_for_the_untyped_pointer() {
-        let pointer = ProgramType::Pointer;
+        let pointer = ProgramType::OpaquePointer;
         assert!(pointer.is_pointer());
         assert!(pointer.is_object_pointer());
         assert!(!pointer.is_function_pointer());
@@ -4545,11 +4272,14 @@ mod untyped_pointer_type_tests {
         assert!(!pointer.pointer_types_compatible(ProgramType::UInt64));
         // A callback signature names no `Pointer`.
         assert_eq!(
-            ProgramType::function_pointer_signature(ProgramType::Pointer, &[]),
+            ProgramType::function_pointer_signature(ProgramType::OpaquePointer, &[]),
             CallbackSignature::UNSPECIFIED
         );
         assert_eq!(
-            ProgramType::function_pointer_signature(ProgramType::Void, &[ProgramType::Pointer]),
+            ProgramType::function_pointer_signature(
+                ProgramType::Void,
+                &[ProgramType::OpaquePointer]
+            ),
             CallbackSignature::UNSPECIFIED
         );
         // A load or store at `Pointer` may access any pointer cell, as one
@@ -4566,7 +4296,7 @@ mod untyped_pointer_type_tests {
     #[test]
     fn the_untyped_pointer_accepts_object_pointer_values() {
         let _session = crate::kernel::VerificationSession::enter();
-        let pointer = ProgramType::Pointer;
+        let pointer = ProgramType::OpaquePointer;
         let typed = ProgramValue::typed_pointer(
             Address::symbolic(Variable(4_321)),
             ProgramType::Int32Pointer,
@@ -4581,7 +4311,7 @@ mod untyped_pointer_type_tests {
         assert!(!pointer.accepts(&ProgramValue::uint64_literal(0)));
         assert!(!pointer.accepts(&ProgramValue::typed_pointer(
             Address::symbolic_function(Variable(4_322)),
-            ProgramType::Pointer
+            ProgramType::OpaquePointer
         )));
         assert_eq!(
             crate::kernel::ExecutionValue::Native(typed.clone())

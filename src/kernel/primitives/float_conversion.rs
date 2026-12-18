@@ -448,10 +448,10 @@ mod tests {
                 let expected = source != target
                     && ![source, target]
                         .iter()
-                        .any(|ty| matches!(ty, P::Bool | P::Int128 | P::UInt128))
+                        .any(|&ty| matches!(ty, P::Bool | P::Int128 | P::UInt128))
                     && [source, target]
                         .iter()
-                        .any(|ty| matches!(ty, P::Float32 | P::Float64));
+                        .any(|&ty| matches!(ty, P::Float32 | P::Float64));
                 assert_eq!(written, expected.then_some(name.as_str()));
                 assert_eq!(
                     numeric_float_conversion_types(&name),
@@ -518,13 +518,13 @@ mod tests {
 
     #[test]
     fn undefined_conversions_preserve_the_source_bits_and_destination() {
-        use ProgramType::*;
+        use ProgramType as P;
         let _session = crate::kernel::VerificationSession::enter();
         let exports = KernelTermExport::machine_export_count();
         for (format, bits, target) in [
-            (KernelFloatType::Float32, 0x7fc00001, Int32),
-            (KernelFloatType::Float64, 0xbff0000000000000, UInt64),
-            (KernelFloatType::Float64, 0x7ff0000000000000, Int64),
+            (KernelFloatType::Float32, 0x7fc00001, P::Int32),
+            (KernelFloatType::Float64, 0xbff0000000000000, P::UInt64),
+            (KernelFloatType::Float64, 0x7ff0000000000000, P::Int64),
         ] {
             let operand = format.literal_from_bits(bits);
             let result = KernelTerm::numeric_conversion_folded(
@@ -552,16 +552,16 @@ mod tests {
 
     #[test]
     fn conversion_rebuild_uses_existing_exact_bits_and_truncation() {
-        use ProgramType::*;
+        use ProgramType as P;
         let _session = crate::kernel::VerificationSession::enter();
         let exports = KernelTermExport::machine_export_count();
         for (source, target, input, output) in [
-            (Int32, Float32, 16_777_217, 0x4b800000),
-            (Float32, Float64, 0x80000000, 0x8000000000000000),
-            (Float32, Float64, 0x7f800123, 0x7ff0002460000000),
-            (Float64, Float32, 0xfff8000000000123, 0xffc00000),
-            (Float32, Int32, 0xbff00000, u64::from(u32::MAX)),
-            (Float64, UInt64, 0x3ffc000000000000, 1),
+            (P::Int32, P::Float32, 16_777_217, 0x4b800000),
+            (P::Float32, P::Float64, 0x80000000, 0x8000000000000000),
+            (P::Float32, P::Float64, 0x7f800123, 0x7ff0002460000000),
+            (P::Float64, P::Float32, 0xfff8000000000123, 0xffc00000),
+            (P::Float32, P::Int32, 0xbff00000, u64::from(u32::MAX)),
+            (P::Float64, P::UInt64, 0x3ffc000000000000, 1),
         ] {
             let literal = |ty, bits| match KernelFloatType::from_program_type(ty) {
                 Some(format) => format.literal_from_bits(bits),
@@ -581,19 +581,19 @@ mod tests {
 
     #[test]
     fn invalid_float_casts_retain_the_operand_for_obligations() {
-        use ProgramType::*;
         let _session = crate::kernel::VerificationSession::enter();
         for (bits, target) in [
-            (0x7ff8_0000_0000_0001, Int32),
-            (0x7ff0_0000_0000_0000, UInt64),
-            (0xbff0_0000_0000_0000, UInt32),
-            (0x43f0_0000_0000_0000, UInt64),
-            (0x43e0_0000_0000_0000, Int64),
-            (0x47f0_0000_0000_0000, Int8),
+            (0x7ff8_0000_0000_0001, ProgramType::Int32),
+            (0x7ff0_0000_0000_0000, ProgramType::UInt64),
+            (0xbff0_0000_0000_0000, ProgramType::UInt32),
+            (0x43f0_0000_0000_0000, ProgramType::UInt64),
+            (0x43e0_0000_0000_0000, ProgramType::Int64),
+            (0x47f0_0000_0000_0000, ProgramType::Int8),
         ] {
             let input = KernelFloatType::Float64.literal_from_bits(bits);
             let result =
-                KernelTerm::numeric_conversion_folded(Float64, target, input.clone()).unwrap();
+                KernelTerm::numeric_conversion_folded(ProgramType::Float64, target, input.clone())
+                    .unwrap();
             assert!(
                 matches!(result.node(), KernelTermNode::FloatConvert {operand, ..} if operand == &input)
             );

@@ -1287,21 +1287,6 @@ impl MachineIntegerType {
             }
         }
     }
-
-    pub fn program_type(self) -> ProgramType {
-        match self {
-            Self::Int8 => ProgramType::Int8,
-            Self::Int16 => ProgramType::Int16,
-            Self::Int32 => ProgramType::Int32,
-            Self::UInt8 => ProgramType::UInt8,
-            Self::UInt16 => ProgramType::UInt16,
-            Self::UInt32 => ProgramType::UInt32,
-            Self::Int64 => ProgramType::Int64,
-            Self::UInt64 => ProgramType::UInt64,
-            Self::Int128 => ProgramType::Int128,
-            Self::UInt128 => ProgramType::UInt128,
-        }
-    }
 }
 
 /// A signed machine width for definedness of addition and subtraction

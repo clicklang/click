@@ -68,7 +68,7 @@ fn a_value_of_an_abstract_type_lives_in_an_allocation_of_its_size() {
     );
     let object = crate::kernel::program_expression::cast(
         crate::kernel::program_expression::variable("p"),
-        ProgramType::ParameterPointer(parameter),
+        ProgramType::PointerTo(crate::kernel::Pointee::Parameter(parameter)),
     );
     let stored = step(
         &allocated,

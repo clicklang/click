@@ -1,9 +1,10 @@
 # A canonical type language for Kernel Click
 
-Status — stages 1–3 implemented. Expression results, machine formats and
+Status — stages 1–5 implemented. Expression results, machine formats and
 binder domains now live in [kernel types](../src/kernel/types.rs).
-The remaining stages below describe the migration of compound program
-types, declarations and expression builders.
+Program types encode their immediate children. Datatype declarations compile
+to lexical slots and instantiate into shared definitions. The remaining
+stages cover typed expression builders and retirement of old forms.
 
 ## Design check
 
@@ -117,6 +118,66 @@ constants of `Sort::ProgramInteger`. Previously the same signed binder
 could open to the same body yet miss the fact key of a binder built through
 the other constructor. Both alpha equivalence and indexing now see one
 identity. Raw words and arithmetic values still have separate domains.
+
+### Compound types
+
+[ProgramType](../src/kernel/types/program.rs) is the closed program subset.
+The numeric child carries a machine integer or floating format. A typed
+pointer carries an object, a pointer slot or a named parameter. An array
+carries a numeric or pointer cell and a length. A slice carries its element
+or the distinct string tag. These child types enforce the supported depths
+and keep the whole value within 16 bytes. Familiar constants such as
+`ProgramType::Int32Pointer` name applications of those constructors.
+
+A pointer array retains the declared identity of a plain `char` cell,
+including pointer depth. Its access type can also be the access type of
+a signed or unsigned character pointer cell. Only the array carries the
+distinction. Numeric array layout saturates at the existing width limit.
+An overflowing length still has its exact identity and can be refused
+at a storage boundary.
+
+[CallbackSignature](../src/kernel/types/callback.rs) encodes a result and
+up to thirteen parameter types in ten bytes. The kernel owns both directions
+of the encoding. A result or parameter can qualify its pointee. Unsupported
+components refuse formation, and the existing C boundary can explicitly
+select the unspecified signature. The exceptional channel is available to
+declarations that carry it. An ordinary C function pointer ignores whether
+the function throws. Its contract retains that distinction.
+
+### Declarations and substitution
+
+The frontend lends a [field view](../src/surface/datatype_declarations.rs)
+to [DatatypeDeclarations](../src/kernel/types/declaration.rs). The kernel
+resolves constructor names and type parameters once. Each declaration has
+its own numbered parameter slots. Substituting a parameter reads that
+slot from the current arguments. No name from a nested declaration can
+capture a caller's argument. Free rigid names retain their meaning in the
+enclosing proof. Declaration formation rejects unknown names, incorrect
+arity, invalid pointer classes and recursion that changes its arguments.
+A work queue starts from finite constructors and marks declarations as
+their required fields become inhabited.
+
+Instantiation evaluates a table of distinct field operations in dependency
+order once for each selected application. Fixed nodes are shared. A worklist
+visits referenced applications, including the other members of a recursive
+group. For example, instantiating `List(I32)` adds a nominal reference to
+`List(I32)` in the tail. That edge never copies or unfolds the definition.
+[Scaling tests](../src/scaling_tests/kernel/types/declaration.rs) measure
+shared arguments, recursion and unrelated declarations separately.
+
+The [schema graph](../src/kernel/types/datatype.rs) interns each strongly
+connected component with its direct imports. A child's identity survives
+selection through two different parents. A different reachable definition
+changes the parent identity even if the child's spelling stays the same.
+Field object classes required by a declaration are part of its type.
+Additional evidence used for a fresh field stays on the selected schema.
+Program carriers retain both.
+
+An opaque library instance keeps its application with typed arguments,
+including when carried in a program slot. It has no constructors and a
+fixed model width. A rigid parameter with the same printed name keeps
+its abstract layout. A displayed name cannot register a library type or
+change the meaning of an earlier declaration.
 
 ### Roles and evidence
 

@@ -950,8 +950,9 @@ fn resolve_contract_value_parameters(
         .chain(&file.algebraic_type_definitions)
         .cloned()
         .collect::<Vec<_>>();
-    let definitions = super::algebraic_types::checked_algebraic_declarations(&types)?;
     let env = ClickFunctionEnvironment::with_algebraic_types(&[], &types);
+    env.datatypes().map_err(ClickError::new)?;
+    let definitions = types.iter().map(|d| (d.name(), d)).collect();
     for parameter in parameters {
         let ClickType::Algebraic(application) = &parameter.click_type else {
             unreachable!()

@@ -320,7 +320,7 @@ fn a_step_through_an_untyped_pointer_parameter_is_refused_with_its_reason() {
     // lowering reports where it reaches it.
     let declared = Declared {
         binders: vec![],
-        c_parameters: vec![("p", ProgramType::Pointer)],
+        c_parameters: vec![("p", ProgramType::OpaquePointer)],
     };
     let step = SyntaxTerm::Subtract(Box::new(c_variable("p")), Box::new(literal("1")));
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) =

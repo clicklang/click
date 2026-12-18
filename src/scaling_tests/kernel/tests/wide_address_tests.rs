@@ -96,12 +96,15 @@ fn complete_byte_array_address_check_costs_no_work_per_unread_byte() {
     for width in [16, 256, 4096, 65536] {
         let state = normal(
             ExecutionState::new(),
-            program_declare("bytes", ProgramType::UInt8Array(width)),
+            program_declare(
+                "bytes",
+                ProgramType::Array(crate::kernel::ArrayCell::UInt8, width),
+            ),
         );
         let checked = crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(
                 crate::kernel::program_expression::variable("bytes"),
-                ProgramType::UInt8Array(width),
+                ProgramType::Array(crate::kernel::ArrayCell::UInt8, width),
             ),
         );
         let (address, work) =

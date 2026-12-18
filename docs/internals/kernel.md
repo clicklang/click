@@ -1180,9 +1180,13 @@ carry the extent, and store, free and history checks take the extent rather than
 byte count. Only the checks that take an extent can carry such an access:
 a stated separation, the owner of a whole object found by its base, a span
 in the separated-address index keyed by the size term (`SpanWidth`), or the
-layout lookups above. A rigid library instance such as `Vec<uint32>` is
-opaque like `T` but keeps its model's fixed width
-(`TypeParameterName::declare_library_instance`).
+layout lookups above. An opaque library instance such as `Vec<uint32>` carries a
+typed `TypeApplication` with a fixed model width. Its program carrier
+retains that application for raising (`TypeParameterName::primitive_instance`).
+Registering a spelling cannot turn a rigid parameter into a library instance.
+See [the kernel type language](../../design/kernel-types.md) for declaration
+formation, scope, substitution and the distinction between identity and
+field evidence.
 
 ### Index and offset arithmetic
 

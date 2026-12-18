@@ -2938,23 +2938,31 @@ impl LoweringContext<'_> {
                 .ok_or("C++ byte view of a symbolic record is outside the supported slice")?;
             // The array lvalue checks the whole footprint without selecting
             // a new subobject. Keep the source pointer's designation/bounds.
-            (pointer, ProgramType::UInt8Array(bytes))
+            (
+                pointer,
+                ProgramType::Array(crate::kernel::ArrayCell::UInt8, bytes),
+            )
         } else {
             (pointer, ProgramType::Int32)
         };
         let checked = crate::kernel::program_expression::checked_object_address(
             crate::kernel::program_expression::typed_load(pointer, element),
         );
-        Ok(if matches!(element, ProgramType::UInt8Array(_)) {
-            crate::kernel::program_expression::cast_with_pointee_qualifiers(
-                checked,
-                ProgramType::Int32Pointer,
-                false,
-                matches!(value_type, CppType::LvalueReference { pointee } if matches!(pointee.as_ref(), CppType::Record { is_const: true, .. })),
-            )
-        } else {
-            checked
-        })
+        Ok(
+            if matches!(
+                element,
+                ProgramType::Array(crate::kernel::ArrayCell::UInt8, _)
+            ) {
+                crate::kernel::program_expression::cast_with_pointee_qualifiers(
+                    checked,
+                    ProgramType::Int32Pointer,
+                    false,
+                    matches!(value_type, CppType::LvalueReference { pointee } if matches!(pointee.as_ref(), CppType::Record { is_const: true, .. })),
+                )
+            } else {
+                checked
+            },
+        )
     }
 
     fn record_layout(&self, name: &str) -> Result<AggregateLayout, String> {

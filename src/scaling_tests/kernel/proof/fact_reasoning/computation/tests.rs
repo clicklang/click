@@ -208,11 +208,12 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
         let _session = VerificationSession::enter();
         let mut scrutinee = KernelMatch::test_scrutinee(vec![field_type.clone(); size]);
         let outer = &mut scrutinee.algebraic_type;
-        outer.schemas =
-            std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.shared_variants()),
-                (field_type.clone(), colors.clone()),
-            ])));
+        *outer = AlgebraicSchemas::new(std::collections::BTreeMap::from([
+            (outer.value_type(), outer.shared_variants()),
+            (field_type.clone(), colors.clone()),
+        ]))
+        .resolve(&outer.value_type())
+        .unwrap();
         let color = outer.resolve_nested_type(&field_type).unwrap();
         let value = |node| {
             AlgebraicValue::Algebraic(AlgebraicTerm {
@@ -308,11 +309,12 @@ fn nested_constructor_selection_reuses_closed_payloads() {
             AlgebraicValueType::Program(ProgramType::Bool),
         ]);
         let outer = &mut scrutinee.algebraic_type;
-        outer.schemas =
-            std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
-                (outer.value_type(), outer.shared_variants()),
-                (field_type.clone(), variants.clone()),
-            ])));
+        *outer = AlgebraicSchemas::new(std::collections::BTreeMap::from([
+            (outer.value_type(), outer.shared_variants()),
+            (field_type.clone(), variants.clone()),
+        ]))
+        .resolve(&outer.value_type())
+        .unwrap();
         let chain = outer.resolve_nested_type(&field_type).unwrap();
         let constructor = |variant: &str, fields| AlgebraicTermNode::Constructor {
             variant: variant.into(),

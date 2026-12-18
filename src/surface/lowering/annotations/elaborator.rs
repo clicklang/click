@@ -1225,15 +1225,25 @@ impl Elaborator<'_> {
                         .global_array_element_type(name)
                         .map(ProgramType::byte_width)
                 }),
-            ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-                ProgramType::Int32Array(_) | ProgramType::Float32Array(_) => Some(4),
-                ProgramType::Int64Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float64Array(_) => Some(8),
-                ProgramType::Int128Array(_) | ProgramType::UInt128Array(_) => Some(16),
-                ProgramType::Int8Array(_) | ProgramType::UInt8Array(_) => Some(1),
-                value_type => value_type.pointee_type().map(ProgramType::byte_width),
-            },
+            ProgramExpression::TypedLoad { value_type, .. } => {
+                // Only these fixed-array loads have a Surface indexing rule.
+                use crate::kernel::ArrayCell;
+                match value_type {
+                    ProgramType::Array(
+                        cell @ (ArrayCell::Int8
+                        | ArrayCell::UInt8
+                        | ArrayCell::Int32
+                        | ArrayCell::Int64
+                        | ArrayCell::UInt64
+                        | ArrayCell::Int128
+                        | ArrayCell::UInt128
+                        | ArrayCell::Float32
+                        | ArrayCell::Float64),
+                        _,
+                    ) => Some(cell.program_type().byte_width()),
+                    ty => ty.pointee_type().map(ProgramType::byte_width),
+                }
+            }
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. } => {
                 return self.program_expression_array_element_width(pointer, typing);

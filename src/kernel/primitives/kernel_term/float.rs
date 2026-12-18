@@ -9,12 +9,6 @@ mod condition;
 mod conversion;
 mod read;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum KernelFloatType {
-    Float32,
-    Float64,
-}
-
 /// A float's typed producer and exact written identity.
 #[derive(Clone, Debug)]
 pub struct RetainedFloat<const WIDE: bool> {
@@ -80,12 +74,6 @@ impl<const WIDE: bool> Hash for RetainedFloat<WIDE> {
 }
 
 impl KernelFloatType {
-    pub fn program_type(self) -> ProgramType {
-        match self {
-            Self::Float32 => ProgramType::Float32,
-            Self::Float64 => ProgramType::Float64,
-        }
-    }
     fn carrier_bits(self, carrier: MachineIntegerType, bits: u128) -> Option<u64> {
         match (self, carrier) {
             (KernelFloatType::Float32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
