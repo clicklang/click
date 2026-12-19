@@ -1701,6 +1701,7 @@ struct TerminalStatementCase {
 
 struct Departure {
     id: usize,
+    cases: PersistentSequence<CaseAssumption>,
     tactics: PersistentSequence<DeferredPostExecutionTactic>,
 }
 

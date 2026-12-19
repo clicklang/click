@@ -700,7 +700,16 @@ impl<'a> Proof<'a> {
             .ok_or_else(|| self.step_error("outcome lost its execution"))?;
         let mut facts = self.facts().clone();
         let outcome = self.focused_outcome_state()?;
-        for case in &execution.presentation.case_assumptions {
+        // A private exit was checked under its own case hypotheses. A
+        // later split on the surviving frontier cannot constrain that exit.
+        let cases = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => execution
+                .departure(goal.path_index)
+                .and_then(|outcome| outcome.departure_tactics.as_ref())
+                .map(|departure| &departure.cases),
+            _ => None,
+        };
+        for case in cases.unwrap_or(&execution.presentation.case_assumptions) {
             if case.is_match_continuation() {
                 continue;
             }

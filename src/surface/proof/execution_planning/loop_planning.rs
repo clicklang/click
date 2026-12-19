@@ -1732,7 +1732,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     advance_preservation_region(
         root,
         &program,
-        crate::surface::proof::driver::branching::LiveArm::iteration(None, None),
+        &mut crate::surface::proof::driver::branching::LiveArm::iteration(None, None),
         expansion_capture.as_deref_mut(),
         proof_site_for_driver.as_ref(),
         owning_source_index,

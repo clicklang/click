@@ -30896,6 +30896,39 @@ fn a_call_departure_inside_a_c_branch_replays_before_the_shared_suffix() {
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// Opening a resource inside an arm must preserve its original goal.
+/// The scope can finish before or after the private path reaches return.
+#[test]
+fn finish_inside_a_scope_uses_the_enclosing_arm() {
+    let program = [("id.c", "int id(int *p, int x) { return x; }")];
+    for body in [
+        "with(r) { finish(); step(); }",
+        "with(r) { finish(); } step();",
+        "with(r) { have x == 0; finish(); step(); close(); }",
+    ] {
+        let source = format!(
+            r#"verifying "id.c";
+resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+int32 id(int32* p, int32 x) {{
+    owns r: slot(p);
+    ensures result == x;
+}} by {{
+    if x == 0 ensuring {{ fact x != 0; }} then {{ {body} }} else {{}}
+    with(r) {{ have x != 0; }}
+    step();
+    close();
+}}"#
+        );
+        verify_c_sources(&source, &program).unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
+        let selected =
+            crate::surface::claim_labels::claim(&source, &program, "ensures result == x;");
+        let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
+            .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
+        replay_expanded_claim(&source, &expanded, &program, &selected)
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
+}
+
 /// Consecutive mixed splits are siblings in checked output as well.
 #[test]
 fn sequential_surviving_cases_expand_at_their_written_depth() {

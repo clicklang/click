@@ -1263,9 +1263,9 @@ fn complete_case_join<'a>(
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Result<Proof<'a>, ClickError> {
     if let Some(first) = survivor {
-        if let Some((scope, outside)) = scope_exit {
+        if let Some(scopes) = scope_exit {
             let leaving = advanced.focus_execution_if_arm(record, !first)?;
-            advanced = restore_departing_arm(scope, outside, leaving)?;
+            advanced = restore_departing_arm(scopes, leaving)?;
         }
         return Ok(advanced
             .restore_execution_tactic_attribution(split)?
@@ -1610,7 +1610,7 @@ fn complete_iteration<'a>(
 pub(in crate::surface::proof) fn advance_preservation_region<'a>(
     proof: Proof<'a>,
     node: &InternalProofNode,
-    mut cursor: LiveArm<EnclosingArm<'_, 'a>, ()>,
+    cursor: &mut LiveArm<EnclosingArm<'_, 'a>, ()>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -1685,7 +1685,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         .refute()
                 } else {
                     advance_preservation_match_group(
-                        &cursor,
+                        cursor,
                         proof,
                         &plan,
                         arms,
@@ -1962,7 +1962,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 let finished = advance_preservation_region(
                                     guard.proof,
                                     &region,
-                                    LiveArm::iteration(None, None),
+                                    &mut LiveArm::iteration(None, None),
                                     expansion_capture.as_deref_mut(),
                                     proof_site,
                                     owning_source_index,
@@ -2087,7 +2087,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         advance_preservation_region(
                             focused,
                             body,
-                            cursor.child(()),
+                            &mut cursor.child(()),
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
@@ -2174,7 +2174,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         let result = advance_preservation_region(
                             entered,
                             body,
-                            cursor.child(()),
+                            &mut cursor.child(()),
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
@@ -2283,7 +2283,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         let checked = advance_preservation_region(
                             focused,
                             arm,
-                            cursor.child(()),
+                            &mut cursor.child(()),
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
@@ -2342,19 +2342,21 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
             } => {
                 proof = proof.with_execution_tactic_index(*index)?;
                 if let OpenTarget::Composite(resource) = resource {
-                    let scope = advance_preservation_region(
-                        proof.enter_maintenance_resource_scope(resource.clone())?,
-                        body,
-                        cursor.scope(),
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        claim_label,
-                        leaves,
-                        tree,
-                        unfinished,
-                        Some((*index, "with")),
-                    )?;
+                    let scope = cursor.in_scope(|cursor| {
+                        advance_preservation_region(
+                            proof.enter_maintenance_resource_scope(resource.clone())?,
+                            body,
+                            cursor,
+                            expansion_capture.as_deref_mut(),
+                            proof_site,
+                            owning_source_index,
+                            claim_label,
+                            leaves,
+                            tree,
+                            unfinished,
+                            Some((*index, "with")),
+                        )
+                    })?;
                     if scope.continuation.is_none() {
                         return Ok(scope);
                     }
@@ -2427,7 +2429,7 @@ fn advance_maintenance_branch<'a>(
             let checked = advance_preservation_region(
                 focused,
                 arm,
-                LiveArm::iteration(Some(EnclosingArm::bounded(&record, take_then)), Some(())),
+                &mut LiveArm::iteration(Some(EnclosingArm::bounded(&record, take_then)), Some(())),
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
@@ -2706,7 +2708,7 @@ fn advance_preservation_match_group<'a>(
         let mut result = advance_preservation_region(
             proof,
             &arms[case],
-            cursor.child(()),
+            &mut cursor.child(()),
             expansion_capture,
             proof_site,
             owning_source_index,
@@ -3397,11 +3399,11 @@ fn resume_execution_edge<'a>(
     name: &str,
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Result<Proof<'a>, ClickError> {
-    let advanced = if let Some((scope, outside)) = scope_exit {
+    let advanced = if let Some(scopes) = scope_exit {
         let leaving = advanced
             .focus_split_arm(record, !first)?
             .restore_branch_local_scope_from(owner);
-        restore_departing_arm(scope, outside, leaving)?
+        restore_departing_arm(scopes, leaving)?
     } else {
         advanced
     };
@@ -3423,7 +3425,13 @@ struct CaseJoin<'a> {
 }
 
 type LiveSplit<'n, 'a> = CheckedSplit<'n, Proof<'a>, CaseJoin<'a>>;
-type SuspendedCase<'a> = (LiveBody<'a>, Proof<'a>, CaseJoin<'a>, bool);
+enum PendingRegion<'a> {
+    Case(LiveBody<'a>, Proof<'a>, CaseJoin<'a>),
+    Scope(LiveBody<'a>, Proof<'a>),
+}
+
+type ExecutionFrame<'n, 'a> =
+    LiveFrame<EnclosingArm<'n, 'a>, FinishEvidence, &'a crate::surface::ClaimId, ProofScope<'a>>;
 
 /// `depth` is the nesting depth of the region this cursor is in. Descending
 /// into an arm, a `then`/`else` case, or a call outcome opens a region one
@@ -3583,19 +3591,21 @@ fn interpret_live_region<'a, 'n>(
         cursor: LiveArm::function(enclosing_arm, finish_evidence),
         skip_first,
         function,
+        depth,
+        scopes: inherited.cloned(),
     };
     let advance = |mut state: LiveBody<'a>,
                    region: &'n InternalProofNode,
-                   frame: &mut LiveFrame<
-        EnclosingArm<'n, 'a>,
-        FinishEvidence,
-        &'a crate::surface::ClaimId,
-    >| {
+                   frame: &mut ExecutionFrame<'n, 'a>| {
         let LiveFrame {
             cursor,
             skip_first,
             function,
+            depth,
+            scopes,
         } = frame;
+        let depth = *depth;
+        let inherited = scopes.as_ref();
         let nested = function.is_none();
         let restore = |checked: Proof<'a>, owner: &Proof<'a>| {
             if nested {
@@ -3625,7 +3635,7 @@ fn interpret_live_region<'a, 'n>(
                 } => ExecutionStep::Arm {
                     state: LiveBody::Plain(state),
                     body,
-                    join: (parent, owner.clone(), join, nested),
+                    join: PendingRegion::Case(parent, owner.clone(), join),
                     consumed_entry,
                 },
             }))
@@ -3797,26 +3807,15 @@ fn interpret_live_region<'a, 'n>(
                 let opened = proof.with_execution_tactic_index(*index)?;
                 let child = opened.begin_open(resource.clone(), *source_index)?;
                 state = state.replace(opened);
-                let checked = driven!(advance_open_region(
-                    child,
+                if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
+                    return decline_region_depth();
+                }
+                return Ok(Ok(ExecutionStep::Scope {
+                    state: LiveBody::Open(child.clone()),
                     body,
-                    inherited,
-                    enclosing_arm,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    depth,
-                ));
-                let next = match (state, checked) {
-                    (parent, LiveBody::Plain(restored)) => parent.replace(restored),
-                    (LiveBody::Open(parent), LiveBody::Open(nested)) => {
-                        LiveBody::Open(parent.driver().complete_nested_scope(nested)?)
-                    }
-                    (LiveBody::Plain(_), LiveBody::Open(scope)) => {
-                        LiveBody::Plain(restore(scope.driver().complete_scope()?, &owner)?)
-                    }
-                };
-                return Ok(Ok(ExecutionStep::Applied(next)));
+                    boundary: child,
+                    join: PendingRegion::Scope(state, owner),
+                }));
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -4072,7 +4071,30 @@ fn interpret_live_region<'a, 'n>(
         FinishEvidence::Written,
         LiveBody::refuted,
         advance,
-        |child, (parent, owner, join, nested): SuspendedCase<'a>| {
+        |child, pending, outer| {
+            let nested = outer.function.is_none();
+            let inherited = outer.scopes.as_ref();
+            let (parent, owner, join) = match pending {
+                PendingRegion::Case(parent, owner, join) => (parent, owner, join),
+                PendingRegion::Scope(parent, owner) => {
+                    let LiveBody::Open(scope) = child else {
+                        return Err(owner.step_error("lost the body of a resource scope"));
+                    };
+                    return Ok(match parent {
+                        LiveBody::Open(parent) => {
+                            LiveBody::Open(parent.driver().complete_nested_scope(scope)?)
+                        }
+                        LiveBody::Plain(_) => {
+                            let closed = scope.driver().complete_scope()?;
+                            LiveBody::Plain(if nested {
+                                closed.restore_execution_tactic_attribution(&owner)?
+                            } else {
+                                closed
+                            })
+                        }
+                    });
+                }
+            };
             let proof = child.complete()?;
             let scoped = join.scoped
                 || matches!(
@@ -4124,15 +4146,13 @@ fn reduce_checked_cases<'a>(
     Ok(left)
 }
 
-type Restorations<'s, 'a> = RestorationStack<'s, ProofScope<'a>>;
-type ScopeExit<'s, 'a> = (&'s ProofScope<'a>, &'s Restorations<'s, 'a>);
+type ScopeExit<'s, 'a> = &'s RestorationStack<ProofScope<'a>>;
 
 fn restore_departing_arm<'a>(
-    scope: &ProofScope<'a>,
-    outside: &Restorations<'_, 'a>,
+    scopes: ScopeExit<'_, 'a>,
     arm: Proof<'a>,
 ) -> Result<Proof<'a>, ClickError> {
-    outside.depart(scope, arm, |proof, boundary| {
+    scopes.depart(arm, |proof, boundary| {
         boundary.restore_open_split_arm(proof)
     })
 }
@@ -4263,9 +4283,9 @@ fn interpret_execution_partition<'a>(
     };
     let continuing = join_live_cases(owner, live, tactic, &condition, ensuring)?;
     let mut finished = finished;
-    if let Some((scope, outside)) = scope_exit {
+    if let Some(scopes) = scope_exit {
         for arm in &mut finished {
-            arm.proof = restore_departing_arm(scope, outside, arm.proof.clone())?;
+            arm.proof = restore_departing_arm(scopes, arm.proof.clone())?;
         }
     }
     Ok(Ok(CheckedPartition {
@@ -5084,9 +5104,8 @@ fn advance_open_region<'a>(
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return decline_region_depth();
     }
-    let boundary = scope.clone();
-    let outside = RestorationStack::from_boundary(inherited);
-    let inherited = Some((&boundary, &outside));
+    let boundary = RestorationStack::enter(inherited, scope.clone());
+    let inherited = Some(&boundary);
     interpret_live_region(
         LiveBody::Open(scope),
         body,

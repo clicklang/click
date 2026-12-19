@@ -1770,6 +1770,7 @@ impl<'a> Proof<'a> {
             outcome.departure_tactics.get_or_insert_with(|| {
                 Arc::new(Departure {
                     id,
+                    cases: terminal.presentation.case_assumptions.clone(),
                     tactics: terminal.presentation.post_execution_tactics.clone(),
                 })
             });

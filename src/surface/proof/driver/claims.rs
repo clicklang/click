@@ -7401,7 +7401,12 @@ pub(super) fn finish_ordered_proof<'a>(
         }
         // This is surface routing, never additional proof authority. If
         // either outcome cannot decide the guard, retain the existing refusal.
+        // Distinct owners already select different lexical arms. A generated
+        // selector is needed only to distinguish outcomes of the same owner.
         let distinct_terminal_suffixes = !routed_by_arm
+            && surface_post_path_indices.windows(2).all(|pair| {
+                proof_execution.departure_id(pair[0]) == proof_execution.departure_id(pair[1])
+            })
             && (surface_post_tactics_by_path
                 .windows(2)
                 .any(|pair| pair[0] != pair[1])

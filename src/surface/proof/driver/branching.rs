@@ -2,36 +2,29 @@
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
 use crate::surface::proof::{
-    DeferredPostExecutionTactic, IndexedTactic, InternalProofNode, PostExecutionTactic, Proof,
-    ProofTactic,
+    DeferredPostExecutionTactic, IndexedTactic, InternalProofNode, PersistentSequence,
+    PostExecutionTactic, Proof, ProofTactic,
 };
 use std::ops::ControlFlow;
 
 /// Only departing paths need to walk all enclosing scopes. A survivor
 /// crosses each boundary when the interpreter reaches its lexical end.
-pub(in crate::surface::proof) struct RestorationStack<'s, B>(Option<(&'s B, &'s Self)>);
+#[derive(Clone)]
+pub(in crate::surface::proof) struct RestorationStack<B>(PersistentSequence<B>);
 
-impl<'s, B> RestorationStack<'s, B> {
-    pub(in crate::surface::proof) fn from_boundary(parent: Option<(&'s B, &'s Self)>) -> Self {
-        Self(parent)
+impl<B: Clone> RestorationStack<B> {
+    pub(in crate::surface::proof) fn enter(parent: Option<&Self>, boundary: B) -> Self {
+        let mut scopes = parent.map(|parent| parent.0.clone()).unwrap_or_default();
+        scopes.push(boundary);
+        Self(scopes)
     }
 
-    #[cfg(test)]
-    fn push(&'s self, boundary: &'s B) -> Self {
-        Self(Some((boundary, self)))
-    }
     pub(in crate::surface::proof) fn depart<S, X>(
-        &'s self,
-        boundary: &'s B,
-        mut state: S,
-        mut restore: impl FnMut(S, &B) -> Result<S, X>,
+        &self,
+        state: S,
+        restore: impl FnMut(S, &B) -> Result<S, X>,
     ) -> Result<S, X> {
-        let mut current = Some((boundary, self));
-        while let Some((scope, outer)) = current {
-            state = restore(state, scope)?;
-            current = outer.0;
-        }
-        Ok(state)
+        self.0.iter().rev().try_fold(state, restore)
     }
 }
 
@@ -161,11 +154,35 @@ impl<O: Copy, E> LiveArm<O, E> {
         Self::new(self.goal, self.owner, Some(evidence))
     }
 
-    pub(in crate::surface::proof) fn scope(&self) -> Self {
+    /// A resource boundary has no goal of its own. The same permission
+    /// to finish is in force on either side, and can be consumed only once.
+    fn scope(&self) -> Self
+    where
+        E: Copy,
+    {
         Self {
             restore: true,
-            ..Self::new(self.goal, self.owner, None)
+            goal: self.goal,
+            owner: self.owner,
+            evidence: self.evidence,
+            flow: self.flow,
         }
+    }
+
+    fn resume_scope(&mut self, scope: Self) {
+        self.owner = scope.owner;
+        self.evidence = scope.evidence;
+        self.flow = scope.flow;
+    }
+
+    pub(in crate::surface::proof) fn in_scope<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T
+    where
+        E: Copy,
+    {
+        let mut scope = self.scope();
+        let result = run(&mut scope);
+        self.resume_scope(scope);
+        result
     }
 
     /// At sequence end, a lexical scope must restore before control can
@@ -1160,12 +1177,19 @@ pub(in crate::surface::proof) enum CheckedSplit<'n, S, J> {
 
 /// The context interprets one operation. A child receives its own cursor.
 /// The interpreter alone keeps (and eventually advances) the parent's cursor.
-pub(in crate::surface::proof) enum ExecutionStep<'n, S, J> {
+pub(in crate::surface::proof) enum ExecutionStep<'n, S, J, B> {
     Applied(S),
     Stopped(S),
     /// Expanded entry steps already selected an edge. Its remaining body
     /// belongs to the same sequence and has no independent end operation.
     Selected(S, &'n InternalProofNode),
+    /// The child borrows its enclosing arm's goal until restoration.
+    Scope {
+        state: S,
+        body: &'n InternalProofNode,
+        boundary: B,
+        join: J,
+    },
     /// A preceding arm left. Check the remaining arm iteratively and then
     /// complete the local join before taking another sibling.
     Arm {
@@ -1176,29 +1200,40 @@ pub(in crate::surface::proof) enum ExecutionStep<'n, S, J> {
     },
 }
 
-/// An active arm holds its own goal, skip position for a certified entry,
-/// and, at the function level, the outcome collector.
-pub(in crate::surface::proof) struct LiveFrame<O, T, F> {
+/// A sequence owns its goal, position after any certified entry step,
+/// and the lexical scopes to restore on a private exit.
+pub(in crate::surface::proof) struct LiveFrame<O, T, F, B> {
     pub(in crate::surface::proof) cursor: LiveArm<O, T>,
     pub(in crate::surface::proof) skip_first: bool,
     pub(in crate::surface::proof) function: Option<F>,
+    pub(in crate::surface::proof) depth: usize,
+    pub(in crate::surface::proof) scopes: Option<RestorationStack<B>>,
 }
 
 /// End operations return to exactly the stored parent. A finishing arm can
 /// itself have children. The number of *following* siblings is irrelevant
 /// to that transfer, and a chain of final arms consumes no Rust call stack.
-pub(in crate::surface::proof) fn interpret_execution_sequence<'n, S, O: Copy, T: Copy, F, J, D>(
+pub(in crate::surface::proof) fn interpret_execution_sequence<
+    'n,
+    S,
+    O: Copy,
+    T: Copy,
+    F,
+    J,
+    B: Clone,
+    D,
+>(
     state: S,
-    frame: LiveFrame<O, T, F>,
+    frame: LiveFrame<O, T, F, B>,
     region: &'n InternalProofNode,
     arm_evidence: T,
     refuted: impl Fn(&S) -> bool,
     mut advance: impl FnMut(
         S,
         &'n InternalProofNode,
-        &mut LiveFrame<O, T, F>,
-    ) -> Result<Result<ExecutionStep<'n, S, J>, D>, ClickError>,
-    mut complete: impl FnMut(S, J) -> Result<S, ClickError>,
+        &mut LiveFrame<O, T, F, B>,
+    ) -> Result<Result<ExecutionStep<'n, S, J, B>, D>, ClickError>,
+    mut complete: impl FnMut(S, J, &LiveFrame<O, T, F, B>) -> Result<S, ClickError>,
 ) -> Result<Result<S, D>, ClickError> {
     let result = try_interpret_sequence(
         (region_nodes(region), frame, Vec::new()),
@@ -1224,6 +1259,24 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<'n, S, O: Copy, T:
                     nodes = region_nodes(body);
                     state
                 }
+                ExecutionStep::Scope {
+                    state,
+                    body,
+                    boundary,
+                    join,
+                } => {
+                    let child = LiveFrame {
+                        cursor: frame.cursor.scope(),
+                        skip_first: false,
+                        function: None,
+                        depth: frame.depth + 1,
+                        scopes: Some(RestorationStack::enter(frame.scopes.as_ref(), boundary)),
+                    };
+                    pending.push((nodes, Some((frame, join))));
+                    nodes = region_nodes(body);
+                    frame = child;
+                    state
+                }
                 ExecutionStep::Arm {
                     state,
                     body,
@@ -1234,6 +1287,8 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<'n, S, O: Copy, T:
                         cursor: frame.cursor.child(arm_evidence),
                         skip_first: consumed_entry,
                         function: None,
+                        depth: frame.depth,
+                        scopes: frame.scopes.clone(),
                     };
                     pending.push((nodes, Some((frame, join))));
                     nodes = region_nodes(body);
@@ -1251,8 +1306,11 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<'n, S, O: Copy, T:
                     });
                 };
                 nodes = siblings;
-                if let Some((outer, join)) = parent {
-                    state = complete(state, join).map_err(Err)?;
+                if let Some((mut outer, join)) = parent {
+                    if frame.cursor.restore {
+                        outer.cursor.resume_scope(frame.cursor);
+                    }
+                    state = complete(state, join, &outer).map_err(Err)?;
                     frame = outer;
                     stopped = false;
                 }
@@ -1564,7 +1622,12 @@ mod tests {
                 .end((), true, |_, _| unreachable!())
                 .is_continue()
         );
-        assert_eq!(left.finish(), Some((Some(7), ())));
+        left.in_scope(|outer| {
+            outer.in_scope(|inner| {
+                assert_eq!(inner.finish(), Some((Some(7), ())));
+                assert!(inner.end((), true, |_, _| unreachable!()).is_continue());
+            })
+        });
         assert_eq!(
             left.end((), false, |_, owner| owner),
             ControlFlow::Break(None)
@@ -1749,18 +1812,18 @@ mod tests {
 
     #[test]
     fn private_departures_restore_inner_scopes_first() {
-        let outer = RestorationStack::from_boundary(None);
-        let middle = outer.push(&5);
-        let inner = middle.push(&3);
+        let outer = RestorationStack::enter(None, 5);
+        let middle = RestorationStack::enter(Some(&outer), 3);
+        let inner = RestorationStack::enter(Some(&middle), 1);
         let mut seen = Vec::new();
-        let result = inner.depart(&1, (), |(), scope| {
+        let result = inner.depart((), |(), scope| {
             seen.push(*scope);
             if *scope == 3 { Err(()) } else { Ok(()) }
         });
         assert_eq!(result, Err(()));
         assert_eq!(seen, [1, 3]);
         assert_eq!(
-            inner.depart(&1, vec![], |mut steps, scope| {
+            inner.depart(vec![], |mut steps, scope| {
                 steps.push(*scope);
                 Ok::<_, ()>(steps)
             }),
