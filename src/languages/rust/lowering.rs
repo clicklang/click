@@ -681,6 +681,20 @@ fn vec_type(element: &Type) -> Result<crate::kernel::TypeParameterName, String> 
         ),
     ))
 }
+/// Closure captures precede the parameters visible to the caller.
+fn matches_signature(
+    function: &Function,
+    captures: usize,
+    parameters: &[Type],
+    result: &Type,
+) -> bool {
+    &function.return_type == result
+        && function
+            .parameters
+            .get(captures..)
+            .is_some_and(|inputs| inputs.iter().map(|p| &p.value_type).eq(parameters))
+}
+
 /// A function-pointer type's signature, as a sidecar's `fn(i32) -> i32`
 /// parameter type spells it.
 fn fn_pointer_signature(t: &Type) -> Result<CallbackInterface, String> {
@@ -1194,20 +1208,15 @@ fn lower_function(
                 .filter_map(|(ordinal, local)| {
                     let id = if local.name == mir.return_place {
                         let id = LocalBindingId::return_place(owner.clone());
-                        if let Ok(Some(slice)) = slice_program_type(&local.value_type) {
-                            id.initialize_program_type(slice);
-                        } else if let Ok(value_type) = scalar_type(&local.value_type) {
-                            id.initialize_program_type(value_type.to_kernel_type());
+                        if let Ok(ty) = value_program_type(&local.value_type) {
+                            id.initialize_program_type(ty);
                         }
                         id
                     } else if let Some(&ordinal) = mir.compound_literals.get(&local.name) {
                         let id = LocalBindingId::compound_literal(owner.clone(), ordinal);
                         match &local.value_type {
                             Type::Array { element, length } => {
-                                let length = u32::try_from(*length).ok()?;
-                                let array_type = arrays::binding_type(element, length)?;
-                                id.initialize_program_type(array_type);
-                                id.initialize_array_shape(&[length]);
+                                arrays::initialize_binding(&id, element, *length)?;
                             }
                             Type::Record { name } => id.initialize_struct_name(name),
                             _ => return None,
@@ -1244,19 +1253,12 @@ fn lower_function(
                     if id.program_type().is_none() && id.struct_name().is_none() {
                         match &local.value_type {
                             Type::Array { element, length } => {
-                                if let Ok(length) = u32::try_from(*length)
-                                    && let Some(array_type) = arrays::binding_type(element, length)
-                                {
-                                    id.initialize_program_type(array_type);
-                                    id.initialize_array_shape(&[length]);
-                                }
+                                let _ = arrays::initialize_binding(&id, element, *length);
                             }
                             Type::Record { name } => id.initialize_struct_name(name),
                             other => {
-                                if let Ok(Some(slice)) = slice_program_type(other) {
-                                    id.initialize_program_type(slice);
-                                } else if let Ok(value_type) = scalar_type(other) {
-                                    id.initialize_program_type(value_type.to_kernel_type());
+                                if let Ok(ty) = value_program_type(other) {
+                                    id.initialize_program_type(ty);
                                 }
                             }
                         }
@@ -1923,30 +1925,23 @@ impl Context<'_> {
             .ok_or("missing Rust call definition")?
             .parameters
             .iter()
-            .map(|p| p.value_type.clone())
-            .collect::<Vec<_>>();
+            .map(|p| &p.value_type);
         self.typed_arguments(types, args)
     }
 
     /// Arguments checked against the parameter types they are passed for.
-    fn typed_arguments(
+    fn typed_arguments<'a>(
         &mut self,
-        types: Vec<Type>,
+        types: impl ExactSizeIterator<Item = &'a Type>,
         args: &[E],
     ) -> Result<(ProgramStatement, Vec<ProgramExpression>), String> {
         if types.len() != args.len() {
             return Err("Rust call argument count disagrees with callee".into());
         }
-        // Each argument's own work, and the values it passes, or the scalar
-        // value it still has to pass once every argument's work is known.
-        let mut pieces: Vec<(
-            ProgramStatement,
-            Vec<ProgramExpression>,
-            Option<(ProgramExpression, Type)>,
-        )> = Vec::new();
+        // Each argument contributes one value. Scalars still need a capture
+        // decision once the work of all later arguments is known.
+        let mut pieces = Vec::with_capacity(args.len());
         for (argument, value_type) in args.iter().zip(types) {
-            let mut checks = program_skip();
-            let mut values = Vec::new();
             if matches!(value_type, Type::Record { .. }) {
                 let value = match argument {
                     E::Local { name } if self.owned_locals.contains(name) => {
@@ -1955,111 +1950,98 @@ impl Context<'_> {
                     E::CallResult { keeps: false, .. } => self.expr(argument)?,
                     _ => return Err("owned call operand has no supported value".into()),
                 };
-                values.push(value);
-                pieces.push((checks, values, None));
+                pieces.push((program_skip(), value, None));
                 continue;
             }
-            // A slice argument is one wide value, built from the data
-            // pointer and count the argument reads, each captured where its
-            // own work ends (`design/rust-slice-values.md`, step 3b).
             if let E::CallResult { .. } = argument
-                && slice_program_type(&value_type)?.is_some()
+                && slice_program_type(value_type)?.is_some()
             {
-                let (checks, value) = self.slice_operand(argument, &value_type)?;
-                pieces.push((checks, vec![value], None));
+                let (checks, value) = self.slice_operand(argument, value_type)?;
+                pieces.push((checks, value, None));
                 continue;
             }
-            if let Type::ByteSlice { .. } | Type::StrSlice = value_type {
-                let mutable = value_type == (Type::ByteSlice { mutable: true });
-                let (pointer, length) = self.slice_parts(argument)?;
-                let (capture_pointer, pointer) = self.capture_operand(
-                    pointer,
-                    &Type::Reference {
-                        mutable,
-                        pointee: Box::new(Type::U8),
-                    },
-                )?;
-                let (capture_length, length) = self.capture_operand(length, &Type::Usize)?;
-                checks = program_seq(checks, program_seq(capture_pointer, capture_length));
-                let slice = ProgramExpression::SliceFromRawParts {
-                    data: Box::new(pointer),
-                    count: Box::new(length),
-                };
-                // A string slice is its bytes at the type `str`.
-                values.push(if value_type == Type::StrSlice {
-                    crate::kernel::program_expression::cast(
-                        slice,
-                        ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+            // Capture the data pointer before the length, then pass one wide value.
+            let (pointer, length, mutable, element) = match value_type {
+                Type::ByteSlice { .. } | Type::StrSlice => {
+                    let (pointer, length) = self.slice_parts(argument)?;
+                    (
+                        pointer,
+                        length,
+                        matches!(value_type, Type::ByteSlice { mutable: true }),
+                        Box::new(Type::U8),
                     )
-                } else {
-                    slice
-                });
-                pieces.push((checks, values, None));
-                continue;
-            }
-            if let Type::ScalarSlice { element, mutable } = &value_type {
-                let (pointer, length, actual) = self.indexed_parts(argument)?;
-                if actual != scalar_type(element)?.to_kernel_type() {
-                    return Err("Rust scalar slice call element mismatch".into());
                 }
-                let (capture_pointer, pointer) = self.capture_operand(
-                    pointer,
-                    &Type::Reference {
-                        mutable: *mutable,
-                        pointee: element.clone(),
-                    },
-                )?;
-                let (capture_length, length) = self.capture_operand(length, &Type::Usize)?;
-                checks = program_seq(checks, program_seq(capture_pointer, capture_length));
-                values.push(ProgramExpression::SliceFromRawParts {
-                    data: Box::new(pointer),
-                    count: Box::new(length),
-                });
-                pieces.push((checks, values, None));
-                continue;
+                Type::ScalarSlice { element, mutable } => {
+                    let (pointer, length, actual) = self.indexed_parts(argument)?;
+                    if actual != scalar_type(element)?.to_kernel_type() {
+                        return Err("Rust scalar slice call element mismatch".into());
+                    }
+                    (pointer, length, *mutable, element.clone())
+                }
+                _ => {
+                    let (prefix, value) = self.prepared_expr(argument)?;
+                    pieces.push((prefix, value, Some(value_type)));
+                    continue;
+                }
+            };
+            let (capture_pointer, pointer) = self.capture_operand(
+                pointer,
+                &Type::Reference {
+                    mutable,
+                    pointee: element,
+                },
+            )?;
+            let (capture_length, length) = self.capture_operand(length, &Type::Usize)?;
+            let checks = program_seq(program_skip(), program_seq(capture_pointer, capture_length));
+            let mut slice = ProgramExpression::SliceFromRawParts {
+                data: Box::new(pointer),
+                count: Box::new(length),
+            };
+            if *value_type == Type::StrSlice {
+                slice = crate::kernel::program_expression::cast(
+                    slice,
+                    ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+                );
             }
-            let (prefix, value) = self.prepared_expr(argument)?;
-            pieces.push((prefix, values, Some((value, value_type))));
+            pieces.push((checks, slice, None));
         }
         // The call reads its arguments after all of their work, so a local or
         // a literal is passed as itself only when no later work could change
         // it; any other value is captured where its own work ends.
-        let mut stable_after = vec![true; pieces.len() + 1];
-        for index in (0..pieces.len()).rev() {
-            stable_after[index] = stable_after[index + 1] && no_effect(&pieces[index].0);
-        }
+        let last_effect = pieces.iter().rposition(|(prefix, _, _)| !no_effect(prefix));
         let mut checks = program_skip();
-        let mut values = Vec::new();
-        for (index, (prefix, passed, scalar)) in pieces.into_iter().enumerate() {
-            let stable = stable_after[index];
+        let mut values = Vec::with_capacity(pieces.len());
+        for (index, (prefix, value, pending)) in pieces.into_iter().enumerate() {
             checks = program_seq(checks, prefix);
-            values.extend(passed);
-            if let Some((value, value_type)) = scalar {
-                let reference = matches!(value_type, Type::Reference { .. });
-                let (capture, value) =
-                    if !reference && matches!(value, ProgramExpression::StepResult { .. }) {
-                        (program_skip(), value)
-                    } else if stable && !reference && direct_operand(&value) {
-                        let interface_type = scalar_type(&value_type)?.to_kernel_type();
-                        (
-                            program_skip(),
-                            crate::kernel::program_expression::cast(value, interface_type),
-                        )
-                    } else if stable && reference && borrowed_local(&value) {
-                        // A borrow of a local, or a reference a local holds, is
-                        // read once, by the call, so its view is formed there.
-                        let interface_type = scalar_type(&value_type)?.to_kernel_type();
-                        let constant = matches!(value_type, Type::Reference { mutable: false, .. });
-                        (
-                            program_skip(),
-                            reference_view(value, interface_type, false, constant),
-                        )
-                    } else {
-                        self.capture_operand(value, &value_type)?
-                    };
-                checks = program_seq(checks, capture);
+            let Some(value_type) = pending else {
                 values.push(value);
-            }
+                continue;
+            };
+            let stable = last_effect.is_none_or(|last| index > last);
+            let reference = matches!(value_type, Type::Reference { .. });
+            let (capture, value) =
+                if !reference && matches!(value, ProgramExpression::StepResult { .. }) {
+                    (program_skip(), value)
+                } else if stable && !reference && direct_operand(&value) {
+                    let interface_type = scalar_type(value_type)?.to_kernel_type();
+                    (
+                        program_skip(),
+                        crate::kernel::program_expression::cast(value, interface_type),
+                    )
+                } else if stable && reference && borrowed_local(&value) {
+                    // A borrow of a local, or a reference a local holds, is
+                    // read once, by the call, so its view is formed there.
+                    let interface_type = scalar_type(value_type)?.to_kernel_type();
+                    let constant = matches!(value_type, Type::Reference { mutable: false, .. });
+                    (
+                        program_skip(),
+                        reference_view(value, interface_type, false, constant),
+                    )
+                } else {
+                    self.capture_operand(value, value_type)?
+                };
+            checks = program_seq(checks, capture);
+            values.push(value);
         }
         Ok((checks, values))
     }
@@ -2132,12 +2114,7 @@ impl Context<'_> {
             return Err("Rust closure instance requires a callable type".into());
         };
         if closure.captures != captures.len()
-            || closure.return_type != **result
-            || closure.parameters.len() != closure.captures + parameters.len()
-            || closure.parameters[closure.captures..]
-                .iter()
-                .zip(parameters)
-                .any(|(parameter, expected)| parameter.value_type != *expected)
+            || !matches_signature(closure, captures.len(), parameters, result)
         {
             return Err(format!(
                 "Rust closure instance of `{function}` does not have the closure's type"
@@ -2907,14 +2884,7 @@ impl Context<'_> {
                 let Type::FnPointer { parameters, result } = value_type else {
                     return Err("Rust function address requires a function-pointer type".into());
                 };
-                if target.return_type != **result
-                    || target.parameters.len() != parameters.len()
-                    || target
-                        .parameters
-                        .iter()
-                        .zip(parameters)
-                        .any(|(parameter, expected)| parameter.value_type != *expected)
-                {
+                if !matches_signature(target, 0, parameters, result) {
                     return Err(format!(
                         "Rust function address `{function}` does not have its function's type"
                     ));

@@ -378,29 +378,16 @@ pub(super) fn lower(
             }
             Type::Array { element, length } => {
                 let element = scalar_type(element)?.to_kernel_type();
-                if !matches!(
-                    element,
-                    ProgramType::Int32 | ProgramType::UInt8 | ProgramType::UInt32
-                ) || *length > i32::MAX as u64 / u64::from(element.byte_width())
-                {
-                    return Err(
-                        "compact arrays require i32/u8/u32 elements and signed-word storage".into(),
-                    );
-                }
+                let layout = arrays::compact_layout(element, *length).map_err(
+                    |_| "compact arrays require i32/u8/u32 elements and signed-word storage",
+                )?;
                 cx.local_arrays.insert(local.name.clone());
                 cx.arrays
                     .insert(local.name.clone(), (*length, element, false));
                 if storage_starts.contains(&local.name) {
                     program_skip()
                 } else {
-                    program_begin_aggregate_construction(
-                        cx.binding(&local.name)?,
-                        AggregateLayout::new(
-                            *length as u32 * element.byte_width(),
-                            element.byte_width(),
-                            vec![],
-                        ),
-                    )
+                    program_begin_aggregate_construction(cx.binding(&local.name)?, layout)
                 }
             }
             Type::Reference { mutable, .. } => program_declare_with_all_qualifiers(
@@ -612,7 +599,8 @@ pub(super) fn lower(
                         name: binding.conversion.record.clone(),
                     }),
                 };
-                let (prefix, arguments) = cx.typed_arguments(vec![object], arguments)?;
+                let (prefix, arguments) =
+                    cx.typed_arguments(std::iter::once(&object), arguments)?;
                 // Keep the same region boundaries as other direct MIR calls.
                 let prefix = program_seq(prefix, program_skip());
                 binding_call = Some((block, region_count(&prefix)));
@@ -650,7 +638,7 @@ pub(super) fn lower(
                     .source_name()
                     .ok_or("unsupported Rust construct: unnamed function pointer call")?;
                 let (prefix, arguments_values) =
-                    cx.typed_arguments(parameters.clone(), arguments)?;
+                    cx.typed_arguments(parameters.iter(), arguments)?;
                 let call = if **result == Type::Unit {
                     program_call(function, arguments_values)
                 } else if let Some(step) = result_step {
@@ -1090,13 +1078,13 @@ pub(super) fn lower(
                     check(source, record)?;
                     check(target, record)?;
                     let mut copy = program_skip();
-                    let record_fields = cx
+                    let record_fields = &cx
                         .records
                         .get(record.as_str())
+                        .copied()
                         .ok_or("missing moved record")?
-                        .fields
-                        .clone();
-                    for field in &record_fields {
+                        .fields;
+                    for field in record_fields {
                         // The layout's offset: a symbolic layout's is a term.
                         let offset = cx.field_offset(record, &field.name)?;
                         let source_address =
@@ -1110,14 +1098,12 @@ pub(super) fn lower(
                                 offset,
                             );
                         let write = if let Type::Array { element, length } = &field.value_type {
+                            let element = scalar_type(element)?.to_kernel_type();
                             program_write_scalar_array_region(
                                 target_address,
                                 source_address,
-                                scalar_type(element)?.to_kernel_type(),
-                                arrays::array_length(
-                                    scalar_type(element)?.to_kernel_type(),
-                                    *length,
-                                )?,
+                                element,
+                                arrays::array_length(element, *length)?,
                                 true,
                             )
                         } else {
@@ -1169,11 +1155,7 @@ pub(super) fn lower(
                     // Re-entry retires the old object and checks live borrows.
                     program_begin_aggregate_construction(
                         cx.binding(local)?,
-                        AggregateLayout::new(
-                            arrays::array_length(element, length)? * element.byte_width(),
-                            element.byte_width(),
-                            vec![],
-                        ),
+                        arrays::compact_layout(element, length)?,
                     )
                 }
                 S::BeginStorage { local } => {
@@ -1227,17 +1209,17 @@ fn write_fields(
     record: &str,
     fields: &[E],
 ) -> Result<ProgramStatement, String> {
-    let record_fields = cx
+    let record_fields = &cx
         .records
         .get(record)
+        .copied()
         .ok_or("unknown constructor record")?
-        .fields
-        .clone();
+        .fields;
     if fields.len() != record_fields.len() {
         return Err("partial record initialization".into());
     }
     let mut initialize = program_skip();
-    for (value, field) in fields.iter().zip(&record_fields) {
+    for (value, field) in fields.iter().zip(record_fields) {
         let address = crate::kernel::program_expression::pointer_offset_bytes(
             base.clone(),
             cx.field_offset(record, &field.name)?,
