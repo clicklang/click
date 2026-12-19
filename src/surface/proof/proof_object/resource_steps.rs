@@ -2547,7 +2547,7 @@ impl<'a> Proof<'a> {
             child: ResourceSubject::Emp,
         };
         let Proposition::ResourceContains { parent, .. } =
-            self.lower_surface_proposition_direct(&descriptor, "observation operand")?
+            self.lower_surface_proposition(&descriptor, "observation operand")?
         else {
             return Err(self.step_error("observation operand has unresolved span requirements"));
         };

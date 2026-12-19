@@ -1032,7 +1032,7 @@ pub(super) fn scoped_loop_exit_facts(
         };
         let lower = |scope: &Proof<'_>, claim| {
             without_open_obligation_probe(|| {
-                scope.lower_surface_proposition_direct(claim, "written loop exit fact")
+                scope.lower_surface_proposition(claim, "written loop exit fact")
             })
         };
         for claim in claims {
@@ -1065,7 +1065,7 @@ pub(super) fn scoped_loop_exit_facts(
                 return false;
             };
             let lowered = without_open_obligation_probe(|| {
-                outer.lower_surface_proposition_direct(&spelling, "loop exit fact")
+                outer.lower_surface_proposition(&spelling, "loop exit fact")
             });
             lowered.is_ok_and(|lowered| raise_lower_audit::denotes_same_fact(proposition, &lowered))
         })

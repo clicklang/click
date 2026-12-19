@@ -2815,7 +2815,7 @@ impl<'a> Proof<'a> {
             |rewritten: &mut crate::kernel::proof::equality_rewrite::CheckedEqualityRewrite,
              candidate: SyntaxProposition| {
                 let lowered = self
-                    .lower_surface_proposition_direct(&candidate, "rewritten Surface goal")
+                    .lower_surface_proposition(&candidate, "rewritten Surface goal")
                     .ok()?;
                 let accepted = if induction {
                     rewritten.try_present_induction_case_as(&lowered)

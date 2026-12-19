@@ -1164,8 +1164,7 @@ impl<'a> Proof<'a> {
             // earlier state. This goal belongs to the current fixed-state
             // frontier; validate its actual source meaning before refusing
             // the stale recorded spelling. The exact judgment check remains.
-            lowered =
-                self.lower_surface_proposition_direct(&proposition, "retained application")?;
+            lowered = self.lower_surface_proposition(&proposition, "retained application")?;
         }
         if !crate::kernel::proof::propositions_are_alpha_equal(&lowered, &kernel) {
             return Err(

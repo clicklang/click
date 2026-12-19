@@ -317,7 +317,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         check_verification_deadline()?;
         let source_fact =
-            search_input.lower_surface_proposition_direct(source, "known transport source")?;
+            search_input.lower_surface_proposition(source, "known transport source")?;
         if search_input.facts().pure_known_available(&source_fact)
             && let Some(proof) = attempt::candidate_outcome(
                 search_input

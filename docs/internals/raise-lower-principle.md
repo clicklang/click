@@ -797,6 +797,14 @@ c` then no longer gives `f(a) == f(c)` by rewriting, and the fact holding
 it has no Surface form. Equalities belong to the equality graph, which every
 check consults; they are not folded into terms.
 
+Nor does lowering reuse a recorded lowering of the same text because that
+lowering's term is an available fact. After `len -= 16`, a written
+`len <= 22208` means the current `len`, even though an entry fact recorded
+under the same text is still held
+(`completed_goal_retention_validates_current_source_after_stale_recording`).
+A historical fact is named by anchoring it, `at(point, len <= 22208)`, which
+lowers at that point.
+
 The rule is about facts, not state. A term may depend on the program point,
 the memory, and the resources held there; two contexts holding the same
 resources under different facts must produce the same term. A memory read

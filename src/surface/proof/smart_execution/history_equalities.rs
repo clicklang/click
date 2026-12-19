@@ -1144,7 +1144,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 right: kept.clone(),
             };
             let Some(lowered) = attempt::candidate_outcome(
-                search_input.lower_surface_proposition_direct(&footprint, "preserved cell"),
+                search_input.lower_surface_proposition(&footprint, "preserved cell"),
             )?
             else {
                 continue;

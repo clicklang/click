@@ -224,7 +224,6 @@ fn algebraic_values_for_surface_proposition(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PropositionLoweringMode {
     Ordinary,
-    Direct,
     ConjunctLabel,
 }
 
@@ -384,24 +383,6 @@ impl<'a> Proof<'a> {
         self.lower_proposition_in_mode(surface, description, PropositionLoweringMode::Ordinary)
     }
 
-    /// Lowers a surface proposition against this Proof's actual symbolic state,
-    /// without accepting a historical Surface-to-kernel index entry as a
-    /// substitute for an in-scope form.
-    ///
-    /// The independent certificate validator may use that index to recognize an
-    /// exact fact.
-    /// Smart theorem selection additionally needs arguments that can be
-    /// lowered when the retained `apply` step runs. In particular, a local
-    /// that has left scope must be written through `at(...)` rather than
-    /// merely associated with an indexed historical fact.
-    pub(in crate::surface::proof) fn lower_surface_proposition_direct(
-        &self,
-        surface: &SyntaxProposition,
-        description: &str,
-    ) -> Result<crate::kernel::KernelProposition, ClickError> {
-        self.lower_proposition_in_mode(surface, description, PropositionLoweringMode::Direct)
-    }
-
     /// Whether `spelling` lowers here to the focused kernel goal. Routes
     /// compare goals as kernel terms: two spellings of one term are one goal.
     pub(in crate::surface::proof) fn goal_lowers_from(
@@ -521,19 +502,9 @@ impl<'a> Proof<'a> {
         if let Some(fact) = self.lower_named_formula(surface, description, mode)? {
             return Ok(fact);
         }
-        let allow_recorded = mode == PropositionLoweringMode::Ordinary;
         let is_conjunct_label = mode == PropositionLoweringMode::ConjunctLabel;
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
-                if allow_recorded
-                    && let Some(recorded) = context
-                        .theorem_context
-                        .surface_requirements
-                        .available_kernel_matching(surface, |kernel| self.facts().contains(kernel))
-                    && !self.rebinds_a_referenced_name(surface)
-                {
-                    return Ok(recorded.clone());
-                }
                 // A pure goal's universal binders are named only by this
                 // goal's retained bindings, and an `obtain`ed machine value
                 // only by this proof's locals; the theorem's parameter
@@ -585,16 +556,6 @@ impl<'a> Proof<'a> {
                     &Default::default(),
                     self.local_algebraic_values(),
                 );
-                if allow_recorded
-                    && !proposition_contains_old_expression(&surface)
-                    && let Some(recorded) = context
-                        .surface_propositions
-                        .available_kernel_matching(&surface, |kernel| {
-                            context.lowering_context.contains_top_level(kernel)
-                        })
-                {
-                    return Ok(recorded.clone());
-                }
                 let elaborated = self.elaborate_fixed_state_clause(
                     context,
                     &surface,
@@ -638,32 +599,6 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     &local_values,
                 );
-                // An available historical fact is not the meaning of a
-                // current-state expression with the same spelling: an entry
-                // resource fact such as `cell[0] == 8` survives the store of 7,
-                // and reusing it for a proof `if` condition would make the
-                // condition and its negation lower against different states.
-                // Resolve current-state expressions against the outcome's own
-                // state. Fully anchored spellings are different: their
-                // recorded identity deliberately names that historical fact.
-                let explicitly_anchored = allow_recorded
-                    && match &surface {
-                        SyntaxProposition::At { .. } => true,
-                        SyntaxProposition::PredicateCall { arguments, .. } => {
-                            matches!(arguments.first(), Some(SyntaxTerm::At { selector, .. })
-                            if arguments.iter().all(|argument| matches!(argument,
-                                SyntaxTerm::At { selector: other, .. } if other == selector)))
-                        }
-                        _ => false,
-                    };
-                if explicitly_anchored
-                    && !proposition_contains_old_expression(&surface)
-                    && let Some(recorded) = view
-                        .surface_propositions
-                        .available_kernel_matching(&surface, |kernel| self.facts().contains(kernel))
-                {
-                    return Ok(recorded.clone());
-                }
                 lower_fixed_state_proposition_with_proof_locals(
                     &surface,
                     self.facts().assumptions(),
@@ -789,27 +724,12 @@ impl<'a> Proof<'a> {
         description: &str,
     ) -> Result<(Proposition, Option<crate::kernel::LoweringIntroductions>), ClickError> {
         if let Some(fact) =
-            self.lower_named_formula(surface, description, PropositionLoweringMode::Direct)?
+            self.lower_named_formula(surface, description, PropositionLoweringMode::Ordinary)?
         {
             return Ok((fact, None));
         }
         match self.context.as_ref() {
-            // A pure goal may resolve through a recorded requirement
-            // correspondence, which carries no lowering of its own; only a
-            // lowering performed here records a head chain.
             ProofContext::Pure(context) => {
-                // A requirement matches by its written spelling, which names
-                // what the requirement's names meant. A name the proof bound
-                // again since, such as an `intro()` variable that hides a
-                // parameter, means the newer binding here.
-                if !self.rebinds_a_referenced_name(surface)
-                    && let Some(recorded) = context
-                        .theorem_context
-                        .surface_requirements
-                        .available_kernel_matching(surface, |kernel| self.facts().contains(kernel))
-                {
-                    return Ok((recorded.clone(), None));
-                }
                 let (surface, local_values) =
                     self.bind_pure_proof_locals_in_proposition(surface)?;
                 let empty_algebraic_values = PersistentBinderMap::default();
@@ -1121,21 +1041,6 @@ impl<'a> Proof<'a> {
                 self.step_error(format!("could not substitute proof locals: {message}"))
             })?;
         Ok((proposition, values))
-    }
-
-    /// Whether a name `proposition` reads is bound by this goal's retained
-    /// binders or the scoped proof's locals, and so means something other
-    /// than what the theorem's own requirements wrote.
-    fn rebinds_a_referenced_name(&self, proposition: &SyntaxProposition) -> bool {
-        let mut names = BinderSet::new();
-        collect_click_proposition_referenced_binders(proposition, &mut names);
-        let surface_bindings = self
-            .proposition_obligation()
-            .map(|goal| &goal.surface_bindings);
-        names.into_iter().any(|name| {
-            surface_bindings.is_some_and(|bindings| bindings.get(&name).is_some())
-                || self.has_proof_local_binding(&name)
-        })
     }
 
     /// The pure proof locals `proposition` names, resolved for lowering:

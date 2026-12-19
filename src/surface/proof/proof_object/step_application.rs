@@ -736,7 +736,7 @@ impl<'a> Proof<'a> {
         // the field's value. Lower the raised spelling to select it.
         let spelling = self.goal_spelling()?;
         let fields = crate::kernel::TransportFieldScope::enter();
-        self.lower_surface_proposition_direct(&spelling, "frame goal")
+        self.lower_surface_proposition(&spelling, "frame goal")
             .ok()?;
         let field = fields.selected().ok()??;
         self.preserve_from_regions(facts, records, &regions, Some(field))
@@ -1008,9 +1008,9 @@ impl<'a> Proof<'a> {
                 // alias no longer identifies their signed or unsigned type.
                 // The Integer-only path above remains independent of unrelated
                 // theorem state.
-                self.lower_surface_proposition_direct(&promoted, description)
+                self.lower_surface_proposition(&promoted, description)
             }
-            _ => self.lower_surface_proposition_direct(surface, description),
+            _ => self.lower_surface_proposition(surface, description),
         }
     }
 
