@@ -3,9 +3,9 @@ use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionStep,
     LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
-    interpret_execution_pair, interpret_execution_sequence, interpret_iteration_sequence,
-    interpret_partition, interpret_return_schedule, interpret_siblings, region_nodes,
-    try_interpret_arms,
+    checked_pair_route, interpret_execution_pair, interpret_execution_sequence,
+    interpret_iteration_sequence, interpret_partition, interpret_return_schedule,
+    interpret_siblings, region_nodes,
 };
 
 #[cfg(test)]
@@ -1089,37 +1089,21 @@ fn same_live_execution_point(left: &Proof<'_>, right: &Proof<'_>) -> bool {
             })
 }
 
-enum CaseStop<'a> {
-    Declined(Decline),
-    Failed(ClickError),
-    LastArm(Proof<'a>),
-}
-
-impl From<ClickError> for CaseStop<'_> {
-    fn from(error: ClickError) -> Self {
-        Self::Failed(error)
-    }
-}
-
-/// The cursor retains both certificates even when an arm departs. Only live
-/// cursors enter the interpreter's join operation.
+/// Prepare the checked coverage. If a refutation supplies a premise to
+/// its sibling, focus that sibling with the premise already established.
+/// Otherwise give both written bodies to the same sequence interpreter.
 #[allow(clippy::too_many_arguments)]
-fn interpret_execution_cases<'a, 'n>(
+fn prepare_execution_cases<'a, 'n>(
     split: Proof<'a>,
     record: ExecutionProofCaseSplit<'a>,
     ensuring: Option<&[ProofAssertion]>,
-    then_branch: &InternalProofNode,
+    then_branch: &'n InternalProofNode,
     else_branch: &'n InternalProofNode,
     consumed_leading_steps: bool,
-    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
+    expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<LiveSplit<'n, 'a>> {
-    let exit = ExecutionExit::logical(record.is_cases());
-    let tactic = exit.name();
     let branches = [then_branch, else_branch];
     // A checked contradiction supplies evidence to the sibling. Check that
     // prefix once, before focusing the sibling, in either orientation.
@@ -1131,136 +1115,92 @@ fn interpret_execution_cases<'a, 'n>(
             .enumerate()
             .find_map(|(i, arm)| refuting_arm_prefix(arm, false).map(|prefix| (i, prefix)))
     };
-    let first = refutation.map_or(0, |(i, _)| i);
-    let mut advanced = split.clone();
-    let mut refuted = None;
-    let mut scoped = scope_exit.is_some();
-    let result = try_interpret_arms(
-        [first, 1 - first],
-        |i| {
-            let mut focused = advanced.focus_execution_if_arm(&record, i == 0)?;
-            if let Some((index, (bridge, last))) = refutation
-                && index == i
-            {
-                let (closed, evidence) = check_refuted_case(
-                    focused,
-                    bridge,
-                    last,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                )?
-                .map_err(CaseStop::Declined)?;
-                advanced = closed;
-                refuted = Some(evidence);
-                return Ok(ArmResult::continuing((Some(i), advanced.clone()), ()).refute());
-            }
-            if let Some(evidence) = &refuted {
-                focused = focused.retain_case_after_sibling_refutation(&record, evidence)?;
-            } else if i == 1
-                && advanced.is_at_function_exit()
-                && !advanced.ends_with_frontier_close()
-            {
-                return Err(CaseStop::LastArm(focused));
-            }
-            advanced = interpret_execution_arm(
-                focused,
-                enclosing_arm,
-                branches[i],
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth + 1,
-                Some(FinishEvidence::Written),
-                consumed_leading_steps,
-                scope_exit,
-            )?
-            .map_err(CaseStop::Declined)?;
-            // An enclosing split must retain the lexical owner of a
-            // nested arm's restoration when it too reaches function exit.
-            scoped |= advanced.execution().is_some_and(|state| {
-                matches!(
-                    state.presentation.continuation,
-                    ExecutionContinuation::PrivateArms(_)
-                )
-            });
-            let checked = ArmResult::continuing((Some(i), advanced.clone()), ());
-            Ok(if advanced.ends_with_frontier_close() {
-                checked.refute()
-            } else if advanced.is_at_function_exit() {
-                checked.finish()
-            } else {
-                checked
-            })
+    let (state, body, sibling) = if let Some((index, (bridge, last))) = refutation {
+        let focused = split.focus_execution_if_arm(&record, index == 0)?;
+        let (closed, evidence) = driven!(check_refuted_case(
+            focused,
+            bridge,
+            last,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+        ));
+        let next = closed
+            .focus_execution_if_arm(&record, index != 0)?
+            .retain_case_after_sibling_refutation(&record, &evidence)?;
+        (next, branches[1 - index], None)
+    } else {
+        (
+            split.focus_execution_if_arm(&record, true)?,
+            then_branch,
+            Some(else_branch),
+        )
+    };
+    Ok(Ok(CheckedSplit::Arms {
+        state,
+        body,
+        sibling,
+        consumed_entry: consumed_leading_steps,
+        join: CaseJoin {
+            record,
+            split,
+            ensuring: ensuring.map(<[_]>::to_vec),
         },
-        |(_, left), (_, right)| {
-            if !same_live_execution_point(&left, &right) {
+    }))
+}
+
+/// A checked refutation has its own coverage evidence. For two checked
+/// arms validate the interpreter's surviving pair against the interface.
+fn complete_case_join<'a>(
+    first: Option<LiveBody<'a>>,
+    mut advanced: Proof<'a>,
+    join: &CaseJoin<'a>,
+    scope_exit: Option<ScopeExit<'_, 'a>>,
+) -> Result<Proof<'a>, ClickError> {
+    let CaseJoin {
+        record,
+        split,
+        ensuring,
+    } = join;
+    let exit = ExecutionExit::logical(record.is_cases());
+    let Some(first) = first else {
+        let continuing = !advanced.ends_with_frontier_close() && !advanced.is_at_function_exit();
+        let joined = advanced.join_after_case_refutation(record, ensuring.clone())?;
+        return if continuing || split.is_at_function_exit() {
+            Ok(joined)
+        } else {
+            joined.finish_execution_split(exit)
+        };
+    };
+    let first = first.proof();
+    let ensuring = ensuring.as_deref();
+    let survivor = match checked_pair_route(first, &advanced) {
+        PairRoute::Join => {
+            if !same_live_execution_point(first, &advanced) {
+                let tactic = exit.name();
                 let message = format!(
                     "the arms of this proof `{tactic}` end at different program points, so they cannot rejoin"
                 );
                 return Err(split
                     .step_error(message)
                     .with_failed_tactic(tactic)
-                    .with_proof_refusal(ProofRefusal::Tactic)
-                    .into());
+                    .with_proof_refusal(ProofRefusal::Tactic));
             }
-            let joined = right.join_focused_execution_if_interface(
-                &record,
+            return advanced.join_focused_execution_if_interface(
+                record,
                 ensuring.unwrap_or_default().to_vec(),
-            )?;
-            Ok((None, joined))
-        },
-    );
-    let checked = match result {
-        Ok(result) => result,
-        Err(CaseStop::Failed(error)) => return Err(error),
-        Err(CaseStop::Declined(reason)) => return Ok(Err(reason)),
-        Err(CaseStop::LastArm(state)) => {
-            return Ok(Ok(CheckedSplit::LastArm {
-                state,
-                join: CaseJoin {
-                    record,
-                    split,
-                    scoped,
-                    ensuring: ensuring.map(<[_]>::to_vec),
-                },
-                arm: else_branch,
-                consumed_entry: consumed_leading_steps,
-            }));
+            );
         }
+        PairRoute::Resume(side) => Some(side),
+        PairRoute::Complete => None,
     };
-    if refuted.is_some() {
-        let joined = advanced.join_after_case_refutation(&record, ensuring.map(<[_]>::to_vec))?;
-        if checked.continuation.is_some() || split.is_at_function_exit() {
-            return Ok(Ok(CheckedSplit::Joined(joined)));
-        }
-        return Ok(Ok(CheckedSplit::Joined(
-            joined.finish_execution_split(exit)?,
-        )));
-    }
-
-    let survivor = match checked.continuation {
-        Some((None, live)) => return Ok(Ok(CheckedSplit::Joined(live))),
-        Some((Some(index), _)) => Some(index == 0),
-        None => None,
-    };
-    let joined = complete_case_join(
-        advanced, &split, &record, survivor, ensuring, scoped, scope_exit,
-    )?;
-    Ok(Ok(CheckedSplit::Joined(joined)))
-}
-
-/// A suspended arm uses the same evidence operation as an arm checked in
-/// place. Only an actual survivor must establish the interface.
-fn complete_case_join<'a>(
-    mut advanced: Proof<'a>,
-    split: &Proof<'a>,
-    record: &ExecutionProofCaseSplit<'a>,
-    survivor: Option<bool>,
-    ensuring: Option<&[ProofAssertion]>,
-    scoped: bool,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
-) -> Result<Proof<'a>, ClickError> {
+    let scoped = scope_exit.is_some()
+        || [first, &advanced].into_iter().any(|proof| {
+            matches!(
+                proof.execution_continuation(),
+                ExecutionContinuation::PrivateArms(_)
+            )
+        });
     if let Some(first) = survivor {
         if let Some(scopes) = scope_exit {
             let leaving = advanced.focus_execution_if_arm(record, !first)?;
@@ -1271,7 +1211,6 @@ fn complete_case_join<'a>(
             .resume_after_departure(record, first, ensuring)?
             .restore_branch_local_scope_from(split));
     }
-    let exit = ExecutionExit::logical(record.is_cases());
     advanced
         .join_focused_execution_if_terminal(record)?
         .with_execution_continuation(ExecutionContinuation::after_split(exit, scoped))
@@ -3402,7 +3341,6 @@ fn resume_execution_edge<'a>(
 struct CaseJoin<'a> {
     record: ExecutionProofCaseSplit<'a>,
     split: Proof<'a>,
-    scoped: bool,
     ensuring: Option<Vec<ProofAssertion>>,
 }
 
@@ -3602,25 +3540,12 @@ fn interpret_live_region<'a, 'n>(
         let scoped = state.scope().is_some();
         let owner = proof.clone();
         let accept = |parent: LiveBody<'a>, split: LiveSplit<'n, 'a>, exit| {
-            Ok(Ok(match split {
-                CheckedSplit::Joined(joined) => ExecutionStep::Applied(publish_live_split(
-                    parent, joined, &owner, exit, nested,
-                )?),
-                CheckedSplit::Refuted(joined) => ExecutionStep::Stopped(publish_live_split(
-                    parent, joined, &owner, exit, nested,
-                )?),
-                CheckedSplit::LastArm {
-                    state,
-                    join,
-                    arm: body,
-                    consumed_entry,
-                } => ExecutionStep::Arm {
-                    state: LiveBody::Plain(state),
-                    body,
-                    join: PendingRegion::Case(parent, owner.clone(), join),
-                    consumed_entry,
-                },
-            }))
+            Ok(Ok(split.attach(
+                parent,
+                |parent, joined| publish_live_split(parent, joined, &owner, exit, nested),
+                LiveBody::Plain,
+                |parent, join| PendingRegion::Case(parent, owner.clone(), join),
+            )?))
         };
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
         // its own planning and joins charge its budget, not the enclosing one.
@@ -4028,19 +3953,16 @@ fn interpret_live_region<'a, 'n>(
                 } else {
                     proof_at_if.split_focused_execution_if(condition.clone())?
                 };
-                let result = driven!(interpret_execution_cases(
+                let result = driven!(prepare_execution_cases(
                     split,
                     record,
                     ensuring.as_deref(),
                     then_branch,
                     else_branch,
                     consumed_leading_steps,
-                    enclosing_arm,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
-                    depth,
-                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::If));
             }
@@ -4053,7 +3975,16 @@ fn interpret_live_region<'a, 'n>(
         FinishEvidence::Written,
         LiveBody::refuted,
         advance,
-        |child, pending, outer| {
+        |first, pending| {
+            let PendingRegion::Case(_, _, join) = pending else {
+                unreachable!("only a split can have a second arm");
+            };
+            first
+                .proof()
+                .focus_execution_if_arm(&join.record, false)
+                .map(LiveBody::Plain)
+        },
+        |first, child, pending, outer| {
             let nested = outer.function.is_none();
             let inherited = outer.scopes.as_ref();
             let (parent, owner, join) = match pending {
@@ -4077,22 +4008,7 @@ fn interpret_live_region<'a, 'n>(
                     });
                 }
             };
-            let proof = child.complete()?;
-            let scoped = join.scoped
-                || matches!(
-                    proof.execution_continuation(),
-                    ExecutionContinuation::PrivateArms(_)
-                );
-            let survivor = (!proof.is_at_function_exit()).then_some(false);
-            let joined = complete_case_join(
-                proof,
-                &join.split,
-                &join.record,
-                survivor,
-                join.ensuring.as_deref(),
-                scoped,
-                inherited,
-            )?;
+            let joined = complete_case_join(first, child.complete()?, &join, inherited)?;
             let exit = ExecutionExit::logical(join.record.is_cases());
             publish_live_split(parent, joined, &owner, Some(exit), nested)
         },
@@ -4530,7 +4446,7 @@ fn advance_execution_cases<'a, 'n>(
     proof: Proof<'a>,
     disjunction: &SyntaxProposition,
     ensuring: Option<&[ProofAssertion]>,
-    mut earlier: &InternalProofNode,
+    mut earlier: &'n InternalProofNode,
     last: &'n InternalProofNode,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
@@ -4553,19 +4469,16 @@ fn advance_execution_cases<'a, 'n>(
     }
     if bodies.len() == 1 {
         let (split, record) = proof.split_focused_execution_disjunction(disjunction.clone())?;
-        return interpret_execution_cases(
+        return prepare_execution_cases(
             split,
             record,
             ensuring,
             earlier,
             last,
             false,
-            enclosing_arm,
             expansion_capture,
             proof_site,
             owning_source_index,
-            depth,
-            scope_exit,
         );
     }
     bodies.push(earlier);
