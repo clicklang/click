@@ -118,12 +118,12 @@ fn publish_return_delta(
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Partition each incoming outcome and report whether any produced
-    /// more than one path. Refuting a different outcome cannot hide a fork.
+    /// Only one checked successor can own the next written operation.
+    /// A rejoin counts once, irrespective of its number of covered arms.
     pub(in crate::surface::proof) fn split_outcome_paths(
         &self,
         split: &DeferredPostExecutionTactic,
-    ) -> Result<ArmResult<(), (Proof<'a>, bool)>, OutcomeSplitFailure> {
+    ) -> Result<ArmResult<(), Proof<'a>>, OutcomeSplitFailure> {
         let driver_proof = self.proof;
         driver_proof.require_execution_frontier("post-execution case split")?;
         let ProofContext::Execution(context) = driver_proof.context.as_ref() else {
@@ -175,14 +175,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 ..
             } | PostExecutionTactic::Match { .. }
         );
-        let resumed = sole.as_ref().is_some_and(|ev| {
+        let can_resume = sole.as_ref().is_some_and(|ev| {
             if logical_split
                 && execution
                     .presentation
                     .partitioned_post_execution_tactics
                     .is_empty()
             {
-                return !pending.is_empty();
+                return true;
             }
             pending.first().is_some_and(|first| {
                 ev.branch_decisions
@@ -191,13 +191,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .is_some()
             })
         });
+        if split.reads_deferred_binding && !can_resume {
+            return Ok(ArmResult::continuing((), driver_proof.clone()));
+        }
+        let resumed = can_resume && !pending.is_empty();
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
             .as_ref()
             .and_then(|root| driver_proof.facts().introduced_since(root));
-        let mut forked = false;
-        let mut continuing = None;
+        let mut successors = 0;
         let mut departures = Default::default();
         for (path_index, path) in checked.paths().iter().enumerate() {
             check_verification_deadline()?;
@@ -295,7 +298,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 _ => {
                     paths.push(path.clone());
                     outcome_evidence.push(path_evidence);
-                    continuing = Some(());
+                    successors += 1;
                     evidence_plan.push(OutcomeEvidenceFork::Keep);
                     continue;
                 }
@@ -555,7 +558,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             })?;
             let mut coverage = partitioner.coverage;
             let split_path = paths.len() - first_output > 1;
-            continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
@@ -662,10 +664,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     }
                 }
                 if live.is_empty() {
-                    forked = true;
                     evidence_plan.push(fork.evidence);
                     continue;
                 }
+                successors += 1;
                 joined
                     .branch_decisions
                     .checked_joins
@@ -681,9 +683,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     fork.evidence
                 });
             } else {
-                forked |= split_path;
+                successors += live.len();
                 evidence_plan.push(fork.evidence);
             }
+        }
+        if successors > 1
+            && let PostExecutionTactic::If {
+                ensuring: Some(_),
+                disjunction,
+                ..
+            } = &split.tactic
+        {
+            let name = if *disjunction { "cases" } else { "if" };
+            return Err(OutcomeSplitFailure::Obligation(
+                driver_proof.at_source_tactic(split.source_index)
+                    .step_error(format!("the arms of this proof `{name}` after execution do not rejoin at the requested `ensuring` interface"))
+                    .with_failed_tactic(name)
+                    .with_proof_refusal(ProofRefusal::Tactic)
+            ));
         }
         execution
             .core
@@ -721,17 +738,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         );
         let state = driver_proof.publish_checked_transition(transition)?;
         Ok(ArmResult {
-            continuation: continuing,
+            continuation: (successors == 1).then_some(()),
             departures,
-            evidence: (
-                Proof {
-                    site: driver_proof.site.clone(),
-                    context: driver_proof.context.clone(),
-                    state,
-                    node: driver_proof.node.clone(),
-                },
-                forked,
-            ),
+            evidence: Proof {
+                site: driver_proof.site.clone(),
+                context: driver_proof.context.clone(),
+                state,
+                node: driver_proof.node.clone(),
+            },
         })
     }
 }

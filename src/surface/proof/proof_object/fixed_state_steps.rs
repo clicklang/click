@@ -2995,41 +2995,6 @@ impl<'a> Proof<'a> {
             .cloned()
     }
 
-    pub(in crate::surface::proof) fn resumes_return_join(&self) -> bool {
-        let Some(execution) = self.execution() else {
-            return false;
-        };
-        let Some(index) = execution
-            .core
-            .frontier
-            .execution()
-            .and_then(|paths| paths.paths().len().checked_sub(1))
-        else {
-            return false;
-        };
-        if index == 0
-            && execution
-                .presentation
-                .partitioned_post_execution_tactics
-                .is_empty()
-        {
-            return true;
-        }
-        let ev = execution.evidence_for_outcome(index);
-        let presentation = &execution.presentation;
-        presentation
-            .post_execution_tactics
-            .suffix_since(&presentation.partitioned_post_execution_tactics)
-            .is_some_and(|pending| {
-                pending.first().is_some_and(|first| {
-                    ev.branch_decisions
-                        .checked_joins
-                        .get(&first.source_index)
-                        .is_some()
-                })
-            })
-    }
-
     pub(in crate::surface::proof) fn has_checked_sequence_step(&self, site: usize) -> bool {
         self.focused_outcome_data()
             .is_some_and(|data| data.branch_decisions.sequence_steps.contains_key(&site))

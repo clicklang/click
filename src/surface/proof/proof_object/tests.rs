@@ -14240,7 +14240,7 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                 crate::kernel::test_terms::int32_literal_value(0),
             )),
         };
-        let (forked, did_fork) = joined
+        let result = joined
             .driver()
             .split_outcome_paths(&DeferredPostExecutionTactic {
                 lexical_bindings: None,
@@ -14256,9 +14256,12 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                     else_tactics: Default::default(),
                 },
             })
-            .unwrap()
-            .evidence;
-        assert!(did_fork);
+            .unwrap();
+        assert!(
+            result.continuation.is_none(),
+            "distinct outcomes have no shared successor"
+        );
+        let forked = result.evidence;
         let forked_execution = forked.execution().unwrap();
         let forked_paths = forked_execution.core.frontier.execution().unwrap().paths();
         assert_eq!(forked_paths.len(), 4);

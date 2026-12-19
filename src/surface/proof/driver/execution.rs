@@ -4,7 +4,8 @@ use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionStep,
     LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
     interpret_execution_sequence, interpret_iteration_sequence, interpret_pair,
-    interpret_partition, interpret_siblings, region_nodes, try_interpret_arms,
+    interpret_partition, interpret_return_schedule, interpret_siblings, region_nodes,
+    try_interpret_arms,
 };
 
 #[cfg(test)]
@@ -129,15 +130,6 @@ fn unlowered_condition(
     )
 }
 
-/// The refusal for a proof `if` after execution whose condition is open on
-/// some outcome path while tactics follow it: its arms do not rejoin, so
-/// what follows would be checked once per arm.
-fn post_execution_if_forks_the_proof() -> ClickError {
-    ClickError::new(
-        "the arms of this proof `if` after execution do not rejoin at the requested `ensuring` interface",
-    ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
-}
-
 /// A fact interface on an unchanged return state is a single proposition
 /// proof by cases. The continuation stays on the incoming outcome and the
 /// checked arm fact deltas supply additional common facts.
@@ -165,152 +157,70 @@ pub(in crate::surface::proof) fn return_interface_resource_check(
     (!resources.is_empty()).then(|| PostExecutionTactic::Ensuring(Arc::from(resources)))
 }
 
-fn defer_post_execution_case_split<'a>(
+/// Decode a single returned node. Ordinary and scoped splits supply the
+/// same coverage operation and the same source-ordered evidence recorder.
+fn defer_return_control<'a>(
     proof: Proof<'a>,
-    index: usize,
-    source_index: usize,
-    condition: &SyntaxProposition,
-    disjunction: bool,
-    ensuring: Option<&[ProofAssertion]>,
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-    expansion_capture: Option<&mut ExpansionCapture>,
+    node: &InternalProofNode,
+    mut capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
-    let mut proof = proof;
     let bindings = &proof
         .execution()
-        .expect("the case is deferred on a terminal frontier")
+        .expect("a returned proof retains execution")
         .presentation
         .deferred_value_bindings;
-    let then_tactics = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
-        then_branch,
-        bindings
-    )));
-    let else_tactics = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
-        else_branch,
-        bindings
-    )));
-    let tactic = PostExecutionTactic::If {
-        condition: condition.clone(),
-        disjunction,
-        execution_route: None,
-        ensuring: DeferredPostExecutionTactic::interface_check(ensuring, index),
-        then_tactics,
-        else_tactics,
-    };
-    let deferred = DeferredPostExecutionTactic {
-        lexical_bindings: None,
-        reads_deferred_binding: tactic.reads_deferred_binding(bindings),
-        tactic_index: index,
-        source_index,
-        tactic,
-    };
-    // A recorded decision still enters an arm. Let the partitioner follow
-    // that edge so a nested exit has the same owner as an undecided split.
-    let split = (!deferred.reads_deferred_binding || proof.resumes_return_join())
-        .then(|| proof.driver().split_outcome_paths(&deferred));
-    let mut terminal = false;
-    if let Some(split) = split {
-        match split {
-            Ok(result) => {
-                let (split, forked) = result.evidence;
-                let private = result.departures.finished;
-                if forked && !private && ensuring.is_some() {
-                    return Err(split
-                        .at_source_tactic(source_index)
-                        .attach_step_diagnostic(post_execution_if_forks_the_proof()));
-                }
-                terminal = result.continuation.is_none() || (forked && !private);
-                proof = split;
-            }
-            Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
-            Err(OutcomeSplitFailure::Condition(reason)) => {
-                return Err(unlowered_condition(&proof, source_index, "if", &reason));
-            }
-            Err(OutcomeSplitFailure::Partition(error)) if disjunction => return Err(error),
-            Err(OutcomeSplitFailure::Partition(_)) => {
-                check_verification_deadline()?;
-                return decline();
-            }
+    let step = match deferred_control(node, bindings) {
+        Ok(step) => step,
+        Err(_) if let InternalProofNode::Open { source_index, .. } = node => {
+            return Err(proof.at_source_tactic(*source_index).step_error(
+                "unsupported proof structure inside a `with` block after function exit",
+            ));
         }
-    }
-    let scheduled = proof.defer_post_execution_source_tactic(
-        index,
-        source_index,
-        deferred.tactic,
-        expansion_capture,
-    )?;
-    Ok(Ok(if terminal {
-        scheduled.finish_execution_split(ExecutionExit::logical(disjunction))?
-    } else {
-        scheduled
-    }))
-}
-
-fn defer_post_execution_match<'a>(
-    proof: Proof<'a>,
-    index: usize,
-    source_index: usize,
-    proof_match: &Arc<ProofMatch>,
-    arms: &[InternalProofNode],
-    expansion_capture: Option<&mut ExpansionCapture>,
-) -> Driven<Proof<'a>> {
-    // A refuted constructor has no returned cursor. The execution match
-    // checks its written bridge and retains it alongside the surviving arm.
-    if proof_match.ensuring.is_some()
-        && proof.plan_execution_match(proof_match).is_ok_and(|plan| {
-            (0..arms.len())
-                .filter(|&index| !plan.arm_holds_false(index))
-                .take(2)
-                .count()
-                == 1
-        })
-    {
-        return decline();
-    }
-    let bindings = &proof
-        .execution()
-        .expect("the match is deferred on a terminal frontier")
-        .presentation
-        .deferred_value_bindings;
-    let deferred = driven!(Ok::<_, ClickError>(deferred_post_execution_match(
-        index,
-        source_index,
-        proof_match,
-        arms,
-        bindings
-    )));
-    let mut terminal = false;
-    let proof = if deferred.reads_deferred_binding && !proof.resumes_return_join() {
-        proof
-    } else {
-        match proof.driver().split_outcome_paths(&deferred) {
-            Ok(result) => {
-                let (split, forked) = result.evidence;
-                terminal = result.continuation.is_none() || (forked && !result.departures.finished);
-                split
-            }
-            Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+        Err(reason) => return Ok(Err(reason)),
+    };
+    driven_result(interpret_return_schedule(
+        proof,
+        &step,
+        |proof, step, exit| match proof.driver().split_outcome_paths(step) {
+            Ok(checked) => Ok(checked),
+            Err(OutcomeSplitFailure::Obligation(error)) => Err(error.into()),
             Err(OutcomeSplitFailure::Condition(reason)) => {
-                return Err(unlowered_condition(&proof, source_index, "match", &reason));
+                Err(unlowered_condition(proof, step.source_index, exit.name(), &reason).into())
+            }
+            Err(OutcomeSplitFailure::Partition(error))
+                if exit == ExecutionExit::Cases
+                    || matches!(node, InternalProofNode::Open { .. }) =>
+            {
+                Err(error.into())
             }
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
-                return decline();
+                Err(DriverStop::Declined(Decline::Shape))
             }
-        }
-    };
-    let scheduled = proof.defer_post_execution_source_tactic(
-        index,
-        source_index,
-        deferred.tactic,
-        expansion_capture,
-    )?;
-    Ok(Ok(if terminal {
-        scheduled.finish_execution_split(ExecutionExit::Match)?
-    } else {
-        scheduled
-    }))
+        },
+        |proof, step, restoring| {
+            let tactic = match &step.tactic {
+                PostExecutionTactic::Open {
+                    resource, close, ..
+                } => PostExecutionTactic::Open {
+                    resource: Arc::clone(resource),
+                    body: None,
+                    close: Arc::clone(close),
+                },
+                tactic => tactic.clone(),
+            };
+            proof.defer_post_execution_source_tactic(
+                step.tactic_index,
+                step.source_index,
+                tactic,
+                if restoring {
+                    None
+                } else {
+                    capture.as_deref_mut()
+                },
+            )
+        },
+    ))
 }
 
 /// `close_invariants()` is smart: it plans the back-edge bundle body. It has
@@ -738,99 +648,6 @@ fn deferred_post_execution_open(
             body: Some(deferred_region_with_bindings(body, bindings)?),
             close: Arc::new(close),
         },
-    })
-}
-
-/// Schedule the scope boundaries around the ordinary return sequence.
-/// Partition on the opened state, so private paths inherit the same
-/// restoration as the continuation and escape only at their own finish.
-fn schedule_return_scope<'a>(
-    mut proof: Proof<'a>,
-    step: &DeferredPostExecutionTactic,
-    mut capture: Option<&mut ExpansionCapture>,
-) -> Result<Proof<'a>, ClickError> {
-    let mut terminal = false;
-    if let PostExecutionTactic::Open {
-        resource,
-        body: Some(body),
-        close,
-    } = &step.tactic
-    {
-        proof = proof.defer_post_execution_source_tactic(
-            step.tactic_index,
-            step.source_index,
-            PostExecutionTactic::Open {
-                resource: resource.clone(),
-                body: None,
-                close: Arc::clone(close),
-            },
-            capture.as_deref_mut(),
-        )?;
-        for child in body.iter() {
-            proof = schedule_return_scope(proof, child, capture.as_deref_mut())?;
-        }
-        return proof.defer_post_execution_source_tactic(
-            close.tactic_index,
-            close.source_index,
-            close.tactic.clone(),
-            None,
-        );
-    }
-    let step = step.clone();
-    if matches!(
-        step.tactic,
-        PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
-    ) && (!step.reads_deferred_binding || proof.resumes_return_join())
-    {
-        let result = proof
-            .driver()
-            .split_outcome_paths(&step)
-            .map_err(|error| match error {
-                OutcomeSplitFailure::Obligation(error) | OutcomeSplitFailure::Partition(error) => {
-                    error
-                }
-                OutcomeSplitFailure::Condition(reason) => {
-                    unlowered_condition(&proof, step.source_index, "with", &reason)
-                }
-            })?;
-        terminal = result.continuation.is_none();
-        proof = result.evidence.0;
-    }
-    let scheduled = proof.defer_post_execution_source_tactic(
-        step.tactic_index,
-        step.source_index,
-        step.tactic,
-        capture,
-    )?;
-    if terminal {
-        scheduled.finish_execution_split(ExecutionExit::With)
-    } else {
-        Ok(scheduled)
-    }
-}
-
-fn post_execution_open(
-    proof: &Proof<'_>,
-    index: usize,
-    source_index: usize,
-    resource: &OpenTarget,
-    body: &InternalProofNode,
-) -> Result<DeferredPostExecutionTactic, ClickError> {
-    let execution = proof
-        .execution()
-        .expect("a terminal frontier retains execution");
-    deferred_post_execution_open(
-        index,
-        source_index,
-        resource,
-        body,
-        &execution.presentation.deferred_value_bindings,
-    )
-    .map_err(|_| {
-        proof
-            .clone()
-            .at_source_tactic(source_index)
-            .step_error("unsupported proof structure inside a `with` block after function exit")
     })
 }
 
@@ -4005,6 +3822,21 @@ fn interpret_live_region<'a, 'n>(
                 InternalProofNode::Done | InternalProofNode::Linear { .. }
             );
         }
+        if proof.is_at_function_exit()
+            && matches!(
+                region,
+                InternalProofNode::If { .. }
+                    | InternalProofNode::Cases { .. }
+                    | InternalProofNode::Open { .. }
+            )
+        {
+            let checked = driven!(defer_return_control(
+                proof,
+                region,
+                expansion_capture.as_deref_mut()
+            ));
+            return Ok(Ok(ExecutionStep::Applied(state.replace(checked))));
+        }
         match region {
             InternalProofNode::Match {
                 index,
@@ -4013,24 +3845,27 @@ fn interpret_live_region<'a, 'n>(
                 arms,
                 ..
             } => {
-                // Like every other structure in this region, the match is
-                // attributed to its own tactic only while it runs. Its
-                // result continues the enclosing region (an enclosing
-                // branch arm, case, or outcome), so it carries the owner's
-                // exact diagnostic context back out: the enclosing join and
-                // certificate checkpoint compare that context by identity.
+                // Refuted constructors have a written bridge to check in
+                // the execution domain rather than a returned cursor.
+                let check_bridge = || {
+                    proof_match.ensuring.is_some()
+                        && proof.plan_execution_match(proof_match).is_ok_and(|plan| {
+                            (0..arms.len())
+                                .filter(|&index| !plan.arm_holds_false(index))
+                                .take(2)
+                                .count()
+                                == 1
+                        })
+                };
                 if proof.is_at_function_exit()
-                    && let Ok(deferred) = defer_post_execution_match(
+                    && !check_bridge()
+                    && let Ok(deferred) = defer_return_control(
                         proof.clone(),
-                        *index,
-                        *source_index,
-                        proof_match,
-                        arms,
+                        region,
                         expansion_capture.as_deref_mut(),
                     )?
                 {
-                    proof = deferred;
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(proof))));
+                    return Ok(Ok(ExecutionStep::Applied(state.replace(deferred))));
                 }
                 let prepared = proof
                     .with_execution_tactic_index(*index)?
@@ -4184,11 +4019,6 @@ fn interpret_live_region<'a, 'n>(
                 body,
                 ..
             } => {
-                if proof.is_at_function_exit() {
-                    let open = post_execution_open(&proof, *index, *source_index, resource, body)?;
-                    proof = schedule_return_scope(proof, &open, expansion_capture.as_deref_mut())?;
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(proof))));
-                }
                 let opened = proof.with_execution_tactic_index(*index)?;
                 let child = opened.begin_open(resource.clone(), *source_index)?;
                 state = state.replace(opened);
@@ -4263,27 +4093,12 @@ fn interpret_live_region<'a, 'n>(
             }
             InternalProofNode::Cases {
                 index,
-                source_index,
                 disjunction,
                 ensuring,
                 then_branch,
                 else_branch,
                 ..
             } => {
-                if proof.is_at_function_exit() {
-                    proof = driven!(defer_post_execution_case_split(
-                        proof,
-                        *index,
-                        *source_index,
-                        disjunction,
-                        true,
-                        ensuring.as_deref(),
-                        then_branch,
-                        else_branch,
-                        expansion_capture.as_deref_mut(),
-                    ));
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(proof))));
-                }
                 let proof_at_cases = proof
                     .with_execution_tactic_index(*index)?
                     .prepare_entry_interface()?;
@@ -4315,20 +4130,6 @@ fn interpret_live_region<'a, 'n>(
                 else_branch,
                 ..
             } => {
-                if proof.is_at_function_exit() {
-                    proof = driven!(defer_post_execution_case_split(
-                        proof,
-                        *index,
-                        *source_index,
-                        condition,
-                        false,
-                        ensuring.as_deref(),
-                        then_branch,
-                        else_branch,
-                        expansion_capture.as_deref_mut(),
-                    ));
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(proof))));
-                }
                 let mut proof_at_if = proof
                     .with_execution_tactic_index(*index)?
                     // The split's trace and refusals name the `if` itself, so

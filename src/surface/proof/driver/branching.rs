@@ -1,7 +1,10 @@
 //! A split retains evidence from every arm, including arms which left the
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
-use crate::surface::proof::{IndexedTactic, InternalProofNode, Proof, ProofTactic};
+use crate::surface::proof::{
+    DeferredPostExecutionTactic, IndexedTactic, InternalProofNode, PostExecutionTactic, Proof,
+    ProofTactic,
+};
 use std::ops::ControlFlow;
 
 /// Only departing paths need to walk all enclosing scopes. A survivor
@@ -994,6 +997,57 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
         },
     )?
     .try_map_state(|_| Ok(()))
+}
+
+/// Flatten lexical resource boundaries in source order, while preserving
+/// the checked origin of a departure. The scheduler can always restore a
+/// scope, even after every route to its next written operation has left.
+pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickError>>(
+    mut proof: Proof<'a>,
+    step: &DeferredPostExecutionTactic,
+    mut partition: impl FnMut(
+        &Proof<'a>,
+        &DeferredPostExecutionTactic,
+        ExecutionExit,
+    ) -> Result<ArmResult<(), Proof<'a>>, X>,
+    mut record: impl FnMut(
+        &Proof<'a>,
+        &DeferredPostExecutionTactic,
+        bool,
+    ) -> Result<Proof<'a>, ClickError>,
+) -> Result<Proof<'a>, X> {
+    let mut cursor = SequenceStack::<_, _, ()>::new(std::iter::once(step), (), |_| false, None);
+    while let Some(event) = cursor.next() {
+        let step = match event {
+            SequenceEvent::Step(step, ()) => step,
+            SequenceEvent::Restore(close, (), _) => {
+                proof = record(&proof, close, true)?;
+                continue;
+            }
+            SequenceEvent::Interface(..) | SequenceEvent::End(..) => {
+                unreachable!("no selected arm")
+            }
+        };
+        if let Some((body, close)) = step.scope_body() {
+            cursor.open(Some(body), (), close, ());
+        }
+        let exit = match &step.tactic {
+            PostExecutionTactic::If { disjunction, .. } => ExecutionExit::logical(*disjunction),
+            PostExecutionTactic::Match { .. } => ExecutionExit::Match,
+            _ => {
+                proof = record(&proof, step, false)?;
+                continue;
+            }
+        };
+        // A nested split must not inspect the condition on a dead cursor.
+        proof.check_execution_continuation(step.source_index, ScheduledStep::Written)?;
+        let checked = partition(&proof, step, exit)?;
+        proof = record(&checked.evidence, step, false)?;
+        if checked.continuation.is_none() {
+            proof = proof.finish_execution_split(exit)?;
+        }
+    }
+    Ok(proof)
 }
 
 /// Drive a single arm with the same interface dispatch as a suspended
