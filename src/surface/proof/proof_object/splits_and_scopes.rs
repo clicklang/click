@@ -1077,7 +1077,7 @@ impl<'a> Proof<'a> {
             && let Some(Obligation::Proposition(parent)) = self.focused_obligation()
         {
             body.surface_bindings = parent.surface_bindings.clone();
-            body.introduced_antecedents = parent.introduced_antecedents.clone();
+            body.introduced_antecedents = parent.introduced_antecedents;
         }
         let selected_obligation = retain_outcome_root.then(|| body_goal.obligation.clone());
         let body_state = KernelProofObject::root(self.state().locals().clone(), body_goal);

@@ -1292,7 +1292,7 @@ impl<'a> Proof<'a> {
             .state
             .apply_intro(|current, introduction, introduced| {
                 let mut surface_bindings = current.surface_bindings.clone();
-                let mut introduced_antecedents = current.introduced_antecedents.clone();
+                let mut introduced_antecedents = current.introduced_antecedents;
                 let renamed_recorded = match (surface_name, current.introductions.head()) {
                     (
                         Some(name),
@@ -1365,11 +1365,9 @@ impl<'a> Proof<'a> {
                         PropositionIntroduction::Implication,
                         Some(surface),
                     ) => Some(Arc::new(surface.clone())),
-                    // A written implication consumes the written connective.
-                    // The pair `intro` just checked is retained here, with
-                    // its structural conjuncts, so a later citation does not
-                    // re-lower the antecedent under the fact context this
-                    // step changed.
+                    // A written implication consumes the written connective;
+                    // the written consequent stays as the goal's text for
+                    // messages, and the antecedent is counted for `finish()`.
                     (
                         Some(LoweringIntroduction::WrittenImplication),
                         PropositionIntroduction::Implication,
@@ -1380,11 +1378,7 @@ impl<'a> Proof<'a> {
                             consequent,
                         }) => {
                             if let Some(kernel) = introduced {
-                                introduced_antecedents = retain_introduced_antecedent(
-                                    &introduced_antecedents,
-                                    &antecedent,
-                                    kernel,
-                                );
+                                introduced_antecedents += 1;
                                 antecedent_spelling = Some((antecedent.clone(), kernel.clone()));
                             }
                             Some(Arc::new(consequent))

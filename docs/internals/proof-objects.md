@@ -1098,12 +1098,10 @@ from what it describes. A newly stated goal keeps that chain in its
 presentation. `intro` reads it rather than inferring a correspondence from a
 shape the written syntax happens to share: a hidden guard is introduced with
 the written goal still focused, a written implication consumes the written
-connective and retains the checked Surface-to-kernel antecedent pair with the
-structural conjuncts it refines to, and a written universal binds the written
-name to the variable the introduction actually freshened to. Later citations
-of an introduced antecedent read the retained pair, because re-lowering a
-written antecedent runs under the fact context the introduction changed and
-produces no path at all for an antecedent no state satisfies. A goal whose
+connective, and a written universal binds the written name to the variable
+the introduction actually freshened to. A later citation of an introduced
+antecedent is lowered and matched by its kernel term like any other citation;
+no written antecedent text is kept for it. A goal whose
 kernel proposition did not come from a lowering performed for it carries no
 chain and refines its written form structurally.
 
