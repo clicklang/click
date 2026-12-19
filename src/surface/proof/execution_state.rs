@@ -1014,16 +1014,25 @@ pub(super) fn append_execution_paths(
     path_steps: &[Vec<ProofStep>],
     private_arms: bool,
 ) -> Result<(), String> {
+    append_execution_paths_in_scope(steps, path_steps, private_arms, None)
+}
+
+/// A private path may have left one or more scopes opened outside its
+/// certificate. Each restoration belongs to that path's lexical scope.
+pub(super) struct EnclosingOpen<'a> {
+    pub(super) resource: &'a OpenTarget,
+    pub(super) parent: Option<&'a Self>,
+}
+
+pub(super) fn append_execution_paths_in_scope(
+    steps: &mut Vec<ProofStep>,
+    path_steps: &[Vec<ProofStep>],
+    private_arms: bool,
+    scope: Option<&EnclosingOpen<'_>>,
+) -> Result<(), String> {
     struct Cursor {
         next: usize,
         private_arms: bool,
-    }
-
-    // Share the enclosing resource names between sibling certificates.
-    // Each leaf consumes its own restorations in innermost-first order.
-    struct EnclosingOpen<'a> {
-        resource: &'a OpenTarget,
-        parent: Option<&'a Self>,
     }
 
     fn append_certificate(
@@ -1136,11 +1145,18 @@ pub(super) fn append_execution_paths(
             }
             return;
         }
-        if let Some(ProofStep::If {
-            then_proof,
-            else_proof,
-            ..
-        }) = steps.last_mut()
+        if let Some(
+            ProofStep::If {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
+            },
+        ) = steps.last_mut()
         {
             append_certificate(then_proof, path_steps, next_path, open_scope);
             append_certificate(else_proof, path_steps, next_path, open_scope);
@@ -1195,7 +1211,7 @@ pub(super) fn append_execution_paths(
         next: 0,
         private_arms,
     };
-    append(steps, path_steps, &mut cursor, None);
+    append(steps, path_steps, &mut cursor, scope);
     let next_path = cursor.next;
     if next_path == path_steps.len() {
         Ok(())

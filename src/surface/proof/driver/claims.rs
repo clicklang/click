@@ -1583,7 +1583,16 @@ fn synthesize_post_execution_paths(
     boolean_returns: &[Option<bool>],
     terminal_choices: &[Result<Vec<SurfacePathChoice>, String>],
 ) -> Result<Vec<ProofStep>, String> {
-    let paths = tactics
+    let paths = surface_paths_from_tactics(tactics, closers, choices)?;
+    synthesize_surface_alternatives_with_returns(paths, boolean_returns, terminal_choices)
+}
+
+fn surface_paths_from_tactics(
+    tactics: &[Vec<ProofTactic>],
+    closers: &[Vec<ProofTactic>],
+    choices: &[Vec<SurfacePathChoice>],
+) -> Result<Vec<ProofCertificateBuilder>, String> {
+    tactics
         .iter()
         .zip(closers)
         .zip(choices)
@@ -1602,8 +1611,7 @@ fn synthesize_post_execution_paths(
                 ..ProofCertificateBuilder::default()
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    synthesize_surface_alternatives_with_returns(paths, boolean_returns, terminal_choices)
+        .collect()
 }
 
 fn checked_boolean_return(outcome: &FunctionOutcome) -> Option<bool> {
@@ -4805,13 +4813,15 @@ fn no_open_goal(closer: &str) -> String {
 /// A shared continuation is appended once, outside the rejoining split.
 fn append_departures(
     steps: &mut [ProofStep],
-    suffixes: &mut BTreeMap<usize, Vec<ProofTactic>>,
+    suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+    scope: Option<&EnclosingOpen<'_>>,
 ) -> Result<(), String> {
     fn visit(
         proof: &mut ProofCertificate,
-        suffixes: &mut BTreeMap<usize, Vec<ProofTactic>>,
+        suffixes: &mut BTreeMap<usize, Vec<ProofStep>>,
+        scope: Option<&EnclosingOpen<'_>>,
     ) -> Result<(), String> {
-        append_departures(proof.steps_mut(), suffixes)?;
+        append_departures(proof.steps_mut(), suffixes, scope)?;
         if let Some(ids) = proof.departures.take() {
             let paths = ids
                 .iter()
@@ -4821,7 +4831,9 @@ fn append_departures(
                         .ok_or_else(|| "missing checked departure".to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            append_surface_tactics_by_leaf(proof.steps_mut(), &paths, None)?;
+            if !paths.is_empty() {
+                append_execution_paths_in_scope(proof.steps_mut(), &paths, true, scope)?;
+            }
         }
         Ok(())
     }
@@ -4848,30 +4860,38 @@ fn append_departures(
                 threw_proof: else_proof,
                 ..
             } => {
-                visit(then_proof, suffixes)?;
-                visit(else_proof, suffixes)?;
+                visit(then_proof, suffixes, scope)?;
+                visit(else_proof, suffixes, scope)?;
             }
             ProofStep::Match {
                 arms, continuation, ..
             } => {
                 for arm in arms {
-                    visit(&mut arm.proof, suffixes)?;
+                    visit(&mut arm.proof, suffixes, scope)?;
                 }
                 if let Some(tail) = continuation {
-                    visit(tail, suffixes)?;
+                    visit(tail, suffixes, scope)?;
                 }
             }
             ProofStep::Dispatch {
                 arms, continuation, ..
             } => {
                 for arm in arms {
-                    visit(arm, suffixes)?;
+                    visit(arm, suffixes, scope)?;
                 }
                 if let Some(tail) = continuation {
-                    visit(tail, suffixes)?;
+                    visit(tail, suffixes, scope)?;
                 }
             }
-            ProofStep::Open { proof, .. } => visit(proof, suffixes)?,
+            ProofStep::Open {
+                resource, proof, ..
+            } => {
+                let enclosing = EnclosingOpen {
+                    resource,
+                    parent: scope,
+                };
+                visit(proof, suffixes, Some(&enclosing))?;
+            }
             _ => {}
         }
     }
@@ -7466,27 +7486,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                        post: &[Vec<ProofTactic>],
                                        closers: &[Vec<ProofTactic>]|
          -> Result<(), String> {
-            if surface_post_path_indices
-                .iter()
-                .any(|&path| proof_execution.departure_id(path).is_some())
-            {
-                let mut private = BTreeMap::new();
-                let mut joined = Vec::new();
-                for ((&path, body), tail) in surface_post_path_indices.iter().zip(post).zip(closers)
-                {
-                    let suffix = body.iter().chain(tail).cloned().collect::<Vec<_>>();
-                    if let Some(id) = proof_execution.departure_id(path) {
-                        private.insert(id, suffix);
-                    } else {
-                        joined.push(suffix);
-                    }
-                }
-                append_departures(steps, &mut private)?;
-                if !private.is_empty() {
-                    return Err("finished arm lost its certificate".into());
-                }
-                return append_surface_tactics(steps, &joined);
-            }
             if scoped_exit {
                 let paths = post
                     .iter()
@@ -7517,6 +7516,48 @@ pub(super) fn finish_ordered_proof<'a>(
             }
             if closers.iter().any(|tactics| !tactics.is_empty()) {
                 append_surface_tactics(steps, closers)?;
+            }
+            Ok(())
+        };
+        // A private exit already has a checked source owner. Route it
+        // before synthesizing choices so unrelated C leaves never need an
+        // invented common condition. Deferred choices within an exit stay
+        // local to its own certificate.
+        let has_departures = surface_post_path_indices
+            .iter()
+            .any(|&path| proof_execution.departure_id(path).is_some());
+        let append_owned_paths = |steps: &mut Vec<ProofStep>, closers: &[Vec<ProofTactic>]| {
+            let mut private = BTreeMap::<usize, Vec<_>>::new();
+            let mut live = Vec::new();
+            let paths = surface_paths_from_tactics(
+                &surface_post_tactics_by_path,
+                closers,
+                &surface_post_choices_by_path,
+            )?;
+            for (&index, path) in surface_post_path_indices.iter().zip(paths) {
+                if let Some(id) = proof_execution.departure_id(index) {
+                    private.entry(id).or_default().push(path);
+                } else {
+                    live.push(path);
+                }
+            }
+            let render = |paths| synthesize_surface_alternatives_with_returns(paths, &[], &[]);
+            let mut suffixes = private
+                .into_iter()
+                .map(|(id, paths)| Ok((id, render(paths)?)))
+                .collect::<Result<BTreeMap<_, _>, String>>()?;
+            append_departures(steps, &mut suffixes, None)?;
+            if !suffixes.is_empty() {
+                return Err("finished arm lost its certificate".into());
+            }
+            if live.len() == 1 {
+                append_surface_steps_in_order(steps, render(live)?);
+            } else if !live.is_empty() {
+                let paths = live
+                    .into_iter()
+                    .map(|path| render(vec![path]))
+                    .collect::<Result<Vec<_>, _>>()?;
+                append_execution_paths(steps, &paths, true)?;
             }
             Ok(())
         };
@@ -7567,7 +7608,13 @@ pub(super) fn finish_ordered_proof<'a>(
                 &expanded.steps,
                 &loop_return_closures,
             )?;
-            if keep_post_execution_scopes {
+            if has_departures {
+                if let Err(message) =
+                    append_owned_paths(&mut expanded.steps, &surface_grouped_closers_by_path)
+                {
+                    expanded.block(message);
+                }
+            } else if keep_post_execution_scopes {
                 if let Err(message) =
                     append_scoped_suffix(&mut expanded.steps, &surface_grouped_closers_by_path)
                 {
@@ -7645,7 +7692,9 @@ pub(super) fn finish_ordered_proof<'a>(
                 // the outcomes' recorded choices, as for a grouped proof.
                 // Without it the arms' tactics are emitted with no `if`
                 // around them, and lose the case fact each arm relies on.
-                let appended = if keep_post_execution_scopes {
+                let appended = if has_departures {
+                    append_owned_paths(&mut expanded.steps, &surface_closers_by_claim[claim_index])
+                } else if keep_post_execution_scopes {
                     append_scoped_suffix(
                         &mut expanded.steps,
                         &surface_closers_by_claim[claim_index],

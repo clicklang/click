@@ -30857,22 +30857,26 @@ int32 id(int32* p, int32* q, int32 x) {{
             "{}",
             err.report()
         );
-        for (split, message) in [
+        for (split, message, site) in [
             (
                 "if x == 0 { step(); } else { step(); }",
                 "no `if` arm reaches the continuation",
+                depth + 3,
             ),
             (
                 "if x == 0 ensuring { fact x == 0; } then { finish(); step(); } else {}",
                 "did not establish fact `x == 0`",
+                depth,
             ),
         ] {
             let source = script(split);
             let err = verify_c_sources(&source, &program).expect_err("invalid join");
             assert!(err.report().contains(message), "{source}\n{}", err.report());
-            eprintln!(
-                "failure {depth} {message} {:?}",
-                err.proof_source_tactic_path()
+            assert_eq!(
+                err.proof_source_tactic_path(),
+                Some(&[site][..]),
+                "{source}\n{}",
+                err.report()
             );
         }
     }
@@ -30930,4 +30934,38 @@ fn sequential_surviving_cases_expand_at_their_written_depth() {
     assert_eq!(sites.len(), 1, "{expanded}");
     replay_expanded_claim(&source, &expanded, &program, &selected)
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+/// A bounded outer branch still owns its continuation when a nested split
+/// makes a private exit. A nested scope restores its own resource first.
+#[test]
+fn mixed_inner_branch_hands_control_back_to_the_outer_join() {
+    let c = [(
+        "nested.c",
+        "int f(int *p, int x, int a) { if (a) { if (x == 0) return 0; } return x; }",
+    )];
+    for inner in [
+        "branch { true => { step(); } false => {} }",
+        "with(r) { branch { true => { step(); } false => {} } }",
+    ] {
+        let source = format!(
+            r#"verifying "nested.c";
+            resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+            int32 f(int32* p, int32 x, int32 a) {{
+                owns r: slot(p);
+                ensures result == x;
+            }} by {{
+                branch {{ true => {{ {inner} }} false => {{}} }}
+                with(r) {{ have x == x; }}
+                step();
+                close();
+            }}"#
+        );
+        verify_c_sources(&source, &c).unwrap_or_else(|e| panic!("{inner}: {}", e.report()));
+        let selected = crate::surface::claim_labels::claim(&source, &c, "ensures result == x;");
+        let expanded = expand_c_claim_source_by_label(&source, &c, &selected)
+            .unwrap_or_else(|e| panic!("{}", e.report()));
+        replay_expanded_claim(&source, &expanded, &c, &selected)
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
 }

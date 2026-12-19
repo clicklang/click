@@ -1608,33 +1608,47 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// A call inside a bounded arm must return its survivor to that arm's
-    /// join. Keep the completed edge and its private tactics on the proof,
-    /// just as for a proof-level conditional.
-    pub(in crate::surface::proof) fn resume_call_after_departure(
+    /// Return a sole live execution edge to its enclosing sequence at the
+    /// split itself. The other edge has its own checked terminal trace.
+    pub(in crate::surface::proof) fn resume_execution_after_departure(
         &self,
         record: &ExecutionSplit<'a>,
-        live_returned: bool,
+        live_first: bool,
         ensuring: Option<&[ProofAssertion]>,
     ) -> Result<Self, ClickError> {
-        let ([Some(returned), Some(threw)], Some(call)) =
-            (record.arm_branches, &record.call_outcomes)
-        else {
-            return Err(self.step_error("a call departure requires both checked call edges"));
+        let [Some(left), Some(right)] = record.arm_branches else {
+            return Err(self.step_error("a private departure requires two checked edges"));
         };
-        let finished = self.focus_split_arm(record, !live_returned)?;
-        self.rejoin_survivor(
+        let finished = self.focus_split_arm(record, !live_first)?;
+        let live = if record.call_outcomes.is_none() {
+            if !self.is_at_region_boundary() {
+                return Err(
+                    self.step_error("`branch` arm must reach its boundary before continuing")
+                );
+            }
+            self.continue_arm_into_parent_frontier(record)?
+        } else {
+            self.clone()
+        };
+        live.rejoin_survivor(
             &record.marker,
             record.split,
-            [returned, threw],
+            [left, right],
             &record.parent_execution,
             &finished,
-            Some(!live_returned),
-            |[returned, threw]| ProofStep::CallOutcomes {
-                ensuring: ensuring.map(<[_]>::to_vec),
-                payload_bindings: call.payload_bindings.clone(),
-                returned_proof: Box::new(returned),
-                threw_proof: Box::new(threw),
+            record.call_outcomes.as_ref().map(|_| !live_first),
+            |[first, second]| match &record.call_outcomes {
+                Some(call) => ProofStep::CallOutcomes {
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    payload_bindings: call.payload_bindings.clone(),
+                    returned_proof: Box::new(first),
+                    threw_proof: Box::new(second),
+                },
+                None => ProofStep::Branch {
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    then_proof: Box::new(first),
+                    else_proof: Box::new(second),
+                },
             },
         )
     }
