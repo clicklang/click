@@ -2984,10 +2984,15 @@ impl<'a> Proof<'a> {
             .cloned()
     }
 
+    pub(in crate::surface::proof) fn other_return_arm_rejoined(&self, site: usize) -> bool {
+        self.focused_outcome_data()
+            .is_some_and(|data| data.branch_decisions.rejoined.contains(&site))
+    }
+
     pub(in crate::surface::proof) fn checked_return_join(
         &self,
         site: usize,
-    ) -> Option<SurfacePathSelector> {
+    ) -> Option<Arc<CheckedReturnJoin>> {
         self.focused_outcome_data()?
             .branch_decisions
             .checked_joins

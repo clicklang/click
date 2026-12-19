@@ -569,22 +569,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     Some(entry) => entry,
                     None => driver_proof.open_continuing_outcome(path_index)?,
                 };
-                let mut prefixes = BTreeMap::new();
+                let mut checks = crate::surface::proof::claim_proofs::ReturnChecks::default();
                 let checked = crate::surface::proof::claim_proofs::check_joined_return(
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
                     &coverage,
-                    &mut prefixes,
+                    &mut checks,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
                 for i in first_output..write {
                     let evidence = &mut outcome_evidence[i];
+                    evidence.branch_decisions.rejoined = checks.rejoined.clone();
                     let Some(prefix) = evidence
                         .branch_decisions
                         .return_sites
                         .iter()
-                        .filter_map(|edge| prefixes.get(edge))
+                        .filter_map(|edge| checks.prefixes.get(edge))
                         .next_back()
                     else {
                         continue;
@@ -631,7 +632,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 joined
                     .branch_decisions
                     .checked_joins
-                    .insert(split.source_index, group.selector);
+                    .insert(split.source_index, group.join);
                 paths.push(publish_return_delta(
                     &entry,
                     &common,

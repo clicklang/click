@@ -1,6 +1,6 @@
 use super::driver::branching::{
-    ArmResult, Continuations, ExecutionContinuation, ReturnBlock, ReturnPath, ScopeExit, Selected,
-    SelectedGoal, SelectedOperations, Selection, SequenceStack, interpret_arms,
+    ArmResult, ExecutionContinuation, ReturnBlock, ReturnPath, ScopeExit, Selected, SelectedGoal,
+    SelectedOperations, Selection, SequenceStack, interpret_arms,
 };
 use super::proof_object::{ProofCheckpoint, ReturnEdge};
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -481,7 +481,7 @@ pub(in crate::surface::proof) struct ReturnPrefix<'a> {
     pub(in crate::surface::proof) opened:
         crate::persistent::PersistentMap<usize, ReturnScopeEvidence>,
     pub(in crate::surface::proof) joins:
-        crate::persistent::PersistentMap<usize, SurfacePathSelector>,
+        crate::persistent::PersistentMap<usize, Arc<CheckedReturnJoin>>,
     pub(in crate::surface::proof) end: Option<Proof<'a>>,
     pub(in crate::surface::proof) steps:
         crate::persistent::PersistentMap<usize, Arc<super::proof_object::ReturnStepEvidence>>,
@@ -541,10 +541,16 @@ fn check_return_interface_step<'a>(
     Ok(true)
 }
 
+#[derive(Default)]
+pub(in crate::surface::proof) struct ReturnChecks<'a> {
+    pub(in crate::surface::proof) prefixes: BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
+    pub(in crate::surface::proof) rejoined: crate::persistent::PersistentSet<usize>,
+}
+
 struct ReturnRouting<'r, 'a> {
     inherited: &'r ReturnPrefix<'a>,
     coverage: &'r ReturnCoverage,
-    prefixes: &'r mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
+    checks: &'r mut ReturnChecks<'a>,
 }
 
 /// Each arm inherits the evidence checked before its fork.
@@ -561,7 +567,7 @@ fn interpret_return_arm<'a>(
     let ReturnRouting {
         inherited,
         coverage,
-        prefixes,
+        checks,
     } = routing;
     let block = ReturnBlock::new(paths);
     let mut binds_locals = false;
@@ -699,8 +705,8 @@ fn interpret_return_arm<'a>(
                 prefix.end = Some(state.clone());
                 if let Some(routes) = coverage.nested.get(&child.source_index) {
                     let checked =
-                        check_return_routes(&state, child, routes, coverage, &prefix, prefixes)?;
-                    let ReturnGroup { end, selector } = checked.evidence.ok_or_else(|| {
+                        check_return_routes(&state, child, routes, coverage, &prefix, checks)?;
+                    let ReturnGroup { end, join } = checked.evidence.ok_or_else(|| {
                         state.step_error("nested join lost its participating routes")
                     })?;
                     for path in paths.iter_mut() {
@@ -712,22 +718,24 @@ fn interpret_return_arm<'a>(
                         }
                         path.evidence.choices.push(SurfacePathChoice {
                             occurrence: child.source_index,
-                            selector: selector.clone(),
+                            selector: SurfacePathSelector::Joined(join.clone()),
                             value: true,
                             tactic_offset: path.evidence.body.len(),
                             scope_end: None,
                         });
                     }
-                    prefix.joins.insert(child.source_index, selector);
+                    prefix.joins.insert(child.source_index, join);
                     prefix.end = Some(end.clone());
-                    prefixes.insert(ReturnEdge::Join(child.source_index), prefix.clone());
+                    checks
+                        .prefixes
+                        .insert(ReturnEdge::Join(child.source_index), prefix.clone());
                     return Ok(ArmResult {
                         continuation: checked.continuation.map(|()| (end, prefix)),
                         departures: checked.departures,
                         evidence: (),
                     });
                 }
-                return interpret_return_split(state, child, paths, &prefix, coverage, prefixes)?
+                return interpret_return_split(state, child, paths, &prefix, coverage, checks)?
                     .try_map_state(|next| Ok((next, prefix)));
             }
             let (next, certificate) = match coverage.steps.get(&child.source_index) {
@@ -773,7 +781,7 @@ fn interpret_return_split<'a>(
     cursors: &mut [&mut ReturnCursor<'_>],
     inherited: &ReturnPrefix<'a>,
     coverage: &ReturnCoverage,
-    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
+    checks: &mut ReturnChecks<'a>,
 ) -> Result<ArmResult<Proof<'a>, ()>, ClickError> {
     let (root, name, assertions, written, arms, cases) = match &step.tactic {
         PostExecutionTactic::Match { source, arms, .. } => {
@@ -866,7 +874,9 @@ fn interpret_return_split<'a>(
                 break;
             };
             if inherited.end.is_some() && !continues {
-                prefixes.insert(ReturnEdge::Arm(site, edge), inherited.clone());
+                checks
+                    .prefixes
+                    .insert(ReturnEdge::Arm(site, edge), inherited.clone());
             }
             if let PostExecutionTactic::Match { source, .. } = &node.tactic {
                 cursor.evidence.choices.push(SurfacePathChoice {
@@ -932,7 +942,7 @@ fn interpret_return_split<'a>(
                 ReturnRouting {
                     inherited,
                     coverage,
-                    prefixes,
+                    checks,
                 },
             )?;
             let binds_locals = result.evidence;
@@ -955,6 +965,7 @@ fn interpret_return_split<'a>(
         },
         ReturnJoinFacts::join,
     )?;
+    checked.record_rejoin(step.source_index, &mut checks.rejoined);
     checked
         .map(|_| ())
         .try_map_state(|facts| root.publish_restored_return_facts(facts.into_common()))
@@ -1056,7 +1067,7 @@ pub(in crate::surface::proof) fn time_return_step(
 /// even when they all proved false. Private exits have separate proofs.
 pub(in crate::surface::proof) struct ReturnGroup<'a> {
     pub(in crate::surface::proof) end: Proof<'a>,
-    pub(in crate::surface::proof) selector: SurfacePathSelector,
+    pub(in crate::surface::proof) join: Arc<CheckedReturnJoin>,
 }
 
 pub(in crate::surface::proof) fn check_joined_return<'a>(
@@ -1064,7 +1075,7 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
     step: &DeferredPostExecutionTactic,
     routes: &[(bool, Vec<ReturnEdge>)],
     coverage: &ReturnCoverage,
-    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
+    checks: &mut ReturnChecks<'a>,
 ) -> Result<ArmResult<(), Option<ReturnGroup<'a>>>, ClickError> {
     check_return_routes(
         root,
@@ -1072,7 +1083,7 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
         routes,
         coverage,
         &ReturnPrefix::default(),
-        prefixes,
+        checks,
     )
 }
 
@@ -1082,7 +1093,7 @@ fn check_return_routes<'a>(
     routes: &[(bool, Vec<ReturnEdge>)],
     coverage: &ReturnCoverage,
     inherited: &ReturnPrefix<'a>,
-    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
+    checks: &mut ReturnChecks<'a>,
 ) -> Result<ArmResult<(), Option<ReturnGroup<'a>>>, ClickError> {
     let mut cursors = routes
         .iter()
@@ -1094,7 +1105,7 @@ fn check_return_routes<'a>(
         &mut cursors.iter_mut().collect::<Vec<_>>(),
         inherited,
         coverage,
-        prefixes,
+        checks,
     )?;
     let mut evidence = Vec::with_capacity(cursors.len());
     for cursor in cursors {
@@ -1123,10 +1134,14 @@ fn check_return_routes<'a>(
         };
         Some(ReturnGroup {
             end,
-            selector: SurfacePathSelector::Joined {
-                bodies: Arc::new(evidence),
-                refuted: continuation.is_none(),
-            },
+            join: Arc::new(CheckedReturnJoin {
+                bodies: evidence,
+                exit: if continuation.is_some() {
+                    ScopeCompletion::Rejoin
+                } else {
+                    ScopeCompletion::Refuted
+                },
+            }),
         })
     };
     Ok(ArmResult {
@@ -1195,6 +1210,12 @@ impl<'a, 'p>
         self.surface_tactics.extend(certificate.to_proof_tactics());
         Ok(())
     }
+    fn other_arm_rejoined(&self, site: usize) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| proof.other_return_arm_rejoined(site))
+    }
+
     fn refuted(&self) -> bool {
         self.proof.as_ref().is_some_and(|p| p.facts().holds_false())
     }
@@ -1258,7 +1279,6 @@ impl<'a, 'p>
         frame: ReturnFrame,
         restoration: Option<ScopeExit<Box<ReturnRestoration>>>,
         joins_without_goal: bool,
-        continuations: &mut Continuations,
     ) -> Result<
         Selection<'a, DeferredPostExecutionTactic, ReturnFrame, ReturnBoundary<'a>, Self::Output>,
         ClickError,
@@ -1292,25 +1312,11 @@ impl<'a, 'p>
         } else {
             None
         };
-        if let Some(selector) = joined {
-            // A private sibling may also have visited a nested split.
-            // Its continuation was reached by these checked arms.
-            let SurfacePathSelector::Joined { bodies, refuted } = &selector else {
-                return Err(required_outcome(proof)?.step_error("expected a checked return join"));
-            };
-            let exit = if *refuted {
-                ScopeCompletion::Refuted
-            } else {
-                for (_, edges) in bodies.iter() {
-                    for edge in edges {
-                        continuations.reached(edge.occurrence);
-                    }
-                }
-                ScopeCompletion::Rejoin
-            };
+        if let Some(join) = joined {
+            let exit = join.exit;
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
-                selector,
+                selector: SurfacePathSelector::Joined(join),
                 value: true,
                 tactic_offset: surface_tactics.len(),
                 scope_end: None,
@@ -1704,7 +1710,7 @@ fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
     choices.iter().flatten().any(|choice| {
         matches!(
             choice.selector,
-            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined { .. }
+            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
         ) || choice
             .scope_end
             .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)

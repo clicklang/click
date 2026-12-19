@@ -508,14 +508,17 @@ pub(super) enum ScopeCompletion {
 
 type JoinedArmBody = (Vec<ProofStep>, Vec<SurfacePathChoice>);
 
+/// Private exits have their own cursors. The checked group of all
+/// other arms may have a shared tail, or may have proved false.
+#[derive(PartialEq)]
+pub(super) struct CheckedReturnJoin {
+    pub(super) bodies: Vec<JoinedArmBody>,
+    pub(super) exit: ScopeCompletion,
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) enum SurfacePathSelector {
-    /// A checked group has no shared tail if every participating arm
-    /// proved a contradiction. Private exits have their own cursors.
-    Joined {
-        bodies: Arc<Vec<JoinedArmBody>>,
-        refuted: bool,
-    },
+    Joined(Arc<CheckedReturnJoin>),
     Proposition(SyntaxProposition),
     IfEnsuring(SyntaxProposition, Arc<[ProofAssertion]>),
     /// The arm of a `cases` split on this disjunction: `true` is its left
@@ -1638,22 +1641,21 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     }
     // A joined cursor owns one suffix. Expand its retained arm bodies
     // beside the private paths, then emit the suffix exactly once.
-    if let Some((index, joined, bodies, refuted)) =
-        paths.iter().enumerate().find_map(|(i, path)| {
-            let choice = path.choices().first()?;
-            let SurfacePathSelector::Joined { bodies, refuted } = &choice.selector else {
-                return None;
-            };
-            Some((i, choice, bodies, *refuted))
-        })
-    {
+    if let Some((index, joined, group)) = paths.iter().enumerate().find_map(|(i, path)| {
+        let choice = path.choices().first()?;
+        let SurfacePathSelector::Joined(group) = &choice.selector else {
+            return None;
+        };
+        Some((i, choice, group))
+    }) {
         let tail = paths[index];
         let prefix = tail
             .steps
             .get(tail.step..joined.tactic_offset)
             .ok_or("invalid join offset")?;
 
-        let arms = bodies
+        let arms = group
+            .bodies
             .iter()
             .map(|(steps, choices)| {
                 let mut choices = choices.clone();
@@ -1672,7 +1674,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         let mut cursors = Vec::new();
         for mut path in paths {
             if let Some(first) = path.choices().first()
-                && matches!(first.selector, SurfacePathSelector::Joined { .. })
+                && matches!(first.selector, SurfacePathSelector::Joined(..))
                 && first.occurrence == joined.occurrence
             {
                 if first.selector != joined.selector
@@ -1680,7 +1682,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 {
                     return Err("inconsistent evidence for a shared outcome join".into());
                 }
-                if !refuted {
+                if group.exit == ScopeCompletion::Rejoin {
                     path.step = first.tactic_offset;
                     path.choice += 1;
                     tails.push(path);
@@ -1712,7 +1714,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
                 .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
                 || matches!(
                     &choice.selector,
-                    SurfacePathSelector::Joined { .. }
+                    SurfacePathSelector::Joined(..)
                         | SurfacePathSelector::MatchArm(..)
                         | SurfacePathSelector::IfEnsuring(..)
                         | SurfacePathSelector::Disjunction(_, Some(_))
@@ -1949,7 +1951,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         SurfacePathSelector::CallOutcome => {
             return Err("call paths require the retained frontier outcomes arms".to_string());
         }
-        SurfacePathSelector::Joined { .. }
+        SurfacePathSelector::Joined(..)
         | SurfacePathSelector::MatchArm(..)
         | SurfacePathSelector::IfEnsuring(..)
         | SurfacePathSelector::Disjunction(_, Some(_))

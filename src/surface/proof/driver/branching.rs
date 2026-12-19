@@ -720,6 +720,7 @@ pub(in crate::surface::proof) trait SelectedOperations<'a, T: 'a, C, B, R> {
     ) -> Result<bool, ClickError>;
     fn resume(&mut self, goal: Self::Goal, joining: bool) -> Result<(), ClickError>;
     fn refuted(&self) -> bool;
+    fn other_arm_rejoined(&self, site: usize) -> bool;
     fn end(&mut self, boundary: B, exit: ScopeCompletion) -> Result<(), ClickError>;
     fn inline_restoration(step: &T) -> bool;
     fn step(
@@ -728,7 +729,6 @@ pub(in crate::surface::proof) trait SelectedOperations<'a, T: 'a, C, B, R> {
         context: C,
         restoration: Option<ScopeExit<R>>,
         joins_without_goal: bool,
-        continuations: &mut Continuations,
     ) -> Result<Selection<'a, T, C, B, Self::Output>, ClickError>;
 }
 
@@ -780,7 +780,14 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
                         }
                         other => other,
                     };
-                    continuations.complete(selected.destination, exit);
+                    if let ArmDestination::Continuation(site, _) = selected.destination
+                        && exit != ScopeCompletion::Rejoin
+                        && domain.other_arm_rejoined(site)
+                    {
+                        continuations.reached(site);
+                    } else {
+                        continuations.complete(selected.destination, exit);
+                    }
                     domain.end(selected.boundary, exit)?;
                     continue;
                 }
@@ -793,7 +800,7 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
                         .as_ref()
                         .is_some_and(|(arm, _)| arm.joins_without_goal)
             });
-            match domain.step(step, context, restore, joins_without_goal, continuations)? {
+            match domain.step(step, context, restore, joins_without_goal)? {
                 Selection::Yield(operation) => return Ok(Some(operation)),
                 Selection::Checked(exit) => self.propagate(exit),
                 Selection::Finish => {
@@ -873,6 +880,18 @@ impl<S, E> ArmResult<S, E> {
     pub(in crate::surface::proof) fn refute(mut self) -> Self {
         self.departures.refuted |= self.continuation.take().is_some();
         self
+    }
+
+    /// A mixed result supplies the continuation missing from its private
+    /// siblings. Record it before a later operation can finish this path.
+    pub(in crate::surface::proof) fn record_rejoin(
+        &self,
+        site: usize,
+        reached: &mut crate::persistent::PersistentSet<usize>,
+    ) {
+        if self.continuation.is_some() && (self.departures.finished || self.departures.refuted) {
+            *reached = reached.with_value(site);
+        }
     }
 
     /// Transform only a live continuation. A terminal result still carries
@@ -2045,7 +2064,7 @@ pub(in crate::surface::proof) struct Continuations(
 );
 
 impl Continuations {
-    pub(in crate::surface::proof) fn reached(&mut self, site: usize) {
+    fn reached(&mut self, site: usize) {
         self.0.insert(site, None);
     }
 

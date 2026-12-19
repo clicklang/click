@@ -30004,6 +30004,24 @@ mod refuted_return_arms {
     }
 
     #[test]
+    fn a_later_refutation_preserves_an_earlier_successful_rejoin() {
+        let body = format!(
+            r#"
+            if x > 0 {{
+                if x == 1 {{ finish(); }} else {{}}
+                match r.model ensuring {{ fact result == x; }} {ARMS}
+            }} else {{ finish(); }}
+        "#
+        );
+        let source = script("requires r.model == b.model; ensures result == x;", &body);
+        let expanded = expand_function_proof_source(&source, &PROGRAM, "id")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(expanded.matches("match r.model").count(), 1, "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &PROGRAM))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
+
+    #[test]
     fn neither_a_written_leaf_nor_a_nested_split_can_follow_a_refutation() {
         for body in [
             format!("match r.model {ARMS} have result == x;"),
