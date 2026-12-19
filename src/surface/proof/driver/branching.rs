@@ -251,7 +251,6 @@ pub(in crate::surface::proof) fn interpret_script<T, E>(
 /// separate checker. The current arm owns its private suffix. On departure
 /// each enclosing sequence drops its remaining operations and runs just
 /// the restorations registered on entry.
-#[derive(Clone)]
 pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B, R = ()> {
     open_scopes: usize,
     // Only scopes already active at finish enclose the private suffix.
@@ -260,7 +259,6 @@ pub(in crate::surface::proof) struct SequenceStack<'a, T, C, B, R = ()> {
     arm: Option<usize>,
 }
 
-#[derive(Clone)]
 struct SequenceFrame<'a, T, C, B, R> {
     steps: SequenceSteps<'a, T>,
     enclosing_suffix: bool,
@@ -274,7 +272,6 @@ struct SequenceFrame<'a, T, C, B, R> {
     flow: Flow,
 }
 
-#[derive(Clone)]
 enum SequenceSteps<'a, T> {
     Root(std::vec::IntoIter<&'a T>),
     Block(&'a [T]),
@@ -923,7 +920,7 @@ pub(in crate::surface::proof) enum PartitionStep {
     Defer,
     Bind,
     Finish,
-    Fork { shared: bool, needs_prefix: bool },
+    Fork { needs_prefix: bool },
 }
 
 /// Only an intervening fork needs the preceding fork's survivors joined
@@ -941,27 +938,25 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
         &'a T,
         C,
         std::vec::Drain<'_, (C, &'a T)>,
-        Option<SequenceStack<'a, T, C, ()>>,
     ) -> Result<ArmResult<(), E>, ClickError>,
 ) -> Result<ArmResult<(), Option<E>>, ClickError> {
     let mut prefix = Vec::new();
     let mut through_binding = 0;
     try_interpret_sequence(
-        Some(cursor),
+        cursor,
         None,
-        |cursor| cursor.as_mut()?.next(),
-        |cursor, last, event| {
-            let mut cursor = cursor.expect("event from an active cursor");
+        SequenceStack::next,
+        |mut cursor, last, event| {
             let (step, scope) = match event {
                 SequenceEvent::Step(step, scope) => (step, scope),
                 SequenceEvent::End((), true) => {
                     if let Some(previous) = last {
                         join(domain, previous)?;
                     }
-                    return Ok(ArmResult::continuing(Some(cursor), None).finish());
+                    return Ok(ArmResult::continuing(cursor, None).finish());
                 }
                 SequenceEvent::End((), false) => {
-                    return Ok(ArmResult::continuing(Some(cursor), last));
+                    return Ok(ArmResult::continuing(cursor, last));
                 }
                 SequenceEvent::Restore(step, scope, _) => (step, scope),
                 SequenceEvent::Interface(..) => unreachable!("partitions have no interface"),
@@ -979,10 +974,7 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                 PartitionStep::Finish => {
                     cursor.finish();
                 }
-                PartitionStep::Fork {
-                    shared,
-                    needs_prefix,
-                } => {
+                PartitionStep::Fork { needs_prefix } => {
                     if let Some(previous) = last {
                         join(domain, previous)?;
                     }
@@ -992,16 +984,13 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
                         through_binding
                     };
                     through_binding = 0;
-                    let (resume, transfer) = if shared {
-                        (Some(cursor), None)
-                    } else {
-                        (None, Some(cursor))
-                    };
-                    let checked = fork(domain, step, scope, prefix.drain(..count), transfer)?;
-                    return checked.map(Some).try_map_state(|()| Ok(resume));
+                    // Children receive only their written arm. The parent
+                    // keeps its cursor even for a selected or synthetic edge.
+                    let checked = fork(domain, step, scope, prefix.drain(..count))?;
+                    return checked.map(Some).try_map_state(|()| Ok(cursor));
                 }
             }
-            Ok(ArmResult::continuing(Some(cursor), last))
+            Ok(ArmResult::continuing(cursor, last))
         },
     )?
     .try_map_state(|_| Ok(()))
@@ -1783,7 +1772,6 @@ mod tests {
                 Ok(match step {
                     0 => PartitionStep::Defer,
                     1..=3 => PartitionStep::Fork {
-                        shared: true,
                         needs_prefix: step == 2,
                     },
                     _ => panic!("read after the last path left"),
@@ -1793,8 +1781,7 @@ mod tests {
                 joins.push(fork);
                 Ok(())
             },
-            |_, &step, (), prefix, parent| {
-                assert!(parent.is_none());
+            |_, &step, (), prefix| {
                 assert_eq!(prefix.len(), usize::from(step == 2));
                 let mut checked = ArmResult::continuing((), step);
                 checked.departures.finished = step == 1;
@@ -1821,7 +1808,6 @@ mod tests {
                     0 => PartitionStep::Finish,
                     1 => PartitionStep::Defer,
                     2 => PartitionStep::Fork {
-                        shared: true,
                         needs_prefix: false,
                     },
                     3 => PartitionStep::Skip,
@@ -1832,9 +1818,8 @@ mod tests {
                 assert_eq!(previous, 2);
                 Ok(())
             },
-            |_, &step, (), prefix, parent| {
+            |_, &step, (), prefix| {
                 assert_eq!(prefix.len(), 0);
-                assert!(parent.is_none());
                 Ok(ArmResult::continuing((), step))
             },
         )

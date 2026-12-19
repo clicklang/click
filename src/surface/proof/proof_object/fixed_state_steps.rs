@@ -53,21 +53,6 @@ fn outcome_cursor(
     cursor
 }
 
-/// The lexical cursor belongs to the interpreter. Only a selected execution
-/// route or a private suffix can inherit an unjoined outer continuation.
-fn arm_cursor<'a>(
-    parent: Option<&OutcomeCursor<'a>>,
-    steps: &'a [DeferredPostExecutionTactic],
-    scope: Option<usize>,
-) -> OutcomeCursor<'a> {
-    if let Some(mut cursor) = parent.cloned() {
-        cursor.enter(steps, scope, Some(()), None);
-        cursor
-    } else {
-        outcome_cursor(steps, scope)
-    }
-}
-
 struct OutcomeCase<'a> {
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
@@ -80,7 +65,6 @@ struct OutcomeCase<'a> {
     disjunction: bool,
     execution_route: Option<usize>,
     arms: [&'a [DeferredPostExecutionTactic]; 2],
-    parent: Option<OutcomeCursor<'a>>,
 }
 
 /// A constructor `match` at a returned outcome: each live constructor case
@@ -91,7 +75,6 @@ struct OutcomeMatch<'a> {
     occurrence: usize,
     source: &'a ProofMatch,
     arms: &'a [DeferredArm],
-    parent: Option<OutcomeCursor<'a>>,
 }
 
 struct OutcomeLeaf {
@@ -247,11 +230,7 @@ fn partition_outcome_match(
             facts.extend(added);
             let then = partition_outcome_block(
                 partitioner,
-                arm_cursor(
-                    node.parent.as_ref(),
-                    &node.arms[written],
-                    Some(node.occurrence),
-                ),
+                outcome_cursor(&node.arms[written], Some(node.occurrence)),
                 &arm_facts,
                 &arm_query,
                 facts,
@@ -319,11 +298,7 @@ fn descend_outcome_case(
     }
     let result = partition_outcome_block(
         partitioner,
-        arm_cursor(
-            node.parent.as_ref(),
-            node.arms[usize::from(!take_then)],
-            node.scope,
-        ),
+        outcome_cursor(node.arms[usize::from(!take_then)], node.scope),
         authority,
         query,
         facts,
@@ -430,11 +405,7 @@ impl OutcomeBlock<'_, '_> {
                 } else {
                     false
                 };
-                PartitionStep::Fork {
-                    shared: partitioner.joining
-                        && step.source_index < SYNTHETIC_CASES_SOURCE_INDEX_BASE,
-                    needs_prefix,
-                }
+                PartitionStep::Fork { needs_prefix }
             }
             _ => PartitionStep::Skip,
         })
@@ -534,7 +505,6 @@ impl OutcomeBlock<'_, '_> {
         step: &'s DeferredPostExecutionTactic,
         scope: Option<usize>,
         prefix: impl Iterator<Item = (Option<usize>, &'s DeferredPostExecutionTactic)>,
-        parent: Option<OutcomeCursor<'s>>,
     ) -> Result<ArmResult<(), OutcomeSplit>, ClickError> {
         self.prove_prefix(prefix)?;
         let Self {
@@ -574,7 +544,6 @@ impl OutcomeBlock<'_, '_> {
                     disjunction: *disjunction,
                     execution_route: *execution_route,
                     arms: [then_tactics, else_tactics],
-                    parent,
                 },
                 authority,
                 query,
@@ -589,7 +558,6 @@ impl OutcomeBlock<'_, '_> {
                     occurrence,
                     source,
                     arms,
-                    parent,
                 },
                 authority,
                 query,
@@ -628,7 +596,7 @@ fn partition_outcome_block(
         DeferredPostExecutionTactic::scope_body,
         OutcomeBlock::classify,
         OutcomeBlock::join,
-        |block, step, scope, prefix, parent| block.fork(step, scope, prefix, parent),
+        |block, step, scope, prefix| block.fork(step, scope, prefix),
     )?;
     Ok(complete_partition(block, checked))
 }
@@ -742,11 +710,7 @@ fn partition_outcome_if(
             .push((node.occurrence, usize::from(!value)));
         return partition_outcome_block(
             partitioner,
-            arm_cursor(
-                node.parent.as_ref(),
-                node.arms[usize::from(!value)],
-                node.scope,
-            ),
+            outcome_cursor(node.arms[usize::from(!value)], node.scope),
             authority,
             query,
             facts,
