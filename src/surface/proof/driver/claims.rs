@@ -579,6 +579,7 @@ fn interpret_return_arm<'a>(
     };
     let mut scopes = Vec::new();
     let sequence = block.interpret(
+        root,
         (arm, inherited.clone()),
         steps,
         |(state, prefix), active: &mut Option<ReturnInterface<'a>>, child| {
@@ -697,12 +698,11 @@ fn interpret_return_arm<'a>(
             ) {
                 prefix.end = Some(state.clone());
                 if let Some(routes) = coverage.nested.get(&child.source_index) {
-                    let (end, selector) =
+                    let checked =
                         check_return_routes(&state, child, routes, coverage, &prefix, prefixes)?;
-                    prefix.joins.insert(child.source_index, selector.clone());
-                    prefix.end = Some(end.clone());
-                    let joined = ReturnEdge::Join(child.source_index);
-                    prefixes.insert(joined, prefix.clone());
+                    let ReturnGroup { end, selector } = checked.evidence.ok_or_else(|| {
+                        state.step_error("nested join lost its participating routes")
+                    })?;
                     for path in paths.iter_mut() {
                         if !path
                             .take_join(child.source_index)
@@ -718,7 +718,14 @@ fn interpret_return_arm<'a>(
                             scope_end: None,
                         });
                     }
-                    return Ok(ArmResult::continuing((end, prefix), ()));
+                    prefix.joins.insert(child.source_index, selector);
+                    prefix.end = Some(end.clone());
+                    prefixes.insert(ReturnEdge::Join(child.source_index), prefix.clone());
+                    return Ok(ArmResult {
+                        continuation: checked.continuation.map(|()| (end, prefix)),
+                        departures: checked.departures,
+                        evidence: (),
+                    });
                 }
                 return interpret_return_split(state, child, paths, &prefix, coverage, prefixes)?
                     .try_map_state(|next| Ok((next, prefix)));
@@ -1045,13 +1052,20 @@ pub(in crate::surface::proof) fn time_return_step(
     (_origin, _timing)
 }
 
+/// The kernel retains one outcome for a group of checked routes,
+/// even when they all proved false. Private exits have separate proofs.
+pub(in crate::surface::proof) struct ReturnGroup<'a> {
+    pub(in crate::surface::proof) end: Proof<'a>,
+    pub(in crate::surface::proof) selector: SurfacePathSelector,
+}
+
 pub(in crate::surface::proof) fn check_joined_return<'a>(
     root: &Proof<'a>,
     step: &DeferredPostExecutionTactic,
     routes: &[(bool, Vec<ReturnEdge>)],
     coverage: &ReturnCoverage,
     prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
-) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
+) -> Result<ArmResult<(), Option<ReturnGroup<'a>>>, ClickError> {
     check_return_routes(
         root,
         step,
@@ -1069,7 +1083,7 @@ fn check_return_routes<'a>(
     coverage: &ReturnCoverage,
     inherited: &ReturnPrefix<'a>,
     prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
-) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
+) -> Result<ArmResult<(), Option<ReturnGroup<'a>>>, ClickError> {
     let mut cursors = routes
         .iter()
         .map(|(continues, route)| ReturnPath::new(*continues, route, ReturnEvidence::default()))
@@ -1091,10 +1105,35 @@ fn check_return_routes<'a>(
             evidence.push((path.body, path.choices));
         }
     }
-    Ok((
-        joined.continuation.unwrap_or_else(|| root.clone()),
-        SurfacePathSelector::Joined(Arc::new(evidence)),
-    ))
+    let continuation = joined.continuation.as_ref().map(|_| ());
+    let group = if evidence.is_empty() {
+        None
+    } else {
+        // Coverage identifies private exits. A checked proof operation
+        // can still refute the remaining routes. Only their exhaustive
+        // refutation establishes false for this group.
+        let end = match joined.continuation {
+            Some(end) => end,
+            None if joined.departures.refuted => {
+                let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
+                let fact = root.lower_proposition_spelling(&falsehood)?;
+                root.publish_restored_return_facts([(fact, falsehood)])?
+            }
+            None => return Err(root.step_error("return join lost a participating arm")),
+        };
+        Some(ReturnGroup {
+            end,
+            selector: SurfacePathSelector::Joined {
+                bodies: Arc::new(evidence),
+                refuted: continuation.is_none(),
+            },
+        })
+    };
+    Ok(ArmResult {
+        continuation,
+        departures: joined.departures,
+        evidence: group,
+    })
 }
 
 /// Visit one leaf at a time so each control node sees the checked facts left
@@ -1256,13 +1295,19 @@ impl<'a, 'p>
         if let Some(selector) = joined {
             // A private sibling may also have visited a nested split.
             // Its continuation was reached by these checked arms.
-            if let SurfacePathSelector::Joined(routes) = &selector {
-                for (_, edges) in routes.iter() {
+            let SurfacePathSelector::Joined { bodies, refuted } = &selector else {
+                return Err(required_outcome(proof)?.step_error("expected a checked return join"));
+            };
+            let exit = if *refuted {
+                ScopeCompletion::Refuted
+            } else {
+                for (_, edges) in bodies.iter() {
                     for edge in edges {
                         continuations.reached(edge.occurrence);
                     }
                 }
-            }
+                ScopeCompletion::Rejoin
+            };
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
                 selector,
@@ -1270,7 +1315,7 @@ impl<'a, 'p>
                 tactic_offset: surface_tactics.len(),
                 scope_end: None,
             });
-            return Ok(Selection::Checked);
+            return Ok(Selection::Checked(exit));
         }
         if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
@@ -1659,7 +1704,7 @@ fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
     choices.iter().flatten().any(|choice| {
         matches!(
             choice.selector,
-            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
+            SurfacePathSelector::Open(..) | SurfacePathSelector::Joined { .. }
         ) || choice
             .scope_end
             .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
@@ -6180,7 +6225,7 @@ fn finish_ordered_proof<'a>(
                                 output,
                             } => {
                                 let outcome_scope;
-                                let (restoration, scope_choice, checked_tail, finishes) =
+                                let (restoration, scope_choice, checked_tail, completion) =
                                     if let Some(restoration) = restoration {
                                         if let OpenTarget::Composite(ResourceClause::Named {
                                             binding,
@@ -6189,7 +6234,7 @@ fn finish_ordered_proof<'a>(
                                         {
                                             named_open_templates.remove(&binding.instance()?);
                                         }
-                                        (restoration, None, None, false)
+                                        (restoration, None, None, ScopeCompletion::Rejoin)
                                     } else {
                                         let ReturnScopeAction::Exit(exit) = scope_action else {
                                             unreachable!(
@@ -6198,8 +6243,14 @@ fn finish_ordered_proof<'a>(
                                         };
                                         let ReturnRestoration { scope, choice } = *exit.evidence;
                                         outcome_scope = scope.restoration;
-                                        (&outcome_scope, Some(choice), scope.closed, exit.unwinding)
+                                        (
+                                            &outcome_scope,
+                                            Some(choice),
+                                            scope.closed,
+                                            exit.completion,
+                                        )
                                     };
+                                let finishes = completion == ScopeCompletion::Private;
                                 let evolving = outcome_proof.take().ok_or_else(|| ClickError::new(
                                     format!("`{proof_label}` path {path_index}: resource scope has no outcome Proof")
                                 ))?;
@@ -6269,11 +6320,7 @@ fn finish_ordered_proof<'a>(
                                     let scope_end = SurfaceScopeEnd {
                                         step_offset: path_surface_post_tactics.len(),
                                         nested_choices: surface_post_choices.len() - choice - 1,
-                                        exit: if finishes {
-                                            ScopeCompletion::Private
-                                        } else {
-                                            ScopeCompletion::Rejoin
-                                        },
+                                        exit: completion,
                                         keep_scope: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);

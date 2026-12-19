@@ -29956,6 +29956,96 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
     assert!(without_implicit_solve(|| verify_c_sources(&missing_fact, &sources)).is_err());
 }
 
+mod refuted_return_arms {
+    use super::*;
+
+    const PROGRAM: [(&str, &str); 1] = [("id.c", "int id(int x) { return x; }")];
+    const ARMS: &str = r#"{
+        Tag::A => { unfold(a); have false by close(); close(); },
+        Tag::B => { unfold(b); have false by close(); close(); },
+    }"#;
+
+    // Coverage alone cannot see the contradictions in the folded bodies.
+    fn script(clauses: &str, body: &str) -> String {
+        format!(
+            r#"
+            verifying "id.c";
+            spec enum Tag {{ A, B }}
+            resource tag() {{ field model: Tag; }}
+            resource non_a() {{ field model: Tag; fact model != Tag::A; }}
+            resource non_b() {{ field model: Tag; fact model != Tag::B; }}
+            int id(int x) {{
+                owns r: tag();
+                owns a: non_a();
+                owns b: non_b();
+                requires r.model == a.model;
+                {clauses}
+            }} by {{
+                step();
+                {body}
+            }}
+        "#
+        )
+    }
+
+    #[test]
+    fn the_checked_refutation_survives_scope_exit_and_expansion() {
+        let body = format!("match r.model ensuring {{ fact result == x; }} {ARMS}");
+        let source = script(
+            "requires r.model == b.model; ensures false;",
+            &format!("with(e) {{ {body} }}"),
+        )
+        .replace("owns r:", "owns e: tag(); owns r:");
+        let expanded = expand_function_proof_source(&source, &PROGRAM, "id")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(expanded.matches("unfold(").count(), 2, "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &PROGRAM))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
+
+    #[test]
+    fn neither_a_written_leaf_nor_a_nested_split_can_follow_a_refutation() {
+        for body in [
+            format!("match r.model {ARMS} have result == x;"),
+            format!("if x == 0 {{ match r.model {ARMS} if x == 1 {{}} else {{}} }} else {{}}"),
+        ] {
+            let source = script("requires r.model == b.model; ensures result == x;", &body);
+            let error = verify_c_sources(&source, &PROGRAM).expect_err("neither arm rejoined");
+            assert!(
+                error
+                    .report()
+                    .contains("no `match` arm reaches the continuation"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_selected_arm_can_prove_false_during_final_checking() {
+        let source = script(
+            "requires r.model == Tag::A; ensures result == x;",
+            "if x == x { unfold(a); have false by close(); close(); } else {} have result == x;",
+        );
+        let error = verify_c_sources(&source, &PROGRAM).expect_err("the selected arm was refuted");
+        assert!(
+            error
+                .report()
+                .contains("no `if` arm reaches the continuation"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_surviving_or_independent_case_still_owes_its_contract() {
+        for body in ["", "finish();"] {
+            let arms = ARMS.replace("unfold(b); have false by close(); close();", body);
+            let source = script("ensures false;", &format!("match r.model {arms}"));
+            let error = verify_c_sources(&source, &PROGRAM).expect_err("B is still possible");
+            assert!(error.report().contains("ensures false"), "{error}");
+        }
+    }
+}
+
 #[test]
 fn an_unfold_can_refute_a_constructor_before_c_executes() {
     let source = r#"

@@ -570,7 +570,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     None => driver_proof.open_continuing_outcome(path_index)?,
                 };
                 let mut prefixes = BTreeMap::new();
-                let (end, selector) = crate::surface::proof::claim_proofs::check_joined_return(
+                let checked = crate::surface::proof::claim_proofs::check_joined_return(
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
@@ -621,16 +621,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                     }
                 }
-                if live.is_empty() {
+                let Some(group) = checked.evidence else {
                     evidence_plan.push(fork.evidence);
                     continue;
-                }
-                successors += 1;
+                };
+                departures |= checked.departures;
+                successors += usize::from(checked.continuation.is_some());
+                joined.branch_decisions.departed = checked.continuation.is_none();
                 joined
                     .branch_decisions
                     .checked_joins
-                    .insert(split.source_index, selector);
-                paths.push(publish_return_delta(&entry, &common, &mut joined, &end)?);
+                    .insert(split.source_index, group.selector);
+                paths.push(publish_return_delta(
+                    &entry,
+                    &common,
+                    &mut joined,
+                    &group.end,
+                )?);
                 outcome_evidence.push(joined);
                 evidence_plan.push(if split_path {
                     OutcomeEvidenceFork::Rejoin {

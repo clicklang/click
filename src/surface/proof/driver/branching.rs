@@ -37,6 +37,7 @@ enum Flow {
     Running,
     Finishing,
     Departing,
+    Refuted,
 }
 
 enum Action<S, R> {
@@ -51,7 +52,7 @@ impl Flow {
         interface: impl FnOnce() -> Option<S>,
         restore: impl FnOnce() -> Option<R>,
     ) -> Option<Action<S, R>> {
-        if self != Self::Departing
+        if matches!(self, Self::Running | Self::Finishing)
             && let Some(step) = step()
         {
             return Some(Action::Run(step));
@@ -448,14 +449,14 @@ enum SequenceSteps<'a, T> {
 
 pub(in crate::surface::proof) struct ScopeExit<R> {
     pub(in crate::surface::proof) evidence: R,
-    pub(in crate::surface::proof) unwinding: bool,
+    pub(in crate::surface::proof) completion: ScopeCompletion,
 }
 
 pub(in crate::surface::proof) enum SequenceEvent<'a, T, C, B, R> {
     Step(&'a T, C),
     Interface(&'a T, C),
     Restore(&'a T, C, Option<ScopeExit<R>>),
-    End(B, bool),
+    End(B, ScopeCompletion),
 }
 
 impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
@@ -510,13 +511,16 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
         });
     }
 
-    // Root operations have their own execution scheduler. Within an arm,
-    // count only written steps, excluding registered inline restorations.
+    // A selected arm may first prove false during final checking.
+    // At either depth it owes a continuation only for written siblings,
+    // excluding registered inline restorations and the implicit closer.
     fn has_suffix(&self) -> bool {
         let frame = self.frames.last().expect("active sequence");
-        frame.enclosing_suffix
-            || matches!(&frame.steps,
-            SequenceSteps::Block(rest) if rest.len() > frame.restores.len())
+        let remaining = match &frame.steps {
+            SequenceSteps::Root(rest) => rest.len(),
+            SequenceSteps::Block(rest) => rest.len(),
+        };
+        frame.enclosing_suffix || remaining > frame.restores.len()
     }
 
     pub(in crate::surface::proof) fn destination(
@@ -613,13 +617,27 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
                 None => {}
             }
             let frame = self.frames.pop().expect("active sequence");
-            let leaves = frame.flow != Flow::Running;
-            if leaves && let Some(parent) = self.frames.last_mut() {
-                parent.flow = Flow::Departing;
-            }
+            let completion = match frame.flow {
+                Flow::Running => ScopeCompletion::Rejoin,
+                Flow::Finishing | Flow::Departing => ScopeCompletion::Private,
+                Flow::Refuted => ScopeCompletion::Refuted,
+            };
+            self.propagate(completion);
             if let Some((end, parent)) = frame.boundary {
                 self.arm = parent;
-                return Some(SequenceEvent::End(end, leaves));
+                return Some(SequenceEvent::End(end, completion));
+            }
+        }
+    }
+
+    // Both departures skip written siblings. Only a private proof
+    // owns contract evidence beyond the end of its resource scopes.
+    fn propagate(&mut self, completion: ScopeCompletion) {
+        if let Some(parent) = self.frames.last_mut() {
+            match completion {
+                ScopeCompletion::Rejoin => {}
+                ScopeCompletion::Private => parent.flow = Flow::Departing,
+                ScopeCompletion::Refuted => parent.flow = Flow::Refuted,
             }
         }
     }
@@ -637,9 +655,20 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
         if unwinding {
             self.unwinding -= 1;
         }
+        let completion = if self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.flow == Flow::Refuted)
+        {
+            ScopeCompletion::Refuted
+        } else if unwinding {
+            ScopeCompletion::Private
+        } else {
+            ScopeCompletion::Rejoin
+        };
         Some(ScopeExit {
             evidence,
-            unwinding,
+            completion,
         })
     }
 
@@ -668,7 +697,7 @@ pub(in crate::surface::proof) struct Selected<B> {
 /// The outcome adapter supplies bindings and evidence for a selected body.
 /// It never receives the cursor of its enclosing block.
 pub(in crate::surface::proof) enum Selection<'a, T, C, B, Y> {
-    Checked,
+    Checked(ScopeCompletion),
     Finish,
     Enter {
         body: &'a [T],
@@ -722,7 +751,8 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
                     active,
                     matches!(
                         event,
-                        SequenceEvent::End(_, false) | SequenceEvent::Interface(..)
+                        SequenceEvent::End(_, ScopeCompletion::Rejoin)
+                            | SequenceEvent::Interface(..)
                     ),
                 )?;
             }
@@ -737,17 +767,20 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
                 }
                 SequenceEvent::Interface(step, context) => (step, context, None),
                 SequenceEvent::Restore(step, context, restore) => (step, context, restore),
-                SequenceEvent::End(selected, departed) => {
-                    // A checked contradiction ends this path at the arm.
-                    // It has neither a shared successor nor a private suffix.
-                    let refuted = !departed && domain.refuted();
-                    let exit = continuations.complete(selected.destination, departed, refuted);
-                    if exit == ScopeCompletion::Refuted {
-                        self.unwinding = self.open_scopes;
-                        if let Some(parent) = self.frames.last_mut() {
-                            parent.flow = Flow::Departing;
+                SequenceEvent::End(selected, completion) => {
+                    let exit = match completion {
+                        ScopeCompletion::Rejoin
+                            if matches!(selected.destination, ArmDestination::Contract) =>
+                        {
+                            ScopeCompletion::Private
                         }
-                    }
+                        ScopeCompletion::Rejoin if domain.refuted() => {
+                            self.propagate(ScopeCompletion::Refuted);
+                            ScopeCompletion::Refuted
+                        }
+                        other => other,
+                    };
+                    continuations.complete(selected.destination, exit);
                     domain.end(selected.boundary, exit)?;
                     continue;
                 }
@@ -762,7 +795,7 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
             });
             match domain.step(step, context, restore, joins_without_goal, continuations)? {
                 Selection::Yield(operation) => return Ok(Some(operation)),
-                Selection::Checked => {}
+                Selection::Checked(exit) => self.propagate(exit),
                 Selection::Finish => {
                     if !self.finish() {
                         return Err(ClickError::new(
@@ -1203,13 +1236,16 @@ pub(in crate::surface::proof) fn interpret_partition_sequence<'a, T, C: Clone, D
         |mut cursor, last, event| {
             let (step, scope) = match event {
                 SequenceEvent::Step(step, scope) => (step, scope),
-                SequenceEvent::End((), true) => {
+                SequenceEvent::End((), ScopeCompletion::Private) => {
                     if let Some(previous) = last {
                         join(domain, previous)?;
                     }
                     return Ok(ArmResult::continuing(cursor, None).finish());
                 }
-                SequenceEvent::End((), false) => {
+                SequenceEvent::End((), ScopeCompletion::Refuted) => {
+                    return Ok(ArmResult::continuing(cursor, last).refute());
+                }
+                SequenceEvent::End((), ScopeCompletion::Rejoin) => {
                     return Ok(ArmResult::continuing(cursor, last));
                 }
                 SequenceEvent::Restore(step, scope, _) => (step, scope),
@@ -1298,13 +1334,9 @@ pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickErro
         if let Some((body, close)) = step.scope_body() {
             cursor.open(Some(body), (), close, ());
         }
-        let exit = match &step.tactic {
-            PostExecutionTactic::If { disjunction, .. } => ExecutionExit::logical(*disjunction),
-            PostExecutionTactic::Match { .. } => ExecutionExit::Match,
-            _ => {
-                proof = record(&proof, step, false)?;
-                continue;
-            }
+        let Some(exit) = ExecutionExit::returned(&step.tactic) else {
+            proof = record(&proof, step, false)?;
+            continue;
         };
         let checked = partition(&proof, step, exit)?;
         proof = record(&checked.evidence, step, false)?;
@@ -1396,6 +1428,7 @@ impl<'p, 'r, 'a, E> ReturnBlock<'p, 'r, 'a, E> {
 
     pub(in crate::surface::proof) fn interpret<S, G>(
         self,
+        root: &Proof<'_>,
         state: S,
         steps: &[DeferredPostExecutionTactic],
         check: impl FnMut(
@@ -1420,7 +1453,7 @@ impl<'p, 'r, 'a, E> ReturnBlock<'p, 'r, 'a, E> {
             steps,
             DeferredPostExecutionTactic::scope_body,
             check,
-            |state, goal, step| {
+            |state, goal, step, has_suffix| {
                 if !joining
                     && matches!(
                         step.map(|step| &step.tactic),
@@ -1430,15 +1463,18 @@ impl<'p, 'r, 'a, E> ReturnBlock<'p, 'r, 'a, E> {
                     return Ok(ArmResult::continuing(state, ()));
                 }
                 let result = advance(state, goal, step, paths)?;
+                let split = step.and_then(|step| ExecutionExit::returned(&step.tactic));
+                if let Some(step) = step
+                    && has_suffix
+                    && result.continuation.is_none()
+                    && result.departures.refuted
+                {
+                    ExecutionContinuation::Finished(split.unwrap_or(ExecutionExit::Refutation))
+                        .check(root, step.source_index, ScheduledStep::Written)?;
+                }
                 // Only a split can consume a route edge. Linear steps and
                 // restorations never need to inspect the list of paths.
-                if !joining
-                    && matches!(
-                        step.map(|step| &step.tactic),
-                        Some(PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. })
-                    )
-                    && paths.iter().all(|path| path.edges.is_empty())
-                {
+                if !joining && split.is_some() && paths.iter().all(|path| path.edges.is_empty()) {
                     return Ok(result.finish());
                 }
                 Ok(result)
@@ -1462,7 +1498,7 @@ fn interpret_block<'a, T, S, G>(
     steps: &'a [T],
     scope_body: impl Fn(&'a T) -> Option<(&'a [T], &'a T)>,
     mut check: impl FnMut(&mut S, &mut Option<G>, &T) -> Result<bool, ClickError>,
-    mut advance: impl FnMut(S, Option<G>, Option<&T>) -> Result<ArmResult<S, ()>, ClickError>,
+    mut advance: impl FnMut(S, Option<G>, Option<&T>, bool) -> Result<ArmResult<S, ()>, ClickError>,
 ) -> Result<ArmResult<S, ()>, ClickError> {
     let mut stack = SequenceStack::<_, _, _>::new(std::iter::empty(), (), |_| false, None);
     stack.enter(steps, (), Some(()), None);
@@ -1480,10 +1516,10 @@ fn interpret_block<'a, T, S, G>(
                     {
                         stack.open(Some(body), (), close, ());
                     }
-                    (event, goal)
+                    (event, goal, stack.has_suffix())
                 })
         },
-        |state, (), (event, goal)| {
+        |state, (), (event, goal, has_suffix)| {
             let step = match event? {
                 SequenceEvent::Step(step, _) => Some(step),
                 SequenceEvent::End((), _) => None,
@@ -1492,7 +1528,7 @@ fn interpret_block<'a, T, S, G>(
                     unreachable!("the block has no registered interface")
                 }
             };
-            advance(state, goal, step)
+            advance(state, goal, step, has_suffix)
         },
     )
 }
@@ -1886,6 +1922,14 @@ impl ExecutionExit {
         })
     }
 
+    fn returned(step: &PostExecutionTactic) -> Option<Self> {
+        match step {
+            PostExecutionTactic::If { disjunction, .. } => Some(Self::logical(*disjunction)),
+            PostExecutionTactic::Match { .. } => Some(Self::Match),
+            _ => None,
+        }
+    }
+
     pub(in crate::surface::proof) fn logical(cases: bool) -> Self {
         if cases { Self::Cases } else { Self::If }
     }
@@ -2008,16 +2052,8 @@ impl Continuations {
     pub(in crate::surface::proof) fn complete(
         &mut self,
         destination: ArmDestination,
-        departed: bool,
-        refuted: bool,
-    ) -> ScopeCompletion {
-        let exit = if departed || matches!(destination, ArmDestination::Contract) {
-            ScopeCompletion::Private
-        } else if refuted {
-            ScopeCompletion::Refuted
-        } else {
-            ScopeCompletion::Rejoin
-        };
+        exit: ScopeCompletion,
+    ) {
         if let ArmDestination::Continuation(site, tactic) = destination {
             if exit != ScopeCompletion::Rejoin {
                 self.0.entry(site).or_insert(Some(tactic));
@@ -2025,7 +2061,6 @@ impl Continuations {
                 self.reached(site);
             }
         }
-        exit
     }
 
     pub(in crate::surface::proof) fn unreached(self) -> Option<(usize, &'static str)> {
@@ -2057,27 +2092,12 @@ mod tests {
     fn continuation_requires_a_live_arm_at_the_same_occurrence() {
         let mut visits = Continuations::default();
         let split = |site| ArmDestination::Continuation(site, "cases");
-        assert_eq!(
-            visits.complete(split(1), true, false),
-            ScopeCompletion::Private
-        );
-        assert_eq!(
-            visits.complete(split(1), false, false),
-            ScopeCompletion::Rejoin
-        );
+        visits.complete(split(1), ScopeCompletion::Private);
+        visits.complete(split(1), ScopeCompletion::Rejoin);
         visits.reached(2);
-        assert_eq!(
-            visits.complete(split(2), false, true),
-            ScopeCompletion::Refuted
-        );
-        assert_eq!(
-            visits.complete(split(3), false, true),
-            ScopeCompletion::Refuted
-        );
-        assert_eq!(
-            visits.complete(split(3), true, false),
-            ScopeCompletion::Private
-        );
+        visits.complete(split(2), ScopeCompletion::Refuted);
+        visits.complete(split(3), ScopeCompletion::Refuted);
+        visits.complete(split(3), ScopeCompletion::Private);
         assert_eq!(visits.unreached(), Some((3, "cases")));
     }
 
@@ -2339,7 +2359,7 @@ mod tests {
         ));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("inner", true))
+            Some(SequenceEvent::End("inner", ScopeCompletion::Private))
         ));
         assert!(matches!(
             stack.next(),
@@ -2347,7 +2367,7 @@ mod tests {
         ));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("outer", true))
+            Some(SequenceEvent::End("outer", ScopeCompletion::Private))
         ));
         for expected in [7, 9, 10] {
             assert!(
@@ -2366,13 +2386,13 @@ mod tests {
         stack.open(None, (), &2, "private");
         let inner = stack.restored().unwrap();
         assert_eq!(inner.evidence, "private");
-        assert!(!inner.unwinding);
+        assert_eq!(inner.completion, ScopeCompletion::Rejoin);
         assert!(stack.has_open_scopes());
         let Some(SequenceEvent::Restore(1, _, Some(outer))) = stack.next() else {
             panic!("missing outer restoration");
         };
         assert_eq!(outer.evidence, "outer");
-        assert!(outer.unwinding);
+        assert_eq!(outer.completion, ScopeCompletion::Private);
         assert!(!stack.has_open_scopes());
     }
 
@@ -2392,7 +2412,7 @@ mod tests {
                 *active = Some(step);
                 Ok(true)
             },
-            |(), goal, step| {
+            |(), goal, step, _| {
                 yielded.push((goal, step.copied()));
                 let result = ArmResult::continuing((), ());
                 Ok(if step == Some(&4) {
@@ -2428,7 +2448,7 @@ mod tests {
         assert!(matches!(event, Some(SequenceEvent::Step(3, _))));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("arm", true))
+            Some(SequenceEvent::End("arm", ScopeCompletion::Private))
         ));
     }
 
@@ -2440,7 +2460,7 @@ mod tests {
         assert!(matches!(stack.next(), Some(SequenceEvent::Interface(2, _))));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("arm", false))
+            Some(SequenceEvent::End("arm", ScopeCompletion::Rejoin))
         ));
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(4, _))));
         assert!(stack.next().is_none());
@@ -2458,7 +2478,7 @@ mod tests {
         assert!(matches!(stack.next(), Some(SequenceEvent::Step(3, _))));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("inner", true))
+            Some(SequenceEvent::End("inner", ScopeCompletion::Private))
         ));
         assert!(matches!(
             stack.next(),
@@ -2466,7 +2486,7 @@ mod tests {
         ));
         assert!(matches!(
             stack.next(),
-            Some(SequenceEvent::End("outer", true))
+            Some(SequenceEvent::End("outer", ScopeCompletion::Private))
         ));
         assert!(stack.next().is_none());
     }
