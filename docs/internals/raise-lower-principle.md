@@ -1069,10 +1069,14 @@ bounds and C typing from the raised goal: a binder whose written name the
 body could capture raises as a generated binder that records the written
 name (`written_name`), so `intro()` still introduces that name and the
 shadowed value stays reachable as `outer.<name>`. The copy's remaining
-structural readers are the goal-refining steps themselves: `intro` peels
-the written connective to keep the copy and the antecedent spelling it
-retains for citations, and `all` hands each conjunct its written half,
-which messages quote. The expanded `both` step labels each arm with its
+structural readers are the goal-refining steps themselves, which keep it
+current for messages: `intro` peels the written connective, and `all`
+hands each conjunct its written half. Two `intro` uses remain beyond
+messages: where lowering recorded no head chain, the binding for a
+written universal's name comes from the copy, and the antecedent a written
+implication introduces is spelled from it into the local spelling index
+(`ProofLocals::surface_facts`). A citation of that antecedent is matched by
+its kernel term. The expanded `both` step labels each arm with its
 conjunct raised from the kernel goal. A diagnostic names a goal as its
 author wrote it when there is written text, and by its raised form
 otherwise. The copy is why expansion can print a
