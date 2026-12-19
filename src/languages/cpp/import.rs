@@ -70,7 +70,7 @@ impl PreparedCppImport {
     ) -> Result<Arc<crate::languages::PreparedExecution>, String> {
         self.inner
             .execution
-            .get_or_lower(|| Ok(super::lower_import(self)?.prepared_execution()))
+            .get_or_lower(|| super::lowering::prepare_execution(self))
     }
 }
 
@@ -755,7 +755,7 @@ fn validate_standard_byte_declarations(
         std::iter::once(config.source.logical_source.clone())
             .chain(config.source.dependencies.iter().cloned()),
     );
-    for function in export.functions.iter().chain(&export.reachable_functions) {
+    for function in export.all_functions() {
         // An axiom has an interface and no source of its own: its types are
         // checked, and its synthetic spans name no file to check.
         if function.axiom.is_some() {
@@ -1609,6 +1609,38 @@ fn load_source(
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn inspection_keeps_external_declarations_out_of_execution() {
+        use crate::languages::PreparedProgram;
+        use crate::project::{Project, UnitSelection};
+
+        let root = crate::workspace_root().join("examples/multifile-cpp");
+        let project = Project::load(&root.join(crate::project::FILE_NAME)).unwrap();
+        let source = ("client.cpp".into(), Some(root.join("client.cpp")));
+        let Some(UnitSelection::Program(PreparedProgram::Cpp(import))) =
+            project.prepared_sources(&[source]).unwrap()
+        else {
+            panic!("expected the client translation unit");
+        };
+        let execution = import.prepared_execution().unwrap();
+        let inspection = super::super::lower_import(&import).unwrap();
+        let reachable = inspection.reachable_kernel_functions();
+        assert_eq!(reachable.len(), 3);
+        assert_eq!(execution.functions.len(), 4);
+        assert_eq!(
+            execution.functions[0].prelowered_kernel_function(),
+            Some(inspection.kernel_function())
+        );
+        for (body, interface) in reachable.iter().zip(&execution.functions[1..]) {
+            assert_eq!(body.name(), interface.name());
+            // Only the inline helper is defined in this translation unit.
+            assert_eq!(
+                interface.prelowered_kernel_function(),
+                (body.name() == "counter_limit").then_some(body)
+            );
+        }
+    }
 
     #[test]
     fn imports_at_one_clock_tick_keep_their_compilation_databases_independent() {

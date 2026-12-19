@@ -1516,6 +1516,11 @@ pub struct CppSpan {
 }
 
 impl CppExport {
+    /// Lowering and interface preparation pair functions in this order.
+    pub(super) fn all_functions(&self) -> impl Iterator<Item = &CppFunction> + Clone {
+        self.functions.iter().chain(&self.reachable_functions)
+    }
+
     pub(crate) fn validate(
         &self,
         logical_source: &str,
@@ -1716,7 +1721,7 @@ impl CppExport {
         }
         let mut functions = BTreeMap::new();
         let mut referenced_constants = BTreeSet::new();
-        for source in self.functions.iter().chain(&self.reachable_functions) {
+        for source in self.all_functions() {
             if source.is_pure_virtual() {
                 source.span.validate(logical_source)?;
                 source.validate_pure_virtual(&records)?;
@@ -1735,9 +1740,7 @@ impl CppExport {
                 source.span.validate_in(&declaration_sources)?;
                 source.validate_generic_instance(&records)?;
                 let found = self
-                    .functions
-                    .iter()
-                    .chain(&self.reachable_functions)
+                    .all_functions()
                     .find(|candidate| candidate.declaration_id == generic.declaration_id);
                 if !found.is_some_and(|method| {
                     method.generic_instance.is_none()
@@ -6679,12 +6682,7 @@ fn collect_expression_calls<'a>(value: &'a CppExpression, calls: &mut Vec<Collec
 
 pub(super) fn observer_callees(import: &super::PreparedCppImport) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
-    for function in import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-    {
+    for function in import.export().all_functions() {
         let mut calls = Vec::new();
         collect_calls(&function.body, &mut calls);
         for call in calls {
@@ -7861,7 +7859,7 @@ fn same_function_pointer_type(left: &CppType, right: &CppType) -> bool {
 /// captures still tag call operators with an ordinal path segment. Use that
 /// tag only to identify lambda declarations, and join by declaration ID.
 pub(super) fn lambda_paths(export: &CppExport) -> Result<BTreeMap<&str, String>, String> {
-    let functions = export.functions.iter().chain(&export.reachable_functions);
+    let functions = export.all_functions();
     let lambdas = functions
         .clone()
         .filter(|function| {

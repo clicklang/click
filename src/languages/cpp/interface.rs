@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn prepare(
     import: &PreparedCppImport,
-    selected: &[ProgramFunction],
-    reachable: &[ProgramFunction],
+    names: &super::names::ResolvedNames,
+    functions: Vec<ProgramFunction>,
     layouts: BTreeMap<String, crate::languages::interface::RecordLayout>,
     library_contracts: String,
     cpp_binding_conversions: BTreeSet<crate::kernel::CppObjectConversion>,
@@ -20,7 +20,7 @@ pub(super) fn prepare(
 ) -> Result<PreparedExecution, String> {
     let shared_layouts = std::sync::Arc::new(layouts.clone());
     let shared_paths = std::sync::Arc::new(overload_paths.clone());
-    let functions = prepare_functions(import, selected, reachable, &layouts)?
+    let functions = prepare_functions(import, names, functions, &layouts)?
         .into_iter()
         .map(|mut function| {
             crate::instrumentation::record_deterministic_work(1);
@@ -268,27 +268,13 @@ pub(super) fn prepare_layouts(
 
 fn prepare_functions(
     import: &PreparedCppImport,
-    selected: &[ProgramFunction],
-    reachable: &[ProgramFunction],
+    names: &super::names::ResolvedNames,
+    functions: Vec<ProgramFunction>,
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<Vec<crate::languages::interface::ImportedFunction>, String> {
     let observers = super::schema::observer_callees(import);
-    // An override's interface is the virtual method it overrides, which a
-    // call through that method assumes of it.
-    let names = import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-        .zip(selected.iter().chain(reachable))
-        .map(|(source, kernel)| (source.declaration_id.as_str(), kernel.name()))
-        .collect::<BTreeMap<_, _>>();
-    import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-        .zip(selected.iter().chain(reachable))
+    import.export().all_functions()
+        .zip(functions)
         .map(|(source, kernel)| {
             crate::instrumentation::record_deterministic_work(1);
             let mut locals = BTreeMap::new();
@@ -363,12 +349,15 @@ fn prepare_functions(
                     return Err(format!("C++ record-reference local `{name}` shares its name with an object in another scope"));
                 }
             }
+            // An override's interface is the virtual method it overrides, which a
+            // call through that method assumes of it.
             let interface = source
                 .virtual_method
                 .iter()
                 .flat_map(|method| &method.overrides)
-                .map(|overridden| names[overridden.declaration_id.as_str()].to_string())
-                .next();
+                .next()
+                .map(|overridden| names.require(&overridden.declaration_id).map(str::to_owned))
+                .transpose()?;
             // A generic class template's method at other type arguments is
             // an instance of its method at abstract ones.
             let generic = source
@@ -425,12 +414,10 @@ fn prepare_functions(
         .collect::<Result<Vec<_>, String>>()
 }
 
-/// Builds the proof-facing signature for the supported C++ profile from Clang's
-/// typed declaration. The body deliberately remains absent here: executable
-/// semantics come from `lower_import`, never from reconstructing C++ as C.
+/// Pair the proof-facing signature from Clang with its executable body, if any.
 fn function_interface(
     source: &super::CppFunction,
-    lowered: &crate::kernel::ProgramFunction,
+    lowered: ProgramFunction,
     layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
 ) -> Result<crate::languages::interface::ImportedFunction, String> {
     let return_reference = matches!(source.return_type, CppType::LvalueReference { .. });
@@ -616,13 +603,6 @@ fn function_interface(
         interface.cpp_source_signature =
             Some(format!("{path}({}){qualification}", types.join(", ")).into());
     }
-    // An axiom keeps no body: its calls are checked against a contract.
-    // A pure virtual method is only its interface.
-    // A generic method's instance is verified as that method, once.
-    if !source.is_interface_only() && !source.is_pure_virtual() && source.generic_instance.is_none()
-    {
-        interface = interface.with_prelowered_kernel_function(lowered.clone());
-    }
     // A lambda's leading parameters are its captures, which a sidecar head
     // does not write; its contract reads them by name.
     interface = interface.with_closure_captures(source.closure_captures);
@@ -641,6 +621,13 @@ fn function_interface(
         interface = interface
             .with_struct_return(name.clone(), layout.clone())
             .with_aggregate_return_mode(lowered.contract_interface().aggregate_return_mode());
+    }
+    // An axiom keeps no body: its calls are checked against a contract.
+    // A pure virtual method is only its interface.
+    // A generic method's instance is verified as that method, once.
+    if !source.is_interface_only() && !source.is_pure_virtual() && source.generic_instance.is_none()
+    {
+        interface = interface.with_prelowered_kernel_function(lowered);
     }
     Ok(interface.with_nonthrowing_contract(source.has_nonthrowing_interface()))
 }
