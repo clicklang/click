@@ -274,9 +274,6 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
 ) -> Result<CheckedLoopInitialization, ClickError> {
     let source = environment.frontier_loop_source;
     let claim_label = source.claim_label.clone();
-    let initialize_source_index = source
-        .initialize_source_index
-        .unwrap_or(source.loop_source_index);
     let initialize_site = source.proof_site.as_ref();
     let mut recorded_states = context.recorded_states.clone();
     for label in environment
@@ -381,11 +378,14 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         Some(tactics) => tactics,
     };
     let root = phase.focus_loop_entry(&entry_goals, members)?;
-    let sites = crate::surface::proof::pure_theorems::claim_script_sites(
-        &root,
-        tactics,
-        initialize_source_index,
-    );
+    let sites = match source.initialize_source_index {
+        Some(first) => {
+            crate::surface::proof::pure_theorems::claim_script_sites(&root, tactics, first)
+        }
+        // An omitted or empty initializer belongs to the loop. Its generated
+        // closer has no written occurrence or simple tactic budget of its own.
+        None => vec![root.site().at_source_tactic(usize::MAX); tactics.len()],
+    };
     let recorder = if let (Some(capture), Some(site), Some(start)) = (
         expansion_capture.as_deref(),
         initialize_site,
