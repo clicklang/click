@@ -7,6 +7,21 @@ pub(super) fn path(name: &a::Name, expected: &[&str]) -> bool {
         && name.name.iter().zip(expected).all(|(part, expected)| matches!(part, a::PathElem::Ident(actual, d) if actual == expected && *d == a::Disambiguator::ZERO))
 }
 
+pub(super) fn safe_rust_call(callee: &a::FunDecl, call: &a::Call) -> bool {
+    !callee.signature.is_unsafe
+        && !callee.signature.is_variadic
+        && callee.signature.abi == a::Abi::Rust
+        && call.safety != a::CallSafety::Unsafe
+}
+
+pub(super) fn is_into_iterator(tr: &a::TraitDecl) -> bool {
+    tr.item_meta.diagnostic_item.as_deref() == Some("IntoIterator")
+        && path(
+            &tr.item_meta.name,
+            &["core", "iter", "traits", "collect", "IntoIterator"],
+        )
+}
+
 pub(super) fn iterator_method(
     tr: &a::TraitDecl,
     trait_id: a::TraitDeclId,
@@ -423,26 +438,7 @@ pub(super) fn split_next_branches(blocks: &mut Vec<out::MirBlock>) -> Result<(),
     let mut predecessors = vec![Vec::new(); original_len];
     for (index, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
-        let targets = match &block.terminator {
-            T::Goto { target }
-            | T::Call { target, .. }
-            | T::Drop { target, .. }
-            | T::BoxFree { target, .. } => vec![*target],
-            T::If {
-                then_target,
-                else_target,
-                ..
-            } => vec![*then_target, *else_target],
-            T::Switch {
-                cases, otherwise, ..
-            } => cases
-                .iter()
-                .map(|case| case.target)
-                .chain(*otherwise)
-                .collect(),
-            T::Return | T::ReturnValue { .. } | T::Unreachable | T::Panic { .. } => Vec::new(),
-        };
-        for target in targets {
+        for target in block.terminator.successors(None) {
             crate::instrumentation::record_deterministic_work(1);
             predecessors
                 .get_mut(target)

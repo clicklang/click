@@ -2008,43 +2008,26 @@ mod tests {
             destructor: None,
             symbolic: false,
         };
-        let owned = Function {
-            sites: Vec::new(),
-            name: "owned".into(),
-            return_type: Type::Unit,
-            parameters: vec![],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: span.clone(),
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![Place {
-                    name: "value".into(),
-                    value_type: Type::Record {
-                        name: "Live".into(),
-                    },
-                    span: span.clone(),
+        let owned = crate::languages::rust::test_support::mir_function(
+            "owned",
+            vec![],
+            vec![Place {
+                name: "value".into(),
+                value_type: Type::Record {
+                    name: "Live".into(),
+                },
+                span: span.clone(),
+            }],
+            vec![crate::languages::rust::schema::MirBlock {
+                terminator_site: None,
+                statements: vec![S::Initialize {
+                    target: "value".into(),
+                    record: "Live".into(),
+                    fields: vec![E::Integer { value: 3 }],
                 }],
-                blocks: vec![crate::languages::rust::schema::MirBlock {
-                    terminator_site: None,
-                    statements: vec![S::Initialize {
-                        target: "value".into(),
-                        record: "Live".into(),
-                        fields: vec![E::Integer { value: 3 }],
-                    }],
-                    terminator: T::Return,
-                }],
-            }),
-        };
+                terminator: T::Return,
+            }],
+        );
         let mut baseline = None;
         for size in [8, 32, 128] {
             let mut export = RustExport {

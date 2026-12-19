@@ -188,6 +188,24 @@ pub(super) fn rewrite_branch(block: &mut u::BlockData, flows: &Flows) {
     block.terminator.kind = u::TerminatorKind::Goto { target: *target };
 }
 
+/// Replace a checked `from_residual` call with `None` or `Err(error)`.
+pub(super) fn rewrite_residual(
+    adt: a::TypeDeclRef,
+    block: &mut u::BlockData,
+    variant: usize,
+    fields: Vec<a::Operand>,
+) {
+    let u::TerminatorKind::Call { call, target, .. } = &block.terminator.kind else {
+        unreachable!()
+    };
+    let kind = a::AggregateKind::Adt(adt, Some(a::VariantId::from_usize(variant)), None);
+    block.statements.push(u::Statement::new(
+        block.terminator.span,
+        u::StatementKind::Assign(call.dest.clone(), a::Rvalue::Aggregate(kind, fields)),
+    ));
+    block.terminator.kind = u::TerminatorKind::Goto { target: *target };
+}
+
 pub(super) fn field_of(flows: &Flows, place: &a::Place, variant: usize) -> Option<a::LocalId> {
     match &place.kind {
         a::PlaceKind::Projection(inner, a::ProjectionElem::Field(Some(v), field))

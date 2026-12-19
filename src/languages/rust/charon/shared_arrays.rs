@@ -63,10 +63,7 @@ impl BodyAdapter<'_, '_> {
         };
         let callee = &self.adapter.krate.fun_decls[self.adapter.resolve(ptr)?];
         if callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
+            || !protocol::safe_rust_call(callee, call)
             || callee.generics.types.len() != 1
             || ptr.generics.types.len() != 1
         {
@@ -183,11 +180,7 @@ impl BodyAdapter<'_, '_> {
                 }))
             }
             "into_iter" => {
-                if !path(
-                    &tr.item_meta.name,
-                    &["core", "iter", "traits", "collect", "IntoIterator"],
-                ) || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
-                {
+                if !protocol::is_into_iterator(tr) {
                     return Err(unsupported("shared iterator into_iter trait identity"));
                 }
                 if variable(receiver) {

@@ -47,10 +47,7 @@ impl Adapter<'_> {
         let u::TerminatorKind::Call { call, .. } = &block.terminator.kind else {
             return None;
         };
-        let a::FnOperand::Regular(pointer) = &call.func else {
-            return None;
-        };
-        let callee = self.krate.fun_decls.get(self.resolve(pointer).ok()?)?;
+        let callee = self.regular_callee(call)?;
         panicking(callee).then_some(call)
     }
 
@@ -60,10 +57,7 @@ impl Adapter<'_> {
         let u::TerminatorKind::Call { call, .. } = &block.terminator.kind else {
             return None;
         };
-        let a::FnOperand::Regular(pointer) = &call.func else {
-            return None;
-        };
-        let callee = self.krate.fun_decls.get(self.resolve(pointer).ok()?)?;
+        let callee = self.regular_callee(call)?;
         // `Result::expect` has no diagnostic item; it is the inherent method
         // of `core::result`'s `impl<T, E> Result<T, E>`.
         let result_expect = matches!(callee.item_meta.name.name.as_slice(), [
@@ -239,10 +233,7 @@ impl Adapter<'_> {
         panics: &BTreeSet<u::BlockId>,
         call: &a::Call,
     ) -> Option<String> {
-        let a::FnOperand::Regular(pointer) = &call.func else {
-            return None;
-        };
-        let callee = self.krate.fun_decls.get(self.resolve(pointer).ok()?)?;
+        let callee = self.regular_callee(call)?;
         if !matches!(callee.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "assert_failed")
         {
             return None;

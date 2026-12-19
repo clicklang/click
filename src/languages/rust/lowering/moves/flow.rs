@@ -515,33 +515,16 @@ mod tests {
 
     fn function(blocks: Vec<MirBlock>) -> Function {
         let span = Span { line: 1, column: 1 };
-        Function {
-            sites: Vec::new(),
-            name: "flow".into(),
-            return_type: Type::Unit,
-            parameters: vec![],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: span.clone(),
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![Place {
-                    name: "marker".into(),
-                    value_type: Type::I32,
-                    span,
-                }],
-                blocks,
-            }),
-        }
+        crate::languages::rust::test_support::mir_function(
+            "flow",
+            vec![],
+            vec![Place {
+                name: "marker".into(),
+                value_type: Type::I32,
+                span,
+            }],
+            blocks,
+        )
     }
     fn block(terminator: T) -> MirBlock {
         MirBlock {

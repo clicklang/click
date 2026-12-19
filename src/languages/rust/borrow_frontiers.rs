@@ -741,7 +741,7 @@ pub(super) fn certify_scalar_reference_end<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::{MirBlock, MirBody, Place, Span};
+    use crate::languages::rust::schema::{MirBlock, Place, Span};
 
     fn local(name: &str) -> E {
         E::Local { name: name.into() }
@@ -775,44 +775,27 @@ mod tests {
         }
     }
     fn function() -> Function {
-        Function {
-            sites: Vec::new(),
-            name: "test::reuse".into(),
-            return_type: Type::Unit,
-            parameters: vec![
+        crate::languages::rust::test_support::mir_function(
+            "test::reuse",
+            vec![
                 place("parent", reference_type()),
                 place("other", reference_type()),
             ],
-            body: vec![],
-            external: false,
-            captures: 0,
-            implements: None,
-            instance_of: None,
-            core_method: None,
-            span: Span { line: 1, column: 1 },
-            mir: Some(MirBody {
-                object_bindings: Vec::new(),
-                return_place: "__rust_mir_0".into(),
-                spellings: Default::default(),
-                unnamed_locals: Default::default(),
-                compound_literals: Default::default(),
-                borrowed_scalars: Default::default(),
-                locals: vec![
-                    place("child", reference_type()),
-                    place("alias", reference_type()),
-                    place("x", Type::I32),
+            vec![
+                place("child", reference_type()),
+                place("alias", reference_type()),
+                place("x", Type::I32),
+            ],
+            vec![MirBlock {
+                terminator_site: None,
+                statements: vec![
+                    assign(local("child"), borrow_parent()),
+                    assign(deref("child"), E::Integer { value: 7 }),
+                    assign(deref("parent"), E::Integer { value: 8 }),
                 ],
-                blocks: vec![MirBlock {
-                    terminator_site: None,
-                    statements: vec![
-                        assign(local("child"), borrow_parent()),
-                        assign(deref("child"), E::Integer { value: 7 }),
-                        assign(deref("parent"), E::Integer { value: 8 }),
-                    ],
-                    terminator: T::Return,
-                }],
-            }),
-        }
+                terminator: T::Return,
+            }],
+        )
     }
     fn point(statement: usize) -> MirPoint {
         MirPoint {

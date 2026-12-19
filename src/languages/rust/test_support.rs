@@ -1,5 +1,7 @@
 //! Fixtures for checking the program/verifier boundary.
 use super::schema::RustExport;
+#[cfg(test)]
+use super::schema::{Function, MirBlock, MirBody, Place, Span, Type};
 
 #[cfg(feature = "test-support")]
 pub use super::{
@@ -34,4 +36,36 @@ pub fn return_call_fixture(parameter: &str) -> RustExport {
         ]
     }))
     .unwrap()
+}
+
+#[cfg(test)]
+pub(super) fn mir_function(
+    name: &str,
+    parameters: Vec<Place>,
+    locals: Vec<Place>,
+    blocks: Vec<MirBlock>,
+) -> Function {
+    Function {
+        name: name.into(),
+        parameters,
+        return_type: Type::Unit,
+        span: Span { line: 1, column: 1 },
+        sites: vec![],
+        body: vec![],
+        external: false,
+        captures: 0,
+        implements: None,
+        instance_of: None,
+        core_method: None,
+        mir: Some(MirBody {
+            return_place: "__rust_mir_0".into(),
+            locals,
+            blocks,
+            object_bindings: vec![],
+            spellings: Default::default(),
+            unnamed_locals: Default::default(),
+            compound_literals: Default::default(),
+            borrowed_scalars: Default::default(),
+        }),
+    }
 }

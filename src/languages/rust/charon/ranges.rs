@@ -207,10 +207,7 @@ impl BodyAdapter<'_, '_> {
         };
         if callee.item_meta.is_local
             || !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee)
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
+            || !protocol::safe_rust_call(callee, call)
         {
             return Err(unsupported("range iterator trait/implementation identity"));
         }
@@ -226,11 +223,7 @@ impl BodyAdapter<'_, '_> {
             // The standard `impl<I: Iterator> IntoIterator for I` returns
             // its receiver.
             if method != "into_iter"
-                || !path(
-                    &tr.item_meta.name,
-                    &["core", "iter", "traits", "collect", "IntoIterator"],
-                )
-                || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
+                || !protocol::is_into_iterator(tr)
                 || !variable(receiver)
                 || !variable(&callee.signature.output)
                 || !matches!(callee.signature.inputs.as_slice(), [input] if variable(input))
