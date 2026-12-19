@@ -86,7 +86,58 @@ pub(in crate::surface::proof) struct LiveArm<O, E> {
     flow: Flow,
 }
 
+pub(in crate::surface::proof) enum LiveStep<O, E> {
+    Run(Option<O>),
+    Finish(Option<O>, E),
+}
+
 impl<O: Copy, E> LiveArm<O, E> {
+    /// A written transfer consumes this arm's owner at this site. Neither
+    /// the C checker nor an iteration leaf can inspect the remaining run.
+    pub(in crate::surface::proof) fn interpret_steps<'a, S, X: From<ClickError>>(
+        &mut self,
+        state: S,
+        proof: Proof<'a>,
+        steps: &[IndexedTactic],
+        mut check: impl FnMut(
+            S,
+            Proof<'a>,
+            &IndexedTactic,
+            LiveStep<O, E>,
+        ) -> Result<ArmResult<S, Proof<'a>>, X>,
+    ) -> Result<ArmResult<S, Proof<'a>>, X> {
+        let mut steps = steps.iter();
+        let checked = try_interpret_sequence(
+            state,
+            proof,
+            |_| steps.next(),
+            |state, proof, step| {
+                let event = if matches!(step.tactic, ProofTactic::Finish) {
+                    let (owner, evidence) = self.finish().ok_or_else(|| {
+                        proof
+                            .at_source_tactic(step.source_index)
+                            .step_error("`finish()` requires a split arm")
+                            .with_failed_tactic("finish")
+                    })?;
+                    LiveStep::Finish(owner, evidence)
+                } else {
+                    LiveStep::Run(self.owner)
+                };
+                check(state, proof, step, event)
+            },
+        )?;
+        if self.goal == EnclosingGoal::Iteration
+            && checked.continuation.is_none()
+            && checked.departures.finished
+        {
+            for step in steps {
+                ExecutionContinuation::Finished(ExecutionExit::LoopGuard)
+                    .check_indexed(&checked.evidence, step)?;
+            }
+        }
+        Ok(checked)
+    }
+
     pub(in crate::surface::proof) fn function(owner: Option<O>, evidence: Option<E>) -> Self {
         Self::new(EnclosingGoal::Function, owner, evidence)
     }
@@ -429,6 +480,149 @@ impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, B, R> {
     }
 }
 
+/// A selected return arm is either a contract path retained by execution
+/// or a logical join. Only the latter can owe a local interface.
+pub(in crate::surface::proof) enum SelectedGoal {
+    Contract,
+    Join {
+        site: usize,
+        name: &'static str,
+        interface: bool,
+    },
+}
+
+pub(in crate::surface::proof) struct Selected<B> {
+    boundary: B,
+    destination: ArmDestination,
+    joins_without_goal: bool,
+}
+
+/// The outcome adapter supplies bindings and evidence for a selected body.
+/// It never receives the cursor of its enclosing block.
+pub(in crate::surface::proof) enum Selection<'a, T, C, B, Y> {
+    Checked,
+    Finish,
+    Enter {
+        body: &'a [T],
+        context: C,
+        boundary: Option<(SelectedGoal, B)>,
+        interface: Option<&'a T>,
+    },
+    Yield(Y),
+}
+
+pub(in crate::surface::proof) trait SelectedOperations<'a, T: 'a, C, B, R> {
+    type Goal;
+    type Output;
+
+    fn check_interface(
+        &mut self,
+        boundary: &B,
+        goal: &mut Option<Self::Goal>,
+        step: &'a T,
+    ) -> Result<bool, ClickError>;
+    fn resume(&mut self, goal: Self::Goal, joining: bool) -> Result<(), ClickError>;
+    fn refuted(&self) -> bool;
+    fn end(&mut self, boundary: B, departed: bool) -> Result<(), ClickError>;
+    fn inline_restoration(step: &T) -> bool;
+    fn step(
+        &mut self,
+        step: &'a T,
+        context: C,
+        restoration: Option<ScopeExit<R>>,
+        joins_without_goal: bool,
+        continuations: &mut Continuations,
+    ) -> Result<Selection<'a, T, C, B, Self::Output>, ClickError>;
+}
+
+impl<'a, T, C: Clone, B, R> SequenceStack<'a, T, C, Selected<B>, R> {
+    /// Select one operation for the contract checker. Consume selection,
+    /// private transfers, scope unwinding and boundary checks here, before
+    /// yielding a leaf. Enclosing joins become active again by popping the
+    /// arm frame, so an inner finish cannot change an outer arm's goal.
+    pub(in crate::surface::proof) fn next_selected<D: SelectedOperations<'a, T, C, B, R>>(
+        &mut self,
+        domain: &mut D,
+        continuations: &mut Continuations,
+    ) -> Result<Option<D::Output>, ClickError> {
+        let mut goal = None;
+        while let Some(event) = self.next_with_interface(|selected, step| {
+            domain.check_interface(&selected.boundary, &mut goal, step)
+        })? {
+            if let Some(active) = goal.take() {
+                domain.resume(
+                    active,
+                    matches!(
+                        event,
+                        SequenceEvent::End(_, false) | SequenceEvent::Interface(..)
+                    ),
+                )?;
+            }
+            let (step, context, restore) = match event {
+                SequenceEvent::Step(step, context) => {
+                    let restore = if D::inline_restoration(step) {
+                        self.restored()
+                    } else {
+                        None
+                    };
+                    (step, context, restore)
+                }
+                SequenceEvent::Interface(step, context) => (step, context, None),
+                SequenceEvent::Restore(step, context, restore) => (step, context, restore),
+                SequenceEvent::End(selected, departed) => {
+                    let finished =
+                        continuations.complete(selected.destination, departed, domain.refuted());
+                    domain.end(selected.boundary, finished)?;
+                    continue;
+                }
+            };
+            let joins_without_goal = self.arm.is_some_and(|index| {
+                let frame = &self.frames[index];
+                frame.flow == Flow::Running
+                    && frame
+                        .boundary
+                        .as_ref()
+                        .is_some_and(|(arm, _)| arm.joins_without_goal)
+            });
+            match domain.step(step, context, restore, joins_without_goal, continuations)? {
+                Selection::Yield(operation) => return Ok(Some(operation)),
+                Selection::Checked => {}
+                Selection::Finish => {
+                    if !self.finish() {
+                        return Err(ClickError::new(
+                            "`finish()` requires a selected post-return proof arm",
+                        ));
+                    }
+                }
+                Selection::Enter {
+                    body,
+                    context,
+                    boundary,
+                    interface,
+                } => {
+                    let boundary = boundary.map(|(goal, boundary)| {
+                        let (destination, joins_without_goal) = match goal {
+                            SelectedGoal::Contract => (ArmDestination::Contract, false),
+                            SelectedGoal::Join {
+                                site,
+                                name,
+                                interface,
+                            } => (self.destination(site, name), !interface),
+                        };
+                        Selected {
+                            boundary,
+                            destination,
+                            joins_without_goal,
+                        }
+                    });
+                    self.enter(body, context, boundary, interface);
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
 pub(in crate::surface::proof) struct ArmResult<S, E> {
     pub(in crate::surface::proof) continuation: Option<S>,
     pub(in crate::surface::proof) evidence: E,
@@ -534,7 +728,7 @@ pub(in crate::surface::proof) enum Survivors<S> {
 
 /// Retain each live frontier until the owner can check its join interface.
 /// Infeasible arms have neither a continuation nor a checked departure.
-pub(in crate::surface::proof) fn interpret_binary<A, S, X>(
+fn interpret_binary<A, S, X>(
     [first, second]: [A; 2],
     mut check: impl FnMut(bool, A) -> Result<Option<ArmResult<S, ()>>, X>,
 ) -> Result<ArmResult<Survivors<S>, ()>, X> {
@@ -556,6 +750,40 @@ pub(in crate::surface::proof) fn interpret_binary<A, S, X>(
         },
     )
     .map(|result| result.map(|_| ()))
+}
+
+/// Each arm extends the checked cursor, even when it leaves the iteration.
+/// Save the live frontiers separately so a departing second arm cannot
+/// displace the first arm's continuation.
+pub(in crate::surface::proof) fn interpret_siblings<A, S, E: Clone, X>(
+    mut cursor: E,
+    arms: [A; 2],
+    mut check: impl FnMut(&E, usize, A) -> Result<Option<ArmResult<S, E>>, X>,
+    resume: impl FnOnce(Survivors<(E, S)>) -> Result<(E, S), X>,
+) -> Result<ArmResult<S, E>, X> {
+    let result = interpret_binary(arms, |first, arm| {
+        let Some(checked) = check(&cursor, usize::from(!first), arm)? else {
+            return Ok::<_, X>(None);
+        };
+        cursor = checked.evidence;
+        Ok(Some(ArmResult {
+            continuation: checked.continuation.map(|at| (cursor.clone(), at)),
+            evidence: (),
+            departures: checked.departures,
+        }))
+    })?;
+    let (evidence, continuation) = match result.continuation {
+        Some(live) => {
+            let (proof, at) = resume(live)?;
+            (proof, Some(at))
+        }
+        None => (cursor, None),
+    };
+    Ok(ArmResult {
+        evidence,
+        continuation,
+        departures: result.departures,
+    })
 }
 
 pub(in crate::surface::proof) fn interpret_pair<A, X>(
@@ -866,7 +1094,9 @@ pub(in crate::surface::proof) fn interpret_linear_sequence<S, T, E>(
 
 /// Follow sibling links lazily. Arm bodies belong to the split that
 /// checks them, and a departed path never asks for its next sibling.
-fn region_nodes(mut node: &InternalProofNode) -> impl Iterator<Item = &InternalProofNode> {
+pub(in crate::surface::proof) fn region_nodes(
+    mut node: &InternalProofNode,
+) -> impl Iterator<Item = &InternalProofNode> {
     std::iter::once(node).chain(std::iter::from_fn(move || {
         node = node.continuation()?.as_ref();
         Some(node)
@@ -1060,7 +1290,8 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<'n, E, D>(
 }
 
 /// Once an iteration leaves a split, its remaining source operations
-/// have no frontier. A deferred return already took the entire region.
+/// have no frontier. Returned arms retain their own deferred operations
+/// up to the same lexical end as every other arm.
 pub(in crate::surface::proof) fn interpret_iteration_sequence<'a, S>(
     state: S,
     proof: Proof<'a>,
@@ -1075,9 +1306,8 @@ pub(in crate::surface::proof) fn interpret_iteration_sequence<'a, S>(
     let mut stopped = None;
     let checked =
         interpret_sequence_with_evidence(state, proof, &mut nodes, |state, proof, node| {
-            let delegated = proof.is_at_function_exit();
             let checked = advance(state, proof, node)?;
-            if !delegated && checked.continuation.is_none() {
+            if checked.continuation.is_none() {
                 stopped = match node {
                     InternalProofNode::Linear { .. } if checked.departures.finished => {
                         Some(ExecutionExit::LoopGuard)

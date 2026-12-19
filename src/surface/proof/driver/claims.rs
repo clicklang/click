@@ -1,6 +1,6 @@
 use super::driver::branching::{
-    ArmDestination, ArmResult, ExecutionContinuation, ScopeExit, SequenceEvent, SequenceStack,
-    interpret_arms, interpret_block,
+    ArmResult, Continuations, ExecutionContinuation, ScopeExit, Selected, SelectedGoal,
+    SelectedOperations, Selection, SequenceStack, interpret_arms, interpret_block,
 };
 use super::proof_object::ProofCheckpoint;
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -194,7 +194,7 @@ type ReturnSequence<'a> = SequenceStack<
     'a,
     DeferredPostExecutionTactic,
     ReturnFrame,
-    ReturnBoundary<'a>,
+    Selected<ReturnBoundary<'a>>,
     Box<ReturnRestoration>,
 >;
 
@@ -210,9 +210,7 @@ enum ReturnScopeAction {
 }
 
 struct ReturnBoundary<'a> {
-    destination: ArmDestination,
     choice: usize,
-    outer_joining: bool,
     locals: ArmLocals<'a>,
 }
 
@@ -287,7 +285,6 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
 /// Value binders checked during finalization survive until their source block ends.
 #[derive(Default)]
 struct DeferredOutcomeLocals {
-    joining_without_goal: bool,
     source: Option<PersistentBinderMap<SyntaxTerm>>,
     bindings: PersistentBinderMap<SyntaxTerm>,
     ends: BTreeMap<usize, Vec<String>>,
@@ -1117,18 +1114,37 @@ fn check_return_routes<'a>(
 /// Visit one leaf at a time so each control node sees the checked facts left
 /// by all preceding leaves. `call_depth` follows nested `outcomes` arms only;
 /// sibling controls in the continuation keep their enclosing depth.
-fn next_checked_post_execution_tactic<'a>(
-    proof: &mut Option<Proof<'_>>,
-    pending: &mut ReturnSequence<'a>,
-    continuations: &mut crate::surface::proof::driver::branching::Continuations,
-    locals: &mut DeferredOutcomeLocals,
-    choices: &mut Vec<SurfacePathChoice>,
-    surface_tactics: &mut Vec<ProofTactic>,
+/// State belonging to checking one selected outcome. Its caller owns the
+/// resumable sequence and all enclosing goal and continuation decisions.
+struct ReturnOperations<'r, 'p> {
+    proof: &'r mut Option<Proof<'p>>,
+    locals: &'r mut DeferredOutcomeLocals,
+    choices: &'r mut Vec<SurfacePathChoice>,
+    surface_tactics: &'r mut Vec<ProofTactic>,
     path_index: usize,
     routed_by_arm: bool,
-) -> Result<Option<(&'a DeferredPostExecutionTactic, ReturnScopeAction)>, ClickError> {
-    let mut goal = None;
-    while let Some(event) = pending.next_with_interface(|boundary, step| {
+}
+
+impl<'a, 'p>
+    SelectedOperations<
+        'a,
+        DeferredPostExecutionTactic,
+        ReturnFrame,
+        ReturnBoundary<'a>,
+        Box<ReturnRestoration>,
+    > for ReturnOperations<'_, 'p>
+{
+    type Goal = ReturnInterface<'p>;
+    type Output = (&'a DeferredPostExecutionTactic, ReturnScopeAction);
+
+    fn check_interface(
+        &mut self,
+        boundary: &ReturnBoundary<'a>,
+        goal: &mut Option<Self::Goal>,
+        step: &'a DeferredPostExecutionTactic,
+    ) -> Result<bool, ClickError> {
+        let choices = &*self.choices;
+        let proof = &*self.proof;
         let assertions = match &boundary.locals {
             ArmLocals::Match { assertions, .. } => *assertions,
             ArmLocals::Proposition { .. } => match &choices[boundary.choice].selector {
@@ -1142,79 +1158,90 @@ fn next_checked_post_execution_tactic<'a>(
         };
         check_return_interface_step(
             required_outcome(proof)?,
-            &mut goal,
+            goal,
             || super::checked_drivers::return_interface_facts(assertions),
             step,
             None,
         )
-    })? {
-        if let Some(active) = goal.take() {
-            let joining = matches!(
-                &event,
-                SequenceEvent::End(_, false) | SequenceEvent::Interface(..)
-            );
-            let (resumed, certificate) = active.resume(joining)?;
-            *proof = Some(resumed);
-            surface_tactics.extend(certificate.to_proof_tactics());
-        }
-
-        let mut restoration = None;
-        let (deferred, frame) = match event {
-            SequenceEvent::Step(step, frame) => {
-                if matches!(
-                    step.tactic,
-                    PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
-                ) {
-                    restoration = pending.restored();
+    }
+    fn resume(&mut self, goal: Self::Goal, joining: bool) -> Result<(), ClickError> {
+        let (resumed, certificate) = goal.resume(joining)?;
+        *self.proof = Some(resumed);
+        self.surface_tactics.extend(certificate.to_proof_tactics());
+        Ok(())
+    }
+    fn refuted(&self) -> bool {
+        self.proof.as_ref().is_some_and(|p| p.facts().holds_false())
+    }
+    fn inline_restoration(step: &DeferredPostExecutionTactic) -> bool {
+        matches!(
+            step.tactic,
+            PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
+        )
+    }
+    fn end(&mut self, boundary: ReturnBoundary<'a>, finishes: bool) -> Result<(), ClickError> {
+        let Self {
+            proof,
+            locals,
+            choices,
+            surface_tactics,
+            ..
+        } = self;
+        let proof = &mut **proof;
+        let keep_scope = match boundary.locals {
+            ArmLocals::Proposition {
+                bindings_before_arm,
+            } => locals.checked_bindings != bindings_before_arm,
+            ArmLocals::Match {
+                outer_scope,
+                outer_integers,
+                source_index,
+                assertions,
+            } => {
+                locals.enter(proof, usize::MAX, Some(&outer_scope));
+                if let Some(integers) = outer_integers {
+                    *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
                 }
-                (step, frame)
-            }
-            SequenceEvent::Interface(step, frame) => (step, frame),
-            SequenceEvent::Restore(step, frame, exit) => {
-                restoration = exit;
-                (step, frame)
-            }
-            SequenceEvent::End(boundary, departed) => {
-                let finishes = continuations.complete(
-                    boundary.destination,
-                    departed,
-                    proof.as_ref().is_some_and(|p| p.facts().holds_false()),
-                );
-                locals.joining_without_goal = boundary.outer_joining;
-                let keep_scope = match boundary.locals {
-                    ArmLocals::Proposition {
-                        bindings_before_arm,
-                    } => locals.checked_bindings != bindings_before_arm,
-                    ArmLocals::Match {
-                        outer_scope,
-                        outer_integers,
-                        source_index,
-                        assertions,
-                    } => {
-                        locals.enter(proof, usize::MAX, Some(&outer_scope));
-                        if let Some(integers) = outer_integers {
-                            *proof =
-                                Some(required_outcome(proof)?.with_integer_local_scope(integers));
-                        }
-                        if !finishes && let Some(assertions) = assertions {
-                            let root = required_outcome(proof)?
-                                .clone()
-                                .at_source_tactic(source_index);
-                            *proof = Some(root.check_sole_arm_interface(assertions)?);
-                        }
-                        true
-                    }
-                };
-                let choice = boundary.choice;
-                choices[choice].scope_end = Some(SurfaceScopeEnd {
-                    step_offset: surface_tactics.len(),
-                    nested_choices: choices.len() - choice - 1,
-                    keep_scope,
-                    finishes,
-                });
-                continue;
+                if !finishes && let Some(assertions) = assertions {
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(source_index);
+                    *proof = Some(root.check_sole_arm_interface(assertions)?);
+                }
+                true
             }
         };
+        let choice = boundary.choice;
+        choices[choice].scope_end = Some(SurfaceScopeEnd {
+            step_offset: surface_tactics.len(),
+            nested_choices: choices.len() - choice - 1,
+            keep_scope,
+            finishes,
+        });
+
+        Ok(())
+    }
+    fn step(
+        &mut self,
+        deferred: &'a DeferredPostExecutionTactic,
+        frame: ReturnFrame,
+        restoration: Option<ScopeExit<Box<ReturnRestoration>>>,
+        joins_without_goal: bool,
+        continuations: &mut Continuations,
+    ) -> Result<
+        Selection<'a, DeferredPostExecutionTactic, ReturnFrame, ReturnBoundary<'a>, Self::Output>,
+        ClickError,
+    > {
+        let Self {
+            proof,
+            locals,
+            choices,
+            surface_tactics,
+            path_index,
+            routed_by_arm,
+        } = self;
+        let proof = &mut **proof;
+        let routed_by_arm = *routed_by_arm;
         let ReturnFrame {
             depth: call_depth,
             scope: arm_scope,
@@ -1223,14 +1250,8 @@ fn next_checked_post_execution_tactic<'a>(
             deferred.tactic,
             PostExecutionTactic::Leaf(ProofTactic::Finish)
         ) {
-            if !pending.finish() {
-                return Err(ClickError::new(
-                    "`finish()` requires a selected post-return proof arm",
-                ));
-            }
-            locals.joining_without_goal = false;
             surface_tactics.push(ProofTactic::Finish);
-            continue;
+            return Ok(Selection::Finish);
         }
         if matches!(
             deferred.tactic,
@@ -1254,7 +1275,7 @@ fn next_checked_post_execution_tactic<'a>(
                 tactic_offset: surface_tactics.len(),
                 scope_end: None,
             });
-            continue;
+            return Ok(Selection::Checked);
         }
         if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
@@ -1288,13 +1309,13 @@ fn next_checked_post_execution_tactic<'a>(
                     (arm, bindings)
                 };
 
+            let goal = SelectedGoal::Join {
+                site: deferred.source_index,
+                name: "match",
+                interface: source.ensuring.is_some(),
+            };
             let boundary = ReturnBoundary {
-                destination: pending.destination(deferred.source_index, "match"),
                 choice: choices.len(),
-                outer_joining: std::mem::replace(
-                    &mut locals.joining_without_goal,
-                    source.ensuring.is_none(),
-                ),
                 locals: ArmLocals::Match {
                     outer_scope,
                     outer_integers: restore_integers,
@@ -1313,16 +1334,15 @@ fn next_checked_post_execution_tactic<'a>(
                 ClickError::new("a post-execution `match` path names an arm it does not have")
             })?;
             locals.enter(proof, deferred.source_index, Some(&bindings));
-            pending.enter(
-                tactics,
-                ReturnFrame {
+            return Ok(Selection::Enter {
+                body: tactics,
+                context: ReturnFrame {
                     depth: call_depth,
                     scope: Some(bindings),
                 },
-                Some(boundary),
-                None,
-            );
-            continue;
+                boundary: Some((goal, boundary)),
+                interface: None,
+            });
         }
         let scope = deferred
             .lexical_bindings
@@ -1333,10 +1353,10 @@ fn next_checked_post_execution_tactic<'a>(
                 .checked_sequence_step(deferred.source_index)
                 .is_some()
             {
-                return Ok(Some((deferred, ReturnScopeAction::None)));
+                return Ok(Selection::Yield((deferred, ReturnScopeAction::None)));
             }
             locals.enter(proof, deferred.source_index, scope.as_ref());
-            return Ok(Some((
+            return Ok(Selection::Yield((
                 deferred,
                 ReturnScopeAction::Enter(ReturnFrame {
                     depth: call_depth,
@@ -1428,7 +1448,7 @@ fn next_checked_post_execution_tactic<'a>(
             }
             _ => {
                 locals.enter(proof, deferred.source_index, scope.as_ref());
-                if locals.joining_without_goal {
+                if joins_without_goal {
                     match &deferred.tactic {
                         PostExecutionTactic::Leaf(ProofTactic::Close) => {
                             required_outcome(proof)?.check_return_arm_contradiction()?;
@@ -1444,7 +1464,7 @@ fn next_checked_post_execution_tactic<'a>(
                         _ => {}
                     }
                 }
-                return Ok(Some((
+                return Ok(Selection::Yield((
                     deferred,
                     restoration.map_or(ReturnScopeAction::None, ReturnScopeAction::Exit),
                 )));
@@ -1458,16 +1478,15 @@ fn next_checked_post_execution_tactic<'a>(
             }
         );
         if routed_by_arm && terminal_route {
-            pending.enter(
-                arm,
-                ReturnFrame {
+            return Ok(Selection::Enter {
+                body: arm,
+                context: ReturnFrame {
                     depth: child_depth,
                     scope,
                 },
-                None,
-                None,
-            );
-            continue;
+                boundary: None,
+                interface: None,
+            });
         }
         let boundary = matches!(
             selector,
@@ -1475,32 +1494,35 @@ fn next_checked_post_execution_tactic<'a>(
                 | SurfacePathSelector::IfEnsuring(..)
                 | SurfacePathSelector::Disjunction(..)
         )
-        .then(|| ReturnBoundary {
-            destination: if terminal_route {
-                ArmDestination::Contract
+        .then(|| {
+            let goal = if terminal_route {
+                SelectedGoal::Contract
             } else {
-                let tactic = if matches!(selector, SurfacePathSelector::Disjunction(..)) {
-                    "cases"
-                } else {
-                    "if"
-                };
-                pending.destination(deferred.source_index, tactic)
-            },
-            choice: choices.len(),
-            outer_joining: std::mem::replace(
-                &mut locals.joining_without_goal,
-                matches!(
-                    deferred.tactic,
-                    PostExecutionTactic::If {
-                        ensuring: None,
-                        execution_route: None,
-                        ..
-                    }
-                ),
-            ),
-            locals: ArmLocals::Proposition {
-                bindings_before_arm: locals.checked_bindings,
-            },
+                SelectedGoal::Join {
+                    site: deferred.source_index,
+                    name: if matches!(selector, SurfacePathSelector::Disjunction(..)) {
+                        "cases"
+                    } else {
+                        "if"
+                    },
+                    interface: matches!(
+                        deferred.tactic,
+                        PostExecutionTactic::If {
+                            ensuring: Some(_),
+                            ..
+                        }
+                    ),
+                }
+            };
+            (
+                goal,
+                ReturnBoundary {
+                    choice: choices.len(),
+                    locals: ArmLocals::Proposition {
+                        bindings_before_arm: locals.checked_bindings,
+                    },
+                },
+            )
         });
         choices.push(SurfacePathChoice {
             occurrence: deferred.source_index,
@@ -1522,17 +1544,16 @@ fn next_checked_post_execution_tactic<'a>(
         if interface.is_some() {
             locals.enter(proof, deferred.source_index, scope.as_ref());
         }
-        pending.enter(
-            arm,
-            ReturnFrame {
+        Ok(Selection::Enter {
+            body: arm,
+            context: ReturnFrame {
                 depth: child_depth,
                 scope,
             },
             boundary,
             interface,
-        );
+        })
     }
-    Ok(None)
 }
 
 /// Serialize deferred proof cases at their checked operation offsets. Their
@@ -5656,15 +5677,16 @@ pub(super) fn finish_ordered_proof<'a>(
                         // before the next post-return tactic. Include it in
                         // the prefix used to place any subsequent proof cases.
                         path_surface_post_tactics.append(&mut path_grouped_surface_closers);
-                        next_checked_post_execution_tactic(
-                            &mut outcome_proof,
-                            &mut return_sequence,
+                        return_sequence.next_selected(
+                            &mut ReturnOperations {
+                                proof: &mut outcome_proof,
+                                locals: &mut deferred_locals,
+                                choices: &mut surface_post_choices,
+                                surface_tactics: &mut path_surface_post_tactics,
+                                path_index,
+                                routed_by_arm,
+                            },
                             &mut continuations,
-                            &mut deferred_locals,
-                            &mut surface_post_choices,
-                            &mut path_surface_post_tactics,
-                            path_index,
-                            routed_by_arm,
                         )?
                     } {
                         let post_execution_index = post_execution_count;

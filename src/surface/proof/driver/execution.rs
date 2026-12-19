@@ -2,9 +2,9 @@ use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionNext,
-    LiveArm, PairRoute, Partition, PendingJoins, RestorationStack, Survivors, interpret_binary,
+    LiveArm, LiveStep, PairRoute, Partition, PendingJoins, RestorationStack, Survivors,
     interpret_execution_sequence, interpret_iteration_sequence, interpret_joined_sequence,
-    interpret_pair, interpret_partition, try_interpret_arms,
+    interpret_pair, interpret_partition, interpret_siblings, region_nodes, try_interpret_arms,
 };
 
 #[cfg(test)]
@@ -52,6 +52,27 @@ macro_rules! driven {
             Err(decline) => return Ok(Err(decline)),
         }
     };
+}
+
+/// Generic interpreter callbacks have one short-circuit channel. Preserve
+/// the distinction between an unsupported shape and a rejected proof.
+enum DriverStop {
+    Declined(Decline),
+    Failed(ClickError),
+}
+
+impl From<ClickError> for DriverStop {
+    fn from(error: ClickError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+fn driven_result<T>(result: Result<T, DriverStop>) -> Driven<T> {
+    match result {
+        Ok(checked) => Ok(Ok(checked)),
+        Err(DriverStop::Failed(error)) => Err(error),
+        Err(DriverStop::Declined(reason)) => Ok(Err(reason)),
+    }
 }
 
 /// Declines the current shape.
@@ -599,10 +620,6 @@ pub(in crate::surface::proof) fn flat_post_execution_tactic(
     }
 }
 
-fn deferred_post_execution_region(node: &InternalProofNode) -> Result<DeferredArm, Decline> {
-    deferred_region_with_bindings(node, &DeferredValueBindings::default())
-}
-
 /// Converts a supported post-execution syntax region into cursor metadata.
 /// This performs no proof transition and stores no semantic state; each leaf
 /// operation is checked later against the focused outcome `Proof`. A region's
@@ -613,14 +630,10 @@ fn deferred_region_with_bindings(
 ) -> Result<DeferredArm, Decline> {
     let mut bindings = bindings.clone();
     let mut deferred = Vec::new();
-    let mut node = node;
-    loop {
-        node = match node {
-            InternalProofNode::Done => return Ok(Arc::new(deferred)),
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
+    for node in region_nodes(node) {
+        match node {
+            InternalProofNode::Done => {}
+            InternalProofNode::Linear { tactics, .. } => {
                 for indexed in tactics {
                     let tactic = flat_post_execution_tactic(&indexed.tactic)
                         .or_else(|| {
@@ -639,84 +652,75 @@ fn deferred_region_with_bindings(
                     });
                     bindings.record(&indexed.tactic);
                 }
-                continuation
             }
-            InternalProofNode::If {
-                index,
-                source_index,
-                condition,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            }
-            | InternalProofNode::Cases {
-                index,
-                source_index,
-                disjunction: condition,
-                ensuring,
-                then_branch,
-                else_branch,
-                continuation,
-            } => {
-                let tactic = PostExecutionTactic::If {
-                    condition: condition.clone(),
-                    disjunction: matches!(node, InternalProofNode::Cases { .. }),
-                    execution_route: None,
-                    ensuring: DeferredPostExecutionTactic::interface_check(
-                        ensuring.as_deref(),
-                        *index,
-                    ),
-                    then_tactics: deferred_region_with_bindings(then_branch, &bindings)?,
-                    else_tactics: deferred_region_with_bindings(else_branch, &bindings)?,
-                };
-                deferred.push(DeferredPostExecutionTactic {
-                    lexical_bindings: None,
-                    reads_deferred_binding: tactic.reads_deferred_binding(&bindings),
-                    tactic_index: *index,
-                    source_index: *source_index,
-                    tactic,
-                });
-                continuation
-            }
-            InternalProofNode::CallOutcomes { .. } => return Err(Decline::OutcomesAfterExit),
-            InternalProofNode::Match {
-                index,
-                source_index,
-                proof_match,
-                arms,
-                continuation,
-            } => {
-                deferred.push(deferred_post_execution_match(
-                    *index,
-                    *source_index,
-                    proof_match,
-                    arms,
-                    &bindings,
-                )?);
-                continuation
-            }
-            InternalProofNode::Open {
-                index,
-                source_index,
-                resource,
-                body,
-                continuation,
-            } => {
-                deferred.push(deferred_post_execution_open(
-                    *index,
-                    *source_index,
-                    resource,
-                    body,
-                    &bindings,
-                )?);
-                continuation
-            }
-            InternalProofNode::Branch { .. } | InternalProofNode::SwitchBranch { .. } => {
-                return Err(Decline::Shape);
-            }
-        };
+            _ => deferred.push(deferred_control(node, &bindings)?),
+        }
+    }
+    Ok(Arc::new(deferred))
+}
+
+/// Encode one control operation and its lexical children. The caller's
+/// sequence owns any following siblings.
+fn deferred_control(
+    node: &InternalProofNode,
+    bindings: &DeferredValueBindings,
+) -> Result<DeferredPostExecutionTactic, Decline> {
+    match node {
+        InternalProofNode::Linear { .. } | InternalProofNode::Done => {
+            unreachable!("only a control node has deferred children")
+        }
+        InternalProofNode::If {
+            index,
+            source_index,
+            condition,
+            ensuring,
+            then_branch,
+            else_branch,
+            ..
+        }
+        | InternalProofNode::Cases {
+            index,
+            source_index,
+            disjunction: condition,
+            ensuring,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let tactic = PostExecutionTactic::If {
+                condition: condition.clone(),
+                disjunction: matches!(node, InternalProofNode::Cases { .. }),
+                execution_route: None,
+                ensuring: DeferredPostExecutionTactic::interface_check(ensuring.as_deref(), *index),
+                then_tactics: deferred_region_with_bindings(then_branch, bindings)?,
+                else_tactics: deferred_region_with_bindings(else_branch, bindings)?,
+            };
+            Ok(DeferredPostExecutionTactic {
+                lexical_bindings: None,
+                reads_deferred_binding: tactic.reads_deferred_binding(bindings),
+                tactic_index: *index,
+                source_index: *source_index,
+                tactic,
+            })
+        }
+        InternalProofNode::CallOutcomes { .. } => Err(Decline::OutcomesAfterExit),
+        InternalProofNode::Match {
+            index,
+            source_index,
+            proof_match,
+            arms,
+            ..
+        } => deferred_post_execution_match(*index, *source_index, proof_match, arms, bindings),
+        InternalProofNode::Open {
+            index,
+            source_index,
+            resource,
+            body,
+            ..
+        } => deferred_post_execution_open(*index, *source_index, resource, body, bindings),
+        InternalProofNode::Branch { .. } | InternalProofNode::SwitchBranch { .. } => {
+            Err(Decline::Shape)
+        }
     }
 }
 
@@ -1386,23 +1390,6 @@ impl<'r, 'a> EnclosingArm<'r, 'a> {
     }
 }
 
-fn finish_live_arm<'a, E>(
-    cursor: &mut LiveArm<EnclosingArm<'_, 'a>, E>,
-    proof: Proof<'a>,
-    at: usize,
-) -> Result<(Proof<'a>, E), ClickError> {
-    let Some((owner, evidence)) = cursor.finish() else {
-        return Err(proof
-            .at_source_tactic(at)
-            .step_error("`finish()` requires a split arm")
-            .with_failed_tactic("finish"));
-    };
-    Ok((
-        leave_bounded_arm(proof.at_source_tactic(at), owner)?,
-        evidence,
-    ))
-}
-
 /// Both a written finish and a C control transfer leave the bounded
 /// region. The checker attaches the C suffix only on fallthrough.
 fn leave_bounded_arm<'a>(
@@ -1941,44 +1928,7 @@ pub(in crate::surface::proof) fn preservation_smart_step<'a>(
 }
 
 type MaintenanceLocation = Option<(usize, &'static str)>;
-type MaintenanceFrontier<'a> = (Proof<'a>, MaintenanceLocation);
 type MaintenanceResult<'a> = ArmResult<MaintenanceLocation, Proof<'a>>;
-
-/// Each arm extends the checked cursor, even when it leaves the iteration.
-/// Save the live frontiers separately so a departing second arm cannot
-/// displace the first arm's continuation.
-fn maintenance_pair<'a, A>(
-    mut cursor: Proof<'a>,
-    arms: [A; 2],
-    mut check: impl FnMut(&Proof<'a>, usize, A) -> Result<Option<MaintenanceResult<'a>>, ClickError>,
-    resume: impl FnOnce(
-        Survivors<MaintenanceFrontier<'a>>,
-    ) -> Result<MaintenanceFrontier<'a>, ClickError>,
-) -> Result<MaintenanceResult<'a>, ClickError> {
-    let result = interpret_binary(arms, |first, arm| {
-        let Some(checked) = check(&cursor, usize::from(!first), arm)? else {
-            return Ok::<_, ClickError>(None);
-        };
-        cursor = checked.evidence;
-        Ok(Some(ArmResult {
-            continuation: checked.continuation.map(|at| (cursor.clone(), at)),
-            evidence: (),
-            departures: checked.departures,
-        }))
-    })?;
-    let (evidence, continuation) = match result.continuation {
-        Some(live) => {
-            let (proof, at) = resume(live)?;
-            (proof, Some(at))
-        }
-        None => (cursor, None),
-    };
-    Ok(ArmResult {
-        evidence,
-        continuation,
-        departures: result.departures,
-    })
-}
 
 /// Check the implicit C tail only after the interpreter hands this path
 /// to the iteration goal. Its leaves reserve independent back-edge proofs.
@@ -2033,10 +1983,20 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
     last_tactic: MaintenanceLocation,
 ) -> Result<MaintenanceResult<'a>, ClickError> {
-    let advance = |mut last_tactic, mut proof: Proof<'a>, node: &InternalProofNode| {
+    let advance = |last_tactic, mut proof: Proof<'a>, node: &InternalProofNode| {
         check_verification_deadline()?;
-        if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
-            let tactics = deferred_post_execution_region(node).map_err(|reason| {
+        if proof.is_at_function_exit()
+            && !matches!(
+                node,
+                InternalProofNode::Done | InternalProofNode::Linear { .. }
+            )
+        {
+            let bindings = &proof
+                .execution()
+                .expect("returned frontier")
+                .presentation
+                .deferred_value_bindings;
+            let deferred = deferred_control(node, bindings).map_err(|reason| {
                 if reason == Decline::OutcomesAfterExit {
                     proof.step_error(
                         "`outcomes` requires a maybe-throwing call at the execution frontier",
@@ -2045,25 +2005,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     proof.step_error("unsupported proof structure after a loop-body return")
                 }
             })?;
-            for deferred in Arc::unwrap_or_clone(tactics) {
-                if matches!(
-                    deferred.tactic,
-                    PostExecutionTactic::Leaf(ProofTactic::Finish)
-                ) && cursor.finish().is_some()
-                {
-                    tree.finish(&proof)?;
-                    continue;
-                }
-                proof = proof.defer_post_execution_source_tactic(
-                    deferred.tactic_index,
-                    deferred.source_index,
-                    deferred.tactic,
-                    expansion_capture.as_deref_mut(),
-                )?;
-            }
-            tree.leaf(&proof, leaves.len())?;
-            leaves.push(proof.clone());
-            return Ok(ArmResult::continuing(None, proof).finish());
+            let proof = proof.defer_post_execution_source_tactic(
+                deferred.tactic_index,
+                deferred.source_index,
+                deferred.tactic,
+                expansion_capture.as_deref_mut(),
+            )?;
+            return Ok(ArmResult::continuing(last_tactic, proof));
         }
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
         // its own planning and joins charge its budget, not the enclosing one.
@@ -2195,19 +2143,15 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 }
             }
             InternalProofNode::Linear { tactics, .. } => {
-                let mut departures = Departures::default();
-                let mut finished_guard = None;
-                for indexed in tactics {
-                    if finished_guard.is_some() {
-                        ExecutionContinuation::Finished(ExecutionExit::LoopGuard)
-                            .check_indexed(&proof, indexed)?;
-                        continue;
-                    }
-                    if matches!(indexed.tactic, ProofTactic::Finish) {
-                        (proof, ()) = finish_live_arm(&mut cursor, proof, indexed.source_index)?;
-                        tree.finish(&proof)?;
-                        continue;
-                    }
+                cursor.interpret_steps(last_tactic, proof, tactics, |mut last_tactic, mut proof, indexed, event| {
+                    let owner = match event {
+                        LiveStep::Finish(owner, ()) => {
+                            proof = leave_bounded_arm(proof.at_source_tactic(indexed.source_index), owner)?;
+                            tree.finish(&proof)?;
+                            return Ok(ArmResult::continuing(last_tactic, proof));
+                        }
+                        LiveStep::Run(owner) => owner,
+                    };
                     // A refuted path owes no invariant or measure and contributes
                     // no back edge or exit. Retain its terminal step for replay.
                     let refutation = match &indexed.tactic {
@@ -2238,9 +2182,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         let proof = proof.start_source_tactic(indexed.source_index)?;
                         let proof = proof.driver().apply_step_at(step, indexed.source_index)?;
                         tree.capture(&proof)?;
-                        return Ok(ArmResult::continuing(None, proof)
-                            .refute()
-                            .after(departures));
+                        return Ok(ArmResult::continuing(None, proof).refute());
                     }
                     if proof.is_at_function_exit() {
                         if let Some(reason) = post_exit_execution_tactic_error(&indexed.tactic) {
@@ -2258,7 +2200,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             post_tactic,
                             expansion_capture.as_deref_mut(),
                         )?;
-                        continue;
+                        return Ok(ArmResult::continuing(last_tactic, proof));
                     }
                     let handled_by_linear_driver = !matches!(
                         indexed.tactic,
@@ -2268,13 +2210,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             | ProofTactic::Step
                     );
                     if handled_by_linear_driver {
-                        let segment = InternalProofNode::Linear {
-                            tactics: vec![indexed.clone()],
-                            continuation: ProofContinuation::end(),
-                        };
-                        let advanced = advance_checked_linear_continuation(
+                        let advanced = advance_checked_linear_tactics(
                             proof.clone(),
-                            &segment,
+                            std::slice::from_ref(indexed),
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
@@ -2317,7 +2255,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                 .record_invariant_closer(indexed.index, indexed.source_index)?;
                         }
                         last_tactic = Some((indexed.index, tactic_name(&indexed.tactic)));
-                        continue;
+                        return Ok(ArmResult::continuing(last_tactic, proof));
                     }
                     match &indexed.tactic {
                         ProofTactic::Step => {
@@ -2358,7 +2296,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             }
                         }
                         ProofTactic::Loop(clause) => {
-                            if let Some(EnclosingArm { record, .. }) = cursor.owner() {
+                            if let Some(EnclosingArm { record, .. }) = owner {
                                 proof = proof.apply_frontier_local_loop_in_branch(
                                     expansion_capture.as_deref_mut(),
                                     clause,
@@ -2367,7 +2305,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                     record,
                                 )?;
                                 last_tactic = Some((indexed.index, "loop"));
-                                continue;
+                                return Ok(ArmResult::continuing(last_tactic, proof));
                             }
                             let (next, guard) = proof.apply_maintenance_loop(
                                 expansion_capture.as_deref_mut(),
@@ -2398,13 +2336,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                                     Some((indexed.index, "loop")),
                                 )?;
                                 if !guard.continues {
-                                    finished_guard = Some(finished.after(departures));
-                                    continue;
+                                    return Ok(finished);
                                 }
-                                departures |= finished.departures;
                                 proof = proof
                                     .reserve_maintenance_guard_identities(&leaves[first_leaf..])?;
                                 tree.resume(slots, &proof)?;
+                                return Ok(ArmResult::continuing(Some((indexed.index, "loop")), proof)
+                                    .after(finished.departures));
                             }
                         }
                         ProofTactic::Close => {
@@ -2443,11 +2381,8 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                         }
                     }
                     last_tactic = Some((indexed.index, tactic_name(&indexed.tactic)));
-                }
-                if let Some(finished) = finished_guard {
-                    return Ok(finished);
-                }
-                Ok(ArmResult::continuing(last_tactic, proof).after(departures))
+                    Ok(ArmResult::continuing(last_tactic, proof))
+                })
             }
             InternalProofNode::If {
                 index,
@@ -2495,7 +2430,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 } else {
                     proof.split_maintenance_if(condition, *index)?
                 };
-                let result = maintenance_pair(
+                let result = interpret_siblings(
                     fork,
                     [then_branch.as_ref(), else_branch.as_ref()],
                     |fork, side, body| {
@@ -2702,7 +2637,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     &at_call,
                     IterationSplit::Outcomes(ensuring.clone(), payload_bindings.clone()),
                 )?;
-                let result = maintenance_pair(
+                let result = interpret_siblings(
                     split,
                     [returned_branch, threw_branch],
                     |fork, side, arm| {
@@ -2835,7 +2770,7 @@ fn advance_maintenance_branch<'a>(
 ) -> Result<MaintenanceResult<'a>, ClickError> {
     let slots = tree.split(&proof, IterationSplit::Branch(ensuring.map(<[_]>::to_vec)))?;
     let (fork, record) = proof.split_focused_execution_branch()?;
-    let mut result = maintenance_pair(
+    let mut result = interpret_siblings(
         fork,
         arms,
         |fork, side, arm| {
@@ -3156,7 +3091,7 @@ fn advance_preservation_match_group<'a>(
     }
     let (left, right) = live.split_at(live.len() / 2);
     let (fork, record) = proof.split_execution_match_group(plan.condition(left))?;
-    maintenance_pair(
+    interpret_siblings(
         fork,
         [left, right],
         |fork, side, group| {
@@ -3209,25 +3144,36 @@ fn advance_focused_execution_arm<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
 ) -> Driven<Proof<'a>> {
+    let mut cursor = LiveArm::<EnclosingArm<'_, 'a>, FinishEvidence>::function(None, None);
     advance_focused_execution_arm_in_branch(
         proof,
         tactics,
         expansion_capture,
         proof_site,
         owning_source_index,
-        None,
+        &mut cursor,
     )
 }
 
 fn advance_focused_execution_arm_in_branch<'a>(
-    mut proof: Proof<'a>,
+    proof: Proof<'a>,
     tactics: &[IndexedTactic],
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    enclosing_branch: Option<&ExecutionSplit<'a>>,
+    cursor: &mut LiveArm<EnclosingArm<'_, 'a>, FinishEvidence>,
 ) -> Driven<Proof<'a>> {
-    for indexed in tactics {
+    let result = cursor.interpret_steps((), proof, tactics, |(), mut proof, indexed, event| {
+        let enclosing_branch = match event {
+            LiveStep::Finish(owner, evidence) => {
+                proof = leave_bounded_arm(proof.at_source_tactic(indexed.source_index), owner)?;
+                if matches!(evidence, FinishEvidence::Written) {
+                    proof = proof.retain_proposition_arm_finish();
+                }
+                return Ok(ArmResult::continuing((), proof));
+            }
+            LiveStep::Run(owner) => owner.map(|arm| arm.record),
+        };
         if let Some(closed) = close_refuted_execution_path(
             &proof,
             indexed,
@@ -3235,7 +3181,7 @@ fn advance_focused_execution_arm_in_branch<'a>(
             proof_site,
             owning_source_index,
         )? {
-            return Ok(Ok(closed));
+            return Ok(ArmResult::continuing((), closed).refute());
         }
         proof = proof.at_source_tactic(indexed.source_index);
         // The implicit closer at a live frontier first runs the C that
@@ -3248,24 +3194,26 @@ fn advance_focused_execution_arm_in_branch<'a>(
                 tactic: ProofTactic::SmartExecute,
             };
             let claim_label = proof.claim_label().as_str().to_string();
-            proof = driven!(apply_frontier_source_tactic(
+            proof = apply_frontier_source_tactic(
                 proof,
                 &execute,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 Some(&claim_label),
-            ));
+            )?
+            .map_err(DriverStop::Declined)?;
         }
         if proof.is_at_function_exit() {
             if let Some(reason) = post_exit_execution_tactic_error(&indexed.tactic) {
                 return Err(proof
                     .at_source_tactic(indexed.source_index)
                     .step_error(reason)
-                    .with_failed_tactic(tactic_name(&indexed.tactic)));
+                    .with_failed_tactic(tactic_name(&indexed.tactic))
+                    .into());
             }
             let Some(post_tactic) = flat_post_execution_tactic(&indexed.tactic) else {
-                return decline();
+                return Err(DriverStop::Declined(Decline::Shape));
             };
             proof = proof.defer_post_execution_source_tactic(
                 indexed.index,
@@ -3273,7 +3221,7 @@ fn advance_focused_execution_arm_in_branch<'a>(
                 post_tactic,
                 expansion_capture.as_deref_mut(),
             )?;
-            continue;
+            return Ok(ArmResult::continuing((), proof));
         }
         if !SourceContext::ExecutionFrontier.admits(&indexed.tactic) {
             if matches!(indexed.tactic, ProofTactic::Close | ProofTactic::Solve) {
@@ -3281,9 +3229,10 @@ fn advance_focused_execution_arm_in_branch<'a>(
                 return Err(proof
                     .at_source_tactic(indexed.source_index)
                     .step_error(closer_before_exit_reason(&proof, name))
-                    .with_failed_tactic(name));
+                    .with_failed_tactic(name)
+                    .into());
             }
-            return decline();
+            return Err(DriverStop::Declined(Decline::Shape));
         }
         if let (Some(branch), ProofTactic::Loop(clause)) = (enclosing_branch, &indexed.tactic) {
             proof = proof.apply_frontier_local_loop_in_branch(
@@ -3293,20 +3242,21 @@ fn advance_focused_execution_arm_in_branch<'a>(
                 indexed.source_index,
                 branch,
             )?;
-            continue;
+            return Ok(ArmResult::continuing((), proof));
         }
         let claim_label = proof.claim_label().as_str().to_string();
-        let next = driven!(apply_frontier_source_tactic(
+        let next = apply_frontier_source_tactic(
             proof,
             indexed,
             expansion_capture.as_deref_mut(),
             proof_site,
             owning_source_index,
             Some(&claim_label),
-        ));
-        proof = next;
-    }
-    Ok(Ok(proof))
+        )?
+        .map_err(DriverStop::Declined)?;
+        Ok(ArmResult::continuing((), next))
+    });
+    driven_result(result.map(|checked| checked.evidence))
 }
 
 /// Checks the proof prefix of a match arm that ends by refuting itself.
@@ -3698,12 +3648,10 @@ fn advance_execution_pair<'a>(
     mut advance: impl FnMut(&Proof<'a>, bool, &InternalProofNode) -> Driven<Option<Proof<'a>>>,
 ) -> Driven<(Proof<'a>, PairRoute)> {
     let route = interpret_pair(arms, |side, arm| {
-        cursor = match advance(&cursor, side, arm) {
-            Ok(Ok(Some(next))) => next,
-            Ok(Ok(None)) => return Ok(None),
-            Ok(Err(reason)) => return Err(Ok(reason)),
-            Err(error) => return Err(Err(error)),
+        let Some(next) = advance(&cursor, side, arm)?.map_err(DriverStop::Declined)? else {
+            return Ok(None);
         };
+        cursor = next;
         let checked = ArmResult::continuing((), ());
         Ok(Some(if cursor.ends_with_frontier_close() {
             checked.refute()
@@ -3713,11 +3661,7 @@ fn advance_execution_pair<'a>(
             checked
         }))
     });
-    match route {
-        Ok(route) => Ok(Ok((cursor, route))),
-        Err(Ok(reason)) => Ok(Err(reason)),
-        Err(Err(error)) => Err(error),
-    }
+    Ok(Ok((cursor, driven!(driven_result(route)))))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4181,31 +4125,14 @@ fn interpret_live_region<'a, 'n>(
                     let Some(tactics) = tactics.get(start..) else {
                         return decline();
                     };
-                    for run in
-                        tactics.split_inclusive(|step| matches!(step.tactic, ProofTactic::Finish))
-                    {
-                        let (last, prefix) = run.split_last().expect("nonempty linear run");
-                        let finish = matches!(last.tactic, ProofTactic::Finish);
-                        let steps = if finish { prefix } else { run };
-                        if !steps.is_empty() {
-                            proof = driven!(advance_focused_execution_arm_in_branch(
-                                proof,
-                                steps,
-                                expansion_capture.as_deref_mut(),
-                                proof_site,
-                                owning_source_index,
-                                cursor.owner().map(|arm| arm.record)
-                            ));
-                        }
-                        if finish {
-                            let at = last.source_index;
-                            let evidence;
-                            (proof, evidence) = finish_live_arm(&mut cursor, proof, at)?;
-                            if matches!(evidence, FinishEvidence::Written) {
-                                proof = proof.retain_proposition_arm_finish();
-                            }
-                        }
-                    }
+                    proof = driven!(advance_focused_execution_arm_in_branch(
+                        proof,
+                        tactics,
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        &mut cursor,
+                    ));
                 }
                 InternalProofNode::SwitchBranch {
                     index,

@@ -219,6 +219,12 @@ impl ProofStepSite {
     }
 
     pub(super) fn source_tactic_path(&self) -> Option<Vec<usize>> {
+        // A control operation already has a claim-wide occurrence, even
+        // inside a lexical resource scope. Only relative positions need a
+        // path through the enclosing blocks.
+        if let Some(ProofStepPosition::SourceTactic(index)) = self.position {
+            return Some(vec![index]);
+        }
         let mut path = if let Some(enclosing) = &self.enclosing {
             enclosing.source_tactic_path()?
         } else {
@@ -228,7 +234,6 @@ impl ProofStepSite {
             return (!path.is_empty()).then_some(path);
         };
         match position {
-            ProofStepPosition::SourceTactic(index) if path.is_empty() => path.push(index),
             ProofStepPosition::InBlock(index) if !path.is_empty() => {
                 if let ProofStepBlock::Arm { index: arm, .. } = self.block {
                     path.push(arm);
