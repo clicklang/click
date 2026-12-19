@@ -14,6 +14,14 @@ pub(super) fn safe_rust_call(callee: &a::FunDecl, call: &a::Call) -> bool {
         && call.safety != a::CallSafety::Unsafe
 }
 
+pub(super) fn is_into_iterator(tr: &a::TraitDecl) -> bool {
+    tr.item_meta.diagnostic_item.as_deref() == Some("IntoIterator")
+        && path(
+            &tr.item_meta.name,
+            &["core", "iter", "traits", "collect", "IntoIterator"],
+        )
+}
+
 pub(super) fn iterator_method(
     tr: &a::TraitDecl,
     trait_id: a::TraitDeclId,

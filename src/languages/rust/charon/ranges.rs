@@ -223,11 +223,7 @@ impl BodyAdapter<'_, '_> {
             // The standard `impl<I: Iterator> IntoIterator for I` returns
             // its receiver.
             if method != "into_iter"
-                || !path(
-                    &tr.item_meta.name,
-                    &["core", "iter", "traits", "collect", "IntoIterator"],
-                )
-                || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
+                || !protocol::is_into_iterator(tr)
                 || !variable(receiver)
                 || !variable(&callee.signature.output)
                 || !matches!(callee.signature.inputs.as_slice(), [input] if variable(input))

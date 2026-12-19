@@ -623,13 +623,6 @@ pub(super) fn wrap_object_coercions(
         if wraps.is_empty() {
             continue;
         }
-        let T::Call { target, .. } = blocks[block].terminator.clone() else {
-            return Err(unsupported("trait object coercion outside a call"));
-        };
-        let call = std::mem::replace(
-            &mut blocks[block].terminator,
-            T::Goto { target: usize::MAX },
-        );
         let transfer = |coercion: &ObjectCoercion, release: bool, target| {
             let mut binding = coercion.binding.clone();
             if release {
@@ -649,6 +642,14 @@ pub(super) fn wrap_object_coercions(
         let packs = wraps.len() - 1;
         let call_block = first + packs;
         let first_unpack = call_block + 1;
+        let T::Call { target, .. } = &mut blocks[block].terminator else {
+            return Err(unsupported("trait object coercion outside a call"));
+        };
+        let target = std::mem::replace(target, first_unpack);
+        let call = std::mem::replace(
+            &mut blocks[block].terminator,
+            transfer(&wraps[0], false, first),
+        );
         for (index, coercion) in wraps.iter().enumerate() {
             bindings.push(out::MirObjectBinding {
                 argument: coercion.argument.checked_sub(usize::from(method)),
@@ -658,24 +659,12 @@ pub(super) fn wrap_object_coercions(
             });
         }
         for (index, coercion) in wraps.iter().enumerate().skip(1) {
-            let next = if index == wraps.len() - 1 {
-                call_block
-            } else {
-                first + index
-            };
+            let next = first + index;
             blocks.push(out::MirBlock {
                 terminator_site: None,
                 statements: Vec::new(),
                 terminator: transfer(coercion, false, next),
             });
-        }
-        let mut call = call;
-        if let T::Call {
-            target: call_target,
-            ..
-        } = &mut call
-        {
-            *call_target = first_unpack;
         }
         let terminator_site = blocks[block].terminator_site.take();
         blocks.push(out::MirBlock {
@@ -695,11 +684,6 @@ pub(super) fn wrap_object_coercions(
                 terminator: transfer(coercion, true, next),
             });
         }
-        blocks[block].terminator = transfer(
-            &wraps[0],
-            false,
-            if packs == 0 { call_block } else { first },
-        );
     }
     Ok(bindings)
 }

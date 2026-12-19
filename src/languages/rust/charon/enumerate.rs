@@ -144,11 +144,7 @@ impl BodyAdapter<'_, '_> {
                 if made.is_some() {
                     // The standard `impl<I: Iterator> IntoIterator for I`.
                     if method != "into_iter"
-                        || !path(
-                            &tr.item_meta.name,
-                            &["core", "iter", "traits", "collect", "IntoIterator"],
-                        )
-                        || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
+                        || !protocol::is_into_iterator(tr)
                         || !variable(receiver)
                         || !matches!(argument, a::Operand::Move(_))
                         || self.adapter.ty(argument.ty())? != self.adapter.ty(&call.dest.ty)?

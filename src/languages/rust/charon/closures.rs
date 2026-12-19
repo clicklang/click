@@ -102,7 +102,7 @@ impl<'a> Adapter<'a> {
 
 /// A variable a closure captures, as the closure's creation names it: by
 /// shared reference (`|y| y + k` borrows `k`) or by value (`move`).
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub(super) struct Capture {
     pub(super) name: String,
     /// The captured variable's own type.

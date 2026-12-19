@@ -50,6 +50,7 @@ use crate::languages::compiler_process::{CompilerLimits, run_compiler};
 use charon_lib::ast::from_rustc::LangItem;
 use charon_lib::ast::{AstVisitable, TyVisitable};
 use charon_lib::{ast as a, ullbc_ast as u};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -1484,6 +1485,14 @@ impl Adapter<'_> {
             _ => "of this kind".into(),
         }
     }
+    /// Best-effort lookup for rewrites that ignore unresolved calls.
+    fn regular_callee(&self, call: &a::Call) -> Option<&a::FunDecl> {
+        let a::FnOperand::Regular(pointer) = &call.func else {
+            return None;
+        };
+        self.krate.fun_decls.get(self.resolve(pointer).ok()?)
+    }
+
     fn resolve(&self, p: &a::FnPtr) -> Result<a::FunDeclId, String> {
         match p.kind.as_ref() {
             a::FnPtrKind::Fun(id) => Ok(*id),
@@ -4209,118 +4218,52 @@ pub(super) fn decode_with_interfaces(
             adapter
                 .closure_captures
                 .get(state)
-                .cloned()
+                .map(Vec::as_slice)
                 .unwrap_or_default()
         });
-        let closure_body;
-        let body = if let Some(captures) = &captures {
-            closure_body = closures::closure_call_body(body, captures)?;
-            &closure_body
-        } else {
-            body
+        let mut current = match captures {
+            Some(captures) => Cow::Owned(closures::closure_call_body(body, captures)?),
+            None => Cow::Borrowed(body),
         };
         // Drop glue's parameter is unnamed; its sidecar contract, as a
         // `Drop` method's, names it `self`.
-        let glue_body;
-        let body = if adapter.drop_glues.values().any(|(glue, _)| glue == id) {
-            glue_body = {
-                let mut body = body.clone();
-                if let Some(receiver) = body.locals.locals.get_mut(1) {
-                    receiver.name.get_or_insert_with(|| "self".into());
-                }
-                body
-            };
-            &glue_body
-        } else {
-            body
-        };
-        // A block that can only reach a panic is one obligation.
-        let panic_body;
-        let (body, panic_messages, panic_pruned) = if let Some(rewritten) = adapter.panic_body(body)
+        if adapter.drop_glues.values().any(|(glue, _)| glue == id)
+            && let Some(receiver) = current.to_mut().locals.locals.get_mut(1)
         {
-            panic_body = rewritten.body;
-            (&panic_body, rewritten.messages, rewritten.pruned)
+            receiver.name.get_or_insert_with(|| "self".into());
+        }
+        // A block that can only reach a panic is one obligation.
+        let (panic_messages, panic_pruned) = if let Some(rewritten) = adapter.panic_body(&current) {
+            current = Cow::Owned(rewritten.body);
+            (rewritten.messages, rewritten.pruned)
         } else {
-            (body, BTreeMap::new(), BTreeSet::new())
+            (BTreeMap::new(), BTreeSet::new())
         };
-        let try_body;
-        let body = if let Some(rewritten) = adapter.option_try_body(body).map_err(|e| {
-            format!(
-                "{} in {name}: {e}",
-                refusal_location(&krate, source, body.span, f.item_meta.span)
-            )
-        })? {
-            try_body = rewritten;
-            &try_body
+        for rewrite in [
+            Adapter::option_try_body,
+            Adapter::result_try_body,
+            Adapter::option_take_body,
+            Adapter::box_free_body,
+            |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.box_place_drop_body(body)),
+            |adapter: &Adapter, body: &u::ExprBody| Ok(adapter.referent_match_body(body)),
+            Adapter::vec_index_body,
+        ] {
+            if let Some(rewritten) = rewrite(&adapter, &current).map_err(|e| {
+                format!(
+                    "{} in {name}: {e}",
+                    refusal_location(&krate, source, current.span, f.item_meta.span)
+                )
+            })? {
+                current = Cow::Owned(rewritten);
+            }
+        }
+        let body = current.as_ref();
+        let closure_inputs;
+        let inputs = if let Some(captures) = captures {
+            closure_inputs = closures::closure_parameter_types(&f.signature, captures)?;
+            &closure_inputs
         } else {
-            body
-        };
-        let result_try_body;
-        let body = if let Some(rewritten) = adapter.result_try_body(body).map_err(|e| {
-            format!(
-                "{} in {name}: {e}",
-                refusal_location(&krate, source, body.span, f.item_meta.span)
-            )
-        })? {
-            result_try_body = rewritten;
-            &result_try_body
-        } else {
-            body
-        };
-        let take_body;
-        let body = if let Some(rewritten) = adapter.option_take_body(body).map_err(|e| {
-            format!(
-                "{} in {name}: {e}",
-                refusal_location(&krate, source, body.span, f.item_meta.span)
-            )
-        })? {
-            take_body = rewritten;
-            &take_body
-        } else {
-            body
-        };
-        let box_free_body;
-        let body = if let Some(rewritten) = adapter.box_free_body(body).map_err(|e| {
-            format!(
-                "{} in {name}: {e}",
-                refusal_location(&krate, source, body.span, f.item_meta.span)
-            )
-        })? {
-            box_free_body = rewritten;
-            &box_free_body
-        } else {
-            body
-        };
-        let box_drop_body;
-        let body = if let Some(rewritten) = adapter.box_place_drop_body(body) {
-            box_drop_body = rewritten;
-            &box_drop_body
-        } else {
-            body
-        };
-        let referent_body;
-        let body = if let Some(rewritten) = adapter.referent_match_body(body) {
-            referent_body = rewritten;
-            &referent_body
-        } else {
-            body
-        };
-        let vec_index_body;
-        let body = if let Some(rewritten) = adapter.vec_index_body(body).map_err(|e| {
-            format!(
-                "{} in {name}: {e}",
-                refusal_location(&krate, source, body.span, f.item_meta.span)
-            )
-        })? {
-            vec_index_body = rewritten;
-            &vec_index_body
-        } else {
-            body
-        };
-        let inputs = if let Some(captures) = &captures {
-            closures::closure_parameter_types(&f.signature, captures)?
-        } else {
-            f.signature.inputs.clone()
+            &f.signature.inputs
         };
         if adapter.crate_mode {
             let return_local = body
@@ -4339,7 +4282,7 @@ pub(super) fn decode_with_interfaces(
                 .iter()
                 .skip(1)
                 .take(body.locals.arg_count)
-                .zip(&inputs)
+                .zip(inputs)
             {
                 if adapter.ty(&local.ty)? != adapter.ty(ty)? {
                     return Err(unsupported("function parameter local type"));
@@ -4755,7 +4698,7 @@ pub(super) fn decode_with_interfaces(
                 return_place,
             }),
             external: false,
-            captures: captures.as_ref().map_or(0, Vec::len),
+            captures: captures.map_or(0, <[_]>::len),
             implements: adapter.trait_impl_methods.get(id).cloned(),
             instance_of: None,
             core_method: None,

@@ -160,13 +160,7 @@ impl Adapter<'_> {
             let u::TerminatorKind::Call { call, .. } = &block.terminator.kind else {
                 continue;
             };
-            let a::FnOperand::Regular(pointer) = &call.func else {
-                continue;
-            };
-            let Ok(callee) = self.resolve(pointer) else {
-                continue;
-            };
-            let Some(callee) = self.krate.fun_decls.get(callee) else {
+            let Some(callee) = self.regular_callee(call) else {
                 continue;
             };
             if self.vec_method(callee) != Some("index") {

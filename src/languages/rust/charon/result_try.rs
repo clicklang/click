@@ -237,10 +237,9 @@ impl Adapter<'_> {
                     return Err(unsupported("`?` result use"));
                 }
             }
-            let span = block.terminator.span;
             let mut unchecked = false;
             match &mut block.terminator.kind {
-                u::TerminatorKind::Call { call, target, .. } => match self.result_try_call(call)? {
+                u::TerminatorKind::Call { call, .. } => match self.result_try_call(call)? {
                     Some(TryCall::Branch) => try_flow::rewrite_branch(block, &flows),
                     // `x = from_residual(residual)` is `x = Err((residual as
                     // Err).0)` when `x`'s error type is the residual's.
@@ -257,21 +256,18 @@ impl Adapter<'_> {
                         let a::TyKind::Adt(result) = call.dest.ty.kind() else {
                             return Err(unsupported("`?` result type"));
                         };
-                        let kept_error = self
+                        let Some((_, (_, error))) = self
                             .result_arguments(&call.dest.ty)
                             .zip(self.result_arguments(residual))
-                            .is_some_and(|((_, to), (_, from))| to == from);
-                        if !kept_error {
+                            .filter(|((_, to), (_, from))| to == from)
+                        else {
                             return Err(unsupported(
                                 "`?` that converts the error type with `From`",
                             ));
-                        }
-                        if self.result_payloads(&call.dest.ty).is_none()
-                            || forbidden_use(&call.dest, &forbidden)
-                        {
+                        };
+                        if forbidden_use(&call.dest, &forbidden) {
                             return Err(unsupported("`?` residual use"));
                         }
-                        let (_, error) = self.result_arguments(residual).unwrap();
                         let payload = a::Place::new(source.as_local().unwrap(), residual.clone())
                             .project(
                                 a::ProjectionElem::Field(
@@ -280,21 +276,12 @@ impl Adapter<'_> {
                                 ),
                                 error.clone(),
                             );
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                call.dest.clone(),
-                                a::Rvalue::Aggregate(
-                                    a::AggregateKind::Adt(
-                                        result.clone(),
-                                        Some(a::VariantId::from_usize(1)),
-                                        None,
-                                    ),
-                                    vec![a::Operand::Move(payload)],
-                                ),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
+                        try_flow::rewrite_residual(
+                            result.clone(),
+                            block,
+                            1,
+                            vec![a::Operand::Move(payload)],
+                        );
                     }
                     None => unchecked = true,
                 },

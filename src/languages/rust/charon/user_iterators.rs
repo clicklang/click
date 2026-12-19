@@ -98,13 +98,7 @@ impl BodyAdapter<'_, '_> {
             return Ok(None);
         };
         let tr = &self.adapter.krate.trait_decls[trait_ref.id];
-        if tr.item_meta.is_local
-            || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
-            || !protocol::path(
-                &tr.item_meta.name,
-                &["core", "iter", "traits", "collect", "IntoIterator"],
-            )
-        {
+        if tr.item_meta.is_local || !protocol::is_into_iterator(tr) {
             return Ok(None);
         }
         let [a::Operand::Move(source)] = call.args.as_slice() else {

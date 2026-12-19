@@ -180,11 +180,7 @@ impl BodyAdapter<'_, '_> {
                 }))
             }
             "into_iter" => {
-                if !path(
-                    &tr.item_meta.name,
-                    &["core", "iter", "traits", "collect", "IntoIterator"],
-                ) || tr.item_meta.diagnostic_item.as_deref() != Some("IntoIterator")
-                {
+                if !protocol::is_into_iterator(tr) {
                     return Err(unsupported("shared iterator into_iter trait identity"));
                 }
                 if variable(receiver) {

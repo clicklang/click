@@ -159,10 +159,9 @@ impl Adapter<'_> {
                 statements.push(statement);
             }
             block.statements = statements;
-            let span = block.terminator.span;
             let mut unchecked = false;
             match &mut block.terminator.kind {
-                u::TerminatorKind::Call { call, target, .. } => match self.try_call(call)? {
+                u::TerminatorKind::Call { call, .. } => match self.try_call(call)? {
                     Some(TryCall::Branch) => try_flow::rewrite_branch(block, &flows),
                     // `x = from_residual(residual)` is `x = None`.
                     Some(TryCall::FromResidual) => {
@@ -180,21 +179,7 @@ impl Adapter<'_> {
                         {
                             return Err(unsupported("`?` residual use"));
                         }
-                        block.statements.push(u::Statement::new(
-                            span,
-                            u::StatementKind::Assign(
-                                call.dest.clone(),
-                                a::Rvalue::Aggregate(
-                                    a::AggregateKind::Adt(
-                                        option.clone(),
-                                        Some(a::VariantId::from_usize(0)),
-                                        None,
-                                    ),
-                                    Vec::new(),
-                                ),
-                            ),
-                        ));
-                        block.terminator.kind = u::TerminatorKind::Goto { target: *target };
+                        try_flow::rewrite_residual(option.clone(), block, 0, Vec::new());
                     }
                     None => unchecked = true,
                 },
