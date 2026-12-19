@@ -13,7 +13,9 @@
 use super::lifetime::{LifetimePlan, LifetimeState};
 use super::names::ResolvedNames;
 use super::scalar::{self, Scalar, ScalarKind};
+use crate::languages::PreparedExecution;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{
     CppBinaryOperator, CppCallArgument, CppCleanup, CppCondition, CppConstant,
@@ -31,17 +33,15 @@ use crate::kernel::{
     program_unwind_cleanup,
 };
 
-/// One kernel function together with the immutable semantic artifact that
-/// produced it. Keeping the source artifact attached retains Clang declaration
-/// identities and spans even though they are not part of kernel equality.
+/// Inspection view of a lowered C++ import. The source artifact retains
+/// Clang declaration identities and spans outside kernel equality.
 #[derive(Clone, Debug)]
 pub struct LoweredCppFunction {
     source: PreparedCppImport,
     names: ResolvedNames,
-    /// The selected functions, in selection order.
+    /// Selected functions followed by reachable functions, in export order.
     functions: Vec<ProgramFunction>,
-    reachable_functions: Vec<ProgramFunction>,
-    execution: std::sync::Arc<crate::languages::PreparedExecution>,
+    execution: Arc<PreparedExecution>,
 }
 
 impl LoweredCppFunction {
@@ -51,9 +51,6 @@ impl LoweredCppFunction {
         self.names.get(declaration_id)
     }
 
-    pub(crate) fn prepared_execution(&self) -> std::sync::Arc<crate::languages::PreparedExecution> {
-        self.execution.clone()
-    }
     pub fn contract_functions(&self) -> &[crate::languages::interface::ImportedFunction] {
         &self.execution.functions
     }
@@ -77,21 +74,39 @@ impl LoweredCppFunction {
     }
 
     pub fn reachable_kernel_functions(&self) -> &[ProgramFunction] {
-        &self.reachable_functions
+        &self.functions[self.source.export().functions.len()..]
     }
 }
 
 /// Normalize the pinned C++ artifact into checked execution and its prepared
 /// contract-facing metadata.
 pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, String> {
+    let mut functions = Vec::new();
+    let (names, execution) = lower(import, Some(&mut functions))?;
+    Ok(LoweredCppFunction {
+        source: import.clone(),
+        names,
+        functions,
+        execution,
+    })
+}
+
+pub(super) fn prepare_execution(
+    import: &PreparedCppImport,
+) -> Result<Arc<PreparedExecution>, String> {
+    lower(import, None).map(|(_, execution)| execution)
+}
+
+fn lower(
+    import: &PreparedCppImport,
+    inspection: Option<&mut Vec<ProgramFunction>>,
+) -> Result<(ResolvedNames, Arc<PreparedExecution>), String> {
     // Each function is named by its C++ path, which an artifact locked
     // before paths were exported does not carry.
     let lambda_paths = super::schema::lambda_paths(import.export())?;
     let paths = import
         .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
+        .all_functions()
         .map(|function| {
             if function.path.is_empty() {
                 return Err(format!(
@@ -133,24 +148,26 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
         })
         .collect::<BTreeMap<_, _>>();
     let polymorphism = Polymorphism::new(import, &records);
-    let lower = |functions: &[CppFunction]| {
-        functions
-            .iter()
-            .map(|source| {
-                lower_function(
-                    import,
-                    source,
-                    &names,
-                    &records,
-                    &constants,
-                    &layouts,
-                    &polymorphism,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let functions = lower(&import.export().functions)?;
-    let reachable_functions = lower(&import.export().reachable_functions)?;
+    let functions = import
+        .export()
+        .all_functions()
+        .map(|source| {
+            lower_function(
+                import,
+                source,
+                &names,
+                &records,
+                &constants,
+                &layouts,
+                &polymorphism,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Inspection exposes every lowered body, even those deliberately omitted
+    // from execution (e.g. pure virtual methods). Only that API needs a copy.
+    if let Some(snapshot) = inspection {
+        snapshot.extend_from_slice(&functions);
+    }
     let (library_contracts, library_models) =
         super::standard_library::contracts(import.export(), &names)?;
     // An overload's head at its shared path selects it by signature.
@@ -164,8 +181,8 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
     }
     let mut execution = super::interface::prepare(
         import,
-        &functions,
-        &reachable_functions,
+        &names,
+        functions,
         layouts,
         library_contracts,
         polymorphism.coercions.into_inner(),
@@ -174,13 +191,7 @@ pub fn lower_import(import: &PreparedCppImport) -> Result<LoweredCppFunction, St
         overload_paths,
     )?;
     execution.library_models = library_models;
-    Ok(LoweredCppFunction {
-        execution: std::sync::Arc::new(execution),
-        names,
-        source: import.clone(),
-        functions,
-        reachable_functions,
-    })
+    Ok((names, Arc::new(execution)))
 }
 
 fn lower_function(
@@ -539,9 +550,7 @@ impl<'a> Polymorphism<'a> {
     fn new(import: &'a PreparedCppImport, records: &super::schema::RecordIndex<'a>) -> Self {
         let functions = import
             .export()
-            .functions
-            .iter()
-            .chain(&import.export().reachable_functions)
+            .all_functions()
             .map(|function| (function.declaration_id.as_str(), function))
             .collect();
         let mut open = BTreeSet::new();
