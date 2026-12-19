@@ -1116,7 +1116,7 @@ fn invariant_bundle_closure_descends_surface_free_both_and_intro_and_rechecks() 
         SpecDefinitions::new(&predicates, &functions),
         &theorems,
     );
-    assert!(root.surface_goal().is_none());
+    assert!(root.surface_goal_for_test().is_none());
     let checked = root
         .driver()
         .plan_invariant_bundle_closure()
@@ -1453,8 +1453,8 @@ fn both_raises_each_child_from_its_kernel_goal_whatever_the_carried_spelling() {
         for (id, kernel) in ids.into_iter().zip(&kernel_children) {
             let child = split.focus_branch(id).unwrap();
             assert_eq!(child.goal(), Some(kernel));
-            assert_ne!(child.surface_goal(), Some(&carried));
-            if let Some(spelled) = child.surface_goal() {
+            assert_ne!(child.surface_goal_for_test(), Some(&carried));
+            if let Some(spelled) = child.surface_goal_for_test() {
                 assert!(crate::kernel::proof::propositions_are_alpha_equal(
                     &lower(spelled),
                     kernel
@@ -3041,7 +3041,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         );
         assert!(unfolded.facts().contains(&goal));
         assert_eq!(unfolded.goal(), Some(&predicate));
-        assert_eq!(unfolded.surface_goal(), Some(&predicate_surface));
+        assert_eq!(unfolded.surface_goal_for_test(), Some(&predicate_surface));
 
         let complete = unfolded
             .driver()
@@ -3677,7 +3677,7 @@ fn fixed_state_witness_refines_existential_transactionally_with_constant_local_w
             refined.certificate().steps(),
             &[ProofStep::Witness(witness.clone())]
         );
-        assert_eq!(refined.surface_goal(), Some(&instantiated_surface));
+        assert_eq!(refined.surface_goal_for_test(), Some(&instantiated_surface));
         assert!(refined.added_facts().is_empty());
         assert!(!refined.is_complete());
         let completed = refined
@@ -4152,7 +4152,7 @@ fn pure_rewrite_uses_indexed_equality_availability_without_changing_facts() {
         assert!(rewritten.facts().shares_assumptions_with(root.facts()));
         assert_eq!(rewritten.certificate().steps(), std::slice::from_ref(&step));
         let surface = rewritten
-            .surface_goal()
+            .surface_goal_for_test()
             .expect("the canonical successor retains its matching surface goal");
         let lowered = lower_pure_theorem_proposition(
             "persistent rewrite",
@@ -4324,7 +4324,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
             "size {size} structural rewrite allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert_eq!(rewritten.goal(), Some(&rewritten_kernel_goal));
-        assert_eq!(rewritten.surface_goal(), Some(&rewritten_surface));
+        assert_eq!(rewritten.surface_goal_for_test(), Some(&rewritten_surface));
         assert!(closed.is_complete());
         assert!(matches!(
             closed.certificate().steps(),
@@ -15312,7 +15312,7 @@ fn fixed_state_rewrite_keeps_authored_goal_names_after_lookup_substitution() {
     // value is spelled by the local that names it.
     assert_eq!(
         rewritten
-            .surface_goal()
+            .surface_goal_for_test()
             .map(crate::surface::printing::source_click_proposition)
             .as_deref(),
         Some("chosen == 7"),

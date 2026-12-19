@@ -3282,9 +3282,11 @@ impl<'a> Proof<'a> {
     /// construction. Search-stage failures are retained by the solve driver;
     /// absence of a certificate is not evidence of a missing span premise.
     pub(in crate::surface::proof) fn unproved_loadable_range_goal_reason(&self) -> Option<String> {
-        let goal = self.surface_goal()?;
-        loadable_surface_range_endpoints(goal)?;
-        let target = describe_click_proposition(goal);
+        let written = self.written_goal()?;
+        if !written.names_loadable_range() {
+            return None;
+        }
+        let target = written.diagnostic_text();
         let accepted = match self.goal()? {
             Proposition::MemoryLoadable {
                 memory,
@@ -3519,16 +3521,5 @@ mod outcome_case_tests {
 }
 
 /// The written endpoints of a `loadable(base[start..end])` surface segment.
-fn loadable_surface_range_endpoints(
-    proposition: &SyntaxProposition,
-) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    let SyntaxProposition::Loadable { segment } = proposition else {
-        return None;
-    };
-    segment
-        .surface_range()
-        .map(|(_, start, end)| (start.clone(), end.clone()))
-}
-
 #[path = "../driver/outcome_cases.rs"]
 mod outcome_cases_driver;

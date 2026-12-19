@@ -339,7 +339,7 @@ impl<'a> Proof<'a> {
         }
         if let Some(goal) = next.goal() {
             census::record(
-                next.surface_goal().is_some(),
+                next.written_goal().is_some(),
                 "goal",
                 &census::kind(goal),
                 self.claim_label().as_str(),

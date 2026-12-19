@@ -134,8 +134,8 @@ pub(crate) trait ProofDiagnosticState: Send + Sync {
 
     fn kernel_goal(&self) -> Option<&Proposition>;
 
-    /// Source retained when the current goal was lowered or refined.
-    fn written_goal(&self) -> Option<&super::SyntaxProposition> {
+    /// The author's spelling of the current goal, as source text.
+    fn written_goal_text(&self) -> Option<String> {
         None
     }
 
@@ -288,9 +288,9 @@ impl ProofFailureDiagnostic {
         // written goal can hide the historical state of a read. Keep the
         // checked goal's state labels in the general case.
         if render::pointer_comparison_needs_source(goal)
-            && let Some(written) = state.written_goal()
+            && let Some(written) = state.written_goal_text()
         {
-            return Some(super::printing::source_click_proposition(written));
+            return Some(written);
         }
         Some(render::render_proposition_labeled(goal, labels))
     }

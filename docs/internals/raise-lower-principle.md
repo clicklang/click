@@ -1045,8 +1045,10 @@ are two versions, related by the read-over-write authority.
 ## Retiring carried goal forms
 
 Today a proposition goal carries a Surface copy beside its kernel term
-(`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`,
-read through `Proof::surface_goal`). Steps that refine a goal edit that copy
+(`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`).
+Messages read it only as text, through `Proof::written_goal`, whose
+`WrittenGoal` wrapper (`proof_object/written_goal.rs`) yields printed
+spellings and no syntax. Steps that refine a goal edit that copy
 by Surface substitution (witnesses and instantiation in
 `proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
 copy: it decides from the kernel goal and spells what it emits from the goal
@@ -1066,10 +1068,13 @@ lowering the goal's raised spelling. `intro` takes the binder name, range
 bounds and C typing from the raised goal: a binder whose written name the
 body could capture raises as a generated binder that records the written
 name (`written_name`), so `intro()` still introduces that name and the
-shadowed value stays reachable as `outer.<name>`. The remaining
-`surface_goal()` readers are goal-refining steps and diagnostic text. A
-diagnostic names a goal as its author wrote it when there is written text,
-and by its raised form otherwise. The copy is why expansion can print a
+shadowed value stays reachable as `outer.<name>`. The copy's remaining
+structural readers are the goal-refining steps themselves: `intro` peels
+the written connective to keep the copy and the antecedent spelling it
+retains for citations, and `all` hands each conjunct its written half and
+labels the expanded `both` step with it. A diagnostic names a goal as its
+author wrote it when there is written text, and by its raised form
+otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has
 these problems:
 
@@ -1093,8 +1098,8 @@ The migration removes the copy one producer at a time:
    goal instead. Search may still produce Surface text for the steps it
    expands to.
 4. When no producer writes the copy and no reader reads it, delete
-   `PropositionPresentation::surface` and `Proof::surface_goal`, and delete
-   this section.
+   `PropositionPresentation::surface`, keep only the author's text for
+   `WrittenGoal`, and delete this section.
 
 A user-written claim is spelled by its author, not raised, and its written
 form stays with the claim. What is retired is the copy that steps carry
