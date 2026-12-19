@@ -1058,9 +1058,12 @@ spelling. A range quantifier, `(lo..hi).all(|k| ...)`, lowers to the same
 kernel universal and membership guard as a written `forall ... implies`; its
 lowering records that it was written as a range
 (`LoweringIntroduction::WrittenUniversal { range: true, .. }`), and both
-`intro`'s scope and the goal's raised spelling read that record. The
-remaining `surface_goal()` readers are goal-refining steps, the `intro`
-binder name, frame-rule field selection and diagnostic text. A
+`intro`'s scope and the goal's raised spelling read that record.
+`close()`'s frame rule takes its code regions from the kernel goal's
+reads and memory states (the recorded point that names each read, and the
+region that wrote the memory it reads) and selects a resource field by
+lowering the goal's raised spelling. The remaining `surface_goal()` readers
+are goal-refining steps, the `intro` binder name and diagnostic text. A
 diagnostic names a goal as its author wrote it when there is written text,
 and by its raised form otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has

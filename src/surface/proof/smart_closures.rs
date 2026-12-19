@@ -5857,7 +5857,7 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
 // Source spelling adapters for the kernel ProofSearch interface.
 mod search;
 pub(in crate::surface::proof) use search::{
-    region_naming_returned_read, region_writing_memory_or_latest,
+    region_naming_returned_read, region_writing_memory_or_latest, regions_naming_goal_reads,
 };
 
 #[path = "driver/scripts.rs"]

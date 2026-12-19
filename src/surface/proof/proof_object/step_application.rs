@@ -698,43 +698,29 @@ impl<'a> Proof<'a> {
     }
 
     /// Select the observed cell from the goal and replay the checked frame rule.
-    /// No ambient compositions or candidate resources are enumerated.
+    /// No ambient compositions or candidate resources are enumerated. The
+    /// regions come from the kernel goal's reads and memory states; a
+    /// resource field is selected by lowering the goal's raised spelling.
     fn close_separated_observation(&self) -> Option<KernelProofHandle> {
         let goal = self.goal()?;
+        let observation = match goal {
+            Proposition::Equal(..)
+            | Proposition::ResourceViewable { .. }
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryReadDefined { .. } => true,
+            _ => crate::kernel::proof::preservation::compares_observations(goal),
+        };
+        if !observation {
+            return None;
+        }
         let facts = self.facts().implicit_transport_assumptions();
         if !facts.has_nonmemory_separations() {
             return None;
         }
-        let target = self.surface_goal()?;
-        let mut regions = Vec::new();
-        match target {
-            SyntaxProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            } => {
-                for term in [left, right] {
-                    if let SyntaxTerm::At {
-                        selector: ProgramPointSelector::ProgramPoint(point),
-                        ..
-                    } = term
-                    {
-                        regions.push(point.region.clone());
-                    }
-                }
-            }
-            SyntaxProposition::At {
-                selector: ProgramPointSelector::ProgramPoint(point),
-                ..
-            } => regions.push(point.region.clone()),
-            _ if matches!(
-                goal,
-                Proposition::MemoryReadDefined { .. } | Proposition::MemoryLoadable { .. }
-            ) => {}
-            _ => return None,
-        }
         let view = self.premise_fixed_state_view()?;
         let records = view.fixed_state.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
         if let Some(index) = records.latest_statement() {
             regions.push(CodeRegionRef::Region(index));
         }
@@ -743,13 +729,32 @@ impl<'a> Proof<'a> {
         )) {
             regions.push(region.clone());
         }
+        if let Some(ok) = self.preserve_from_regions(&facts, records, &regions, None) {
+            return Some(ok);
+        }
+        // A resource field is selected while lowering; the term holds only
+        // the field's value. Lower the raised spelling to select it.
+        let spelling = self.goal_spelling()?;
         let fields = crate::kernel::TransportFieldScope::enter();
-        self.lower_surface_proposition_direct(target, "frame goal")
+        self.lower_surface_proposition_direct(&spelling, "frame goal")
             .ok()?;
-        let field = fields.selected().ok()?;
+        let field = fields.selected().ok()??;
+        self.preserve_from_regions(&facts, records, &regions, Some(field))
+    }
+
+    /// Replay the frame rule over each region's footprint and the observed
+    /// cell or field.
+    fn preserve_from_regions(
+        &self,
+        facts: &PureFactContext,
+        records: &RecordedStates,
+        regions: &[CodeRegionRef],
+        field: Option<crate::kernel::TransportFieldSelection>,
+    ) -> Option<KernelProofHandle> {
+        let goal = self.goal()?;
         let mut seen = BTreeSet::new();
         for region in regions {
-            let Ok(fp) = records.footprint(&region) else {
+            let Ok(fp) = records.footprint(region) else {
                 continue;
             };
             if !seen.insert(fp.clone()) {

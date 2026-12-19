@@ -140,6 +140,13 @@ fn preserve_viewability(
     ))
 }
 
+/// Whether the goal is an equality whose kind preservation compares: two
+/// integer, pointer, address, abstract or Boolean values. A term query; the
+/// goal's sides are not inspected further.
+pub fn compares_observations(result: &Proposition) -> bool {
+    read_type(result).is_some()
+}
+
 // The comparison determines the observation's type. The checked footprint
 // supplies its endpoints.
 fn read_type(result: &Proposition) -> Option<ReadType> {
