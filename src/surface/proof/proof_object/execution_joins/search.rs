@@ -25,12 +25,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let prepared = search_input.prepare_execution_match(tactic_index)?;
         let marker = prepared.checkpoint();
         let plan = prepared.plan_execution_match(split)?;
-        let live = plan.live_cases();
+        let cases = (0..split.arms.len()).collect::<Vec<_>>();
         let mut certificates = vec![None; split.arms.len()];
         let Some(proof) = Self::execute_enum_match_group(
             &prepared,
             &plan,
-            &live,
+            &cases,
             &mut certificates,
             enclosing,
             retried_requirements,

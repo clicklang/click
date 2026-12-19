@@ -1,4 +1,4 @@
-use super::driver::branching::{ExecutionContinuation, ExecutionExit, ScheduledStep};
+use super::driver::branching::{ExecutionContinuation, ExecutionExit};
 use super::pure_theorems::{
     PureInductionSetup, PureStructuralInductionBranchSetup, PureTheoremContext,
 };
@@ -583,7 +583,9 @@ impl ProofLocals {
 }
 
 struct MaintenanceResourceScope {
-    resource: ResourceClause,
+    names: crate::surface::ProofScopeNames,
+    resource: OpenTarget,
+    source_index: usize,
     restoration: OpenResourceRestoration,
     enclosing: Option<Arc<Self>>,
 }
@@ -661,8 +663,6 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// call postconditions keep the relation lazy so source expansion retains
     /// their anchored rewrites.
     pub(in crate::surface::proof) resource_unfolded: bool,
-    /// This temporary exit-match arm can retain only a checked refutation.
-    pub(in crate::surface::proof) refuting_exit_match_arm: bool,
     /// Where a source tactic's expansion is being captured on this path.
     pub(in crate::surface::proof) expansion: ExpansionCursor,
     pub(in crate::surface::proof) branch_path: PersistentSequence<String>,
@@ -1011,7 +1011,6 @@ impl ExecutionProofStateExt for ExecutionProofState {
                 invariant_closer_step: Default::default(),
                 region_solve: None,
                 resource_unfolded: false,
-                refuting_exit_match_arm: false,
                 expansion: ExpansionCursor::default(),
                 branch_path,
                 branch_surface_facts: PersistentOrderedSet::default(),
@@ -1340,14 +1339,22 @@ impl ReturnStepEvidence {
     }
 }
 
+/// A checked route enters an arm or takes the single edge from a join.
+/// These are distinct even when the join has just one surviving arm.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::surface::proof) enum ReturnEdge {
+    Arm(usize, usize),
+    Join(usize),
+}
+
 /// Keeps source order for certificate stitching and an exact-condition index
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
-    /// (Source occurrence, arm index) edges, including private exits.
-    /// Binary splits use 0 for then and 1 for else. Matches use written order.
-    return_sites: PersistentSequence<(usize, usize)>,
-    checked_joins: PersistentMap<usize, SurfacePathSelector>,
+    return_sites: PersistentSequence<ReturnEdge>,
+    checked_joins: PersistentMap<usize, Arc<CheckedReturnJoin>>,
+    /// Shared successors that a private path's siblings actually reached.
+    rejoined: crate::persistent::PersistentSet<usize>,
     opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,
@@ -1695,6 +1702,7 @@ struct TerminalStatementCase {
 
 struct Departure {
     id: usize,
+    cases: PersistentSequence<CaseAssumption>,
     tactics: PersistentSequence<DeferredPostExecutionTactic>,
 }
 
@@ -4125,17 +4133,15 @@ impl<'a> Proof<'a> {
         self.scope_names().name_of(identity).map(str::to_owned)
     }
 
-    /// This proof's state with its frontier's proof scope names returned to
-    /// `root`'s, as a block that began at `root` ends.
-    fn state_with_scope_names_of(&self, root: Option<&ExecutionProofState>) -> KernelProofHandle {
-        if let (Some(root), Some(execution)) = (root, self.execution())
-            && execution.presentation.recorded_states.scope_names()
-                != root.presentation.recorded_states.scope_names()
+    /// A lexical resource boundary restores the names visible on entry.
+    fn state_with_scope_names(&self, names: &crate::surface::ProofScopeNames) -> KernelProofHandle {
+        if let Some(execution) = self.execution()
+            && execution.presentation.recorded_states.scope_names() != names
         {
             let mut presentation = execution.presentation.clone();
             presentation
                 .recorded_states
-                .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+                .restore_scope_names(names.clone());
             if let Ok(state) = self.state.replace_frontier_presentation(presentation) {
                 return state;
             }

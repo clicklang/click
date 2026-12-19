@@ -34,33 +34,161 @@ struct JoinFacts {
 }
 
 impl<'a> Proof<'a> {
+    /// Restore the exact resource opened by this block. Iteration and
+    /// function proofs store their block certificates separately, but use
+    /// the same checked transition, including on a returned path.
+    fn restore_resource_state(
+        &self,
+        body: &Self,
+        resource: &OpenTarget,
+        source_index: usize,
+        restoration: &OpenResourceRestoration,
+        names: &crate::surface::ProofScopeNames,
+        introduced_facts: &[Proposition],
+        output: RestorationOutput,
+    ) -> Result<KernelProofHandle, ClickError> {
+        let ProofContext::Execution(context) = self.context.as_ref() else {
+            unreachable!("a resource scope can only be created from an execution Proof")
+        };
+        let deferred = body.is_at_function_exit();
+        // The block's names end with it: the path's proof scope returns to
+        // the one the block began in.
+        let state = if !deferred && let OpenResourceRestoration::Iterated(step) = restoration {
+            body.restore_iterated_scope(step)?
+                .state_with_scope_names(names)
+        } else if !deferred
+            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
+                (resource, restoration)
+        {
+            if body.holds_open_instance(instance)? {
+                body.state_with_scope_names(names)
+            } else {
+                body.restore_open_instance(resource, instance)?
+                    .state_with_scope_names(names)
+            }
+        } else {
+            let mut execution = body
+                .branch_execution()
+                .cloned()
+                .map(Arc::unwrap_or_clone)
+                .ok_or_else(|| self.step_error("with block lost its execution frontier"))?;
+            execution
+                .presentation
+                .recorded_states
+                .restore_scope_names(names.clone());
+            let mut facts = body.facts().clone();
+            if deferred {
+                // Restoration is required even for a finished split. Keep
+                // the body's continuation when leaving its lexical scope.
+                execution.presentation.defer_post_execution(
+                    context.tactic_index,
+                    source_index,
+                    PostExecutionTactic::CloseOpen {
+                        resource: resource.clone(),
+                        restoration: Some(restoration.clone()),
+                        output,
+                    },
+                    Some(body.state.locals().values.clone()),
+                );
+            } else if let (
+                OpenTarget::Composite(resource),
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                },
+            ) = (resource, restoration)
+            {
+                let before_facts = facts.clone();
+                let pre_state = context
+                    .old_reference_state(&execution.core.frontier, &execution.core.state)
+                    .clone();
+                let checked = close_open_resource_for_proof(
+                    context.resource_environment,
+                    resource,
+                    context.claim_label.printed(),
+                    context.tactic_index,
+                    facts.clone(),
+                    context.parameter_binding(),
+                    &pre_state,
+                    (*execution.core.state).clone(),
+                    context.spec_definitions,
+                    *preserve_exposed_body,
+                )?;
+                let lowered = lower_resource_clause_at_state(
+                    resource,
+                    context.parameter_binding(),
+                    &checked.state,
+                )?;
+                // The `with(...)` clause spells no access, so it lowers
+                // as owned, but the head returns to the closed state
+                // with the access it was opened with. Record the head as
+                // the state holds it, so a viewed open closes through the
+                // same evidence an owned one does; the deferred close at
+                // function exit already folds against the state.
+                let selected = checked
+                    .state
+                    .resources()
+                    .facts()
+                    .iter()
+                    .find(|fact| fact.resource() == lowered.resource())
+                    .cloned()
+                    .unwrap_or(lowered);
+                let recorded = execution.core.record_resource_rewrite(
+                    context.function,
+                    context.arguments,
+                    &before_facts,
+                    &selected,
+                    &checked.state,
+                    &checked.facts,
+                );
+                recorded.map_err(|message| {
+                    self.step_error(format!(
+                        "kernel rejected checked resource close: {}",
+                        spell_resource_clause(resource, &message)
+                    ))
+                })?;
+                facts = checked.facts;
+                execution.core.state = checked.state.into();
+            }
+            body.state
+                .publish_checked_frontier_transition(
+                    facts,
+                    execution,
+                    introduced_facts.to_vec(),
+                    introduced_facts.to_vec(),
+                )
+                .map_err(|error| match error {
+                    ExecutionUpdateError::NotFrontier | ExecutionUpdateError::MissingExecution => {
+                        self.step_error("with block lost its execution frontier")
+                    }
+                    ExecutionUpdateError::NotLoopBody
+                    | ExecutionUpdateError::InvariantsAlreadyClosed => {
+                        unreachable!("open-scope publication checks only frontier ownership")
+                    }
+                })?
+        };
+        Ok(state)
+    }
+
     /// The maintenance driver keeps the checked resource lease on its
     /// own path until restoration, including C transfers.
     pub(in crate::surface::proof) fn enter_maintenance_resource_scope(
         &self,
-        resource: ResourceClause,
+        resource: OpenTarget,
+        source_index: usize,
     ) -> Result<Self, ClickError> {
-        let scope = self.begin_open(resource.clone(), usize::MAX)?;
-        let ProofScopeStructure::Open { restoration, .. } = scope.structure.as_ref() else {
+        let scope = self.begin_open(resource.clone(), source_index)?;
+        let ProofScopeStructure::Open { restoration, .. } = *scope.structure else {
             unreachable!("with opens a resource scope");
         };
-        let restoration = restoration.clone();
-        let mut opened = self.with_kernel_state(scope.body.state);
-        if !matches!(
-            restoration,
-            OpenResourceRestoration::Declared {
-                preserve_exposed_body: true
-            }
-        ) {
-            opened.node = ProofNode::step_child(
-                &self.node,
-                self.focused_branch_id(),
-                Arc::new(ProofStep::UnfoldResource(resource.clone())),
-            );
-        }
+        // The iteration's lexical block records the opening. Keep only
+        // the restoration template in the checked proof, including the
+        // original index when the C variable naming it changes.
+        let opened = self.with_kernel_state(scope.body.state);
         let (opened, ()) = opened.edit_execution_presentation(|presentation| {
             presentation.maintenance_scope = Some(Arc::new(MaintenanceResourceScope {
+                names: self.scope_names(),
                 resource,
+                source_index,
                 restoration,
                 enclosing: presentation.maintenance_scope.clone(),
             }));
@@ -70,7 +198,7 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn leave_maintenance_resource_scope(
         &self,
-        expected: Option<&ResourceClause>,
+        expected: Option<&OpenTarget>,
     ) -> Result<Self, ClickError> {
         let scope = self
             .execution()
@@ -79,63 +207,15 @@ impl<'a> Proof<'a> {
         if expected.is_some_and(|resource| resource != &scope.resource) {
             return Err(self.step_error("maintenance resource scopes must close in order"));
         }
-        let restored = if self.is_at_function_exit() {
-            self.defer_post_execution_source_tactic(
-                0,
-                usize::MAX,
-                PostExecutionTactic::CloseOpen {
-                    resource: scope.resource.clone().into(),
-                    restoration: Some(scope.restoration.clone()),
-                    retain_deferred_body: false,
-                    emit_fold: true,
-                },
-                None,
-            )?
-        } else {
-            match &scope.restoration {
-                OpenResourceRestoration::Named(instance)
-                    if self.holds_open_instance(instance)? =>
-                {
-                    self.clone()
-                }
-                OpenResourceRestoration::Named(instance) => {
-                    self.apply_explicit_open_instance_fold(&scope.resource, instance)?
-                }
-                OpenResourceRestoration::Iterated(_) => {
-                    unreachable!("detached maintenance scopes only open composites")
-                }
-                OpenResourceRestoration::Declared {
-                    preserve_exposed_body,
-                } => {
-                    let region = ProofScope {
-                        root: self.clone(),
-                        body: self.clone(),
-                        introduced_facts: Vec::new(),
-                        loop_entry_goal: None,
-                        structure: Box::new(ProofScopeStructure::Open {
-                            resource: scope.resource.clone().into(),
-                            source_index: usize::MAX,
-                            restoration: scope.restoration.clone(),
-                        }),
-                    };
-                    let checked = region.close_open_scope_from(
-                        self,
-                        &scope.resource.clone().into(),
-                        usize::MAX,
-                        &scope.restoration,
-                    )?;
-                    let mut restored = self.with_kernel_state(checked.state);
-                    if !preserve_exposed_body {
-                        restored.node = ProofNode::step_child(
-                            &self.node,
-                            self.focused_branch_id(),
-                            Arc::new(ProofStep::FoldResource(scope.resource.clone())),
-                        );
-                    }
-                    restored
-                }
-            }
-        };
+        let restored = self.with_kernel_state(self.restore_resource_state(
+            self,
+            &scope.resource,
+            scope.source_index,
+            &scope.restoration,
+            &scope.names,
+            &[],
+            RestorationOutput::Iteration,
+        )?);
         Ok(restored
             .edit_execution_presentation(|presentation| {
                 presentation.maintenance_scope = scope.enclosing.clone();
@@ -198,28 +278,6 @@ impl<'a> ProofScope<'a> {
     ) -> Result<Self, ClickError> {
         self.body = parent.finish_generated_intro(introduced, self.body)?;
         Ok(self)
-    }
-
-    /// Attributes the next checked execution operation inside this scope to
-    /// its own source tactic without changing the enclosing scope root.
-    pub(in crate::surface::proof) fn with_execution_tactic_index(
-        &self,
-        tactic_index: usize,
-    ) -> Result<Self, ClickError> {
-        let mut next = self.clone();
-        next.body = self.body.with_execution_tactic_index(tactic_index)?;
-        Ok(next)
-    }
-
-    /// Opens another composite resource from this scope's current checked
-    /// body. The returned nested scope can only rejoin through `join_nested`,
-    /// which checks that it descends from this exact body.
-    pub(in crate::surface::proof) fn begin_open(
-        &self,
-        resource: OpenTarget,
-        source_index: usize,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        self.body.begin_open(resource, source_index)
     }
 
     /// Associates the checked lowering metadata reported by a refused
@@ -398,29 +456,10 @@ impl<'a> ProofScope<'a> {
         Ok(())
     }
 
-    /// Opens the C branch at this scope body's frontier as an in-`Proof`
-    /// sibling split. The returned proof advances by focusing each recorded
-    /// arm; `join_execution_split` accepts the direct joined successor.
-    pub(in crate::surface::proof) fn split_execution_branch(
-        &self,
-    ) -> Result<(Proof<'a>, ExecutionSplit<'a>), ClickError> {
-        self.body.split_focused_execution_branch()
-    }
-
-    /// Prepares a join at function entry on the scope body's checked state.
-    pub(in crate::surface::proof) fn prepare_entry_interface(mut self) -> Result<Self, ClickError> {
-        self.body = self.body.prepare_entry_interface()?;
-        Ok(self)
-    }
-
-    /// Opens a proof-level case split at this scope body's frontier. The
-    /// returned proof advances by focusing each recorded case;
-    /// `join_execution_if` accepts the direct joined successor.
-    pub(in crate::surface::proof) fn split_execution_if(
-        &self,
-        condition: SyntaxProposition,
-    ) -> Result<(Proof<'a>, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.body.split_focused_execution_if(condition)
+    /// Move the lexical scope to a prepared marker or a surviving arm.
+    /// Its fact delta is only published at the corresponding checked join.
+    pub(in crate::surface::proof) fn set_execution_body(&mut self, body: Proof<'a>) {
+        self.body = body;
     }
 
     /// A continuing frontier can be inside an arm. Only a completed join
@@ -444,7 +483,7 @@ impl<'a> ProofScope<'a> {
                 }
             ),
             ExecutionExit::Outcomes => matches!(step, ProofStep::CallOutcomes { .. }),
-            ExecutionExit::With | ExecutionExit::LoopGuard => false,
+            ExecutionExit::With | ExecutionExit::Refutation | ExecutionExit::LoopGuard => false,
         };
         let follows_marker = |parent: &Arc<ProofNode>| {
             Arc::ptr_eq(parent, &marker.node)
@@ -470,49 +509,6 @@ impl<'a> ProofScope<'a> {
         }
         next.body = body;
         Ok(next)
-    }
-
-    /// Joins an advanced in-`Proof` execution split as the next direct
-    /// structural node of this scope. The split's marker identity prevents
-    /// a region searched from a sibling scope from being spliced here, and
-    /// only the audited join's output-sized fact delta is exposed.
-    pub(in crate::surface::proof) fn join_execution_split(
-        &self,
-        advanced: &Proof<'a>,
-        record: &ExecutionSplit<'a>,
-        empty: bool,
-        ensuring: Option<Vec<ProofAssertion>>,
-    ) -> Result<Self, ClickError> {
-        let body = advanced.join_focused_execution_split(record, empty, ensuring)?;
-        let Some(parent) = body.node.parent.as_ref() else {
-            return Err(self
-                .root
-                .step_error("execution branch join produced a root without lineage"));
-        };
-        if !Arc::ptr_eq(parent, &self.body.node) {
-            return Err(self
-                .root
-                .step_error("execution branch join did not produce one direct checked successor"));
-        }
-        let mut next = self.clone();
-        for fact in body.added_facts() {
-            if !next.introduced_facts.contains(fact) {
-                next.introduced_facts.push(fact.clone());
-            }
-        }
-        next.body = body;
-        Ok(next)
-    }
-
-    /// Applies an already-expanded logical C branch inside this resource
-    /// scope without constructing or comparing a parallel certificate.
-    /// Whether the scope body's frontier is the C `if` whose condition is
-    /// `surface_condition`.
-    pub(in crate::surface::proof) fn frontier_is_execution_branch(
-        &self,
-        surface_condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        self.body.frontier_is_execution_branch(surface_condition)
     }
 
     /// Incorporate the direct branch successor after the driver runs its arms.
@@ -973,7 +969,6 @@ impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn restore_open_split_arm(
         &self,
         arm: Proof<'a>,
-        emit_fold: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let ProofScopeStructure::Open {
             resource,
@@ -983,70 +978,10 @@ impl<'a> ProofScope<'a> {
         else {
             return Err(self.root.step_error("expected a resource scope"));
         };
-        if emit_fold
-            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
-                (resource, restoration)
-        {
-            return if arm.holds_open_instance(instance)? {
-                Ok(arm)
-            } else {
-                arm.apply_explicit_open_instance_fold(resource, instance)
-            };
-        }
         let mut scope = self.clone();
         scope.body = arm.clone();
         let restored = scope.close_open_scope_from(&arm, resource, *source_index, restoration)?;
         Ok(arm.with_kernel_state(restored.state))
-    }
-
-    pub(in crate::surface::proof) fn has_named_restoration(&self) -> bool {
-        matches!(
-            self.structure.as_ref(),
-            ProofScopeStructure::Open {
-                restoration: OpenResourceRestoration::Named(_),
-                ..
-            }
-        )
-    }
-
-    /// The shared interpreter already restored each path. Attach the
-    /// completed body only after all of its pending splits have joined.
-    pub(in crate::surface::proof) fn finish_restored_partition(
-        &self,
-        closed: Proof<'a>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let mut closed = closed.restore_execution_tactic_attribution(&self.body)?;
-        if let ExecutionContinuation::Finished(exit) = closed.execution_continuation() {
-            closed =
-                closed.with_execution_continuation(ExecutionContinuation::PrivateArms(exit))?;
-        }
-        let body = closed.certificate();
-        self.finish_open_terminal_split(closed, body)
-    }
-
-    fn finish_open_terminal_split(
-        &self,
-        closed: Proof<'a>,
-        body: ProofCertificate,
-    ) -> Result<Proof<'a>, ClickError> {
-        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
-            return Err(self.root.step_error("expected a resource scope"));
-        };
-        let node = ProofNode::step_child(
-            &self.root.node,
-            closed.focused_branch_id(),
-            Arc::new(ProofStep::Open {
-                resource: resource.clone(),
-                proof: Box::new(body),
-                deferred_tail: None,
-            }),
-        );
-        Ok(Proof {
-            site: self.root.site.clone(),
-            context: self.root.context.clone(),
-            state: closed.state,
-            node,
-        })
     }
 
     /// Closes this `with` scope from `body`, this scope's body or one that
@@ -1060,141 +995,31 @@ impl<'a> ProofScope<'a> {
         source_index: usize,
         restoration: &OpenResourceRestoration,
     ) -> Result<Proof<'a>, ClickError> {
-        let ProofContext::Execution(context) = self.root.context.as_ref() else {
-            unreachable!("a resource scope can only be created from an execution Proof")
-        };
         let body_certificate = self.body.certificate();
-        let deferred = body.is_at_function_exit();
-        // The block's names end with it: the path's proof scope returns to
-        // the one the block began in.
-        let root_execution = self.root.execution();
-        let state = if !deferred && let OpenResourceRestoration::Iterated(step) = restoration {
-            body.restore_iterated_scope(step)?
-                .state_with_scope_names_of(root_execution)
-        } else if !deferred
-            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
-                (resource, restoration)
-        {
-            if body.holds_open_instance(instance)? {
-                body.state_with_scope_names_of(root_execution)
-            } else {
-                body.restore_open_instance(resource, instance)?
-                    .state_with_scope_names_of(root_execution)
-            }
-        } else {
-            let mut execution = body
+        let retain_body = body.is_at_function_exit()
+            && self
+                .root
                 .branch_execution()
-                .cloned()
-                .map(Arc::unwrap_or_clone)
-                .ok_or_else(|| {
-                    self.root
-                        .step_error("with block lost its execution frontier")
-                })?;
-            if let Some(root) = root_execution {
-                execution
-                    .presentation
-                    .recorded_states
-                    .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
-            }
-            let mut facts = body.facts().clone();
-            if deferred {
-                // Restoration is required even for a finished split. Keep
-                // the body's continuation when leaving its lexical scope.
-                // Terminal matches already route deferred operations to their
-                // lexical arms. Other scopes need their close to mark the end
-                // of any operations they added after execution.
-                let retain_deferred_body = self.root.branch_execution().is_some_and(|root| {
+                .zip(body.branch_execution())
+                .is_some_and(|(root, execution)| {
                     execution.presentation.post_execution_tactics.len()
                         > root.presentation.post_execution_tactics.len()
-                }) && !ends_in_terminal_match(body_certificate.steps());
-                execution.presentation.defer_post_execution(
-                    context.tactic_index,
-                    source_index,
-                    PostExecutionTactic::CloseOpen {
-                        resource: resource.clone(),
-                        restoration: Some(restoration.clone()),
-                        retain_deferred_body,
-                        emit_fold: false,
-                    },
-                    Some(body.state.locals().values.clone()),
-                );
-            } else if let (
-                OpenTarget::Composite(resource),
-                OpenResourceRestoration::Declared {
-                    preserve_exposed_body,
-                },
-            ) = (resource, restoration)
-            {
-                let before_facts = facts.clone();
-                let pre_state = context
-                    .old_reference_state(&execution.core.frontier, &execution.core.state)
-                    .clone();
-                let checked = close_open_resource_for_proof(
-                    context.resource_environment,
-                    resource,
-                    context.claim_label.printed(),
-                    context.tactic_index,
-                    facts.clone(),
-                    context.parameter_binding(),
-                    &pre_state,
-                    (*execution.core.state).clone(),
-                    context.spec_definitions,
-                    *preserve_exposed_body,
-                )?;
-                let lowered = lower_resource_clause_at_state(
-                    resource,
-                    context.parameter_binding(),
-                    &checked.state,
-                )?;
-                // The `with(...)` clause spells no access, so it lowers
-                // as owned, but the head returns to the closed state
-                // with the access it was opened with. Record the head as
-                // the state holds it, so a viewed open closes through the
-                // same evidence an owned one does; the deferred close at
-                // function exit already folds against the state.
-                let selected = checked
-                    .state
-                    .resources()
-                    .facts()
-                    .iter()
-                    .find(|fact| fact.resource() == lowered.resource())
-                    .cloned()
-                    .unwrap_or(lowered);
-                let recorded = execution.core.record_resource_rewrite(
-                    context.function,
-                    context.arguments,
-                    &before_facts,
-                    &selected,
-                    &checked.state,
-                    &checked.facts,
-                );
-                recorded.map_err(|message| {
-                    self.root.step_error(format!(
-                        "kernel rejected checked resource close: {}",
-                        spell_resource_clause(resource, &message)
-                    ))
-                })?;
-                facts = checked.facts;
-                execution.core.state = checked.state.into();
-            }
-            body.state
-                .publish_checked_frontier_transition(
-                    facts,
-                    execution,
-                    self.introduced_facts.clone(),
-                    self.introduced_facts.clone(),
-                )
-                .map_err(|error| match error {
-                    ExecutionUpdateError::NotFrontier | ExecutionUpdateError::MissingExecution => {
-                        self.root
-                            .step_error("with block lost its execution frontier")
-                    }
-                    ExecutionUpdateError::NotLoopBody
-                    | ExecutionUpdateError::InvariantsAlreadyClosed => {
-                        unreachable!("open-scope publication checks only frontier ownership")
-                    }
-                })?
+                })
+            && !ends_in_terminal_match(body_certificate.steps());
+        let output = if retain_body {
+            RestorationOutput::DeferredBody
+        } else {
+            RestorationOutput::Inline
         };
+        let state = self.root.restore_resource_state(
+            body,
+            resource,
+            source_index,
+            restoration,
+            &self.root.scope_names(),
+            &self.introduced_facts,
+            output,
+        )?;
         // The successor's goal map came from the scope body, whose
         // cursor may have moved through a decided branch.
         let focused_branch = body.focused_branch_id();

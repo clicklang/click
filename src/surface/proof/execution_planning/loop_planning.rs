@@ -1083,7 +1083,14 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
-) -> Result<(crate::kernel::ExecutionFacts, ProofCertificate), ClickError> {
+) -> Result<
+    (
+        crate::kernel::ExecutionFacts,
+        ProofCertificate,
+        Option<crate::surface::proof::driver::branching::GuardTransfer>,
+    ),
+    ClickError,
+> {
     let source = environment.frontier_loop_source;
     let mut recorded_states = context.recorded_states.clone();
     record_code_region_program_state(
@@ -1098,7 +1105,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     }
     let mut available = context.pure_facts.clone();
     available.extend(exit_facts.iter().map(|fact| fact.proposition().clone()));
-    let mut phase = Proof::for_fixed_state_frontier(
+    let phase = Proof::for_fixed_state_frontier(
         &source.claim_label,
         0,
         &available,
@@ -1124,38 +1131,42 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     );
     let entry_facts = phase.facts().clone();
     let mut restated = Vec::new();
-    let mut index = source
-        .otherwise_source_index
-        .unwrap_or(source.loop_source_index);
-    for tactic in tactics {
-        phase = phase.at_source_tactic(index);
-        let selected = source
-            .proof_site
-            .as_ref()
-            .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
-        let checkpoint = selected.map(|_| phase.checkpoint());
-        phase = phase.driver().run_fixed_state_fact_step(tactic)?;
-        // An explicit have may restate an entry fact absent from the loop's
-        // ordinary exit facts. Preserve that written export as well.
-        if matches!(tactic, ProofTactic::Have(_)) {
-            restated.extend(
-                phase
-                    .last_checked_facts()
-                    .iter()
-                    .filter(|fact| entry_facts.contains_top_level(fact))
-                    .cloned(),
-            );
-        }
-        if let Some((site, checkpoint)) = selected.zip(checkpoint) {
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                index,
-                &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
-            );
-        }
-        index += source_tactic_count(std::slice::from_ref(tactic));
-    }
+    let (phase, transfer) = crate::surface::proof::driver::branching::interpret_guard_sequence(
+        phase,
+        tactics,
+        source
+            .otherwise_source_index
+            .unwrap_or(source.loop_source_index),
+        |mut phase, index, tactic| {
+            phase = phase.at_source_tactic(index);
+            let selected = source
+                .proof_site
+                .as_ref()
+                .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
+            let checkpoint = selected.map(|_| phase.checkpoint());
+            phase = phase.driver().run_fixed_state_fact_step(tactic)?;
+            // An explicit have may restate an entry fact absent from the loop's
+            // ordinary exit facts. Preserve that written export as well.
+            if matches!(tactic, ProofTactic::Have(_)) {
+                restated.extend(
+                    phase
+                        .last_checked_facts()
+                        .iter()
+                        .filter(|fact| entry_facts.contains_top_level(fact))
+                        .cloned(),
+                );
+            }
+            if let Some((site, checkpoint)) = selected.zip(checkpoint) {
+                record_proof_site_tactic_expansion(
+                    expansion_capture.as_deref_mut(),
+                    site,
+                    index,
+                    &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
+                );
+            }
+            Ok(phase)
+        },
+    )?;
     let facts = phase
         .facts()
         .introduced_since(&entry_facts)
@@ -1167,6 +1178,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
             .map(ExecutionPureFact::new)
             .collect(),
         phase.certificate(),
+        transfer,
     ))
 }
 
@@ -1375,11 +1387,6 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             splits += 1;
             let slots = tree.split(&prepared, IterationSplit::Match(split.clone()))?;
             for index in 0..split.arms.len() {
-                if let Some(cert) = plan.excluded_certificate(index) {
-                    tree.excluded(slots, index, cert);
-                }
-            }
-            for index in plan.live_cases() {
                 let child = prepared.enter_execution_match_arm(&plan, index)?;
                 tree.enter(slots, index, &child)?;
                 tree.finish(&child)?;
@@ -1456,6 +1463,8 @@ fn preservation_step_paths<'a>(
 }
 
 pub(in crate::surface::proof) struct LoopPreservationProofResult {
+    /// The highest identity counter reached by any checked body arm.
+    pub(in crate::surface::proof) next_kernel_variable: u64,
     pub(in crate::surface::proof) return_proofs: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) certificate: ProofCertificate,
     pub(in crate::surface::proof) final_exit_candidates: Vec<LoopFinalExitCandidate>,
@@ -1732,7 +1741,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     advance_preservation_region(
         root,
         &program,
-        crate::surface::proof::driver::branching::LiveArm::iteration(None, None),
+        &mut crate::surface::proof::driver::branching::LiveArm::iteration(None, None),
         expansion_capture.as_deref_mut(),
         proof_site_for_driver.as_ref(),
         owning_source_index,
@@ -1772,6 +1781,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut seen_final_exits = SeenLoopExits::default();
     let mut seen_early_exits = SeenLoopExits::default();
     let mut back_edge_states = Vec::new();
+    let mut next_kernel_variable = preservation.next_kernel_variable();
 
     let mut nested_loop_rules = Vec::new();
 
@@ -1987,6 +1997,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             back_edge_states.push(state.clone());
         }
         let checked_execution = checked.execution_view()?.execution.clone();
+        next_kernel_variable =
+            next_kernel_variable.max(checked_execution.core.kernel_variable_mark());
         // An inner loop may return while this iteration continues. Export
         // those checked terminal paths through the outer rule as well.
         for pending in checked_execution.core.pending_loop_returns() {
@@ -2290,6 +2302,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         }
     }
     Ok(LoopPreservationProofResult {
+        next_kernel_variable,
         return_proofs,
         certificate,
         final_exit_candidates,

@@ -199,10 +199,9 @@ impl Boundary<'_> {
             || (self.path == "src/surface/proof/proof_object/execution_joins.rs"
                 && matches!(
                     self.function.as_str(),
-                    "split_focused_execution_branch_with"
-                        | "focus_expanded_execution_arm_entry"
+                    "split_focused_execution_branch"
+                        | "frontier_branch_entries"
                         | "join_focused_execution_split"
-                        | "execution_frontier_cases"
                         | "execution_frontier_is_switch"
                 ))
             || (self.path == "src/surface/proof/proof_object/splits_and_scopes.rs"
@@ -211,9 +210,7 @@ impl Boundary<'_> {
                 || proof_search_boundary::TARGETS
                     .lines()
                     .any(|target| target == name)
-                || proof_search_boundary::DRIVER_METHODS
-                    .lines()
-                    .any(|method| method == name))
+                || proof_search_boundary::is_driver_method(name))
         {
             self.errors.push(format!(
                 "{}: {} must report obligations, not schedule proofs or search ({name})",

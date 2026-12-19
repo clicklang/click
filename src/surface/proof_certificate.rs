@@ -176,7 +176,6 @@ pub enum ProofStep {
         labels: DispatchLabels,
         arms: Vec<ProofCertificate>,
         finished: Vec<usize>,
-        continuation: Option<Box<ProofCertificate>>,
     },
     CallOutcomes {
         ensuring: Option<Vec<ProofAssertion>>,
@@ -382,10 +381,6 @@ impl ProofCertificate {
             if let ProofStep::Match {
                 continuation: Some(proof),
                 ..
-            }
-            | ProofStep::Dispatch {
-                continuation: Some(proof),
-                ..
             } = step
             {
                 tactics.extend(proof.to_proof_tactics());
@@ -541,13 +536,8 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
                     pending.extend(left_proof.steps.iter());
                     pending.extend(right_proof.steps.iter());
                 }
-                ProofStep::Dispatch {
-                    arms, continuation, ..
-                } => {
+                ProofStep::Dispatch { arms, .. } => {
                     for proof in arms {
-                        pending.extend(proof.steps.iter());
-                    }
-                    if let Some(proof) = continuation {
                         pending.extend(proof.steps.iter());
                     }
                 }
@@ -765,7 +755,6 @@ impl ProofStep {
                     })
                     .collect(),
                 finished: Vec::new(),
-                continuation: None,
             },
             ProofTactic::Branch(proof_branch) => Self::Branch {
                 ensuring: proof_branch.ensuring.clone(),

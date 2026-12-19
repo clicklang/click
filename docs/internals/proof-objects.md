@@ -387,40 +387,52 @@ entry premises, and contract registration consumes the retained clause and
 producer-path identities. It does not lower the ensure again, including
 quantified ensures whose binders belong to the original obligation.
 
-During execution, a logical `if` or binary `cases` keeps a single proof
-cursor for the certificates of both arms. The shared arm interpreter
-passes only live states to the execution join, which checks that their
-program points agree. With one survivor, the driver restores the scope
-and checks the interface on that arm. With no survivors, the split
-retains its exit proofs and has no shared continuation.
+### Branching and shared continuations
 
-A C `branch` and a call's `outcomes` use the same two-arm traversal.
-Each edge starts from the proof cursor that retains the preceding edge's
-certificate. An infeasible C edge has no proof to run. If its sibling
-continues, the enclosing sequence keeps the continuation. A checked
-return or refutation instead leaves the surviving edge responsible for
-the suffix. A private exit nested inside an arm does not transfer the
-suffix while that arm still has a live path.
+[The interpreter](../../src/surface/proof/driver/branching.rs) owns the
+next source operation. A proof context supplies the checked effect of one
+operation, coverage, bindings, compatibility checks and certificates.
+[One branching interpreter](../../design/branching-interpreter.md)
+lists the boundaries and tests for this division.
 
-When both edges leave, their proofs cover the split. When both continue,
-execution checks the join at their shared program point. A call outcome
-binding stays inside its arm. Resource scopes restore each departing
-path before it continues outside the scope.
+Each sequence owns its remaining siblings. A split suspends that cursor
+while the arms run. Each arm receives its own body, enclosing goal and
+source occurrence. Its `ArmResult` keeps the evidence and any private
+departures alongside its optional live state. An arm with a private
+departure can still have live descendants. A C return stops C execution
+but can leave contract tactics to check in that arm.
 
-Wide `cases`, live `match`, and `branch` on a C switch use the same
-arm interpreter. It collects the live states before joining them so the
-kernel can merge them in a balanced tree. An excluded alternative keeps
-its place in the certificate and contributes no execution outcome.
+- With two or more survivors, check compatible program points and open
+  obligations, merge resources and common facts, then resume the parent
+  cursor once. Wide `cases`, constructor matches and C switches keep the
+  live states in coverage order for a balanced kernel join.
+- A single survivor keeps its own facts and still owes every `ensuring`
+  assertion. It resumes the same parent cursor.
+- With no survivors, retain the checked exits. The interpreter diagnoses
+  an unreachable written continuation at its source occurrence. Scope
+  restorations and implicit closers are separate from written siblings.
 
-If every possible arm continues, the enclosing sequence runs the suffix.
-If every arm finishes, there is no suffix to run. In a mixed split, the
-survivors rejoin first and run the suffix once. The split certificate
-retains that suffix separately from the arms that finished privately.
+Every feasible arm extends the same checked lineage, including an arm
+that proves a contradiction. The interpreter checks a refutation at the
+written `close()`, after any preceding resource or fact operations.
+It retains that path's trace, with no contract suffix to append. Even
+when every arm is refuted, a following source operation still gets a
+reachability check. An alternative ruled out by the kernel at the fork
+keeps its place in the certificate and has no proof to run.
+For `cases`, the disjunction supplies coverage. Alternatives can overlap,
+so finishing an arm never rules out its proposition in another arm.
+A `match` uses the constructor partition's written index and payload
+bindings. A call's `outcomes` uses the checked call edges. Payload names
+stay local to the arm. A surviving equality must be expressible outside
+the arm to pass through the join.
 
-A contradiction proved at the split point can supply evidence to the
-other arm, so the driver checks that refutation first. For a chain of
-early returns the driver can keep the completed sibling's split record
-and check the remaining arm in the same stack frame.
+The execution interpreter uses one node dispatcher for a function, a
+nested arm and the body of `with`. Live `if` and binary `cases` suspend
+their parent on a frame that keeps the first result while the second
+arm runs. A scope frame has a restoration instead of a second arm.
+The scheduler classifies the pair the same way as a C branch
+or call. Completed arms attach to the split before the next sibling.
+Sequences of sibling splits do not consume source nesting depth.
 
 When expansion places a generated return selector into an existing
 `if` with the same condition, the selector's leading `finish()` belongs
@@ -431,9 +443,9 @@ Inside `maintain`, the same binary interpreter handles `if`, `cases`,
 the balanced groups of a `match`, two-way `branch` and `outcomes`. Each arm
 extends the checked iteration proof. The interpreter saves the live
 frontiers separately, so a second arm that finishes cannot overwrite the
-first arm’s continuation. With one survivor the driver resumes that arm.
-With two it checks the join interface. When neither survives, the iteration
-proof still records the private exits and refutations.
+first arm’s continuation. Each survivor owes the join interface, even
+when only one arm survives. When neither survives, the iteration proof
+still records the private exits and refutations.
 
 A live arm carries its enclosing goal through nested splits. At sequence
 end the interpreter either hands a live frontier to the join or calls the
@@ -458,39 +470,39 @@ context covering every case of that arm, since a nested split may have
 established facts only for its survivors. A refutation must cover the
 whole arm before it can retire that goal.
 
-The shared branching interpreter records one execution continuation on
-the proof. Live tactics and deferred outcome tactics consult the same
-state. When no arm continues, the scheduler rejects further written
-tactics and identifies the split or finishing loop guard. Required
-restorations and implicit closers can still complete the proof.
+A bounded C arm records the checked split and its branch ID. Logical
+children inherit that pair in constant time. At the written `finish()`
+the interpreter transfers the remaining C execution to that child, even
+if a logical split has changed the focused ID. The parent retains its
+proof cursor and diagnostic context. A step cannot take the enclosing
+proof script into a private C continuation.
 
-A finished split leaves the next source operation for the scheduler to
-diagnose at its own location. A split that already checked the suffix on
-a surviving arm consumes it. This distinction also applies to structural
-tactics and splits in loop maintenance.
+A C branch in expanded source is recognized by its checked condition
+at statement entry and its required leading `step()` operations. Entry
+into an empty C arm takes two steps. A shorter prefix can still introduce
+an ordinary logical case. Once the entry is accounted for, the ordinary
+interpreter checks the remaining written nodes, including nested
+interfaces. A replayed C step can cross a checked C boundary to complete
+the private execution. When paths rejoin, the [shared continuation](../../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
+is bounded by the enclosing C arm again.
 
-An expanded C branch is recognized from the current frontier, condition
-and arm operations. A branch entry into an empty C arm requires two
-steps. A shorter prefix can still introduce an ordinary logical case.
-A selected arm can run inline and return to its siblings. When only part of
-a split continues, the interpreter joins the surviving arms and runs
-the remaining tactics once at the same nesting depth. It retains the
-finished arms as pending joins and completes them inside out after the
-suffix succeeds. This applies to ordinary and expanded branches, call
-outcomes, proof cases, and constructor matches. A split inside a named
-`with` uses the same pending joins. A departing arm restores the open
-resources from the inside out without running the remaining tactics.
-Survivors keep the resource open until the end of the block, restore it
-once, and continue with the next sibling in the enclosing sequence.
-The interpreter attaches the scope certificate after the joins inside
-that scope have completed.
+A resource scope borrows its enclosing arm's goal and finish permission.
+On entry the frame registers the selected resource, its restoration
+and the names to restore. A private exit unwinds the scopes it crosses,
+innermost first. The surviving state keeps the resource open through the
+block's remaining siblings, then restores it once before the first outside
+operation. Closing a scope cannot revive a finished split.
 
-A resource scope preserves the continuation of its body. If every arm
-of a live split returns or calls `finish()`, closing the resource cannot
-create a continuation. Each arm owns its contract suffix. Expansion
-keeps those suffixes inside their arms, including any checked folds.
-The interpreter records this distinction when the arms finish, without
-inspecting later tactics.
+Iteration scopes use the same resource transitions. The iteration tree
+records the lexical `with` and the route to each private return. Indexed
+scopes restore the original selected slot even if the C index changed.
+When expansion must print that fold before a private contract proof, it
+raises the captured value at the returned state. See
+[the indexed maintenance case](../../mdtests/with_indexed_iteration_finish.md).
+The false loop guard records the cursor reached at `finish()` and resumes
+from it when the certified loop exit becomes available.
+
+### Returned proofs
 
 The sequence stack owns each post-return arm, both when the outcome
 selects one arm and when several paths share a continuation.
@@ -503,15 +515,24 @@ supplies the coverage proof for each fork, including any deferred facts
 needed in their original scopes. Trailing steps stay with the current goal.
 
 During final contract checking the sequence stack identifies the written
-continuation of each nested `if`, `cases`, or `match`. A lexical `with`
-inherits the surrounding suffix. Its restoration alone does not count as
-a written continuation. A nested arm starts its own sequence.
+continuation of each `if`, `cases`, or `match`, including at the root.
+A lexical `with` inherits the surrounding suffix. Its restoration and
+the implicit closer do not count as written continuations. A nested
+arm starts its own sequence.
 
-For each reached split with a continuation, at least one arm must reach
-it. A finishing or refuted arm cannot do so. A checked join can supply
-that evidence even when a private path visits the split first. Record
-reachability by source occurrence so an outer sibling cannot make an
-inner continuation reachable.
+A written continuation needs a surviving arm. The interpreter records
+a mixed split's surviving edge by source occurrence when that split
+completes. A private sibling checks that entry directly. For example, a
+later `match` can prove every case impossible after an earlier `if` has
+rejoined. That proof reached the continuation of the `if` and cannot
+reach a continuation of the `match`.
+
+Coverage alone cannot classify every departure. An arm might unfold a
+resource and only then prove `false`. If every participating arm proves
+`false`, the group's retained outcome records the checked refutation
+and has no successor. An arm that transferred to its own contract with
+`finish()` remains a separate proof. It still owes that contract.
+See the `refuted_return_arms` [replay tests](../../src/surface/tests/expansion_tests.rs).
 
 For each binary split the kernel partition already contains the facts
 for both arms. The outcome checker retains that partition by source
@@ -545,13 +566,16 @@ at their source occurrences. Entry and restoration share an occurrence
 but have separate records. Trailing operations stay with the arm checker.
 
 A departing path inherits the checked prefix and the restoration for each
-open resource, then unwinds those scopes from innermost to outermost. During final contract checking,
-each registered exit carries its checked restoration and the position of
-the opening in the expanded proof. The sequence stack records the number
-of active scopes at `finish()`. Scopes opened in the private suffix close
-normally. When the stack reaches a scope active at the transfer, it
-reports an unwinding exit so expansion can show the restoration before
-the private contract proof. Only continuing arms contribute facts to the join.
+open resource, then unwinds those scopes from innermost to outermost.
+During final contract checking each registered exit carries its checked
+restoration and the position of the opening in the expanded proof.
+The sequence stack records the number of active scopes at `finish()`.
+Scopes opened in the private suffix close normally. When the stack
+reaches a scope active at the transfer, it reports a private exit so
+expansion can show the restoration before the contract proof. A refuted
+arm also unwinds its scopes. Its certificate ends at the refutation, with
+no contract closer after the scope. Only continuing arms contribute facts
+to a live join.
 
 A `have` between two splits can depend on facts established at the first
 join. Leave it for the ordered checker unless the partitioner needs it
@@ -575,88 +599,11 @@ restores the resource state from the fork and only their common facts pass
 to the continuation. Expansion places the retained steps at their source
 occurrences without executing the shared prefix on each contract cursor.
 
-Live execution and deferred contract checking share the scope transition
-in `driver/branching.rs`. Live execution borrows the enclosing continuations.
-The contract checker needs to yield one operation at a time, so it keeps
-resumable frames. Each frame registers its resource restorations on entry,
-including when a returned `with` is part of a selected C branch.
-
-A running frame executes its steps and checks its join interface. At
-`finish()` the interpreter marks the nearest arm in constant time. That
-arm runs its remaining private proof and skips the interface. When it
-ends, enclosing frames run only their registered restorations, innermost
-first. No skipped tactic can open a scope. The contract closer runs after
-restoration. Expansion keeps the private proof in its arm and shows any
-named fold needed before the contract claims.
-
-Live function proofs and nested execution arms share one node dispatcher
-and sequence interpreter. The function scope retains unconsumed outcome
-tactics for the final contract check. A bounded C arm records its split and branch
-ID on entry. Nested logical arms inherit that pair in constant time. Each
-path consumes its own copy at `finish()` to attach the remaining C statements
-once, even if the logical split changed the focused branch ID. When a nested
-tactic rejoins, it restores the enclosing arm’s diagnostic context.
-
-At a function frontier, a nested `match` gets the same local continuation
-as a top-level `match`, including inside `with`. An arm can reach a C return
-by stepping alone. The checked outcomes determine which constructors still
-need the suffix. If every live constructor returns, a written suffix is an
-error. A named `with` in a logical arm can restore the resource separately
-on a private exit and on the path that continues outside the scope.
-The shared sequence interpreter walks the siblings inside `with`, carrying
-the checked resource scope forward. For a proof `if`, `cases`, `match`,
-C `branch` (including a switch), or call `outcomes`, the arm interpreter
-identifies the surviving paths from checked exits. An arm can reach an
-exit by stepping or by finishing explicitly. When some paths leave and
-others continue, the named scope restores each departing path separately.
-The live paths check any join interface and rejoin before running the
-remaining tactics inside `with`. That single continuation restores the
-instance and runs the outside tactics once.
-When all paths return, the checker retains both proofs without running
-the block again. An enclosing C branch still owns its execution boundary.
-
-Nested named `with` blocks share a stack of enclosing continuations.
-Entering a block links its remaining tactics to the parent in constant
-time. At a mixed split, a departing path restores each instance from
-the innermost scope outwards and skips the remaining tactics. The joined
-live path completes the innermost block, then alternates restoring one
-instance and running the tactics after that block. Each restoration must
-succeed before the next continuation runs. The enclosing scopes retain
-the checked child certificates without restoring the instances again.
-
-A checked node normally advances to its next sibling.
-A split that already ran the suffix ends the sequence. When a remaining
-arm takes over, its nodes replace the pending sequence at the same stack
-depth. Completed siblings are resolved from the innermost split outwards
-once the last arm ends. A declined operation stops traversal immediately.
-
-The sequence interpreter walks sibling nodes of a `maintain` block lazily.
-Each operation extends a single checked proof cursor. The driver enters
-nested regions for arms and scopes, so only nesting increases stack depth.
-As in a function proof, logical children inherit the bounded C arm's
-continuation. A written `finish()` transfers it to that child alone. At
-sequence end the shared interpreter yields a live arm to its join and a
-lexical scope to its restoration. A private exit completes the iteration
-on its own path. The loop checker records the certificate and checks the
-invariants and decrease on each back edge.
-
-The sequence interpreter retains each step’s evidence before deciding
-whether to request another step. A nested split can report private exits
-and refutations alongside a live state. Only that state advances through
-the remaining steps. When the last arm leaves, the sequence stops and
-returns the evidence and departure kinds to its parent. A private exit
-still owes the enclosing proof on its own cursor.
-
-For `cases`, the interpreter uses the checked disjunction as coverage and
-visits each written arm once in source order. Each arm assumes its own
-alternative. Alternatives may overlap, so finishing one arm never rules
-its proposition out in a sibling. Expansion reuses the coverage proof.
-
-For `match`, the checked constructor partition supplies the written arm
-index and its payload bindings. The interpreter reuses those identities
-for the shared arm prefix and its private exits. A payload name stays
-inside its arm. When only one arm survives, a constructor equality that
-can be spelled outside that arm can survive with it.
+The ordered checker can consume a certificate for each covered leaf.
+Shared source operations are checked on their common state. The checked
+return route supplies the steps, bindings and restorations for each
+occurrence, including the prefix inherited by an independently finishing
+path. The contract closer runs after the applicable restorations.
 
 The resource state and its trace advance together before the next split.
 An `obtain` used by a subsequent return proof retains the kernel's fresh

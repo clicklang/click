@@ -1,9 +1,8 @@
 # One branching interpreter
 
-**Proposed.** This review uses master `1fde594af4`, including #7490.
-[Proof objects](../docs/internals/proof-objects.md) describes current behavior.
-This proposal changes ownership of decisions inside the checker. It requires
-no new source syntax, proof rules or search.
+**Implemented.** [Proof objects](../docs/internals/proof-objects.md#branching-and-shared-continuations)
+describes the checking rules. This document explains who owns each control
+decision and how to test the boundary.
 
 ## The decision
 
@@ -18,32 +17,23 @@ merging and evidence construction. They should never have to implement how
 a surviving arm gets the next tactic inside a nested `with`, or how
 `finish()` interacts with an enclosing join.
 
-## What remains duplicated
+## Why the cursor belongs to the interpreter
 
-The [shared driver](../src/surface/proof/driver/branching.rs) already
-has a common arm fold, sequence traversal, enclosing goal tracking and
-pending joins. The gap is between checking a node and choosing the next
-node. Sharing an iterator alone leaves that choice to its callers.
+Consider [four splits inside a resource scope](../mdtests/with_sequential_surviving_arms.md).
+Each split has a private return and one survivor. The survivor still sees
+the open resource at the fourth split. Only after leaving the block can
+the next sibling reopen it. The assertion there runs once. A private
+return must restore the resource and prove its own obligations without
+ever seeing that assertion.
 
-For example, follow a binary proof `if` with one private departure in
-[execution.rs](../src/surface/proof/driver/execution.rs). Both
-`advance_live_region` and `advance_open_node` call `interpret_execution_cases`.
-Both handle `CaseProgress::Resume` by retaining a pending case and
-continuing with the survivor. Ordinary execution also handles `Tail` and
-`ContinueRight`. Scoped execution disables the tail optimization, rules
-those results out with `unreachable!`, converts the rest to
-`PartitionProgress` and returns a boolean to its caller. A resource
-operation needs to distinguish replacing a live body from retaining a
-checked join. That difference does not require a second scheduler.
+Previously a scoped driver and an ordinary driver each interpreted the
+result of the same split. They had different rules for transferring a
+tail, advancing a surviving arm and restoring a resource. In the current
+[interpreter](../src/surface/proof/driver/branching.rs) the split suspends
+one cursor. The scope adds a restoration to the frame. It does not need a
+separate way to schedule a split.
 
-[The mixed scope fixture](../mdtests/with_sequential_surviving_arms.md)
-gives an observable test. Four consecutive splits leave private returns.
-The survivor still sees the open resource at the fourth split. Only after
-leaving the block can the next sibling reopen the same resource. The
-assertion there runs once. A private return must restore the resource and
-prove its own obligations without ever seeing that assertion.
-
-## Target algorithm
+## Algorithm
 
 Keep a cursor for each active sequence. A frame owns its next sibling,
 nearest enclosing goal, source occurrence and any restoration or pending
@@ -76,17 +66,19 @@ check contract tactics. It cannot rejoin a live C frontier. Likewise a
 completed local obligation can still be followed by a written `finish()`.
 Reducing these outcomes to a single “done” flag loses information.
 
-## Boundaries and migration
+## Control and evidence
 
-Each row has a deletion criterion. Prefer retaining the existing typed
-drivers as adapters over introducing a universal proof state.
+All the entry points below are in [branching.rs](../src/surface/proof/driver/branching.rs).
+They share `ArmResult`, sequence transitions and the fold over covered
+arms. Different contexts can use different state and evidence types.
 
-| Order | Work and evidence to preserve | What should disappear |
+| Context | Interpreter owns | Context supplies |
 | --- | --- | --- |
-| 1. Execution transitions | Start with the binary example above. Give the interpreter one operation that consumes the checked split result, retains evidence and chooses the next cursor. Exercise ordinary and scoped execution, including tail transfer. | The two consumers of `CaseProgress`, the impossible scoped tail case and the scoped boolean translation for this split. |
-| 2. Execution dispatch | Extend the same operation to multiway cases, matches, switches, C branches and call outcomes. Keep opening, restoring and validating the body in `ProofScope`. | The parallel split dispatch in `advance_open_node`. Entering a scope should change the resource context alone. |
-| 3. Other sequences | Audit `interpret_iteration_sequence` and `maintenance_pair`, `interpret_script` in pure proofs, and the post-return stack used by `claims.rs` and `fixed_state_steps.rs`. Feed the same control decisions from their typed results. | Any local choice of which sibling to run, which enclosing goal to resume or whether to visit a shared suffix. Keep adapters already limited to evidence and input decoding. |
-| 4. Audit the boundary | Trace every consumer of a remaining sequence or arm result. Verify that only the interpreter advances a source cursor. | Residual scheduling flags, duplicated reachability checks and callbacks that run the parent's suffix. Stop when this audit passes. |
+| [Live execution](../src/surface/proof/driver/execution.rs), including `with` | `interpret_execution_sequence` suspends the parent frame, enters a child and resumes the parent. `LiveArm` consumes the finish permission and the checked C boundary at the relevant step. | One node dispatcher for ordinary and scoped execution, checked branch entries, joins and resource operations. |
+| Binary and wide splits | `interpret_pair` and `interpret_partition` classify live, finished and excluded arms and retain their order. | Case coverage, C edges, call outcomes, source identities and compatible state merges. |
+| [Loop proofs](../src/surface/proof/execution_planning/loop_planning.rs) | `interpret_iteration_sequence` routes steps to the iteration goal. `interpret_guard_sequence` transfers the false guard at the written finish. | Checked back edges, private returns, restoration of the selected resource and the iteration tree. |
+| [Proposition proofs](../src/surface/proof/driver/scripts.rs) | `interpret_script` handles transfer to the enclosing goal, including after closing a local obligation. | Propositions, facts and checked proof steps. |
+| [Returned paths](../src/surface/proof/driver/claims.rs) | `interpret_return_schedule`, `interpret_partition_sequence` and `SequenceStack` retain lexical scopes, private suffixes and the source occurrence of each continuation. | Coverage, deferred bindings, [contract obligations](../src/surface/proof/proof_object/fixed_state_steps.rs) and evidence in the applicable fact context. |
 
 There are legitimate differences. Loop maintenance constructs iteration
 evidence. Pure proofs check propositions. Post-return partitioning establishes
@@ -98,24 +90,31 @@ which paths should have run.
 
 ## Acceptance and cost
 
-- Compare the same split outside and inside one and two scopes, with zero,
-  one and multiple survivors. Include a selected arm, nested private
-  finishes, a failing `ensuring`, an unreachable sibling and an incompatible
-  live join. Check failure location as well as acceptance.
-- Exercise the applicable combinations in pure proofs, live execution,
-  maintenance and post-return checking. Verify source, expand and replay
-  checked-only. Use source-site counts to catch repeated work even when
-  the proof succeeds. Keep `each_enclosing_scope_runs_its_continuation_once`
-  and `scoped_private_exit_checks_each_assertion_once` as regression tests.
+- [Interpreter tests](../src/surface/proof/driver/branching.rs) exercise the
+  stack directly, including nested scopes, transfer after local closure,
+  restoration order and unreachable continuations.
+- [Source and replay tests](../src/surface/tests/expansion_tests.rs)
+  compare the same split at zero, one and two resource depths. They check
+  selected arms, private exits, failing interfaces, source locations and
+  checked-only replay. Expanded C branches go through the ordinary node
+  dispatcher. The checked entry steps are consumed once, and a nested
+  `ensuring` is still checked. The [negative continuation case](../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
+  keeps the shared successor inside its enclosing C boundary.
+- [Execution scaling tests](../src/scaling_tests/surface/proof/driver/execution.rs)
+  count visits to the same written assertion, including through nested
+  calls and after a private finish. Keep
+  `each_enclosing_scope_runs_its_continuation_once` and
+  `scoped_private_exit_checks_each_assertion_once` as regression tests.
 - Scheduling is fast checking. Read the next node by cursor, enclosing
   target by frame and pending evidence by stack top. Charge once per
   visited node, arm and pushed or popped frame, plus actual restorations
   and evidence produced. Keep persistent fact contexts. Do not scan the
   pre-fork history, copy the suffix per arm or charge sibling chains as
-  nested source depth. Compare 8 and 64 sequential splits and arm widths
-  with the same suffix, then vary only the pre-fork history.
-- Distinguish scheduling from rendering. Fourteen sequential binary
-  `cases` in a local scope probe verified directly, but expansion nested
-  subsequent cases inside survivors and hit the parser depth limit.
-  Check generated nesting separately before attributing a replay failure
-  to repeated checking.
+  nested source depth. Compare 2 and 8 sequential splits and arm widths
+  with the same suffix, then vary only the pre-fork history. The nightly
+  test repeats this at 8 and 64.
+- Check generated nesting separately from scheduling.
+  `sequential_surviving_cases_expand_at_their_written_depth` verifies that
+  a series of single-survivor splits keeps the following statements as
+  siblings in expanded source and replays without search. Nightly coverage
+  extends this series to fourteen splits.

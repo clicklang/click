@@ -550,6 +550,88 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_92")]
+fn every_refuted_constructor_leaves_no_shared_continuation() {
+    let (source, sources) = mdtest_sources("mdtests/proof_match_every_constructor_excluded.md");
+    let sources = crate::source::source_refs(&sources);
+    let after = source.replacen("    }\n}", "    }\n    have result == 42;\n}", 1);
+    assert_ne!(after, source);
+    let returned = after
+        .replace("    match c.side", "    step();\n    match c.side")
+        .replace("fact false;", "fact result == 42;");
+    // Even a trivially true suffix is unreachable after either split.
+    let at_exit = [("read.c", "int read(int* p) { return 42; }")];
+    for (script, program) in [(&after, &sources[..]), (&returned, &at_exit[..])] {
+        let error = verify_c_sources(script, program).expect_err("all constructors left the join");
+        let report = error.report();
+        assert!(
+            report.contains("no `match` arm reaches the continuation"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_90")]
+fn expanded_branch_checks_the_nested_interface_before_its_continuation() {
+    let program = [(
+        "nested.c",
+        r#"
+        int nested(int x, int y) {
+            if (x == 0) {
+                if (y == 0) { x = 1; } else { x = 1; }
+            } else {
+                x = 1;
+            }
+            return x;
+        }
+    "#,
+    )];
+    let source = r#"
+        verifying "nested.c";
+        int32 nested(int32 x, int32 y) {
+            ensures result == 1;
+        } by {
+            if at(region(0).entry, x) == at(region(0).entry, 0) {
+                step();
+                if at(region(1).entry, y) == at(region(1).entry, 0)
+                    ensuring { fact x == 1; }
+                then { step(); step(); }
+                else { step(); step(); }
+            } else {
+                step(); step();
+            }
+            step();
+        }
+    "#;
+    verify_c_sources(source, &program).unwrap();
+    // The false edge violates the join, even though the enclosing
+    // return still establishes the postcondition on every path.
+    let invalid = source.replace("fact x == 1", "fact y == 0");
+    let failure = verify_c_sources(&invalid, &program).expect_err("the inner interface was erased");
+    let report = failure.report();
+    assert!(
+        report.contains("in else arm of C `if` at region(1)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("did not establish fact `y == 0`"),
+        "{report}"
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_92")]
+fn maintenance_return_restores_the_original_slot_before_closing_the_contract() {
+    let (source, sources) = mdtest_sources("mdtests/with_indexed_iteration_finish.md");
+    let sources = crate::source::source_refs(&sources);
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "ensures result >= 0;");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    assert_eq!(expanded.matches("with(r[n])").count(), 1, "{expanded}");
+    replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn sequential_surviving_arms_replay_across_a_resource_boundary() {
     let (source, sources) = mdtest_sources("mdtests/with_sequential_surviving_arms.md");
     let sources = crate::source::source_refs(&sources);
@@ -5154,10 +5236,9 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     assert!(verify_c_sources(&missing, &[]).is_err());
 }
 
-/// A proof split after `step_until(function.exit)` reaches its arm from both
-/// arms of the C `if`, with different closers on each. Claim expansion places
-/// the proof cases inside each C arm instead of refusing for want of a
-/// proof-level condition between those outcomes.
+/// Only the fallthrough from the C branch reaches the proof cases.
+/// Expansion must leave that proof after the split, exactly once. The
+/// returning arm has a different closer and keeps its own certificate.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_09")]
 fn proof_cases_after_c_branch_expand_and_reverify() {
@@ -5167,10 +5248,12 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
         verify_c_sources(&click_source, &c_sources).expect("the smart proof verifies");
     let expanded = expand_checked_grouped_claim(&click_source, &verified_for_expansion, "use_pick")
         .unwrap_or_else(|error| panic!("the caller proof should expand: {}", error.message()));
-    assert!(
-        expanded.contains(" if at(region(3).entry, copied)"),
-        "{expanded}"
-    );
+    let (_, continuation) = expanded
+        .split_once("\n    branch {")
+        .and_then(|(_, arms)| arms.split_once("\n    }\n"))
+        .unwrap_or_else(|| panic!("expected a branch with a shared continuation\n{expanded}"));
+    assert_eq!(expanded.matches("cases {").count(), 1, "{expanded}");
+    assert!(continuation.contains("cases {"), "{expanded}");
     assert!(
         expanded.contains("result == 18 => {") && expanded.contains("result == -1 => {"),
         "{expanded}"
@@ -5178,7 +5261,7 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
     let caller = &expanded[expanded.find("int use_pick").expect("caller proof")..];
     assert!(!caller.contains("execute()"), "{expanded}");
     assert!(!caller.contains("solve()"), "{expanded}");
-    if let Err(error) = verify_c_sources(&expanded, &c_sources) {
+    if let Err(error) = without_implicit_solve(|| verify_c_sources(&expanded, &c_sources)) {
         panic!(
             "the expanded caller proof should re-verify: {}\n{expanded}",
             error.message()
@@ -7641,8 +7724,9 @@ fn whole_claim_expansion_closes_a_claim_opened_after_execution() {
 
 /// A C `if` with one reachable arm is expanded as a branch whose other arm is
 /// empty, and the proof continues after it. Entering the continuation there
-/// must record its first statement's entry as a step onto it would, because
-/// the expanded branch that follows names that point in its condition.
+/// must record its first statement's entry as a step onto it would.
+/// Refer to the entry explicitly so the test covers that binding even
+/// when the next C split is rendered directly as `branch`.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_19")]
 fn whole_claim_expansion_continues_after_a_branch_with_one_reachable_arm() {
@@ -7671,6 +7755,7 @@ int32 early(int32 x) {
         }
         false => {}
     }
+    have at(region(3).entry, x) == x by { close(); }
     branch {
         true => {
             step();
@@ -7692,11 +7777,10 @@ int32 early(int32 x) {
         "ensures result == 0 or result == 1;",
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
-    assert!(
-        expanded.contains("if at(region(3).entry, x) == at(region(3).entry, 1) {"),
-        "{expanded}"
-    );
-    verify_c_sources(&expanded, &sources)
+    let entry = "have at(region(3).entry, x) == x";
+    assert_eq!(expanded.matches(entry).count(), 1, "{expanded}");
+    assert!(expanded.contains(&format!("\n    {entry}")), "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
 
@@ -27993,6 +28077,29 @@ test_batches! {
         known_step_and_fold_requirements_still_have_explicit_obligation_proofs,
         a_sum_reading_entry_memory_is_retyped_at_its_base,
     ],
+    expansion_batch_89: [
+        execution_split_dispatch_is_independent_of_lexical_resource_depth,
+        nested_private_if_replays_at_each_resource_depth,
+        nested_private_cases_replay_at_each_resource_depth,
+        two_survivors_rejoin_at_each_resource_depth,
+    ],
+    expansion_batch_90: [
+        incompatible_arms_fail_at_each_resource_depth,
+        split_failures_keep_their_source_at_each_resource_depth,
+        a_call_departure_inside_a_c_branch_replays_before_the_shared_suffix,
+        expanded_branch_checks_the_nested_interface_before_its_continuation,
+    ],
+    expansion_batch_91: [
+        mixed_cases_inside_a_bounded_arm_restore_lexical_resources,
+        mixed_match_inside_a_bounded_arm_restores_lexical_resources,
+        mixed_inner_branch_hands_control_back_to_the_outer_join,
+        finish_inside_a_scope_uses_the_enclosing_arm,
+    ],
+    expansion_batch_92: [
+        sequential_surviving_cases_expand_at_their_written_depth,
+        maintenance_return_restores_the_original_slot_before_closing_the_contract,
+        every_refuted_constructor_leaves_no_shared_continuation,
+    ],
 }
 
 /// A pointer sum whose base is read at entry and whose index is current,
@@ -29875,6 +29982,132 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
     assert!(without_implicit_solve(|| verify_c_sources(&missing_fact, &sources)).is_err());
 }
 
+mod refuted_return_arms {
+    use super::*;
+
+    const PROGRAM: [(&str, &str); 1] = [("id.c", "int id(int x) { return x; }")];
+    const ARMS: &str = r#"{
+        Tag::A => { unfold(a); have false by close(); close(); },
+        Tag::B => { unfold(b); have false by close(); close(); },
+    }"#;
+
+    // Coverage alone cannot see the contradictions in the folded bodies.
+    fn script(clauses: &str, body: &str) -> String {
+        format!(
+            r#"
+            verifying "id.c";
+            spec enum Tag {{ A, B }}
+            resource tag() {{ field model: Tag; }}
+            resource non_a() {{ field model: Tag; fact model != Tag::A; }}
+            resource non_b() {{ field model: Tag; fact model != Tag::B; }}
+            int id(int x) {{
+                owns r: tag();
+                owns a: non_a();
+                owns b: non_b();
+                requires r.model == a.model;
+                {clauses}
+            }} by {{
+                step();
+                {body}
+            }}
+        "#
+        )
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by refuted_return_batch_00")]
+    fn the_checked_refutation_survives_scope_exit_and_expansion() {
+        let body = format!("match r.model ensuring {{ fact result == x; }} {ARMS}");
+        let source = script(
+            "requires r.model == b.model; ensures false;",
+            &format!("with(e) {{ {body} }}"),
+        )
+        .replace("owns r:", "owns e: tag(); owns r:");
+        let expanded = expand_function_proof_source(&source, &PROGRAM, "id")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(expanded.matches("unfold(").count(), 2, "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &PROGRAM))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by refuted_return_batch_00")]
+    fn a_later_refutation_preserves_an_earlier_successful_rejoin() {
+        let body = format!(
+            r#"
+            if x > 0 {{
+                if x == 1 {{ finish(); }} else {{}}
+                match r.model ensuring {{ fact result == x; }} {ARMS}
+            }} else {{ finish(); }}
+        "#
+        );
+        let source = script("requires r.model == b.model; ensures result == x;", &body);
+        let expanded = expand_function_proof_source(&source, &PROGRAM, "id")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(expanded.matches("match r.model").count(), 1, "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &PROGRAM))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by refuted_return_batch_00")]
+    fn neither_a_written_leaf_nor_a_nested_split_can_follow_a_refutation() {
+        for body in [
+            format!("match r.model {ARMS} have result == x;"),
+            format!("if x == 0 {{ match r.model {ARMS} if x == 1 {{}} else {{}} }} else {{}}"),
+        ] {
+            let source = script("requires r.model == b.model; ensures result == x;", &body);
+            let error = verify_c_sources(&source, &PROGRAM).expect_err("neither arm rejoined");
+            assert!(
+                error
+                    .report()
+                    .contains("no `match` arm reaches the continuation"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by refuted_return_batch_00")]
+    fn a_selected_arm_can_prove_false_during_final_checking() {
+        let source = script(
+            "requires r.model == Tag::A; ensures result == x;",
+            "if x == x { unfold(a); have false by close(); close(); } else {} have result == x;",
+        );
+        let error = verify_c_sources(&source, &PROGRAM).expect_err("the selected arm was refuted");
+        assert!(
+            error
+                .report()
+                .contains("no `if` arm reaches the continuation"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(feature = "fast-gate", ignore = "covered by refuted_return_batch_00")]
+    fn a_surviving_or_independent_case_still_owes_its_contract() {
+        for body in ["", "finish();"] {
+            let arms = ARMS.replace("unfold(b); have false by close(); close();", body);
+            let source = script("ensures false;", &format!("match r.model {arms}"));
+            let error = verify_c_sources(&source, &PROGRAM).expect_err("B is still possible");
+            assert!(error.report().contains("ensures false"), "{error}");
+        }
+    }
+
+    #[cfg(feature = "fast-gate")]
+    test_batches! {
+        file: "expansion_tests.rs",
+        marker: "refuted_return_batch_",
+        refuted_return_batch_00: [
+            the_checked_refutation_survives_scope_exit_and_expansion,
+            a_later_refutation_preserves_an_earlier_successful_rejoin,
+            neither_a_written_leaf_nor_a_nested_split_can_follow_a_refutation,
+            a_selected_arm_can_prove_false_during_final_checking,
+            a_surviving_or_independent_case_still_owes_its_contract,
+        ],
+    }
+}
+
 #[test]
 fn an_unfold_can_refute_a_constructor_before_c_executes() {
     let source = r#"
@@ -30104,7 +30337,9 @@ fn refuted_match_arm_retains_its_bridge_proof_from_propagated_false() {
         .split_once("Tag::A => {")
         .unwrap_or_else(|| panic!("{expanded}"))
         .1;
+    let arm = arm.split_once("Tag::B =>").unwrap().0;
     assert!(arm.contains("have "), "{expanded}");
+    assert!(!arm.contains("have result == x"), "{expanded}");
     let bridge = arm
         .split_once("by {")
         .unwrap_or_else(|| panic!("{expanded}"))
@@ -30800,4 +31035,299 @@ fn finish_in_a_match_cannot_discard_a_fold_before_the_first_loop() {
         verify_c_sources(&expanded, &sources)
             .unwrap_or_else(|error| panic!("{after}: {}", error.report()));
     }
+}
+/// Check the source once, render its actual certificate and check the
+/// written proof again with search disabled for the selected claim.
+#[track_caller]
+fn checked_branch_expansion(source: &str, program: &[(&str, &str)], claim: &str) -> String {
+    let verified = verify_c_sources(source, program)
+        .unwrap_or_else(|error| panic!("{source}\n{}", error.report()));
+    let selected = crate::surface::claim_labels::claim(source, program, claim);
+    let expanded = expand_verified_function_claim_source_by_label(source, &verified, &selected)
+        .unwrap_or_else(|error| panic!("{source}\n{}", error.report()))
+        .expect("the checked contract has a written proof");
+    replay_expanded_claim(source, &expanded, program, &selected)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    expanded
+}
+
+fn split_at_resource_depth(depth: usize, split: &str) -> String {
+    let body = ["a", "b"][..depth]
+        .iter()
+        .rev()
+        .fold(split.to_owned(), |body, name| {
+            format!("with({name}) {{ {body} }}")
+        });
+    format!(
+        r#"verifying "id.c";
+resource slot(p: int32*) {{ field tag: int32; owns p[0..1]; }}
+int32 id(int32* p, int32* q, int32 x) {{
+    owns a: slot(p);
+    owns b: slot(q);
+    ensures result == x;
+}} by {{
+    {body}
+    have x == x by close();
+    step();
+    close();
+}}"#
+    )
+}
+
+/// An enclosing resource changes the ledger, never the owner of the next
+/// source operation. Exercise each live frontier count at the same site.
+fn check_scoped_split(split: &str) {
+    let program = [("id.c", "int id(int *p, int *q, int x) { return x; }")];
+    for depth in 0..=2 {
+        let source = split_at_resource_depth(depth, split);
+        checked_branch_expansion(&source, &program, "ensures result == x;");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_89")]
+fn execution_split_dispatch_is_independent_of_lexical_resource_depth() {
+    check_scoped_split("if x == 0 ensuring { fact x != 0; } then { finish(); step(); } else {}");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_89")]
+fn nested_private_if_replays_at_each_resource_depth() {
+    check_scoped_split(
+        "if x == 0 { finish(); step(); } else { if x == 1 { finish(); step(); } else {} have x != 1; }",
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_89")]
+fn nested_private_cases_replay_at_each_resource_depth() {
+    check_scoped_split(
+        "cases { x == 0 => { finish(); step(); } x != 0 => { if x == 1 { finish(); step(); } else {} } }",
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_89")]
+fn two_survivors_rejoin_at_each_resource_depth() {
+    check_scoped_split("if x == 0 {} else {}");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_90")]
+fn incompatible_arms_fail_at_each_resource_depth() {
+    for depth in 0..=2 {
+        let different = split_at_resource_depth(depth, "if x == 0 { step(); } else {}");
+        let err = verify_c_sources(
+            &different,
+            &[(
+                "id.c",
+                "int id(int *p, int *q, int x) { int y = x; return y; }",
+            )],
+        )
+        .expect_err("split at different points");
+        assert!(
+            err.report().contains("end at different program points"),
+            "{}",
+            err.report()
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_90")]
+fn split_failures_keep_their_source_at_each_resource_depth() {
+    let program = [("id.c", "int id(int *p, int *q, int x) { return x; }")];
+    for depth in 0..=2 {
+        for (split, message, site) in [
+            (
+                "if x == 0 { step(); } else { step(); }",
+                "no `if` arm reaches the continuation",
+                depth + 3,
+            ),
+            (
+                "if x == 0 ensuring { fact x == 0; } then { finish(); step(); } else {}",
+                "did not establish fact `x == 0`",
+                depth,
+            ),
+        ] {
+            let source = split_at_resource_depth(depth, split);
+            let err = verify_c_sources(&source, &program).expect_err("invalid join");
+            assert!(err.report().contains(message), "{source}\n{}", err.report());
+            assert_eq!(
+                err.proof_source_tactic_path(),
+                Some(&[site][..]),
+                "{source}\n{}",
+                err.report()
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_90")]
+fn a_call_departure_inside_a_c_branch_replays_before_the_shared_suffix() {
+    let (source, program) =
+        mdtest_sources("mdtests/outcomes_keeps_the_live_continuation_in_a_branch.md");
+    let program = crate::source::source_refs(&program);
+    let selected = crate::surface::claim_labels::claim(&source, &program, "ensures result == 0;");
+    let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
+        .unwrap_or_else(|e| panic!("{}", e.report()));
+    replay_expanded_claim(&source, &expanded, &program, &selected)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+/// Opening a resource inside an arm must preserve its original goal.
+/// The scope can finish before or after the private path reaches return.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_91")]
+fn finish_inside_a_scope_uses_the_enclosing_arm() {
+    let program = [("id.c", "int id(int *p, int x) { return x; }")];
+    for body in [
+        "with(r) { finish(); step(); }",
+        "with(r) { finish(); } step();",
+        "with(r) { have x == 0; finish(); step(); close(); }",
+    ] {
+        let source = format!(
+            r#"verifying "id.c";
+resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+int32 id(int32* p, int32 x) {{
+    owns r: slot(p);
+    ensures result == x;
+}} by {{
+    if x == 0 ensuring {{ fact x != 0; }} then {{ {body} }} else {{}}
+    with(r) {{ have x != 0; }}
+    step();
+    close();
+}}"#
+        );
+        checked_branch_expansion(&source, &program, "ensures result == x;");
+    }
+}
+
+/// Consecutive mixed splits are siblings in checked output as well.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_92")]
+fn sequential_surviving_cases_expand_at_their_written_depth() {
+    check_surviving_cases_depth(3);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.2s for fourteen consecutive case splits"]
+fn long_series_of_surviving_cases_does_not_exhaust_the_parser() {
+    check_surviving_cases_depth(14);
+}
+
+fn check_surviving_cases_depth(count: usize) {
+    let mut c = String::from("int f(int *p, int x) {");
+    let mut body = String::new();
+    for i in 0..count {
+        c.push_str(&format!("if (x == {i}) return {i}; "));
+        body.push_str(&format!(
+            "cases {{ x == {i} => {{ step(); step(); }} x != {i} => {{ step(); step(); }} }}\n"
+        ));
+    }
+    c.push_str("return x; }");
+    let source = format!(
+        r#"verifying "f.c";
+        resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+        int32 f(int32* p, int32 x) {{
+            owns r: slot(p);
+            ensures result == x;
+        }} by {{
+            with(r) {{ {body} }}
+            with(r) {{ have x == x; }}
+            step();
+            close();
+        }}"#
+    );
+    let program = [("f.c", c.as_str())];
+    let expanded = checked_branch_expansion(&source, &program, "ensures result == x;");
+    let mut sites = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("cases"))
+        .map(|line| line.len() - line.trim_start().len())
+        .collect::<Vec<_>>();
+    assert_eq!(sites.len(), count, "{expanded}");
+    sites.dedup();
+    assert_eq!(sites.len(), 1, "{expanded}");
+}
+
+/// A bounded outer branch still owns its continuation when a nested split
+/// makes a private exit. A nested scope restores its own resource first.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_91")]
+fn mixed_inner_branch_hands_control_back_to_the_outer_join() {
+    let c = [(
+        "nested.c",
+        "int f(int *p, int x, int a) { if (a) { if (x == 0) return 0; } return x; }",
+    )];
+    for inner in [
+        "branch { true => { step(); } false => {} }",
+        "with(r) { branch { true => { step(); } false => {} } }",
+    ] {
+        let source = format!(
+            r#"verifying "nested.c";
+            resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+            int32 f(int32* p, int32 x, int32 a) {{
+                owns r: slot(p);
+                ensures result == x;
+            }} by {{
+                branch {{ true => {{ {inner} }} false => {{}} }}
+                with(r) {{ have x == x; }}
+                step();
+                close();
+            }}"#
+        );
+        checked_branch_expansion(&source, &c, "ensures result == x;");
+    }
+}
+
+/// A private dispatch edge and a live edge have distinct proof owners.
+/// A nested dispatch is allowed to hand its survivor to a bounded C arm.
+fn check_bounded_dispatch(split: &str) {
+    let c = [(
+        "nested.c",
+        "int f(int *p, int x, int a) { if (a) { a = x; } return x; }",
+    )];
+    for body in [
+        format!("branch {{ true => {{ {split} step(); }} false => {{}} }}"),
+        format!("with(r) {{ branch {{ true => {{ {split} step(); }} false => {{}} }} }}"),
+        format!("branch {{ true => {{ with(r) {{ {split} }} step(); }} false => {{}} }}"),
+    ] {
+        let source = format!(
+            r#"verifying "nested.c";
+                spec enum Choice {{ A, B, C }}
+                resource choice() {{ field model: Choice; }}
+                resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+                int32 f(int32* p, int32 x, int32 a) {{
+                    requires x == 0 or x == 1 or x > 1;
+                    owns c: choice();
+                    owns r: slot(p);
+                    ensures result == x;
+                }} by {{
+                    {body}
+                    with(r) {{ have x == x; }}
+                    step();
+                    close();
+                }}"#
+        );
+        checked_branch_expansion(&source, &c, "ensures result == x;");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_91")]
+fn mixed_cases_inside_a_bounded_arm_restore_lexical_resources() {
+    check_bounded_dispatch(
+        "cases { x == 0 => { finish(); step(); step(); } x == 1 => {} x > 1 => {} }",
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_91")]
+fn mixed_match_inside_a_bounded_arm_restores_lexical_resources() {
+    check_bounded_dispatch(
+        "match c.model { Choice::A => { finish(); step(); step(); }, Choice::B => {}, Choice::C => {}, }",
+    );
 }

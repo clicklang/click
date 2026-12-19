@@ -875,7 +875,6 @@ impl<'a> Proof<'a> {
                 self.facts(),
                 instance,
                 selected_children.clone(),
-                execution.presentation.refuting_exit_match_arm,
                 lifecycle,
             )
         }
@@ -2410,19 +2409,74 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn restore_iterated_scope(
+    /// A loop return is printed inside its original arm. Its explicit
+    /// contract proof follows restoration, so spell the selected element
+    /// at the return state, even if its source index has since changed.
+    pub(in crate::surface::proof) fn iteration_return_fold(
+        &self,
+        resource: &OpenTarget,
+        restoration: &OpenResourceRestoration,
+    ) -> Result<Option<ProofTactic>, ClickError> {
+        use crate::kernel::IteratedStep;
+        Ok(match (resource, restoration) {
+            (
+                _,
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body: true,
+                },
+            ) => None,
+            (OpenTarget::Composite(resource), _) => {
+                Some(ProofTactic::FoldResource(resource.clone()))
+            }
+            (OpenTarget::Iterated(target), OpenResourceRestoration::Iterated(step)) => {
+                let mut target = target.clone();
+                if let IteratedStep::FoldSlot { index, .. } = step.as_ref() {
+                    let view = self.outcome_fixed_state_view().ok_or_else(|| {
+                        self.step_error("the returned slot requires a checked function outcome")
+                    })?;
+                    let _names = self.requirement_binder_name_scope();
+                    let _points = surface_synthesis::SynthesisRecordedPointsScope::enter(
+                        view.fixed_state.recorded_states,
+                    );
+                    let site = surface_synthesis::RaisingSite {
+                        parameter_binding: view.parameter_binding,
+                        entry: Some(view.fixed_state.pre_state),
+                        state: view.fixed_state.state,
+                        names: &BTreeMap::new(),
+                    };
+                    target.index =
+                        Some(site.machine_operand(index.operand_view()).ok_or_else(|| {
+                            self.step_error(
+                                "cannot raise the selected slot index at the iteration return",
+                            )
+                        })?);
+                }
+                Some(ProofTactic::Iterated(IteratedTactic::Fold(target)))
+            }
+            _ => unreachable!("with records its selected restoration"),
+        })
+    }
+
+    pub(in crate::surface::proof) fn holds_iterated_scope(
         &self,
         step: &crate::kernel::IteratedStep,
-    ) -> Result<Self, ClickError> {
+    ) -> bool {
         let state = match self.focused_obligation() {
             Some(Obligation::FunctionOutcome(goal)) => Some(&*goal.data.core.state),
             _ => self
                 .execution()
                 .map(|execution| execution.core.reached_state()),
         };
-        if state.is_some_and(|state| {
+        state.is_some_and(|state| {
             crate::kernel::iterated_scope_is_restored(state, step, self.facts().assumptions())
-        }) {
+        })
+    }
+
+    pub(super) fn restore_iterated_scope(
+        &self,
+        step: &crate::kernel::IteratedStep,
+    ) -> Result<Self, ClickError> {
+        if self.holds_iterated_scope(step) {
             return Ok(self.clone());
         }
         let transition =

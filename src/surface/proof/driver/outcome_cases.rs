@@ -1,5 +1,6 @@
 //! Drives ordinary proposition obligations before deferred outcome splits.
 use super::*;
+use crate::surface::proof::driver::branching::{ReturnSequence, interpret_return_prefix};
 use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
 use crate::surface::proof::proof_object::{OutcomeBindings, OutcomeMatchInput};
 
@@ -11,61 +12,40 @@ fn advance_return_sequence<'a>(
     evidence: &mut OutcomeEvidence,
 ) -> Result<(Proof<'a>, Vec<Proposition>), ClickError> {
     use crate::surface::proof::claim_proofs::check_return_operation;
-    use crate::surface::proof::driver::branching::interpret_linear_sequence;
-    let rest = match pending.split_first() {
-        Some((first, rest))
-            if evidence
-                .branch_decisions
-                .checked_joins
-                .get(&first.source_index)
-                .is_some() =>
+    let (end, certificates) = interpret_return_prefix(entry.clone(), pending, |state, step| {
+        if let PostExecutionTactic::Open {
+            resource,
+            body: None,
+            ..
+        } = &step.tactic
         {
-            rest
+            let (opened, template) = state
+                .at_source_tactic(step.source_index)
+                .open_outcome_resource_scope(resource)?;
+            evidence.branch_decisions.opened_scopes.insert(
+                step.source_index,
+                ReturnScopeEvidence {
+                    restoration: template,
+                    closed: None,
+                },
+            );
+            return Ok((opened, None));
         }
-        _ => pending,
-    };
-    // An operation on an enclosing claim belongs to that claim's cursor.
-    // No outcome operation can move across that boundary.
-    let rest = rest
-        .iter()
-        .take_while(|step| !step.tactic.enters_contract_cursor());
-    let (end, certificates) =
-        interpret_linear_sequence(entry.clone(), rest.clone(), |state, step| {
-            if let PostExecutionTactic::Open {
-                resource,
-                body: None,
-                ..
-            } = &step.tactic
-            {
-                let (opened, template) = state
-                    .at_source_tactic(step.source_index)
-                    .open_outcome_resource_scope(resource)?;
-                evidence.branch_decisions.opened_scopes.insert(
-                    step.source_index,
-                    ReturnScopeEvidence {
-                        restoration: template,
-                        closed: None,
-                    },
-                );
-                return Ok((opened, None));
-            }
-            let (checked, certificate) = check_return_operation(state, step, None)?;
-            let retained = ReturnStepEvidence::new(&checked, certificate);
-            Ok((checked, Some(retained)))
-        })?;
+        let (checked, certificate) = check_return_operation(state, step, None)?;
+        let retained = ReturnStepEvidence::new(&checked, certificate);
+        Ok((checked, Some(retained)))
+    })?;
     evidence.branch_decisions.sequence_locals = Some(Arc::new(end.state.locals().clone()));
     let delta = end
         .facts()
         .introduced_since(entry.facts())
         .ok_or_else(|| entry.step_error("shared return sequence lost its fact root"))?;
     let decisions = &mut evidence.branch_decisions;
-    for (step, certificate) in rest.zip(certificates) {
+    for (site, certificate) in certificates {
         let Some(certificate) = certificate else {
             continue;
         };
-        decisions.sequence_steps = decisions
-            .sequence_steps
-            .with_inserted(step.source_index, certificate);
+        decisions.sequence_steps = decisions.sequence_steps.with_inserted(site, certificate);
     }
     evidence.surface_propositions = end
         .focused_outcome_data()
@@ -118,12 +98,12 @@ fn publish_return_delta(
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
-    /// Partition each incoming outcome and report whether any produced
-    /// more than one path. Refuting a different outcome cannot hide a fork.
+    /// Only one checked successor can own the next written operation.
+    /// A rejoin counts once, irrespective of its number of covered arms.
     pub(in crate::surface::proof) fn split_outcome_paths(
         &self,
         split: &DeferredPostExecutionTactic,
-    ) -> Result<ArmResult<(), (Proof<'a>, bool)>, OutcomeSplitFailure> {
+    ) -> Result<ArmResult<(), Proof<'a>>, OutcomeSplitFailure> {
         let driver_proof = self.proof;
         driver_proof.require_execution_frontier("post-execution case split")?;
         let ProofContext::Execution(context) = driver_proof.context.as_ref() else {
@@ -163,41 +143,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .post_execution_tactics
             .suffix_since(&execution.presentation.partitioned_post_execution_tactics)
             .ok_or_else(|| driver_proof.step_error("deferred case proof lost its source prefix"))?;
-        let mut incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
+        let incoming = checked.paths().iter().enumerate().filter_map(|(i, _)| {
             let evidence = execution.evidence_for_outcome(i);
             (!evidence.branch_decisions.departed).then_some(evidence)
         });
-        let sole = incoming.next().filter(|_| incoming.next().is_none());
-        let logical_split = matches!(
-            split.tactic,
-            PostExecutionTactic::If {
-                execution_route: None,
-                ..
-            } | PostExecutionTactic::Match { .. }
-        );
-        let resumed = sole.as_ref().is_some_and(|ev| {
-            if logical_split
-                && execution
-                    .presentation
-                    .partitioned_post_execution_tactics
-                    .is_empty()
-            {
-                return !pending.is_empty();
-            }
-            pending.first().is_some_and(|first| {
-                ev.branch_decisions
-                    .checked_joins
-                    .get(&first.source_index)
-                    .is_some()
-            })
-        });
+        let Some(sequence) = ReturnSequence::prepare(
+            &pending,
+            split,
+            execution
+                .presentation
+                .partitioned_post_execution_tactics
+                .is_empty(),
+            incoming,
+            |evidence, site| evidence.branch_decisions.checked_joins.get(&site).is_some(),
+        ) else {
+            return Ok(ArmResult::continuing((), driver_proof.clone()));
+        };
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
             .as_ref()
             .and_then(|root| driver_proof.facts().introduced_since(root));
-        let mut forked = false;
-        let mut continuing = None;
+        let mut successors = 0;
         let mut departures = Default::default();
         for (path_index, path) in checked.paths().iter().enumerate() {
             check_verification_deadline()?;
@@ -254,12 +221,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut authority = driver_proof.facts().clone();
             let advanced;
             let mut sequence_end = None;
-            let path = if resumed {
+            let path = if let Some(steps) = sequence.shared {
                 let mut entry = driver_proof.open_continuing_outcome(path_index)?;
                 if let Some(scope) = &path_evidence.branch_decisions.sequence_locals {
                     entry = entry.with_kernel_state(entry.state.with_locals((**scope).clone()));
                 }
-                let (end, delta) = advance_return_sequence(entry, &pending, &mut path_evidence)
+                let (end, delta) = advance_return_sequence(entry, steps, &mut path_evidence)
                     .map_err(OutcomeSplitFailure::Obligation)?;
                 // A resumed sequence has a single checked continuation. Split
                 // that exact proof prefix, including facts from earlier joins.
@@ -295,7 +262,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 _ => {
                     paths.push(path.clone());
                     outcome_evidence.push(path_evidence);
-                    continuing = Some(());
+                    successors += 1;
                     evidence_plan.push(OutcomeEvidenceFork::Keep);
                     continue;
                 }
@@ -348,10 +315,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut live = Vec::new();
             let mut original = None;
             let mut partitioner = OutcomePartitioner {
-                join_root: sole
-                    .as_ref()
-                    .filter(|_| logical_split)
-                    .map(|_| split.source_index),
+                join_root: sequence.join_root,
                 joining: false,
                 base: base_len,
                 leaves: Vec::new(),
@@ -533,9 +497,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             path_evidence.branch_decisions.return_sites = Default::default();
             let mut cursor = outcome_cursor(std::slice::from_ref(split), None);
-            if !resumed && !pending.is_empty() {
-                cursor.enter(&pending, None, None, None);
-            }
+            sequence.enter(&mut cursor);
             let fork = partition_outcome_cases(
                 &mut partitioner,
                 cursor,
@@ -555,12 +517,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             })?;
             let mut coverage = partitioner.coverage;
             let split_path = paths.len() - first_output > 1;
-            continuing = continuing.or(fork.continuation);
             departures |= fork.departures;
             // Never combine different C outcomes. Every alternative here
             // was checked against the very same incoming candidate.
             if (split_path || !coverage.nested.is_empty())
-                && logical_split
                 && let Some((common, mut joined)) = original
             {
                 let mut survivors = live.iter().copied().peekable();
@@ -569,8 +529,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .enumerate()
                     .map(|(i, ev)| {
                         let continues = survivors.next_if_eq(&i).is_some();
-                        for (site, _) in ev.branch_decisions.return_sites.iter() {
-                            if let Some(proved) = ev.case_obligations.get(site) {
+                        for edge in ev.branch_decisions.return_sites.iter() {
+                            if let ReturnEdge::Arm(site, _) = edge
+                                && let Some(proved) = ev.case_obligations.get(site)
+                            {
                                 coverage
                                     .disjunctions
                                     .entry(*site)
@@ -607,22 +569,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     Some(entry) => entry,
                     None => driver_proof.open_continuing_outcome(path_index)?,
                 };
-                let mut prefixes = BTreeMap::new();
-                let (end, selector) = crate::surface::proof::claim_proofs::check_joined_return(
+                let mut checks = crate::surface::proof::claim_proofs::ReturnChecks::default();
+                let checked = crate::surface::proof::claim_proofs::check_joined_return(
                     &entry.at_source_tactic(split.source_index),
                     split,
                     &routes,
                     &coverage,
-                    &mut prefixes,
+                    &mut checks,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
                 for i in first_output..write {
                     let evidence = &mut outcome_evidence[i];
+                    evidence.branch_decisions.rejoined = checks.rejoined.clone();
                     let Some(prefix) = evidence
                         .branch_decisions
                         .return_sites
                         .iter()
-                        .filter_map(|(site, _)| prefixes.get(site))
+                        .filter_map(|edge| checks.prefixes.get(edge))
                         .next_back()
                     else {
                         continue;
@@ -640,7 +603,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             .opened_scopes
                             .insert(*site, template.clone());
                     }
-                    if !prefix.steps.is_empty() || !prefix.opened.is_empty() {
+                    if !prefix.steps.is_empty()
+                        || !prefix.opened.is_empty()
+                        || !prefix.joins.is_empty()
+                    {
                         departures_to_advance.push((
                             i,
                             path_index,
@@ -656,16 +622,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                     }
                 }
-                if live.is_empty() {
-                    forked = true;
+                let Some(group) = checked.evidence else {
                     evidence_plan.push(fork.evidence);
                     continue;
-                }
+                };
+                departures |= checked.departures;
+                successors += usize::from(checked.continuation.is_some());
+                joined.branch_decisions.departed = checked.continuation.is_none();
                 joined
                     .branch_decisions
                     .checked_joins
-                    .insert(split.source_index, selector);
-                paths.push(publish_return_delta(&entry, &common, &mut joined, &end)?);
+                    .insert(split.source_index, group.join);
+                paths.push(publish_return_delta(
+                    &entry,
+                    &common,
+                    &mut joined,
+                    &group.end,
+                )?);
                 outcome_evidence.push(joined);
                 evidence_plan.push(if split_path {
                     OutcomeEvidenceFork::Rejoin {
@@ -676,9 +649,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     fork.evidence
                 });
             } else {
-                forked |= split_path;
+                successors += live.len();
                 evidence_plan.push(fork.evidence);
             }
+        }
+        if successors > 1
+            && let PostExecutionTactic::If {
+                ensuring: Some(_),
+                disjunction,
+                ..
+            } = &split.tactic
+        {
+            let name = if *disjunction { "cases" } else { "if" };
+            return Err(OutcomeSplitFailure::Obligation(
+                driver_proof.at_source_tactic(split.source_index)
+                    .step_error(format!("the arms of this proof `{name}` after execution do not rejoin at the requested `ensuring` interface"))
+                    .with_failed_tactic(name)
+                    .with_proof_refusal(ProofRefusal::Tactic)
+            ));
         }
         execution
             .core
@@ -716,17 +704,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         );
         let state = driver_proof.publish_checked_transition(transition)?;
         Ok(ArmResult {
-            continuation: continuing,
+            continuation: (successors == 1).then_some(()),
             departures,
-            evidence: (
-                Proof {
-                    site: driver_proof.site.clone(),
-                    context: driver_proof.context.clone(),
-                    state,
-                    node: driver_proof.node.clone(),
-                },
-                forked,
-            ),
+            evidence: Proof {
+                site: driver_proof.site.clone(),
+                context: driver_proof.context.clone(),
+                state,
+                node: driver_proof.node.clone(),
+            },
         })
     }
 }

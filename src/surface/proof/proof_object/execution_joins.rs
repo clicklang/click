@@ -76,44 +76,10 @@ fn merge_common_arm_facts(
     Ok((facts, added))
 }
 
-/// A frontier condition's checked split and its feasible transitions.
-pub(super) type ConditionSplit = (CheckedBranchSplit, Vec<CertifiedProofConditionTransition>);
-
-/// How a planner `if` at the frontier splits.
-enum FrontierCases {
-    /// Path cases a C `branch` cannot represent: a proof-level case split.
-    PathCases,
-    /// A C branch, with the condition's checked split when it was computed.
-    Branch(Option<ConditionSplit>),
-}
-
 impl<'a> Proof<'a> {
-    /// Opens the C `if` at an execution frontier into its kernel-feasible
-    /// checked arms.
-    ///
-    /// This is a structural operation rather than a surface `Step`: branch
-    /// entry owns condition certification, path-fact admission, and movement
-    /// to each selected arm. The enclosing `Branch` certificate is recorded
-    /// only when those descendants join.
-    /// Performs the audited C-branch entry work shared by the container
-    /// and the in-`Proof` sibling split: guards, source resolution, the
-    /// kernel condition transitions, and each feasible arm's checked facts,
-    /// state, path-fact delta, and condition theorem. There is exactly
-    /// one implementation of this branch-entry law.
-    /// Whether the execution frontier is a C `if` whose condition, spelled
-    /// at the statement entry, is `surface_condition`. A proof `if` whose
-    /// arms begin with statement steps has the same shape whether it enters
-    /// a C branch or splits the proof logically; only the frontier decides.
-    /// The C condition anchored at a different statement entry is a checked
-    /// branch spelling that names the wrong statement; that is an error, not
-    /// a logical split.
-    pub(in crate::surface::proof) fn frontier_is_execution_branch(
-        &self,
-        surface_condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        Ok(self.frontier_branch_entries(surface_condition)?.is_some())
-    }
-
+    /// Recognize the expanded condition only at the checked statement
+    /// entry. Its C bodies determine the required entry operation counts.
+    /// A condition anchored at a different statement is a source error.
     pub(in crate::surface::proof) fn frontier_branch_entries(
         &self,
         surface_condition: &SyntaxProposition,
@@ -214,12 +180,7 @@ impl<'a> Proof<'a> {
         Ok(None)
     }
 
-    /// `split` is the frontier condition's checked split when the caller
-    /// already computed it for this frontier; otherwise it is computed here.
-    pub(super) fn prepare_execution_branch(
-        &self,
-        split: Option<ConditionSplit>,
-    ) -> Result<PreparedExecutionBranch, ClickError> {
+    fn prepare_execution_branch(&self) -> Result<PreparedExecutionBranch, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("`branch` requires an execution-frontier proof"));
         };
@@ -284,20 +245,17 @@ impl<'a> Proof<'a> {
                 kind: ProgramPointKind::Entry,
             },
         )?;
-        let (checked_condition_split, transitions) = match split {
-            Some(split) => split,
-            None => certified_proof_condition_split(
-                &current_state,
-                self.facts(),
-                &branch_statement,
-                remaining.as_ref(),
-                &format!(
-                    "`{}` tactic {}: `branch`",
-                    context.claim_label, context.tactic_index
-                ),
-                Some(context.parsed_function),
-            )?,
-        };
+        let (checked_condition_split, transitions) = certified_proof_condition_split(
+            &current_state,
+            self.facts(),
+            &branch_statement,
+            remaining.as_ref(),
+            &format!(
+                "`{}` tactic {}: `branch`",
+                context.claim_label, context.tactic_index
+            ),
+            Some(context.parsed_function),
+        )?;
         // A `branch` has one arm per truth value. A condition that reaches one
         // value along several checked paths -- a short-circuit, or a load
         // that may read a cell an earlier store wrote -- has more cases than
@@ -1586,40 +1544,185 @@ impl<'a> Proof<'a> {
         live_then: bool,
         ensuring: Option<&[ProofAssertion]>,
     ) -> Result<Self, ClickError> {
-        let [left, right] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
         let live = self.focus_execution_if_arm(record, live_then)?;
         let finished = self.focus_execution_if_arm(record, !live_then)?;
-        let terminal = finished
+        let joined = live.rejoin_survivor(
+            &record.marker,
+            record.split,
+            record.arm_branches,
+            &record.parent_execution,
+            &finished,
+            None,
+            |[left, right]| {
+                record
+                    .case_condition
+                    .step(ensuring.map(<[_]>::to_vec), left, right)
+            },
+        )?;
+        if let Some(assertions) = ensuring {
+            let name = if record.is_cases() {
+                "cases ensuring"
+            } else {
+                "branch ensuring"
+            };
+            joined.check_named_sole_arm_interface(name, assertions)
+        } else {
+            Ok(joined)
+        }
+    }
+
+    /// Return a sole live execution edge to its enclosing sequence at the
+    /// split itself. The other edge has its own checked terminal trace.
+    pub(in crate::surface::proof) fn resume_execution_after_departure(
+        &self,
+        record: &ExecutionSplit<'a>,
+        live_first: bool,
+        ensuring: Option<&[ProofAssertion]>,
+    ) -> Result<Self, ClickError> {
+        let [Some(left), Some(right)] = record.arm_branches else {
+            return Err(self.step_error("a private departure requires two checked edges"));
+        };
+        let finished = self.focus_split_arm(record, !live_first)?;
+        let live = if record.call_outcomes.is_none() {
+            if !self.is_at_region_boundary() {
+                return Err(
+                    self.step_error("`branch` arm must reach its boundary before continuing")
+                );
+            }
+            self.continue_arm_into_parent_frontier(record)?
+        } else {
+            self.clone()
+        };
+        live.rejoin_survivor(
+            &record.marker,
+            record.split,
+            [left, right],
+            &record.parent_execution,
+            &finished,
+            record.call_outcomes.as_ref().map(|_| !live_first),
+            |[first, second]| match &record.call_outcomes {
+                Some(call) => ProofStep::CallOutcomes {
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    payload_bindings: call.payload_bindings.clone(),
+                    returned_proof: Box::new(first),
+                    threw_proof: Box::new(second),
+                },
+                None => ProofStep::Branch {
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    then_proof: Box::new(first),
+                    else_proof: Box::new(second),
+                },
+            },
+        )
+    }
+
+    /// Attach a private arm of a many-way dispatch to the checked live
+    /// frontier. Keep its source identity on the arm certificate, exactly
+    /// as for the two-child kernel split below.
+    pub(in crate::surface::proof) fn retain_dispatch_arm(
+        &self,
+        owner: &Self,
+        finished: &Self,
+        certificate: &mut ProofCertificate,
+    ) -> Result<Self, ClickError> {
+        let parent = owner
             .execution()
-            .ok_or_else(|| self.step_error("lost finishing execution"))?;
-        let mut execution = live
+            .ok_or_else(|| self.step_error("dispatch lost its parent"))?;
+        let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("lost continuing execution"))?;
+        certificate.departures =
+            Some(self.retain_departing_paths(&mut execution, parent, finished, None)?);
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("retain checked dispatch exit", error))?;
+        Ok(self.with_kernel_state(state))
+    }
+
+    pub(in crate::surface::proof) fn publish_arm_returns(self) -> Result<Self, ClickError> {
+        let Some(execution) = self
+            .execution()
+            .filter(|state| !state.presentation.departures.is_empty())
+        else {
+            return Ok(self);
+        };
+        let mut execution = execution.clone();
+        execution
+            .core
+            .publish_arm_returns()
+            .map_err(|error| self.step_error(error))?;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("complete private arms", error))?;
+        Ok(self.with_kernel_state(state))
+    }
+
+    fn inherit_arm_returns(
+        &self,
+        execution: &mut ExecutionProofState,
+        parent: &ExecutionProofState,
+        child: &ExecutionProofState,
+        call_edge: Option<bool>,
+    ) -> Result<(), ClickError> {
+        for id in execution
+            .core
+            .inherit_arm_returns(&parent.core, &child.core)
+            .map_err(|error| self.step_error(error))?
+        {
+            let mut evidence = child
+                .presentation
+                .departures
+                .get(&id)
+                .ok_or_else(|| self.step_error("finished arm lost its outcome"))?
+                .clone();
+            if let Some(returned) = call_edge {
+                Arc::make_mut(&mut evidence).call_routes.insert(0, returned);
+            }
+            execution.presentation.departures.insert(id, evidence);
+        }
+        Ok(())
+    }
+
+    fn retain_departing_paths(
+        &self,
+        execution: &mut ExecutionProofState,
+        parent: &ExecutionProofState,
+        finished: &Self,
+        call_edge: Option<bool>,
+    ) -> Result<Arc<Vec<usize>>, ClickError> {
+        let terminal = finished
+            .execution()
+            .ok_or_else(|| self.step_error("lost finishing execution"))?;
         let paths =
             terminal.core.frontier.execution().ok_or_else(|| {
                 self.step_error("an arm must reach its exit before leaving the join")
             })?;
+        self.inherit_arm_returns(execution, parent, terminal, call_edge)?;
         let mut departures = Vec::new();
         for index in 0..paths.path_count() {
-            if let Some(id) = terminal.departure_id(index)
-                && record
-                    .parent_execution
-                    .presentation
-                    .departures
-                    .contains_key(&id)
-            {
-                continue;
-            }
-            let id = if let Some(id) = terminal.departure_id(index) {
-                id
-            } else {
-                let id = new_terminal_execution_route()?;
+            let id = new_terminal_execution_route()?;
+            // Keep the trace even for a refutation. Its certificate
+            // already ends in close() and owns no contract suffix.
+            if !terminal.core.path_is_refuted(index) {
                 departures.push(id);
-                id
-            };
+            }
             let mut outcome = terminal.evidence_for_outcome(index);
+            if let Some(returned) = call_edge {
+                outcome.call_routes.insert(0, returned);
+            }
             let facts = terminal
                 .core
                 .pending_loop_return_pure_facts(index)
@@ -1634,13 +1737,14 @@ impl<'a> Proof<'a> {
             outcome.departure_tactics.get_or_insert_with(|| {
                 Arc::new(Departure {
                     id,
+                    cases: terminal.presentation.case_assumptions.clone(),
                     tactics: terminal.presentation.post_execution_tactics.clone(),
                 })
             });
             execution
                 .core
                 .retain_completed_path(
-                    &record.parent_execution.core,
+                    &parent.core,
                     &terminal.core,
                     index,
                     facts,
@@ -1654,46 +1758,53 @@ impl<'a> Proof<'a> {
                 .departures
                 .insert(id, Arc::new(outcome));
         }
-        let parent = record.marker.node.focused_branch;
-        let state = live
-            .state
-            .publish_reserved_checked_frontier_join(
-                record.split,
-                record.arm_branches,
-                parent,
-                live.facts().clone(),
+        Ok(Arc::new(departures))
+    }
+
+    /// Return the live proof to its parent identity now. Each newly finished
+    /// path is attached to its own source arm for final checking and expansion.
+    fn rejoin_survivor(
+        &self,
+        marker: &ProofCheckpoint<'a>,
+        split: SplitId,
+        children: [BranchId; 2],
+        parent: &ExecutionProofState,
+        finished: &Self,
+        call_edge: Option<bool>,
+        make_step: impl FnOnce([ProofCertificate; 2]) -> ProofStep,
+    ) -> Result<Self, ClickError> {
+        let [left, right] = self.partition_steps_since(marker, split, children)?;
+        let mut execution = self
+            .execution()
+            .cloned()
+            .ok_or_else(|| self.step_error("lost continuing execution"))?;
+        let departures =
+            self.retain_departing_paths(&mut execution, parent, finished, call_edge)?;
+        // The guard is now a checked fact of the sole continuing state.
+        // Only still-open enclosing hypotheses need to travel to a later
+        // statement or outcome. Keeping the closed arm's routing entry
+        // here makes every sibling list all previous case assumptions.
+        execution.presentation.case_assumptions = parent.presentation.case_assumptions.clone();
+        let mut certificates = [
+            ProofCertificate::from_steps(left)?,
+            ProofCertificate::from_steps(right)?,
+        ];
+        let departed = usize::from(finished.focused_branch_id() == children[1]);
+        certificates[departed].departures = Some(departures);
+        let joined = self.resume_parent_after_sibling_join_from_marker(
+            marker,
+            split,
+            children,
+            CheckedExecutionJoinParts {
                 execution,
-                Vec::new(),
-                Vec::new(),
-            )
-            .map_err(|_| self.step_error("cannot resume continuing arm"))?;
-        let mut left = ProofCertificate::from_steps(left)?;
-        let mut right = ProofCertificate::from_steps(right)?;
-        let departed = if live_then { &mut right } else { &mut left };
-        departed.departures = Some(Arc::new(departures));
-        let step = record
-            .case_condition
-            .step(ensuring.map(<[_]>::to_vec), left, right);
-        let node = ProofNode::step_child(
-            record
-                .marker
-                .node
-                .parent
-                .as_ref()
-                .expect("a split has a parent"),
-            parent,
-            Arc::new(step),
-        );
-        let joined = Self {
-            state,
-            node,
-            ..live
-        };
-        if let Some(assertions) = ensuring {
-            joined.check_sole_arm_interface(assertions)
-        } else {
-            Ok(joined)
-        }
+                facts: self.facts().clone(),
+                common_added_facts: Vec::new(),
+                step: make_step(certificates),
+                trace_arm_paths: None,
+            },
+        )?;
+        joined.note_trace_join_continuation_arm(Some(1 - departed));
+        Ok(joined)
     }
 
     /// The sibling has its own checked iteration leaf. Return the sole
@@ -1750,71 +1861,6 @@ impl<'a> Proof<'a> {
             node,
             ..self.clone()
         })
-    }
-
-    pub(in crate::surface::proof) fn retain_case_after_sibling_refutation(
-        &self,
-        record: &ExecutionProofCaseSplit<'a>,
-        refuted: &Self,
-    ) -> Result<Self, ClickError> {
-        let state = self
-            .state
-            .retain_frontier_after_case_refutation(&record.parent_execution.core, &refuted.state)
-            .map_err(|message| self.step_error(message))?;
-        Ok(self.with_kernel_state(state))
-    }
-
-    pub(in crate::surface::proof) fn join_after_case_refutation(
-        &self,
-        record: &ExecutionProofCaseSplit<'a>,
-        ensuring: Option<Vec<ProofAssertion>>,
-    ) -> Result<Self, ClickError> {
-        let [then_steps, else_steps] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("the surviving case lost its execution state"))?;
-        if !self.is_at_function_exit() {
-            execution.presentation.case_assumptions = record
-                .parent_execution
-                .presentation
-                .case_assumptions
-                .clone();
-        }
-        let parts = CheckedExecutionJoinParts {
-            execution,
-            facts: self.facts().clone(),
-            common_added_facts: Vec::new(),
-            step: record.case_condition.step(
-                ensuring.clone(),
-                ProofCertificate::from_steps(then_steps)?,
-                ProofCertificate::from_steps(else_steps)?,
-            ),
-            trace_arm_paths: None,
-        };
-        // Restore the split's lexical scope before continuing on the parent.
-        let mut locals = record.parent_locals.clone();
-        locals.next_choice_variable = locals
-            .next_choice_variable
-            .max(self.state.locals().next_choice_variable);
-        let joined = self
-            .with_kernel_state(self.state.with_locals(locals))
-            .resume_parent_after_sibling_join_from_marker(
-                &record.marker,
-                record.split,
-                record.arm_branches,
-                parts,
-            )?;
-        if let Some(assertions) = ensuring {
-            let name = if record.is_cases() {
-                "cases ensuring"
-            } else {
-                "branch ensuring"
-            };
-            return joined.check_named_sole_arm_interface(name, &assertions);
-        }
-        Ok(joined)
     }
 
     /// Rejoins the two arms of a logical execution split through an
@@ -2123,11 +2169,9 @@ impl<'a> Proof<'a> {
         let trace_arm_paths = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| completed_arms.map(|completed| completed.path_count()));
         let can_share_publication = !call_outcomes
-            && parent_execution.presentation.departures.is_empty()
             && arms.iter().zip(completed_arms).all(|(arm, completed)| {
                 arm.execution.core.frontier_loop_rules.is_empty()
                     && arm.execution.presentation.loop_return_proofs.is_empty()
-                    && arm.execution.presentation.departures.is_empty()
                     && completed.path_count() == arm.execution.core.execution_evidence().len()
                     && arm.introduced_facts.iter().all(|fact| {
                         completed.common_facts_contain(&ExecutionPureFact::new(fact.clone()))
@@ -2196,20 +2240,6 @@ impl<'a> Proof<'a> {
                 arm_case_facts.ensure_indexed();
                 for (arm_path_index, path) in completed.paths().iter().enumerate() {
                     let mut path_evidence = arm.execution.evidence_for_outcome(arm_path_index);
-                    // A departure inherited by both arms predates this
-                    // choice. Publish it once, without either arm's facts.
-                    if let Some(id) = arm.execution.departure_id(arm_path_index)
-                        && parent_execution.presentation.departures.contains_key(&id)
-                    {
-                        if arm_index == 0 {
-                            paths.push(path.clone());
-                            execution_evidence.push(
-                                arm.execution.core.execution_evidence()[arm_path_index].clone(),
-                            );
-                            outcome_evidence.push(path_evidence);
-                        }
-                        continue;
-                    }
                     // A guard that finished before this split never takes
                     // either of these arms. Both copied its retained path.
                     if let Some(returned) = &path_evidence.loop_return
@@ -2360,6 +2390,14 @@ impl<'a> Proof<'a> {
             execution: outcomes,
         };
         execution.core.finish_terminal_join(execution_evidence);
+        for (index, arm) in arms.iter().enumerate() {
+            self.inherit_arm_returns(
+                &mut execution,
+                parent_execution,
+                arm.execution,
+                call_outcomes.then_some(index == 0),
+            )?;
+        }
         // Each arm's completed paths, the returned loop paths it retained
         // among them, are in the joined set above.
         execution.core.clear_pending_loop_returns();
@@ -2616,26 +2654,13 @@ impl<'a> Proof<'a> {
     ) -> Result<(), ClickError> {
         let mut plans = BTreeMap::<usize, PlannedLoopReturns>::new();
         for arm in arms {
+            self.inherit_arm_returns(execution, parent, arm.execution, None)?;
             let paths = arm
                 .execution
                 .core
                 .pending_loop_paths_since(&parent.core)
                 .ok_or_else(|| self.step_error("joining arm lost its inherited loop exits"))?;
             for mut path in paths {
-                if let crate::kernel::proof::ExitOwner::Arm(id) = path.owner {
-                    let evidence = arm
-                        .execution
-                        .presentation
-                        .departures
-                        .get(&id)
-                        .ok_or_else(|| self.step_error("finished arm lost its outcome"))?;
-                    execution
-                        .presentation
-                        .departures
-                        .insert(id, evidence.clone());
-                    execution.core.append_checked_pending_loop_path(path);
-                    continue;
-                }
                 let crate::kernel::proof::ExitOwner::Loop {
                     loop_index: Some(index),
                     ref mut return_index,
@@ -3745,184 +3770,6 @@ impl<'a> Proof<'a> {
         proof.split_focused_execution_if(anchored)
     }
 
-    /// Validates and applies one already-expanded logical execution arm.
-    ///
-    /// Terminal and decided branches render one structural branch-entry
-    /// `step()` (two for an empty C arm). The split already performed
-    /// those transitions, so this checks the exact Surface operations against
-    /// the C branch and applies only the remaining body steps to the focused branch
-    /// sibling. No certificate is constructed or interpreted.
-    pub(in crate::surface::proof) fn checked_expanded_execution_arm_entry_steps(
-        &self,
-        record: &ExecutionSplit<'a>,
-        take_then: bool,
-        surface_condition: Option<&SyntaxProposition>,
-    ) -> Result<Vec<ProofStep>, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            unreachable!("execution branch retained a non-execution context")
-        };
-        let (_, current_state, statement, _) = next_top_level_statement_from_frontier_position(
-            record.parent_execution.view(),
-            &record.parent_execution.core.state,
-            context.function,
-            context.arguments,
-            context.claim_label.printed(),
-            context.tactic_index,
-            "expanded execution branch",
-        )?;
-        let ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } = statement
-        else {
-            return Err(self.step_error("expanded execution branch root is not a C `if`"));
-        };
-        if let Some(surface_condition) = surface_condition {
-            let entry = ProgramPointRef {
-                region: CodeRegionRef::Region(record.statement_index),
-                kind: ProgramPointKind::Entry,
-            };
-            let checked = surface_program_condition(
-                &condition,
-                &current_state,
-                Some(&record.parent_execution.presentation.recorded_states),
-            )?;
-            if !super::same_branch_condition(
-                surface_condition,
-                &surface_at_program_point(&checked, &entry)?,
-            ) && !(context.constants.source_layout.has_call_captures()
-                && super::same_branch_condition(
-                    surface_condition,
-                    &surface_at_program_point(
-                        &surface_program_condition(&condition, &current_state, None)?,
-                        &entry,
-                    )?,
-                ))
-            {
-                return Err(self.step_error(
-                    "expanded execution branch condition does not match the checked C branch",
-                ));
-            }
-        }
-        let source_arm = if take_then {
-            then_branch.as_ref()
-        } else {
-            else_branch.as_ref()
-        };
-        let entry_steps = branch_entry_steps(source_arm);
-        let mut expected = vec![ProofStep::Step];
-        expected.resize_with(entry_steps, || ProofStep::Step);
-        Ok(expected)
-    }
-
-    pub(in crate::surface::proof) fn focus_expanded_execution_arm_entry(
-        &self,
-        record: &ExecutionSplit<'a>,
-        take_then: bool,
-        surface_condition: &SyntaxProposition,
-        steps: &[ProofStep],
-    ) -> Result<Option<(Self, usize)>, ClickError> {
-        let expected = self.checked_expanded_execution_arm_entry_steps(
-            record,
-            take_then,
-            Some(surface_condition),
-        )?;
-        let entry_steps = expected.len();
-        if record.arm_id(take_then).is_none() {
-            // A common extracted surface tree may retain the checked entry
-            // prefix for an arm that earlier path facts make unreachable on
-            // this particular outcome. Validate that prefix exactly before
-            // declining to apply the remaining, structurally classified
-            // syntax: there is no successor Proof on which it could act.
-            if !steps.is_empty() && !arm_entry_steps_match(steps, &expected) {
-                return Err(self.step_error(format!(
-                    "expanded execution infeasible {} arm does not begin with its {entry_steps} checked branch-entry step(s)",
-                    if take_then { "then" } else { "else" },
-                )));
-            }
-            return Ok(None);
-        }
-        if !arm_entry_steps_match(steps, &expected) {
-            return Err(self.step_error(format!(
-                "expanded execution {} arm does not begin with its {entry_steps} checked branch-entry step(s)",
-                if take_then { "then" } else { "else" },
-            )));
-        }
-        Ok(Some((
-            self.focus_split_arm(record, take_then)?,
-            entry_steps,
-        )))
-    }
-
-    /// Whether the next C operation at the focused frontier has path cases a
-    /// C `branch` cannot represent: a plain statement (whose cases a planner
-    /// `if` can only select by their facts), or a C `if` whose condition
-    /// reaches one truth value along several checked paths. A C `if` that
-    /// a branch can represent carries its checked condition split, so the
-    /// branch does not evaluate the condition again.
-    fn execution_frontier_cases(&self) -> Result<FrontierCases, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        let Some(execution) = self.execution() else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        if execution.core.frontier.in_switch_case()
-            && context
-                .constants
-                .source_layout
-                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
-        {
-            return Ok(FrontierCases::PathCases);
-        }
-        if matches!(
-            execution.core.frontier.position,
-            FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary
-        ) {
-            return Ok(FrontierCases::Branch(None));
-        }
-        let Ok((_, current_state, statement, remaining)) =
-            next_top_level_statement_from_frontier_position(
-                execution.view(),
-                &execution.core.state,
-                context.function,
-                context.arguments,
-                context.claim_label.printed(),
-                context.tactic_index,
-                "planned case split",
-            )
-        else {
-            return Ok(FrontierCases::Branch(None));
-        };
-        let ProgramStatement::If { .. } = &statement else {
-            return Ok(FrontierCases::PathCases);
-        };
-        let (checked_split, transitions) = certified_proof_condition_split(
-            &current_state,
-            self.facts(),
-            &statement,
-            remaining.as_ref(),
-            &format!(
-                "`{}` tactic {}: planned case split",
-                context.claim_label, context.tactic_index
-            ),
-            Some(context.parsed_function),
-        )?;
-        let path_cases = [true, false].into_iter().any(|value| {
-            transitions
-                .iter()
-                .filter(|transition| transition.is_true == value)
-                .count()
-                > 1
-        });
-        Ok(if path_cases {
-            FrontierCases::PathCases
-        } else {
-            FrontierCases::Branch(Some((checked_split, transitions)))
-        })
-    }
-
     pub(in crate::surface::proof) fn execution_frontier_statement(
         &self,
     ) -> Result<Option<&ProgramStatement>, ClickError> {
@@ -4206,26 +4053,10 @@ impl<'a> Proof<'a> {
         Ok(finished)
     }
 
-    pub(in crate::surface::proof) fn check_execution_continuation(
-        &self,
-        source_index: usize,
-        step: ScheduledStep,
-    ) -> Result<(), ClickError> {
-        self.execution_continuation()
-            .check(self, source_index, step)
-    }
-
     pub(in crate::surface::proof) fn execution_continuation(&self) -> ExecutionContinuation {
         self.execution()
             .map(|state| state.presentation.continuation)
             .unwrap_or_default()
-    }
-
-    pub(in crate::surface::proof) fn check_execution_node(
-        &self,
-        node: &InternalProofNode,
-    ) -> Result<(), ClickError> {
-        self.execution_continuation().check_node(self, node)
     }
 
     pub(in crate::surface::proof) fn no_split_continuation(&self, tactic: &str) -> ClickError {
@@ -4258,15 +4089,8 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_execution_branch(
         &self,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
-        self.split_focused_execution_branch_with(None)
-    }
-
-    fn split_focused_execution_branch_with(
-        &self,
-        split: Option<ConditionSplit>,
-    ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new("", "", "C branch split");
-        let prepared = self.prepare_execution_branch(split)?;
+        let prepared = self.prepare_execution_branch()?;
         let Some(Obligation::Frontier(_)) = self.focused_obligation() else {
             return Err(self.step_error("`branch` requires an open execution frontier"));
         };
@@ -4504,15 +4328,6 @@ impl<'a> Proof<'a> {
         });
         Ok(Some((successor, record)))
     }
-}
-
-/// Whether an arm's leading steps are its checked branch-entry steps.
-fn arm_entry_steps_match(steps: &[ProofStep], expected: &[ProofStep]) -> bool {
-    steps.len() >= expected.len()
-        && steps
-            .iter()
-            .zip(expected)
-            .all(|(actual, expected)| actual == expected)
 }
 
 /// Continues a joined execution from the higher of its arms' fresh-variable
@@ -4881,9 +4696,6 @@ fn step_until_refusal(
 }
 
 mod search;
-
-#[path = "../driver/joins.rs"]
-mod driver;
 
 /// Carries the store-search misses each arm recorded after the split root,
 /// so a refusal after the join still names the store that dropped a cell it

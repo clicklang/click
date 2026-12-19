@@ -53,21 +53,6 @@ fn outcome_cursor(
     cursor
 }
 
-/// The lexical cursor belongs to the interpreter. Only a selected execution
-/// route or a private suffix can inherit an unjoined outer continuation.
-fn arm_cursor<'a>(
-    parent: Option<&OutcomeCursor<'a>>,
-    steps: &'a [DeferredPostExecutionTactic],
-    scope: Option<usize>,
-) -> OutcomeCursor<'a> {
-    if let Some(mut cursor) = parent.cloned() {
-        cursor.enter(steps, scope, Some(()), None);
-        cursor
-    } else {
-        outcome_cursor(steps, scope)
-    }
-}
-
 struct OutcomeCase<'a> {
     scope: Option<usize>,
     lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
@@ -80,7 +65,6 @@ struct OutcomeCase<'a> {
     disjunction: bool,
     execution_route: Option<usize>,
     arms: [&'a [DeferredPostExecutionTactic]; 2],
-    parent: Option<OutcomeCursor<'a>>,
 }
 
 /// A constructor `match` at a returned outcome: each live constructor case
@@ -91,7 +75,6 @@ struct OutcomeMatch<'a> {
     occurrence: usize,
     source: &'a ProofMatch,
     arms: &'a [DeferredArm],
-    parent: Option<OutcomeCursor<'a>>,
 }
 
 struct OutcomeLeaf {
@@ -238,7 +221,7 @@ fn partition_outcome_match(
             child
                 .branch_decisions
                 .return_sites
-                .push((node.occurrence, written));
+                .push(ReturnEdge::Arm(node.occurrence, written));
             child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
             let arm_query = added.iter().fold(query.clone(), |query, fact| {
                 query.with_kernel_checked_fact(fact.clone())
@@ -247,11 +230,7 @@ fn partition_outcome_match(
             facts.extend(added);
             let then = partition_outcome_block(
                 partitioner,
-                arm_cursor(
-                    node.parent.as_ref(),
-                    &node.arms[written],
-                    Some(node.occurrence),
-                ),
+                outcome_cursor(&node.arms[written], Some(node.occurrence)),
                 &arm_facts,
                 &arm_query,
                 facts,
@@ -296,7 +275,7 @@ fn descend_outcome_case(
     child
         .branch_decisions
         .return_sites
-        .push((node.occurrence, usize::from(!take_then)));
+        .push(ReturnEdge::Arm(node.occurrence, usize::from(!take_then)));
     if node.bound_guard {
         child
             .branch_decisions
@@ -319,11 +298,7 @@ fn descend_outcome_case(
     }
     let result = partition_outcome_block(
         partitioner,
-        arm_cursor(
-            node.parent.as_ref(),
-            node.arms[usize::from(!take_then)],
-            node.scope,
-        ),
+        outcome_cursor(node.arms[usize::from(!take_then)], node.scope),
         authority,
         query,
         facts,
@@ -430,11 +405,7 @@ impl OutcomeBlock<'_, '_> {
                 } else {
                     false
                 };
-                PartitionStep::Fork {
-                    shared: partitioner.joining
-                        && step.source_index < SYNTHETIC_CASES_SOURCE_INDEX_BASE,
-                    needs_prefix,
-                }
+                PartitionStep::Fork { needs_prefix }
             }
             _ => PartitionStep::Skip,
         })
@@ -455,6 +426,12 @@ impl OutcomeBlock<'_, '_> {
             self.evidence.branch_decisions.partition_binding = enclosing;
             self.facts.truncate(self.partitioner.base);
             self.facts.extend(leaf.facts);
+        }
+        if matches!(fork, OutcomeEvidenceFork::Rejoin { .. }) {
+            self.evidence
+                .branch_decisions
+                .return_sites
+                .push(ReturnEdge::Join(split.site));
         }
         if !matches!(fork, OutcomeEvidenceFork::Keep) {
             self.sequence.push(fork);
@@ -528,7 +505,6 @@ impl OutcomeBlock<'_, '_> {
         step: &'s DeferredPostExecutionTactic,
         scope: Option<usize>,
         prefix: impl Iterator<Item = (Option<usize>, &'s DeferredPostExecutionTactic)>,
-        parent: Option<OutcomeCursor<'s>>,
     ) -> Result<ArmResult<(), OutcomeSplit>, ClickError> {
         self.prove_prefix(prefix)?;
         let Self {
@@ -568,7 +544,6 @@ impl OutcomeBlock<'_, '_> {
                     disjunction: *disjunction,
                     execution_route: *execution_route,
                     arms: [then_tactics, else_tactics],
-                    parent,
                 },
                 authority,
                 query,
@@ -583,7 +558,6 @@ impl OutcomeBlock<'_, '_> {
                     occurrence,
                     source,
                     arms,
-                    parent,
                 },
                 authority,
                 query,
@@ -622,7 +596,7 @@ fn partition_outcome_block(
         DeferredPostExecutionTactic::scope_body,
         OutcomeBlock::classify,
         OutcomeBlock::join,
-        |block, step, scope, prefix, parent| block.fork(step, scope, prefix, parent),
+        |block, step, scope, prefix| block.fork(step, scope, prefix),
     )?;
     Ok(complete_partition(block, checked))
 }
@@ -733,14 +707,10 @@ fn partition_outcome_if(
         outcome_evidence
             .branch_decisions
             .return_sites
-            .push((node.occurrence, usize::from(!value)));
+            .push(ReturnEdge::Arm(node.occurrence, usize::from(!value)));
         return partition_outcome_block(
             partitioner,
-            arm_cursor(
-                node.parent.as_ref(),
-                node.arms[usize::from(!value)],
-                node.scope,
-            ),
+            outcome_cursor(node.arms[usize::from(!value)], node.scope),
             authority,
             query,
             facts,
@@ -3014,50 +2984,20 @@ impl<'a> Proof<'a> {
             .cloned()
     }
 
+    pub(in crate::surface::proof) fn other_return_arm_rejoined(&self, site: usize) -> bool {
+        self.focused_outcome_data()
+            .is_some_and(|data| data.branch_decisions.rejoined.contains(&site))
+    }
+
     pub(in crate::surface::proof) fn checked_return_join(
         &self,
         site: usize,
-    ) -> Option<SurfacePathSelector> {
+    ) -> Option<Arc<CheckedReturnJoin>> {
         self.focused_outcome_data()?
             .branch_decisions
             .checked_joins
             .get(&site)
             .cloned()
-    }
-
-    pub(in crate::surface::proof) fn resumes_return_join(&self) -> bool {
-        let Some(execution) = self.execution() else {
-            return false;
-        };
-        let Some(index) = execution
-            .core
-            .frontier
-            .execution()
-            .and_then(|paths| paths.paths().len().checked_sub(1))
-        else {
-            return false;
-        };
-        if index == 0
-            && execution
-                .presentation
-                .partitioned_post_execution_tactics
-                .is_empty()
-        {
-            return true;
-        }
-        let ev = execution.evidence_for_outcome(index);
-        let presentation = &execution.presentation;
-        presentation
-            .post_execution_tactics
-            .suffix_since(&presentation.partitioned_post_execution_tactics)
-            .is_some_and(|pending| {
-                pending.first().is_some_and(|first| {
-                    ev.branch_decisions
-                        .checked_joins
-                        .get(&first.source_index)
-                        .is_some()
-                })
-            })
     }
 
     pub(in crate::surface::proof) fn has_checked_sequence_step(&self, site: usize) -> bool {

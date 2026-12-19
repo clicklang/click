@@ -200,21 +200,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
             .map(|body| self.proof.replacing_body(body)))
     }
 
-    /// Interpret an expanded branch, then retain its direct checked successor.
-    pub(in crate::surface::proof) fn apply_expanded_execution_if(
-        &self,
-        condition: &SyntaxProposition,
-        then_steps: &[ProofStep],
-        else_steps: &[ProofStep],
-    ) -> Result<ProofScope<'a>, ClickError> {
-        let body = self
-            .proof
-            .body
-            .driver()
-            .apply_expanded_execution_if(condition, then_steps, else_steps)?;
-        self.proof.with_completed_execution_if(body)
-    }
-
     /// Retain proofs of a resource close's body facts inside the scope.
     pub(in crate::surface::proof) fn complete_scope(&self) -> Result<Proof<'a>, ClickError> {
         let scope = self.proof;

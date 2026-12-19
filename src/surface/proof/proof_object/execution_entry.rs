@@ -169,7 +169,7 @@ impl<'a> Proof<'a> {
         let view = proof.execution_view()?;
         let state = proof
             .state
-            .finish_refuted_frontier(None, view.context.function, view.context.arguments)
+            .finish_refuted_frontier(view.context.function, view.context.arguments)
             .map_err(|message| proof.step_error(message))?;
         let node = ProofNode::step_child(
             &proof.node,
@@ -181,16 +181,6 @@ impl<'a> Proof<'a> {
             node,
             ..proof
         }))
-    }
-
-    pub(in crate::surface::proof) fn ends_with_frontier_close(&self) -> bool {
-        self.node.focused_branch == self.focused_branch_id()
-            && self
-                .node
-                .step
-                .as_deref()
-                .is_some_and(ProofStep::ends_refuted_path)
-            && self.is_at_function_exit()
     }
 
     /// Borrows a checked execution frontier without exporting mutable proof
@@ -264,14 +254,6 @@ impl<'a> Proof<'a> {
                 self.step_error("post-execution tactics can be scheduled only at function exit")
             );
         }
-        self.check_execution_continuation(
-            source_index,
-            match &tactic {
-                PostExecutionTactic::ImplicitSolve => ScheduledStep::ImplicitClose,
-                PostExecutionTactic::CloseOpen { .. } => ScheduledStep::Restore,
-                _ => ScheduledStep::Written,
-            },
-        )?;
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
         // Capture the persistent map here, before that lexical scope is left.
@@ -375,7 +357,6 @@ impl<'a> Proof<'a> {
                 if begin_tactic_expansion_capture(
                     expansion_capture,
                     nested_source_index,
-                    &execution.presentation.expansion,
                     context.constants.proof_site.as_ref(),
                 ) {
                     Some(DeferredTacticCapture {
@@ -391,7 +372,6 @@ impl<'a> Proof<'a> {
             } else if begin_tactic_expansion_capture(
                 expansion_capture,
                 source_index,
-                &execution.presentation.expansion,
                 context.constants.proof_site.as_ref(),
             ) {
                 Some(DeferredTacticCapture {

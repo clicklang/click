@@ -32,6 +32,7 @@ pub(in crate::surface::proof) enum IterationSplit {
     Switch(Vec<Option<i64>>, Option<Vec<ProofAssertion>>),
     Outcomes(Option<Vec<ProofAssertion>>, [Option<String>; 2]),
     Otherwise,
+    Scope(OpenTarget),
 }
 
 #[derive(Clone, Copy)]
@@ -150,7 +151,7 @@ impl IterationProof {
         let width = match &kind {
             IterationSplit::Match(source) => source.arms.len(),
             IterationSplit::Switch(labels, _) => labels.len(),
-            IterationSplit::Otherwise => 1,
+            IterationSplit::Otherwise | IterationSplit::Scope(_) => 1,
             _ => 2,
         };
         let first = self.blocks.len();
@@ -174,17 +175,6 @@ impl IterationProof {
         self.current = arms.first + index;
         self.blocks[self.current].start = proof.path_step_count()?;
         Ok(())
-    }
-
-    pub(in crate::surface::proof) fn excluded(
-        &mut self,
-        arms: IterationArms,
-        index: usize,
-        proof: &ProofCertificate,
-    ) {
-        self.blocks[arms.first + index]
-            .items
-            .push(Item::Steps(proof.steps().to_vec()));
     }
 
     pub(in crate::surface::proof) fn resume(
@@ -228,7 +218,6 @@ impl IterationProof {
                                 labels: DispatchLabels::Switch(labels),
                                 ensuring,
                                 finished: Vec::new(),
-                                continuation: None,
                             },
                             IterationSplit::Branch(ensuring) => ProofStep::Branch {
                                 ensuring,
@@ -269,6 +258,11 @@ impl IterationProof {
                                     continuation: None,
                                 }
                             }
+                            IterationSplit::Scope(resource) => ProofStep::Open {
+                                resource,
+                                proof: Box::new(child(0)),
+                                deferred_tail: None,
+                            },
                             IterationSplit::Otherwise => {
                                 let Some(ProofStep::Loop(clause)) = steps.last_mut() else {
                                     return Err(ClickError::new("finishing guard lost its loop"));
