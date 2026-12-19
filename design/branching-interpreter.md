@@ -110,9 +110,11 @@ which paths should have run.
   visited node, arm and pushed or popped frame, plus actual restorations
   and evidence produced. Keep persistent fact contexts. Do not scan the
   pre-fork history, copy the suffix per arm or charge sibling chains as
-  nested source depth. Compare 8 and 64 sequential splits and arm widths
-  with the same suffix, then vary only the pre-fork history.
+  nested source depth. Compare 2 and 8 sequential splits and arm widths
+  with the same suffix, then vary only the pre-fork history. The nightly
+  test repeats this at 8 and 64.
 - Check generated nesting separately from scheduling.
   `sequential_surviving_cases_expand_at_their_written_depth` verifies that
   a series of single-survivor splits keeps the following statements as
-  siblings in expanded source and replays without search.
+  siblings in expanded source and replays without search. Nightly coverage
+  extends this series to fourteen splits.

@@ -515,15 +515,24 @@ supplies the coverage proof for each fork, including any deferred facts
 needed in their original scopes. Trailing steps stay with the current goal.
 
 During final contract checking the sequence stack identifies the written
-continuation of each nested `if`, `cases`, or `match`. A lexical `with`
-inherits the surrounding suffix. Its restoration alone does not count as
-a written continuation. A nested arm starts its own sequence.
+continuation of each `if`, `cases`, or `match`, including at the root.
+A lexical `with` inherits the surrounding suffix. Its restoration and
+the implicit closer do not count as written continuations. A nested
+arm starts its own sequence.
 
-For each reached split with a continuation, at least one arm must reach
-it. A finishing or refuted arm cannot do so. A checked join can supply
-that evidence even when a private path visits the split first. Record
-reachability by source occurrence so an outer sibling cannot make an
-inner continuation reachable.
+A written continuation needs a surviving arm. The interpreter records
+a mixed split's surviving edge by source occurrence when that split
+completes. A private sibling checks that entry directly. For example, a
+later `match` can prove every case impossible after an earlier `if` has
+rejoined. That proof reached the continuation of the `if` and cannot
+reach a continuation of the `match`.
+
+Coverage alone cannot classify every departure. An arm might unfold a
+resource and only then prove `false`. If every participating arm proves
+`false`, the group's retained outcome records the checked refutation
+and has no successor. An arm that transferred to its own contract with
+`finish()` remains a separate proof. It still owes that contract.
+See the `refuted_return_arms` [replay tests](../../src/surface/tests/expansion_tests.rs).
 
 For each binary split the kernel partition already contains the facts
 for both arms. The outcome checker retains that partition by source
@@ -557,13 +566,16 @@ at their source occurrences. Entry and restoration share an occurrence
 but have separate records. Trailing operations stay with the arm checker.
 
 A departing path inherits the checked prefix and the restoration for each
-open resource, then unwinds those scopes from innermost to outermost. During final contract checking,
-each registered exit carries its checked restoration and the position of
-the opening in the expanded proof. The sequence stack records the number
-of active scopes at `finish()`. Scopes opened in the private suffix close
-normally. When the stack reaches a scope active at the transfer, it
-reports an unwinding exit so expansion can show the restoration before
-the private contract proof. Only continuing arms contribute facts to the join.
+open resource, then unwinds those scopes from innermost to outermost.
+During final contract checking each registered exit carries its checked
+restoration and the position of the opening in the expanded proof.
+The sequence stack records the number of active scopes at `finish()`.
+Scopes opened in the private suffix close normally. When the stack
+reaches a scope active at the transfer, it
+reports a private exit so expansion can show the restoration before the
+contract proof. A refuted arm also unwinds its scopes. Its certificate ends
+at the refutation, with no contract closer after the scope. Only continuing
+arms contribute facts to a live join.
 
 A `have` between two splits can depend on facts established at the first
 join. Leave it for the ordered checker unless the partitioner needs it

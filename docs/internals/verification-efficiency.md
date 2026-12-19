@@ -1247,13 +1247,17 @@ difference from that context
 (`sequential_branch_work_ignores_previous_interfaces`).
 
 For [proof control flow](proof-objects.md#branching-and-shared-continuations),
-`live_scheduling_is_linear_in_siblings_and_arm_width` compares 8 and 64
-sequential splits and constructor arms, each with 0 and 64 unrelated
-premises. It counts individual source visits and bounds the work of the
-shared assertion and statement separately from coverage. A returning
+`live_scheduling_is_linear_in_siblings_and_arm_width` compares 2 and 8
+sequential splits and constructor arms, each with 0 and 8 unrelated
+premises. The nightly `live_scheduling_with_long_histories_and_wide_arms`
+runs the same comparisons at 8 and 64 with 0 and 64 unrelated premises.
+They count individual source visits and bound the work of the shared
+assertion and statement separately from coverage. A returning
 constructor shares the match plan's index of unique binder names. A
 newly completed case extends the evidence already retained at the fork.
-The measurements cover scheduling and evidence construction. They do
+After return, private arms share the persistent set of source occurrences
+where another arm rejoined. A pending continuation needs one membership
+check in that set. The measurements cover scheduling and evidence construction. They do
 not establish a bound on every memory abstraction at a join.
 
 Writing loop heads reuse the cache's

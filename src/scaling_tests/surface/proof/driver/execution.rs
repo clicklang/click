@@ -962,6 +962,17 @@ fn a_private_throw_inside_a_c_arm_does_not_replay_the_outer_suffix() {
 /// separately to catch accidental walks of the facts present at entry.
 #[test]
 fn live_scheduling_is_linear_in_siblings_and_arm_width() {
+    compare_live_scheduling(2, 8);
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 2.9s for 64 splits and 64 unrelated premises"]
+fn live_scheduling_with_long_histories_and_wide_arms() {
+    compare_live_scheduling(8, 64);
+}
+
+fn compare_live_scheduling(few: usize, many: usize) {
     #[derive(Debug)]
     struct Work {
         total: usize,
@@ -1053,10 +1064,10 @@ fn live_scheduling_is_linear_in_siblings_and_arm_width() {
                 measure(0, size, history)
             }
         };
-        let small = run(8, 0);
-        let large = run(64, 0);
-        let small_history = run(8, 64);
-        let large_history = run(64, 64);
+        let small = run(few, 0);
+        let large = run(many, 0);
+        let small_history = run(few, many);
+        let large_history = run(many, many);
         // Charging every previous case again at each return used to
         // increase the maximum statement charge from 30 to 86.
         for sample in [&large, &small_history, &large_history] {
@@ -1075,7 +1086,10 @@ fn live_scheduling_is_linear_in_siblings_and_arm_width() {
             large_history.split <= large.split + 32,
             "{large:?} -> {large_history:?}"
         );
-        assert!(large.total <= 9 * small.total, "{small:?} -> {large:?}");
+        assert!(
+            large.total <= (many / few + 1) * small.total,
+            "{small:?} -> {large:?}"
+        );
         assert!(
             large_history.total.saturating_sub(large.total)
                 <= 2 * small_history.total.saturating_sub(small.total),
@@ -1089,7 +1103,7 @@ fn live_scheduling_is_linear_in_siblings_and_arm_width() {
 #[test]
 fn a_split_after_finish_checks_its_private_continuation_once() {
     use crate::surface::{
-        ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
+        expand_verified_function_claim_source_by_label, verify_c_sources, without_implicit_solve,
     };
     let sources = [("id.c", "int id(int x, int y) { return x; }")];
     for (nested, expected) in [
@@ -1125,13 +1139,15 @@ fn a_split_after_finish_checks_its_private_continuation_once() {
         );
         let (result, events) =
             crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
-        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let verified = result.unwrap_or_else(|error| panic!("{}", error.report()));
         let visits = events.iter().filter(|event| {
             matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
         }).count();
         assert_eq!(visits, expected, "{source}");
-        let expanded = expand_c_claim_source(&source, &sources, "id", ContractProofClaim::Grouped)
-            .unwrap_or_else(|error| panic!("{error:?}"));
+        let label = crate::surface::claim_labels::claim(&source, &sources, "ensures result == x;");
+        let expanded = expand_verified_function_claim_source_by_label(&source, &verified, &label)
+            .unwrap_or_else(|error| panic!("{error:?}"))
+            .expect("the private proof was retained");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
     }
