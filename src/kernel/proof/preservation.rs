@@ -1304,8 +1304,7 @@ mod tests {
         address: &Address,
         ty: ProgramType,
     ) -> ProgramValue {
-        let value = observe(point.seen_memory().memory(), address, ty);
-        value
+        observe(point.seen_memory().memory(), address, ty)
     }
 
     pub(super) fn fixture(history: u64, cached: bool) -> (Preservation, Proposition) {
