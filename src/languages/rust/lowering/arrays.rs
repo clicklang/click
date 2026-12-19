@@ -17,14 +17,17 @@ pub(super) fn pointer_type(element: ProgramType) -> Result<ProgramType, String> 
         .ok_or_else(|| "unsupported fixed array element".into())
 }
 
-pub(super) fn binding_type(element: &Type, length: u32) -> Option<ProgramType> {
+pub(super) fn initialize_binding(id: &LocalBindingId, element: &Type, length: u64) -> Option<()> {
+    let length = u32::try_from(length).ok()?;
     let cell = match element {
         Type::I32 => ArrayCell::Int32,
         Type::U8 => ArrayCell::UInt8,
         Type::U32 => ArrayCell::UInt32,
         _ => return None,
     };
-    Some(ProgramType::Array(cell, length))
+    id.initialize_program_type(ProgramType::Array(cell, length));
+    id.initialize_array_shape(&[length]);
+    Some(())
 }
 
 pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, String> {
@@ -35,6 +38,13 @@ pub(super) fn array_length(element: ProgramType, length: u64) -> Result<u32, Str
         return Err("fixed array storage exceeds the signed-word memory model".into());
     }
     u32::try_from(length).map_err(|_| "array length exceeds modeled storage".into())
+}
+
+/// MIR local arrays use a compact layout without per-element fields.
+pub(super) fn compact_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
+    let count = array_length(element, length)?;
+    let width = element.byte_width();
+    Ok(AggregateLayout::new(count * width, width, vec![]))
 }
 
 fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, String> {
