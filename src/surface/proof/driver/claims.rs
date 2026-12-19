@@ -683,7 +683,7 @@ fn interpret_return_arm<'a>(
                         step_offset: path.evidence.body.len(),
                         nested_choices: path.evidence.choices.len() - slot - 1,
                         keep_scope: false,
-                        finishes: false,
+                        exit: ScopeCompletion::Rejoin,
                     });
                 }
                 return Ok(ArmResult::continuing(
@@ -940,7 +940,7 @@ fn interpret_return_split<'a>(
                         step_offset: path.evidence.body.len(),
                         nested_choices: path.evidence.choices.len() - slot - 1,
                         keep_scope: binds_locals || shared,
-                        finishes: false,
+                        exit: ScopeCompletion::Rejoin,
                     });
                 }
             }
@@ -1165,7 +1165,11 @@ impl<'a, 'p>
             PostExecutionTactic::CloseOpen { .. } | PostExecutionTactic::ImplicitSolve
         )
     }
-    fn end(&mut self, boundary: ReturnBoundary<'a>, finishes: bool) -> Result<(), ClickError> {
+    fn end(
+        &mut self,
+        boundary: ReturnBoundary<'a>,
+        exit: ScopeCompletion,
+    ) -> Result<(), ClickError> {
         let Self {
             proof,
             locals,
@@ -1188,7 +1192,9 @@ impl<'a, 'p>
                 if let Some(integers) = outer_integers {
                     *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
                 }
-                if !finishes && let Some(assertions) = assertions {
+                if exit == ScopeCompletion::Rejoin
+                    && let Some(assertions) = assertions
+                {
                     let root = required_outcome(proof)?
                         .clone()
                         .at_source_tactic(source_index);
@@ -1202,7 +1208,7 @@ impl<'a, 'p>
             step_offset: surface_tactics.len(),
             nested_choices: choices.len() - choice - 1,
             keep_scope,
-            finishes,
+            exit,
         });
 
         Ok(())
@@ -1656,7 +1662,7 @@ fn outcome_paths_require_scopes(choices: &[Vec<SurfacePathChoice>]) -> bool {
             SurfacePathSelector::Open(..) | SurfacePathSelector::Joined(..)
         ) || choice
             .scope_end
-            .is_some_and(|end| end.keep_scope || end.finishes)
+            .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
     })
 }
 
@@ -6225,7 +6231,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     let scope_end = SurfaceScopeEnd {
                                         step_offset: path_surface_post_tactics.len(),
                                         nested_choices: surface_post_choices.len() - choice - 1,
-                                        finishes,
+                                        exit: if finishes {
+                                            ScopeCompletion::Private
+                                        } else {
+                                            ScopeCompletion::Rejoin
+                                        },
                                         keep_scope: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);

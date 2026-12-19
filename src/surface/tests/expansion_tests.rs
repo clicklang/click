@@ -550,6 +550,27 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn every_refuted_constructor_leaves_no_shared_continuation() {
+    let (source, sources) = mdtest_sources("mdtests/proof_match_every_constructor_excluded.md");
+    let sources = crate::source::source_refs(&sources);
+    let after = source.replacen("    }\n}", "    }\n    have result == 42;\n}", 1);
+    assert_ne!(after, source);
+    let returned = after
+        .replace("    match c.side", "    step();\n    match c.side")
+        .replace("fact false;", "fact result == 42;");
+    // Even a trivially true suffix is unreachable after either split.
+    let at_exit = [("read.c", "int read(int* p) { return 42; }")];
+    for (script, program) in [(&after, &sources[..]), (&returned, &at_exit[..])] {
+        let error = verify_c_sources(script, program).expect_err("all constructors left the join");
+        let report = error.report();
+        assert!(
+            report.contains("no `match` arm reaches the continuation"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn expanded_branch_checks_the_nested_interface_before_its_continuation() {
     let program = [(
         "nested.c",
@@ -30164,7 +30185,9 @@ fn refuted_match_arm_retains_its_bridge_proof_from_propagated_false() {
         .split_once("Tag::A => {")
         .unwrap_or_else(|| panic!("{expanded}"))
         .1;
+    let arm = arm.split_once("Tag::B =>").unwrap().0;
     assert!(arm.contains("have "), "{expanded}");
+    assert!(!arm.contains("have result == x"), "{expanded}");
     let bridge = arm
         .split_once("by {")
         .unwrap_or_else(|| panic!("{expanded}"))

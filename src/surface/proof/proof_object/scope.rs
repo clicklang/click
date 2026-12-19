@@ -483,7 +483,7 @@ impl<'a> ProofScope<'a> {
                 }
             ),
             ExecutionExit::Outcomes => matches!(step, ProofStep::CallOutcomes { .. }),
-            ExecutionExit::With | ExecutionExit::LoopGuard => false,
+            ExecutionExit::With | ExecutionExit::Refutation | ExecutionExit::LoopGuard => false,
         };
         let follows_marker = |parent: &Arc<ProofNode>| {
             Arc::ptr_eq(parent, &marker.node)

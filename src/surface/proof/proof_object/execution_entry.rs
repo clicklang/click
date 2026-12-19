@@ -183,16 +183,6 @@ impl<'a> Proof<'a> {
         }))
     }
 
-    pub(in crate::surface::proof) fn ends_with_frontier_close(&self) -> bool {
-        self.node.focused_branch == self.focused_branch_id()
-            && self
-                .node
-                .step
-                .as_deref()
-                .is_some_and(ProofStep::ends_refuted_path)
-            && self.is_at_function_exit()
-    }
-
     /// Borrows a checked execution frontier without exporting mutable proof
     /// state. Planning uses this at statement and region boundaries.
     pub(in crate::surface::proof) fn execution_view(

@@ -522,8 +522,16 @@ pub(super) struct SurfaceScopeEnd {
     pub(super) step_offset: usize,
     pub(super) nested_choices: usize,
     pub(super) keep_scope: bool,
-    /// This path left the join to prove the enclosing goal.
-    pub(super) finishes: bool,
+    pub(super) exit: ScopeCompletion,
+}
+
+/// A refutation ends at the checked arm boundary. Only a private proof
+/// owns the contract evidence after that boundary.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ScopeCompletion {
+    Rejoin,
+    Private,
+    Refuted,
 }
 
 type JoinedArmBody = (Vec<ProofStep>, Vec<SurfacePathChoice>);
@@ -1726,7 +1734,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         && !paths[0].choices().iter().any(|choice| {
             choice
                 .scope_end
-                .is_some_and(|end| end.keep_scope || end.finishes)
+                .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
                 || matches!(
                     &choice.selector,
                     SurfacePathSelector::Joined(..)
@@ -1891,7 +1899,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
         if chosen.len() == 1
             && chosen[0].choices[chosen[0].choice - 1]
                 .scope_end
-                .is_some_and(|end| end.finishes && !end.keep_scope)
+                .is_some_and(|end| end.exit == ScopeCompletion::Private && !end.keep_scope)
         {
             let mut arm = synthesize_surface_cursors(chosen.clone())?;
             if let Some(marker) = arm
@@ -1912,7 +1920,7 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     let needs_scope = then_paths.iter().chain(&else_paths).any(|path| {
         path.choices[path.choice - 1]
             .scope_end
-            .is_some_and(|end| end.keep_scope || end.finishes)
+            .is_some_and(|end| end.keep_scope || end.exit != ScopeCompletion::Rejoin)
     });
     if matches!(
         first_choice.selector,
@@ -2025,7 +2033,7 @@ fn synthesize_scoped_body(
         let end = path.choices[path.choice - 1]
             .scope_end
             .ok_or_else(|| "a retained proof scope has no checked end".to_string())?;
-        if end.finishes {
+        if end.exit == ScopeCompletion::Private {
             // Its contract closer belongs to the private arm.
             bodies.push(SurfacePathCursor {
                 inside_finishing_arm: path.inside_finishing_arm
@@ -2043,11 +2051,13 @@ fn synthesize_scoped_body(
             choices: &path.choices[..choice_end],
             ..path
         });
-        continuations.push(SurfacePathCursor {
-            step: end.step_offset,
-            choice: choice_end,
-            ..path
-        });
+        if end.exit == ScopeCompletion::Rejoin {
+            continuations.push(SurfacePathCursor {
+                step: end.step_offset,
+                choice: choice_end,
+                ..path
+            });
+        }
     }
     let body =
         ProofCertificate::from_steps_checking_arithmetic_later(synthesize_surface_cursors(bodies)?)

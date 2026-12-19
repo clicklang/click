@@ -998,7 +998,7 @@ fn prepare_execution_cases<'a, 'n>(
     Ok(Ok(CheckedSplit::Arms {
         state,
         body: then_branch,
-        sibling: Some(else_branch),
+        sibling: else_branch,
         consumed_entry: consumed_leading_steps,
         join: CaseJoin {
             record,
@@ -1011,7 +1011,7 @@ fn prepare_execution_cases<'a, 'n>(
 /// Both arms are checked on independent cursors, even when one ends
 /// with a refutation before executing any C.
 fn complete_case_join<'a>(
-    first: Option<LiveBody<'a>>,
+    first: LiveBody<'a>,
     mut advanced: Proof<'a>,
     join: &CaseJoin<'a>,
     scope_exit: Option<ScopeExit<'_, 'a>>,
@@ -1022,7 +1022,6 @@ fn complete_case_join<'a>(
         ensuring,
     } = join;
     let exit = ExecutionExit::logical(record.is_cases());
-    let first = first.expect("a case split checks both arms");
     let first = first.proof();
     let ensuring = ensuring.as_deref();
     let survivor = match checked_pair_route(first, &advanced) {
@@ -2875,7 +2874,9 @@ fn advance_prepared_execution_match<'a, 'n>(
         let proof = proof.finish_refuted_execution_match(&plan)?;
         let proof =
             proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
-        return Ok(Ok(CheckedSplit::Refuted(proof)));
+        return Ok(Ok(CheckedSplit::Joined(
+            proof.finish_execution_split(ExecutionExit::Match)?,
+        )));
     }
     if !starts_at_exit {
         let checked = driven!(interpret_execution_partition(
@@ -3177,9 +3178,10 @@ struct CaseJoin<'a> {
 }
 
 type LiveSplit<'n, 'a> = CheckedSplit<'n, Proof<'a>, CaseJoin<'a>>;
-enum PendingRegion<'a> {
-    Case(LiveBody<'a>, Proof<'a>, CaseJoin<'a>),
-    Scope(LiveBody<'a>, Proof<'a>),
+struct PendingCase<'a> {
+    parent: LiveBody<'a>,
+    owner: Proof<'a>,
+    join: CaseJoin<'a>,
 }
 
 type ExecutionFrame<'n, 'a> =
@@ -3297,10 +3299,6 @@ impl<'a> LiveBody<'a> {
             Self::Open(scope) => scope.driver().complete_scope(),
         }
     }
-
-    fn refuted(&self) -> bool {
-        self.proof().ends_with_frontier_close()
-    }
 }
 
 fn advance_live_region<'a, 'n>(
@@ -3370,7 +3368,11 @@ fn interpret_live_region<'a, 'n>(
                 parent,
                 |parent, joined| publish_live_split(parent, joined, &owner, exit, nested),
                 LiveBody::Plain,
-                |parent, join| PendingRegion::Case(parent, owner.clone(), join),
+                |parent, join| PendingCase {
+                    parent,
+                    owner: owner.clone(),
+                    join,
+                },
             )?))
         };
         // A written `match`, `if`, `cases`, or `branch` is a control tactic:
@@ -3385,6 +3387,7 @@ fn interpret_live_region<'a, 'n>(
                 region,
                 InternalProofNode::If { .. }
                     | InternalProofNode::Cases { .. }
+                    | InternalProofNode::Match { .. }
                     | InternalProofNode::Open { .. }
             )
         {
@@ -3403,28 +3406,6 @@ fn interpret_live_region<'a, 'n>(
                 arms,
                 ..
             } => {
-                // Refuted constructors have a written bridge to check in
-                // the execution domain rather than a returned cursor.
-                let check_bridge = || {
-                    proof_match.ensuring.is_some()
-                        && proof.plan_execution_match(proof_match).is_ok_and(|plan| {
-                            (0..arms.len())
-                                .filter(|&index| !plan.arm_holds_false(index))
-                                .take(2)
-                                .count()
-                                == 1
-                        })
-                };
-                if proof.is_at_function_exit()
-                    && !check_bridge()
-                    && let Ok(deferred) = defer_return_control(
-                        proof.clone(),
-                        region,
-                        expansion_capture.as_deref_mut(),
-                    )?
-                {
-                    return Ok(Ok(ExecutionStep::Applied(state.replace(deferred))));
-                }
                 let prepared = proof
                     .with_execution_tactic_index(*index)?
                     .prepare_execution_match(*source_index)?;
@@ -3547,7 +3528,7 @@ fn interpret_live_region<'a, 'n>(
                     state: LiveBody::Open(child.clone()),
                     body,
                     boundary: child,
-                    join: PendingRegion::Scope(state, owner),
+                    restore: (state, owner),
                 }));
             }
             InternalProofNode::CallOutcomes {
@@ -3750,44 +3731,41 @@ fn interpret_live_region<'a, 'n>(
         frame,
         region,
         FinishEvidence::Written,
-        LiveBody::refuted,
         advance,
         |first, pending| {
-            let PendingRegion::Case(_, _, join) = pending else {
-                unreachable!("only a split can have a second arm");
-            };
             first
                 .proof()
-                .focus_execution_if_arm(&join.record, false)
+                .focus_execution_if_arm(&pending.join.record, false)
                 .map(LiveBody::Plain)
         },
         |first, child, pending, outer| {
-            let nested = outer.function.is_none();
-            let inherited = outer.scopes.as_ref();
-            let (parent, owner, join) = match pending {
-                PendingRegion::Case(parent, owner, join) => (parent, owner, join),
-                PendingRegion::Scope(parent, owner) => {
-                    let LiveBody::Open(scope) = child else {
-                        return Err(owner.step_error("lost the body of a resource scope"));
-                    };
-                    return Ok(match parent {
-                        LiveBody::Open(parent) => {
-                            LiveBody::Open(parent.driver().complete_nested_scope(scope)?)
-                        }
-                        LiveBody::Plain(_) => {
-                            let closed = scope.driver().complete_scope()?;
-                            LiveBody::Plain(if nested {
-                                closed.restore_execution_tactic_attribution(&owner)?
-                            } else {
-                                closed
-                            })
-                        }
-                    });
-                }
-            };
-            let joined = complete_case_join(first, child.complete()?, &join, inherited)?;
+            let PendingCase {
+                parent,
+                owner,
+                join,
+            } = pending;
+            let joined =
+                complete_case_join(first, child.complete()?, &join, outer.scopes.as_ref())?;
             let exit = ExecutionExit::logical(join.record.is_cases());
-            publish_live_split(parent, joined, &owner, Some(exit), nested)
+            publish_live_split(parent, joined, &owner, Some(exit), outer.function.is_none())
+        },
+        |child, (parent, owner), outer| {
+            let LiveBody::Open(scope) = child else {
+                return Err(owner.step_error("lost the body of a resource scope"));
+            };
+            Ok(match parent {
+                LiveBody::Open(parent) => {
+                    LiveBody::Open(parent.driver().complete_nested_scope(scope)?)
+                }
+                LiveBody::Plain(_) => {
+                    let closed = scope.driver().complete_scope()?;
+                    LiveBody::Plain(if outer.function.is_none() {
+                        closed.restore_execution_tactic_attribution(&owner)?
+                    } else {
+                        closed
+                    })
+                }
+            })
         },
     )
 }
