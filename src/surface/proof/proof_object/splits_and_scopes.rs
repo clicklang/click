@@ -205,12 +205,10 @@ impl<'a> Proof<'a> {
         let mut marker = self.checkpoint();
         for (slot, id) in marker.conjuncts.iter_mut().zip(ids) {
             let focused = self.focus_branch(id)?;
-            *slot = focused
-                .proposition_obligation()
-                .and_then(|goal| goal.presentation.surface.clone());
-            if slot.is_none()
-                && let Some(kernel) = focused.goal()
-            {
+            // The expanded `both` labels each arm with its goal raised from
+            // the kernel conjunct; the author's text of that half is kept
+            // for messages only.
+            if let Some(kernel) = focused.goal() {
                 if matches!(kernel, Proposition::And(..)) {
                     // Raise this subtree only if its certificate keeps the
                     // whole child as one arm. Flat certificates name leaves.

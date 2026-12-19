@@ -1071,8 +1071,9 @@ name (`written_name`), so `intro()` still introduces that name and the
 shadowed value stays reachable as `outer.<name>`. The copy's remaining
 structural readers are the goal-refining steps themselves: `intro` peels
 the written connective to keep the copy and the antecedent spelling it
-retains for citations, and `all` hands each conjunct its written half and
-labels the expanded `both` step with it. A diagnostic names a goal as its
+retains for citations, and `all` hands each conjunct its written half,
+which messages quote. The expanded `both` step labels each arm with its
+conjunct raised from the kernel goal. A diagnostic names a goal as its
 author wrote it when there is written text, and by its raised form
 otherwise. The copy is why expansion can print a
 goal the way the author wrote it while raising is incomplete. It also has
