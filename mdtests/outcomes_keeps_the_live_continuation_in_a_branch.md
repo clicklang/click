@@ -1,10 +1,11 @@
-# An uncaught call outcome leaves the C branch arm running on the returned path
+# Successive calls share the enclosing branch continuation after throws depart
 
 ```c filename=branch_outcomes.c
 int helper(int x) { return x; }
 int caller(int x, int flag) {
     if (flag) {
         int y = helper(x);
+        helper(y);
         y = 2;
     }
     return 0;
@@ -29,6 +30,7 @@ int32 caller(int32 x, int32 flag) throws int32 {
                 threw => { close(); }
             }
             have y == x;
+            outcomes { returned => {} threw => { close(); } }
             step();
         }
         false => {}

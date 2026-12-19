@@ -2,8 +2,9 @@ use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, ContinuationStack, Departures, ExecutionContinuation, ExecutionExit, ExecutionNext,
-    LiveArm, PairRoute, Partition, Survivors, interpret_binary, interpret_execution_sequence,
-    interpret_iteration_sequence, interpret_pair, interpret_partition, try_interpret_arms,
+    LiveArm, PairRoute, Partition, PendingJoins, Survivors, interpret_binary,
+    interpret_execution_sequence, interpret_iteration_sequence, interpret_joined_sequence,
+    interpret_pair, interpret_partition, try_interpret_arms,
 };
 
 #[cfg(test)]
@@ -1465,6 +1466,7 @@ fn same_live_execution_point(left: &Proof<'_>, right: &Proof<'_>) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaseMode {
+    LocalScope,
     Ordinary,
     Tail,
     OpenScope,
@@ -1473,6 +1475,7 @@ enum CaseMode {
 enum CaseProgress<'a> {
     /// The scope must restore the departing path before focusing its sibling.
     ResumeScoped(Proof<'a>, bool),
+    Resume(Proof<'a>, usize, bool),
     Joined(Proof<'a>, bool),
     /// The left sibling completed. Check the right in the current stack frame.
     Tail(Proof<'a>),
@@ -1490,43 +1493,6 @@ enum CaseStop<'a> {
 impl From<ClickError> for CaseStop<'_> {
     fn from(error: ClickError) -> Self {
         Self::Failed(error)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn advance_case_split_arms<'a>(
-    split: Proof<'a>,
-    record: &ExecutionProofCaseSplit<'a>,
-    ensuring: Option<&[ProofAssertion]>,
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-    consumed_leading_steps: bool,
-    function_continuation: Option<&InternalProofNode>,
-    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-) -> Driven<(Proof<'a>, bool)> {
-    match driven!(interpret_execution_cases(
-        split,
-        record,
-        ensuring,
-        then_branch,
-        else_branch,
-        consumed_leading_steps,
-        function_continuation,
-        enclosing_arm,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        depth,
-        CaseMode::Ordinary
-    )) {
-        CaseProgress::Joined(proof, consumed) => Ok(Ok((proof, consumed))),
-        CaseProgress::ResumeScoped(..) | CaseProgress::Tail(_) | CaseProgress::ContinueRight(_) => {
-            unreachable!("ordinary split resolves its own continuation")
-        }
     }
 }
 
@@ -1686,6 +1652,9 @@ fn interpret_execution_cases<'a>(
             .restore_branch_local_scope_from(&split);
         if let Some(assertions) = ensuring {
             continuing = continuing.check_sole_arm_interface(assertions)?;
+        }
+        if mode != CaseMode::LocalScope {
+            return Ok(Ok(CaseProgress::Resume(continuing, index, scoped)));
         }
         advanced = driven!(advance_focused_execution_region(
             continuing,
@@ -3474,6 +3443,7 @@ fn advance_execution_match<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
+    joins: &mut LiveJoins<'a>,
 ) -> Driven<(Proof<'a>, bool)> {
     let proof = proof.prepare_execution_match(source_index)?;
     let (proof, progress) = driven!(advance_prepared_execution_match(
@@ -3486,7 +3456,7 @@ fn advance_execution_match<'a>(
         proof_site,
         owning_source_index,
         depth,
-        None,
+        Handoff::Sequence(joins),
     ));
     Ok(Ok((proof, progress.consumed())))
 }
@@ -3540,10 +3510,10 @@ fn advance_prepared_execution_match<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
+    target: Handoff<'_, 'a>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let starts_at_exit = proof.is_at_function_exit();
-    let (marker, parent) = proof.dispatch_checkpoint();
+    let marker = proof.checkpoint();
     let mut plan = proof.plan_execution_match(source)?;
     // A terminal closer can exclude a constructor before executing C.
     // Run the arm's proof prefix so it can establish the refutation in
@@ -3615,12 +3585,7 @@ fn advance_prepared_execution_match<'a>(
         return Ok(Ok((proof, PartitionProgress::Complete)));
     }
     if !starts_at_exit {
-        let CheckedPartition {
-            proof: joined,
-            suffix,
-            finished,
-            progress,
-        } = driven!(interpret_execution_partition(
+        let checked = driven!(interpret_execution_partition(
             &proof,
             live,
             |index, capture| {
@@ -3647,31 +3612,21 @@ fn advance_prepared_execution_match<'a>(
             proof_site,
             owning_source_index,
             depth,
-            scope_exit,
+            &target,
         ));
         let certificates = certificates
             .into_iter()
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| joined.step_error("match lost a checked constructor arm"))?;
-        let terminal = progress != PartitionProgress::Joined;
-        let mut written = (**source).clone();
-        if terminal && suffix.is_none() {
-            written.ensuring = None;
-        }
-        let joined = joined.finish_execution_match_with_continuation(
-            (&marker, parent),
-            &written,
-            certificates,
-            plan.take_trace(),
-            suffix,
-            &finished,
-        )?;
-        let joined = if terminal {
-            joined.finish_execution_split(ExecutionExit::Match)?
-        } else {
-            joined
-        };
-        return Ok(Ok((joined, progress)));
+            .ok_or_else(|| {
+                checked
+                    .proof
+                    .step_error("match lost a checked constructor arm")
+            })?;
+        return checked.record(
+            proof,
+            target,
+            PartitionCertificate::Match(source.clone(), certificates, plan.take_trace()),
+        );
     }
     let proof = driven!(advance_returned_match_group(
         proof,
@@ -3927,111 +3882,72 @@ fn continuing_outcome<'a>(
     }
 }
 
-/// A surviving outcome owns the remaining region. Inside a C branch it
-/// must also reach that branch's boundary before taking its outer suffix.
-/// A preceding mixed call introduces no such boundary.
-#[allow(clippy::too_many_arguments)]
-fn advance_execution_outcomes<'a>(
-    owner: &Proof<'a>,
-    split: Proof<'a>,
-    record: &ExecutionSplit<'a>,
-    arms: [&InternalProofNode; 2],
-    ensuring: Option<&[ProofAssertion]>,
-    continuation: &InternalProofNode,
-    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    branch_continuation: Option<&InternalProofNode>,
-    unplaced: Decline,
-    mut capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-) -> Driven<(Proof<'a>, bool)> {
-    let outcomes = driven!(advance_call_outcome_arms(
-        owner,
-        split,
-        record,
-        arms,
-        ensuring,
-        capture.as_deref_mut(),
-        proof_site,
-        owning_source_index,
-        depth
-    ));
-    let (joined, consumed) = match outcomes {
-        OutcomeProgress::Joined(joined) => (joined, false),
-        OutcomeProgress::Completed(joined) => (joined, false),
-        OutcomeProgress::Apart => return Ok(Err(unplaced)),
-        OutcomeProgress::Resume(advanced, first) => {
-            if enclosing_arm.is_some() && branch_continuation.is_none() {
-                return Ok(Err(unplaced));
-            }
-            let continuing = continuing_outcome(&advanced, record, first, owner, ensuring)?;
-            let mut continued = driven!(advance_focused_execution_region(
-                continuing,
-                enclosing_arm,
-                continuation,
-                capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                depth + 1,
-            ));
-            if let (Some(outer), Some(tail)) = (enclosing_arm, branch_continuation) {
-                if !continued.is_at_region_boundary() {
-                    return Ok(Err(unplaced));
-                }
-                continued = driven!(advance_focused_execution_region(
-                    continued.continue_arm_into_parent_frontier(outer.record)?,
-                    Some(EnclosingArm::context(outer.record)),
-                    tail,
-                    capture,
-                    proof_site,
-                    owning_source_index,
-                    depth + 1,
-                ));
-            }
-            if !continued.is_at_function_exit() {
-                return Ok(Err(unplaced));
-            }
-            let joined = continued
-                .join_focused_call_outcomes_terminal(record)?
-                .finish_execution_split(ExecutionExit::Outcomes)?;
-            (joined, true)
-        }
-    };
-    Ok(Ok((
-        joined.restore_execution_tactic_attribution(owner)?,
-        consumed,
-    )))
-}
-
 /// A continuing arm owns the remaining siblings in source order. Retain
 /// the join evidence until it finishes without charging another region.
 enum PendingSplit<'a> {
     Logical(ExecutionProofCaseSplit<'a>),
-    Expanded(ExecutionSplit<'a>, usize),
+    Branch(ExecutionSplit<'a>, usize, Option<usize>),
+    Outcomes(ExecutionSplit<'a>, Decline),
+    Case(ExecutionProofCaseSplit<'a>, usize, bool),
+    Partition(Box<PartitionJoin<'a>>),
 }
 
-fn resolve_completed_siblings<'a>(
-    mut proof: Proof<'a>,
-    siblings: Vec<(PendingSplit<'a>, Proof<'a>)>,
+type LiveJoins<'a> = PendingJoins<(PendingSplit<'a>, Proof<'a>)>;
+
+fn complete_split<'a>(
+    proof: Proof<'a>,
+    (split, owner): (PendingSplit<'a>, Proof<'a>),
+    capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
 ) -> Driven<Proof<'a>> {
-    for (split, owner) in siblings.into_iter().rev() {
-        proof = match split {
-            PendingSplit::Logical(record) if proof.is_at_function_exit() => {
-                proof.join_focused_execution_if_terminal(&record)?
+    let proof = match split {
+        PendingSplit::Case(record, index, scoped) => {
+            if !proof.is_at_function_exit() {
+                return decline_short_of_exit();
             }
-            PendingSplit::Logical(record) => proof.resume_after_departure(&record, false, None)?,
-            PendingSplit::Expanded(record, index) => {
-                if !proof.is_at_function_exit() {
-                    return decline_short_of_exit();
-                }
-                let joined = proof.join_focused_execution_split(&record, false, None)?;
-                joined.note_trace_join_continuation_arm(Some(index));
-                joined
-            }
+            let exit = ExecutionExit::logical(record.is_cases());
+            let joined = proof
+                .join_focused_execution_if_terminal(&record)?
+                .with_execution_continuation(ExecutionContinuation::after_split(exit, scoped))?;
+            joined.note_trace_join_continuation_arm(Some(index));
+            joined
         }
-        .restore_execution_tactic_attribution(&owner)?;
+        PendingSplit::Partition(join) => {
+            let proof = driven!(finish_terminal_if_arm(proof));
+            join.complete(&owner, proof)?
+        }
+        PendingSplit::Logical(record) if proof.is_at_function_exit() => {
+            proof.join_focused_execution_if_terminal(&record)?
+        }
+        PendingSplit::Logical(record) => proof.resume_after_departure(&record, false, None)?,
+        PendingSplit::Outcomes(record, unplaced) => {
+            if !proof.is_at_function_exit() {
+                return Ok(Err(unplaced));
+            }
+            proof
+                .join_focused_call_outcomes_terminal(&record)?
+                .finish_execution_split(ExecutionExit::Outcomes)?
+        }
+        PendingSplit::Branch(record, index, capture_index) => {
+            if !proof.is_at_function_exit() {
+                return decline_short_of_exit();
+            }
+            let joined = proof.join_focused_execution_split(&record, false, None)?;
+            joined.note_trace_join_continuation_arm(Some(index));
+            if let (Some(source), Some(site)) = (capture_index, proof_site) {
+                let marker = owner.checkpoint();
+                let checked = joined.restore_execution_tactic_attribution(&owner)?;
+                record_proof_site_tactic_expansion(
+                    capture,
+                    site,
+                    source,
+                    &checked.certificate_since(&marker)?.to_proof_tactics(),
+                );
+            }
+            joined
+        }
     }
+    .restore_execution_tactic_attribution(&owner)?;
     Ok(Ok(proof))
 }
 
@@ -4044,11 +3960,9 @@ fn resolve_completed_siblings<'a>(
 /// into an arm, a `then`/`else` case, or a call outcome opens a region one
 /// level deeper. A node's continuation is the rest of the region the node
 /// sits in, so it runs at the same depth; this loop walks it iteratively, so
-/// a long run of sibling regions reserves no Rust stack. The only recursion is
-/// into a nested region (charged a level) or into the rest of the proof run
-/// inside a continuing arm (charged at that arm's level). Once a first case
-/// has exited, its remaining else case is walked here with a retained join
-/// record, so a sequence of early returns does not grow the Rust stack.
+/// a long run of sibling regions reserves no Rust stack. Only entering
+/// a nested region charges depth. A survivor takes over the current
+/// sequence and leaves a join record for the checked suffix.
 fn advance_focused_execution_region_with_branch_continuation<'a>(
     proof: Proof<'a>,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
@@ -4111,7 +4025,7 @@ fn advance_live_region<'a, 'n>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    scope: LiveScope<'_, 'a, '_>,
+    scope: LiveScope<'n, 'a, '_>,
 ) -> Driven<Proof<'a>> {
     let (mut function, arm, mut pending) = match scope {
         LiveScope::Function(progress) => (Some(progress), ArmExecution::default(), None),
@@ -4128,7 +4042,7 @@ fn advance_live_region<'a, 'n>(
     let ArmExecution {
         depth,
         enclosing_arm,
-        mut branch_continuation,
+        branch_continuation,
         finish_evidence,
         mut skip_first,
     } = arm;
@@ -4141,8 +4055,11 @@ fn advance_live_region<'a, 'n>(
         }
     };
     let mut cursor = LiveArm::function(enclosing_arm, finish_evidence);
-    let mut siblings = Vec::new();
-    let advance = |mut proof: Proof<'a>, region: &'n InternalProofNode| {
+    let mut outcome_boundary: Option<(EnclosingArm<'_, 'a>, &InternalProofNode, Decline)> = None;
+    let advance = |mut proof: Proof<'a>,
+                   region: &'n InternalProofNode,
+                   siblings: &mut LiveJoins<'a>,
+                   expansion_capture: &mut Option<&mut ExpansionCapture>| {
         let enclosing_arm = cursor.owner();
         proof.check_execution_node(region)?;
         if proof.ends_with_frontier_close() {
@@ -4187,7 +4104,6 @@ fn advance_live_region<'a, 'n>(
                     )?
                 {
                     proof = deferred;
-                    branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
@@ -4207,15 +4123,23 @@ fn advance_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
+                    siblings,
                 ));
                 // A rejoined `match` leaves its continuation to run once.
                 proof = restore(matched, &owner)?;
                 if consumed {
                     return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                branch_continuation = None;
             }
             InternalProofNode::Done => {
+                if let Some((outer, tail, reason)) = outcome_boundary.take() {
+                    if !proof.is_at_region_boundary() {
+                        return Ok(Err(reason));
+                    }
+                    proof = proof.continue_arm_into_parent_frontier(outer.record)?;
+                    cursor = LiveArm::function(Some(EnclosingArm::context(outer.record)), None);
+                    return Ok(Ok((proof, ExecutionNext::Enter(tail))));
+                }
                 let proof = match cursor.end(proof, false, |proof, _| finish_terminal_if_arm(proof))
                 {
                     std::ops::ControlFlow::Continue(proof) => proof,
@@ -4283,7 +4207,6 @@ fn advance_live_region<'a, 'n>(
                         if matches!(evidence, FinishEvidence::Written) {
                             proof = proof.retain_proposition_arm_finish();
                         }
-                        branch_continuation = None;
                     }
                 }
             }
@@ -4305,13 +4228,12 @@ fn advance_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    None,
+                    Handoff::Sequence(siblings),
                 ));
                 proof = restore(advanced, &owner)?;
                 if progress.consumed() {
                     return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                branch_continuation = None;
             }
             InternalProofNode::Branch {
                 index,
@@ -4351,34 +4273,49 @@ fn advance_live_region<'a, 'n>(
                     !capture_in_continuation && !capture_in_nested_branch
                 };
                 let owner = proof.clone();
-                let (advanced, _, certificate, consumed_continuation) =
-                    driven!(try_advance_checked_execution_branch(
-                        proof.at_source_tactic(*source_index),
-                        *index,
-                        ensuring,
-                        then_branch,
-                        else_branch,
-                        continuation,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
+                if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
+                    return decline_region_depth();
+                }
+                let at_branch = proof
+                    .at_source_tactic(*source_index)
+                    .with_execution_tactic_index(*index)?;
+                let marker = capture_here.then(|| at_branch.checkpoint());
+                let (split, record) = at_branch.split_focused_execution_branch()?;
+                let arms = driven!(advance_checked_branch_arms(
+                    split,
+                    &record,
+                    None,
+                    ensuring,
+                    then_branch,
+                    else_branch,
+                    continuation,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    None
+                ));
+                if let Some(index) = arms.continuation_arm {
+                    siblings.retain((
+                        PendingSplit::Branch(record, index, capture_here.then_some(*source_index)),
+                        owner,
                     ));
-                proof = restore(advanced, &owner)?;
-                if capture_here && let Some(site) = proof_site {
-                    record_proof_site_tactic_expansion(
-                        expansion_capture.as_deref_mut(),
-                        site,
-                        *source_index,
-                        &certificate
-                            .expect("an expansion request retains the branch certificate")
-                            .to_proof_tactics(),
-                    );
+                    proof = arms.advanced;
+                } else {
+                    let joined = arms
+                        .advanced
+                        .join_focused_execution_split(&record, arms.empty, arms.join_interface)?
+                        .restore_execution_tactic_attribution(&at_branch)?;
+                    if let (Some(marker), Some(site)) = (marker, proof_site) {
+                        record_proof_site_tactic_expansion(
+                            expansion_capture.as_deref_mut(),
+                            site,
+                            *source_index,
+                            &joined.certificate_since(&marker)?.to_proof_tactics(),
+                        );
+                    }
+                    proof = restore(joined, &owner)?;
                 }
-                if consumed_continuation {
-                    return Ok(Ok((proof, ExecutionNext::Complete)));
-                }
-                branch_continuation = None;
             }
             InternalProofNode::Open {
                 index,
@@ -4390,7 +4327,6 @@ fn advance_live_region<'a, 'n>(
                 if proof.is_at_function_exit() {
                     let open = post_execution_open(&proof, *index, *source_index, resource, body)?;
                     proof = schedule_return_scope(proof, &open, expansion_capture.as_deref_mut())?;
-                    branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
@@ -4421,7 +4357,6 @@ fn advance_live_region<'a, 'n>(
                     ScopedSplitAdvance::Scope(scope) => scope,
                 };
                 proof = restore(scope.driver().complete_scope()?, &owner)?;
-                branch_continuation = None;
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -4429,7 +4364,6 @@ fn advance_live_region<'a, 'n>(
                 payload_bindings,
                 returned_branch,
                 threw_branch,
-                continuation,
                 ..
             } => {
                 if proof.is_at_function_exit() {
@@ -4452,26 +4386,46 @@ fn advance_live_region<'a, 'n>(
                 else {
                     return Ok(Err(unplaced));
                 };
-                let (joined, consumed) = driven!(advance_execution_outcomes(
+                let result = driven!(advance_call_outcome_arms(
                     &owner,
                     split,
                     &record,
                     [returned_branch, threw_branch],
                     ensuring.as_deref(),
-                    continuation,
-                    enclosing_arm,
-                    branch_continuation,
-                    unplaced,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
-                    depth,
+                    depth
                 ));
-                proof = joined;
-                if consumed {
-                    return Ok(Ok((proof, ExecutionNext::Complete)));
-                }
-                branch_continuation = None;
+                proof = match result {
+                    OutcomeProgress::Joined(joined) | OutcomeProgress::Completed(joined) => {
+                        joined.restore_execution_tactic_attribution(&owner)?
+                    }
+                    OutcomeProgress::Apart => return Ok(Err(unplaced)),
+                    OutcomeProgress::Resume(advanced, first) => {
+                        let continuing = continuing_outcome(
+                            &advanced,
+                            &record,
+                            first,
+                            &owner,
+                            ensuring.as_deref(),
+                        )?;
+                        // A C arm has one boundary, however many calls
+                        // leave it with only a returned path. Cross it
+                        // once at the end of the arm's own sequence.
+                        if let Some(outer) = enclosing_arm
+                            && outer.owner.is_some()
+                            && outcome_boundary.is_none()
+                        {
+                            let Some(tail) = branch_continuation else {
+                                return Ok(Err(unplaced));
+                            };
+                            outcome_boundary = Some((outer, tail, unplaced));
+                        }
+                        siblings.retain((PendingSplit::Outcomes(record, unplaced), owner));
+                        continuing
+                    }
+                };
             }
             InternalProofNode::Cases {
                 index,
@@ -4494,7 +4448,6 @@ fn advance_live_region<'a, 'n>(
                         else_branch,
                         expansion_capture.as_deref_mut(),
                     ));
-                    branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
@@ -4516,13 +4469,12 @@ fn advance_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    None,
+                    Handoff::Sequence(siblings),
                 ));
                 proof = restore(joined, &owner)?;
                 if progress.consumed() {
                     return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                branch_continuation = None;
                 return Ok(Ok((proof, ExecutionNext::Sibling)));
             }
             InternalProofNode::If {
@@ -4547,7 +4499,6 @@ fn advance_live_region<'a, 'n>(
                         else_branch,
                         expansion_capture.as_deref_mut(),
                     ));
-                    branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 let owner = proof.clone();
@@ -4619,9 +4570,8 @@ fn advance_live_region<'a, 'n>(
                         depth,
                         None,
                     ));
-                    branch_continuation = None;
                     if let Some(index) = arms.continuation_arm {
-                        siblings.push((PendingSplit::Expanded(record, index), owner));
+                        siblings.retain((PendingSplit::Branch(record, index, None), owner));
                         proof = arms.advanced;
                     } else {
                         proof = arms
@@ -4643,7 +4593,6 @@ fn advance_live_region<'a, 'n>(
                         )?,
                         &owner,
                     )?;
-                    branch_continuation = None;
                     return Ok(Ok((proof, ExecutionNext::Sibling)));
                 }
                 if ensuring.is_none() {
@@ -4714,13 +4663,17 @@ fn advance_live_region<'a, 'n>(
                 let (joined, consumed) = match result {
                     CaseProgress::ResumeScoped(..) => unreachable!("outside a resource scope"),
                     CaseProgress::Joined(joined, consumed) => (joined, consumed),
+                    CaseProgress::Resume(live, index, scoped) => {
+                        siblings.retain((PendingSplit::Case(record, index, scoped), owner));
+                        return Ok(Ok((live, ExecutionNext::Sibling)));
+                    }
                     CaseProgress::ContinueRight(right) => {
-                        siblings.push((PendingSplit::Logical(record), owner));
+                        siblings.retain((PendingSplit::Logical(record), owner));
                         proof = right;
                         return Ok(Ok((proof, ExecutionNext::Sibling)));
                     }
                     CaseProgress::Tail(right) => {
-                        siblings.push((PendingSplit::Logical(record), owner));
+                        siblings.retain((PendingSplit::Logical(record), owner));
                         proof = right;
                         cursor = LiveArm::function(enclosing_arm, Some(FinishEvidence::Written));
                         skip_first = consumed_leading_steps;
@@ -4731,18 +4684,18 @@ fn advance_live_region<'a, 'n>(
                 if consumed {
                     return Ok(Ok((proof, ExecutionNext::Complete)));
                 }
-                branch_continuation = None;
             }
         }
         Ok(Ok((proof, ExecutionNext::Sibling)))
     };
-    let proof = driven!(interpret_execution_sequence(
+    interpret_joined_sequence(
         proof,
         region,
+        &mut expansion_capture,
         Proof::ends_with_frontier_close,
-        advance
-    ));
-    resolve_completed_siblings(proof, siblings)
+        advance,
+        |proof, join, capture| complete_split(proof, join, capture.as_deref_mut(), proof_site),
+    )
 }
 
 // Leaves and internal splits synthesized for a switch are not source sites.
@@ -4813,7 +4766,129 @@ impl PartitionProgress {
     }
 }
 
+enum Handoff<'s, 'a> {
+    Sequence(&'s mut LiveJoins<'a>),
+    Scope(Option<ScopeExit<'s, 'a>>),
+}
+
+/// The live group still has its own lineage. Only after it completes
+/// can we attach its suffix to the parent certificate.
+struct PartitionJoin<'a> {
+    live: Proof<'a>,
+    finished: CheckedCaseGroup<'a>,
+    condition: SyntaxProposition,
+    certificate: PartitionCertificate,
+}
+
+enum PartitionCertificate {
+    Match(
+        Arc<ProofMatch>,
+        Vec<ProofCertificate>,
+        Option<crate::surface::proof_trace::TraceMatch>,
+    ),
+    Dispatch(
+        DispatchLabels,
+        Option<Vec<ProofAssertion>>,
+        Vec<ProofCertificate>,
+        ExecutionExit,
+    ),
+}
+
+impl<'a> PartitionJoin<'a> {
+    fn complete(self, owner: &Proof<'a>, proof: Proof<'a>) -> Result<Proof<'a>, ClickError> {
+        let advanced = proof.restore_execution_tactic_attribution(&self.live)?;
+        let suffix = advanced.certificate_since(&self.live.checkpoint())?;
+        let joined =
+            owner.merge_checked_cases([self.finished.proof, advanced], self.condition, None)?;
+        self.certificate
+            .record(owner, joined, self.finished.indices, Some(suffix), true)
+    }
+}
+
+impl PartitionCertificate {
+    fn record<'a>(
+        self,
+        owner: &Proof<'a>,
+        joined: Proof<'a>,
+        finished: Vec<usize>,
+        suffix: Option<ProofCertificate>,
+        terminal: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let (marker, parent) = owner.dispatch_checkpoint();
+        let (joined, exit) = match self {
+            Self::Match(mut source, arms, trace) => {
+                if terminal && suffix.is_none() {
+                    Arc::make_mut(&mut source).ensuring = None;
+                }
+                (
+                    joined.finish_execution_match_with_continuation(
+                        (&marker, parent),
+                        &source,
+                        arms,
+                        trace,
+                        suffix,
+                        &finished,
+                    )?,
+                    ExecutionExit::Match,
+                )
+            }
+            Self::Dispatch(labels, ensuring, arms, exit) => (
+                joined.record_checked_dispatch(
+                    (&marker, parent),
+                    ProofStep::Dispatch {
+                        labels,
+                        ensuring,
+                        arms,
+                        finished,
+                        continuation: suffix.map(Box::new),
+                    },
+                )?,
+                exit,
+            ),
+        };
+        if terminal {
+            joined.finish_execution_split(exit)
+        } else {
+            Ok(joined)
+        }
+    }
+}
+
+impl<'a> CheckedPartition<'a> {
+    fn record(
+        self,
+        owner: Proof<'a>,
+        target: Handoff<'_, 'a>,
+        certificate: PartitionCertificate,
+    ) -> Driven<(Proof<'a>, PartitionProgress)> {
+        if let Some((finished, condition)) = self.pending {
+            let Handoff::Sequence(joins) = target else {
+                unreachable!("scoped partition already checked")
+            };
+            joins.retain((
+                PendingSplit::Partition(Box::new(PartitionJoin {
+                    live: self.proof.clone(),
+                    finished,
+                    condition,
+                    certificate,
+                })),
+                owner,
+            ));
+            return Ok(Ok((self.proof, self.progress)));
+        }
+        let joined = certificate.record(
+            &owner,
+            self.proof,
+            self.finished,
+            self.suffix,
+            self.progress != PartitionProgress::Joined,
+        )?;
+        Ok(Ok((joined, self.progress)))
+    }
+}
+
 struct CheckedPartition<'a> {
+    pending: Option<(CheckedCaseGroup<'a>, SyntaxProposition)>,
     proof: Proof<'a>,
     suffix: Option<ProofCertificate>,
     finished: Vec<usize>,
@@ -4833,7 +4908,7 @@ fn interpret_execution_partition<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
+    target: &Handoff<'_, 'a>,
 ) -> Driven<CheckedPartition<'a>> {
     let partition = interpret_partition(
         slots,
@@ -4856,6 +4931,7 @@ fn interpret_execution_partition<'a>(
             }
             let joined = reduce_checked_cases(owner, finished, &condition, None)?;
             return Ok(Ok(CheckedPartition {
+                pending: None,
                 proof: joined.proof,
                 suffix: None,
                 finished: joined.indices,
@@ -4868,6 +4944,7 @@ fn interpret_execution_partition<'a>(
     let continuing = join_live_cases(owner, live, tactic, &condition, ensuring)?;
     let Some(mut finished) = finished else {
         return Ok(Ok(CheckedPartition {
+            pending: None,
             proof: continuing.proof,
             suffix: None,
             finished: Vec::new(),
@@ -4876,6 +4953,20 @@ fn interpret_execution_partition<'a>(
     };
     let Some(tail) = continuation else {
         return decline();
+    };
+    let scope_exit = match target {
+        Handoff::Sequence(_) => {
+            let finished = reduce_checked_cases(owner, finished, &condition, None)?;
+            let guard = condition(&finished.indices);
+            return Ok(Ok(CheckedPartition {
+                proof: continuing.proof,
+                pending: Some((finished, guard)),
+                suffix: None,
+                finished: Vec::new(),
+                progress: PartitionProgress::Joined,
+            }));
+        }
+        Handoff::Scope(exit) => *exit,
     };
     let marker = continuing.proof.checkpoint();
     let advanced = if let Some((scope, outside)) = scope_exit {
@@ -4914,6 +5005,7 @@ fn interpret_execution_partition<'a>(
         None,
     )?;
     Ok(Ok(CheckedPartition {
+        pending: None,
         proof: joined,
         suffix: Some(suffix),
         finished: finished.indices,
@@ -5148,7 +5240,7 @@ fn advance_switch_branch<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
+    target: Handoff<'_, 'a>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let SwitchPlan {
         proof,
@@ -5170,7 +5262,7 @@ fn advance_switch_branch<'a>(
         proof_site,
         owning_source_index,
         depth,
-        scope_exit,
+        target,
     )
 }
 
@@ -5187,7 +5279,7 @@ fn advance_execution_cases<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
+    target: Handoff<'_, 'a>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let mut bodies = vec![last];
     while let InternalProofNode::Cases {
@@ -5203,7 +5295,10 @@ fn advance_execution_cases<'a>(
     }
     if bodies.len() == 1 {
         let (split, record) = proof.split_focused_execution_disjunction(disjunction.clone())?;
-        let (proof, consumed) = driven!(advance_case_split_arms(
+        let Handoff::Sequence(joins) = target else {
+            unreachable!("scoped binary cases enter directly")
+        };
+        let live = match driven!(interpret_execution_cases(
             split,
             &record,
             ensuring,
@@ -5216,8 +5311,18 @@ fn advance_execution_cases<'a>(
             proof_site,
             owning_source_index,
             depth,
-        ));
-        return Ok(Ok((proof, PartitionProgress::from_consumed(consumed))));
+            CaseMode::Ordinary
+        )) {
+            CaseProgress::Joined(joined, consumed) => {
+                return Ok(Ok((joined, PartitionProgress::from_consumed(consumed))));
+            }
+            CaseProgress::Resume(live, index, scoped) => {
+                joins.retain((PendingSplit::Case(record, index, scoped), proof));
+                live
+            }
+            _ => unreachable!("ordinary binary cases cannot cross a scope or tail frame"),
+        };
+        return Ok(Ok((live, PartitionProgress::Joined)));
     }
     bodies.push(earlier);
     bodies.reverse();
@@ -5242,7 +5347,7 @@ fn advance_execution_cases<'a>(
         proof_site,
         owning_source_index,
         depth,
-        scope_exit,
+        target,
     )
 }
 
@@ -5260,7 +5365,7 @@ fn advance_dispatch_arms<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    scope_exit: Option<ScopeExit<'_, 'a>>,
+    target: Handoff<'_, 'a>,
 ) -> Driven<(Proof<'a>, PartitionProgress)> {
     let exit = if switch.is_some() {
         ExecutionExit::Branch
@@ -5268,19 +5373,13 @@ fn advance_dispatch_arms<'a>(
         ExecutionExit::Cases
     };
     let tactic = exit.name();
-    let (marker, parent) = proof.dispatch_checkpoint();
     let dispatch = Dispatch {
         partition: partition.as_ref(),
         conditions: &conditions,
         switch_index: switch.as_ref().map(|(index, _)| *index),
     };
     let mut certificates = Vec::new();
-    let CheckedPartition {
-        proof: mut joined,
-        suffix,
-        finished,
-        progress,
-    } = driven!(interpret_execution_partition(
+    let checked = driven!(interpret_execution_partition(
         &proof,
         0..bodies.len(),
         |slot, mut capture| {
@@ -5315,86 +5414,18 @@ fn advance_dispatch_arms<'a>(
         proof_site,
         owning_source_index,
         depth,
-        scope_exit,
+        &target,
     ));
-    joined = joined.record_checked_dispatch(
-        (&marker, parent),
-        ProofStep::Dispatch {
-            labels: match switch {
-                Some((_, labels)) => DispatchLabels::Switch(labels),
-                None => DispatchLabels::Cases(conditions),
-            },
-            ensuring: ensuring.map(<[_]>::to_vec),
-            arms: certificates,
-            finished,
-            continuation: suffix.map(Box::new),
-        },
-    )?;
-    if progress != PartitionProgress::Joined {
-        joined = joined.finish_execution_split(exit)?;
-    }
-    Ok(Ok((joined, progress)))
-}
-
-/// Applies one supported two-arm execution branch entirely through the typed
-/// Proof split/join API. Callers may choose different source-driving
-/// boundaries, but branch entry, arm advancement, interface checking, and the
-/// semantic join have one implementation.
-/// The fourth result reports that the branch's continuation was consumed:
-/// one arm returned and the other ran the continuation to function exit
-/// inside the arm, so the caller must not run the continuation again.
-fn try_advance_checked_execution_branch<'a>(
-    proof: Proof<'a>,
-    tactic_index: usize,
-    ensuring: &Option<Vec<ProofAssertion>>,
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-    continuation: &InternalProofNode,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-) -> Driven<(Proof<'a>, bool, Option<ProofCertificate>, bool)> {
-    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-        return decline_region_depth();
-    }
-    let at_branch = proof.with_execution_tactic_index(tactic_index)?;
-    let checkpoint = at_branch.checkpoint();
-    let (split, record) = at_branch.split_focused_execution_branch()?;
-    let has_sole_feasible_arm = record.sole_feasible_arm().is_some();
-    let arms = driven!(advance_checked_branch_arms(
-        split,
-        &record,
-        None,
-        ensuring,
-        then_branch,
-        else_branch,
-        continuation,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        depth,
-        None,
-    ));
-    // The arms share one proof and may leave it attributed to a nested
-    // structure's tactic. Restore the branch's own attribution after the
-    // join, as the neighbouring `if` and call-outcome joins do, so the
-    // certificate checkpoint and the caller see the branch's exact context.
-    let joined =
-        arms.advanced
-            .join_focused_execution_split(&record, arms.empty, arms.join_interface)?;
-    joined.note_trace_join_continuation_arm(arms.continuation_arm);
-    let joined = joined.restore_execution_tactic_attribution(&at_branch)?;
-    let certificate = proof_site
-        .is_some()
-        .then(|| joined.certificate_since(&checkpoint))
-        .transpose()?;
-    Ok(Ok((
-        joined,
-        has_sole_feasible_arm,
-        certificate,
-        arms.continuation_arm.is_some(),
-    )))
+    let labels = match switch {
+        Some((_, labels)) => DispatchLabels::Switch(labels),
+        None => DispatchLabels::Cases(conditions),
+    };
+    let ensuring = ensuring.map(<[_]>::to_vec);
+    checked.record(
+        proof,
+        target,
+        PartitionCertificate::Dispatch(labels, ensuring, certificates, exit),
+    )
 }
 
 /// The result of advancing a branch's two arms, ready for the caller to join
@@ -5406,12 +5437,9 @@ struct AdvancedBranchArms<'a> {
     join_interface: Option<Vec<ProofAssertion>>,
 }
 
-/// The single branch arm-advancing law, shared by the `Proof` branch driver
-/// and the open-scope branch handler: it advances both feasible arms, runs
-/// the shared continuation inside a continuing arm when the arms end
-/// differently (checking any `ensuring` interface there), and reports whether
-/// the continuation was consumed. The caller splits and joins on its own
-/// target; only the arm interiors, which are always `Proof`s, live here.
+/// Check the feasible arms and any interface on a sole survivor.
+/// The caller schedules the continuation on its own frontier, including
+/// restoration when the branch crosses a resource scope.
 #[allow(clippy::too_many_arguments)]
 fn advance_checked_branch_arms<'a>(
     split: Proof<'a>,
@@ -5508,41 +5536,7 @@ fn advance_checked_branch_arms<'a>(
         if let Some(assertions) = ensuring {
             continuing = continuing.check_sole_arm_interface(assertions)?;
         }
-        continuing = continuing.continue_arm_into_parent_frontier(record)?;
-        if expanded_condition.is_some() {
-            return Ok(Ok(AdvancedBranchArms {
-                advanced: continuing,
-                continuation_arm: Some(usize::from(!take_then)),
-                empty: false,
-                join_interface: None,
-            }));
-        }
-        let next = if let Some((scope, outside)) = scope_exit {
-            driven!(resume_open_scope(
-                scope,
-                continuing,
-                continuation,
-                outside,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-                depth
-            ))
-        } else {
-            driven!(advance_focused_execution_region(
-                continuing,
-                Some(EnclosingArm::context(record)),
-                continuation,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-                depth + 1,
-            ))
-        };
-        if !next.is_at_function_exit() {
-            return decline_short_of_exit();
-        }
-        advanced = next;
+        advanced = continuing.continue_arm_into_parent_frontier(record)?;
         continuation_arm = Some(usize::from(!take_then));
     }
     let empty = checked_execution_region_is_empty(then_branch)
@@ -6189,7 +6183,7 @@ fn advance_open_node<'a>(
                 proof_site,
                 owning_source_index,
                 depth,
-                scope_exit,
+                Handoff::Scope(scope_exit),
             ));
             progress = checked;
             Ok(Ok(advanced.restore_execution_tactic_attribution(&owner)?))
@@ -6220,7 +6214,7 @@ fn advance_open_node<'a>(
                 proof_site,
                 owning_source_index,
                 depth,
-                scope_exit,
+                Handoff::Scope(scope_exit),
             ));
             progress = checked;
             Ok(Ok(proof))
@@ -6337,7 +6331,7 @@ fn advance_open_node<'a>(
                 proof_site,
                 owning_source_index,
                 depth,
-                scope_exit,
+                Handoff::Scope(scope_exit),
             ))
         } else {
             let (split, record) = if cases {
@@ -6361,7 +6355,7 @@ fn advance_open_node<'a>(
                 if outside.is_some() {
                     CaseMode::OpenScope
                 } else {
-                    CaseMode::Ordinary
+                    CaseMode::LocalScope
                 },
             )) {
                 CaseProgress::Joined(joined, consumed) => {
@@ -6407,7 +6401,7 @@ fn advance_open_node<'a>(
         return decline();
     };
     let (split, record) = scope.split_execution_branch()?;
-    let arms = driven!(advance_checked_branch_arms(
+    let mut arms = driven!(advance_checked_branch_arms(
         split,
         &record,
         None,
@@ -6415,14 +6409,41 @@ fn advance_open_node<'a>(
         then_branch,
         else_branch,
         continuation,
-        expansion_capture,
+        expansion_capture.as_deref_mut(),
         proof_site,
         owning_source_index,
         depth,
         outside.map(|tail| (&scope, tail)),
     ));
-    if outside.is_some() && arms.continuation_arm.is_some() {
-        return terminal(scope.finish_open_execution_split(&record, arms.advanced)?);
+    if arms.continuation_arm.is_some() {
+        arms.advanced = if let Some(tail) = outside {
+            driven!(resume_open_scope(
+                &scope,
+                arms.advanced,
+                continuation,
+                tail,
+                expansion_capture,
+                proof_site,
+                owning_source_index,
+                depth
+            ))
+        } else {
+            driven!(advance_focused_execution_region(
+                arms.advanced,
+                Some(EnclosingArm::context(&record)),
+                continuation,
+                expansion_capture,
+                proof_site,
+                owning_source_index,
+                depth + 1
+            ))
+        };
+        if !arms.advanced.is_at_function_exit() {
+            return decline_short_of_exit();
+        }
+        if outside.is_some() {
+            return terminal(scope.finish_open_execution_split(&record, arms.advanced)?);
+        }
     }
     let scope =
         scope.join_execution_split(&arms.advanced, &record, arms.empty, arms.join_interface)?;

@@ -651,7 +651,8 @@ fn wide_live_splits_check_the_suffix_once() {
 /// execute the final shared tactic once, even with private throw proofs.
 #[test]
 fn execution_forks_visit_the_shared_suffix_once() {
-    for count in [1, 3, 6] {
+    // Fourteen siblings exceed the region depth limit if a handoff recurses.
+    for count in [1, 3, 14] {
         for calls in [false, true] {
             let mut c = String::from("int helper(int x) { return x; } int caller(int x) {");
             let mut body = String::new();
