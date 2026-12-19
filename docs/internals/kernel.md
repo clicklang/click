@@ -14,7 +14,7 @@ compatibility retain their C names.
 
 ## Type formation
 
-Start with [the canonical type language](../../design/kernel-types.md).
+Start with [the canonical type language](https://github.com/clicklang/click/blob/master/design/kernel-types.md).
 `src/kernel/types.rs` exports the closed program types, machine formats,
 resolved datatypes, signatures and binder domains. `KernelTerm::ty` reads
 the type established by the producer. `Sort::value_type` and
@@ -1219,7 +1219,7 @@ layout lookups above. An opaque library instance such as `Vec<uint32>` carries a
 typed `TypeApplication` with a fixed model width. Its program carrier
 retains that application for raising (`TypeParameterName::primitive_instance`).
 Registering a spelling cannot turn a rigid parameter into a library instance.
-See [the kernel type language](../../design/kernel-types.md) for declaration
+See [the kernel type language](https://github.com/clicklang/click/blob/master/design/kernel-types.md) for declaration
 formation, scope, substitution and the distinction between identity and
 field evidence.
 

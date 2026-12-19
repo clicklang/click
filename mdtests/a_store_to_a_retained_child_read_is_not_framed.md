@@ -116,5 +116,5 @@ void probe(struct node* g, struct node* n) {
 ```
 
 ```expect
-fail: `close()` failed
+fail: `have` failed for `n->right == at(statement(0).statement(4).entry, n->right)`
 ```

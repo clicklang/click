@@ -93,5 +93,5 @@ void rotate(struct node* parent) {
 ```
 
 ```expect
-fail: could not establish `sid->right == at(statement(1).statement(3).entry, sid->right)`
+fail: `have` failed for `sid->right == at(statement(1).statement(3).entry, sid->right)`
 ```
