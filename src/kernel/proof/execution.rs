@@ -12213,51 +12213,60 @@ impl ExecutionProofCore {
                 borrow_evidence,
                 deferred_contract_exit,
                 deferred_contract_exit_error,
-            ) = match crate::kernel::functions::checked_contract_exit_outcome_with_boundary_transfer(
-                if has_checked_entry {
-                    self.function_entry
-                        .as_ref()
-                        .expect("checked entry exists")
-                        .caller_state()
-                } else {
-                    candidates.state()
-                },
-                if has_checked_entry {
-                    self.function_entry
-                        .as_ref()
-                        .expect("checked entry exists")
-                        .function
-                        .as_ref()
-                } else {
-                    function
-                },
-                candidates.arguments(),
-                completed,
-                body_outcome.clone(),
-                obligations,
-                &boundary_assumptions,
-                &mut ExecutionBudget::beside_live_state(),
-                // This is the enclosing function's boundary. Retained
-                // call evidence belongs to calls inside its body; it does
-                // not mean the function lent its own inputs at entry.
-                crate::kernel::functions::ResourceTransitionPurpose::FunctionBoundary,
-                if has_checked_entry {
-                    self.function_entry
-                        .as_ref()
-                        .and_then(|entry| entry.boundary_transfer.as_deref())
-                } else {
-                    None
-                },
-            ) {
-                Ok(Ok(exit)) => exit,
-                Ok(Err(error)) => (
-                    crate::kernel::FunctionOutcome::RuntimeError(error),
-                    candidate.obligations().to_vec(),
-                    None,
-                    false,
-                    None,
-                ),
-                Err(_) => return Err("the contract's exit rule hit an execution limit"),
+            ) = if matches!(completed, StatementOutcome::VerificationDiverges)
+                && self.path_is_refuted(path_index)
+            {
+                // The checked contradiction ends this arm before the function
+                // boundary. It owes its prefix obligations, but there is no
+                // return state on which to check a population transition.
+                (body_outcome, obligations, None, false, None)
+            } else {
+                match crate::kernel::functions::checked_contract_exit_outcome_with_boundary_transfer(
+                    if has_checked_entry {
+                        self.function_entry
+                            .as_ref()
+                            .expect("checked entry exists")
+                            .caller_state()
+                    } else {
+                        candidates.state()
+                    },
+                    if has_checked_entry {
+                        self.function_entry
+                            .as_ref()
+                            .expect("checked entry exists")
+                            .function
+                            .as_ref()
+                    } else {
+                        function
+                    },
+                    candidates.arguments(),
+                    completed,
+                    body_outcome.clone(),
+                    obligations,
+                    &boundary_assumptions,
+                    &mut ExecutionBudget::beside_live_state(),
+                    // This is the enclosing function's boundary. Retained
+                    // call evidence belongs to calls inside its body; it does
+                    // not mean the function lent its own inputs at entry.
+                    crate::kernel::functions::ResourceTransitionPurpose::FunctionBoundary,
+                    if has_checked_entry {
+                        self.function_entry
+                            .as_ref()
+                            .and_then(|entry| entry.boundary_transfer.as_deref())
+                    } else {
+                        None
+                    },
+                ) {
+                    Ok(Ok(exit)) => exit,
+                    Ok(Err(error)) => (
+                        crate::kernel::FunctionOutcome::RuntimeError(error),
+                        candidate.obligations().to_vec(),
+                        None,
+                        false,
+                        None,
+                    ),
+                    Err(_) => return Err("the contract's exit rule hit an execution limit"),
+                }
             };
             let borrow_evidence = match borrow_evidence {
                 Some(evidence) => crate::kernel::borrows::concat_checked_borrow_evidence(
