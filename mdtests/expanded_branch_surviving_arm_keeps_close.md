@@ -1,4 +1,4 @@
-# A surviving arm checks its written closer before the pending join
+# The surviving C arm reaches the shared return and its closer
 
 ```c filename=early.c
 int early(int x) {
@@ -12,17 +12,14 @@ verifying "early.c";
 int32 early(int32 x) {
     ensures result == x;
 } by {
-    if at(region(0).entry, x) == at(region(0).entry, 0) {
-        step();
-        step();
-        have result == 0;
-    } else {
-        step();
-        step();
+    branch {
+        true => { step(); have result == 0; }
+        false => {}
     }
     step();
     close();
 }
+
 ```
 
 ```expect

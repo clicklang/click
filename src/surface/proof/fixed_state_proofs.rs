@@ -2,7 +2,6 @@ use super::*;
 
 pub(in crate::surface) mod conversion_conditions;
 mod have_proofs;
-mod path_condition;
 mod theorem_application;
 
 use conversion_conditions::{
@@ -33,5 +32,4 @@ pub(in crate::surface) use have_proofs::{
     lower_fixed_state_proposition_through_kernel_with_introductions, lower_stated_proposition,
     lower_stated_proposition_retaining_requirements,
 };
-pub(super) use path_condition::path_condition_equivalent;
 pub(super) use theorem_application::*;

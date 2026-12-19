@@ -114,7 +114,10 @@ when the default misses or when a proof must not search.
   supplies numeric addresses without transferring object identity or bounds.
 - **Case splits: `if`, `cases`, `match`, `branch`.** `if P` splits on any
   proposition. `cases` checks that its written alternatives cover the path.
-  `match` splits on constructors and `branch` follows a C `if`. Arms that
+  `match` splits on constructors and `branch` follows a C `if`. Expansion
+  keeps the C split as `branch`. A proof `if` splits only the proof, even
+  if its condition matches the C test and both arms begin with `step()`.
+  Arms that
   reach a common program point can rejoin and carry their common facts.
   An `ensuring` interface adds obligations at the join.
   After return, an arm of `if`, `cases` or `match` can open a resource to

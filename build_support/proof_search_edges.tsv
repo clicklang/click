@@ -49,7 +49,6 @@ src/surface/checking/segments.rs	mixed	::segment_contains_pointer	proves	2
 src/surface/planning/solve.rs	search	::plan_solve_certificate	derive_solve_proposition	1
 src/surface/proof/attempt.rs	mixed	::try_steps	driver	1
 src/surface/proof/driver/branches.rs	driver	ProofDriver::apply_all_source	driver	1
-src/surface/proof/driver/branches.rs	driver	ProofDriver::try_split_source_successor_if	driver	1
 src/surface/proof/driver/claims.rs	driver	::check_return_step	driver	2
 src/surface/proof/driver/claims.rs	driver	::begin_outcome_claim_proof	driver	1
 src/surface/proof/driver/claims.rs	driver	::close_claim_directly_from_outcome	driver	1
@@ -69,7 +68,7 @@ src/surface/proof/driver/claims.rs	driver	::fold_produced_resources	driver	1
 src/surface/proof/driver/claims.rs	driver	::prepare_produced_tokens	driver	1
 src/surface/proof/driver/claims.rs	driver	::apply_claim_step	driver	1
 src/surface/proof/driver/execution.rs	driver	LiveBody::complete	driver	1
-src/surface/proof/driver/execution.rs	driver	::interpret_live_region	driver	4
+src/surface/proof/driver/execution.rs	driver	::interpret_live_region	driver	3
 src/surface/proof/driver/execution.rs	driver	::advance_open_step	driver	6
 src/surface/proof/driver/execution.rs	driver	::advance_open_step	try_execute_to_exit	1
 src/surface/proof/driver/execution.rs	driver	::advance_open_step	try_execute_until	1

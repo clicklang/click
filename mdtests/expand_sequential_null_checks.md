@@ -1,10 +1,8 @@
 # Sequential null checks expand past the former nesting bound
 
-`eleven` and `twelve` allocate eleven and twelve cells. Each failed
-allocation frees the earlier ones and returns `-1`; otherwise every cell is
-freed and the function returns `18`. Their proofs expand into nested `else`
-blocks. Completed return cases are processed iteratively, so both expanded
-proofs verify. The expansion regression covers both functions.
+Each failed allocation frees the earlier cells and returns. Only the
+empty false arm reaches the next allocation. Expansion writes successive
+`branch` tactics at the same depth and checks the resulting proof again.
 
 ```c filename=null_check_chain_nesting.c
 void *malloc(unsigned long size);

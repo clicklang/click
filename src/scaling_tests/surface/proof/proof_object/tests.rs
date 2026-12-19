@@ -8,6 +8,7 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::test_terms as t;
 use crate::surface::tests::raw_root_comparison;
+use crate::surface::validation::proposition_contains_at_expression;
 
 #[test]
 fn a_missing_premise_spelling_walks_recorded_history_only_once() {

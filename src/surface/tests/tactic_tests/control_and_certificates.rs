@@ -522,10 +522,10 @@ fn decided_frontier_branch_retains_the_only_feasible_checked_arm() {
     assert!(
         matches!(
             tactics.first(),
-            Some(ProofTactic::If(proof_if))
-                if proof_if.then_tactics.len() == 2 && proof_if.else_tactics.is_empty()
+            Some(ProofTactic::Branch(branch))
+                if branch.then_tactics == [ProofTactic::Step] && branch.else_tactics.is_empty()
         ),
-        "the feasible then path should be retained with its structural entry step: {tactics:#?}"
+        "the feasible then path should be retained with only its assignment step: {tactics:#?}"
     );
 
     let captured = super::super::proof::capture_program_tactic_expansion(
@@ -542,8 +542,8 @@ fn decided_frontier_branch_retains_the_only_feasible_checked_arm() {
     assert!(
         matches!(
             captured.as_slice(),
-            [ProofTactic::If(proof_if)]
-                if proof_if.then_tactics.len() == 2 && proof_if.else_tactics.is_empty()
+            [ProofTactic::Branch(branch)]
+                if branch.then_tactics == [ProofTactic::Step] && branch.else_tactics.is_empty()
         ),
         "the selected source branch should expose the checked decided path: {captured:#?}"
     );
