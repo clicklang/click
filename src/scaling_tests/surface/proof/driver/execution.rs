@@ -957,6 +957,133 @@ fn a_private_throw_inside_a_c_arm_does_not_replay_the_outer_suffix() {
     assert_eq!(visits, 1);
 }
 
+/// The suffix costs one visit whether its predecessor is a long sequence
+/// of single-survivor splits or one wide partition. Vary just the prefix
+/// separately to catch accidental walks of the facts present at entry.
+#[test]
+fn live_scheduling_is_linear_in_siblings_and_arm_width() {
+    #[derive(Debug)]
+    struct Work {
+        total: usize,
+        step: usize,
+        assertion: usize,
+        split: usize,
+    }
+
+    let measure = |width: usize, siblings: usize, history: usize| {
+        let variants = (0..width)
+            .map(|i| format!("C{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let history = (0..history)
+            .map(|i| format!("requires y != {i}; "))
+            .collect::<String>();
+        let body = if width > 0 {
+            let arms = (0..width)
+                .map(|i| format!("Choice::C{i} => {{}}, "))
+                .collect::<String>();
+            format!("match c.model {{ {arms} }}")
+        } else {
+            (0..siblings)
+                .map(|i| format!("if x == {i} {{ finish(); step(); }} else {{}} "))
+                .collect()
+        };
+        let preamble = if width == 0 {
+            String::new()
+        } else {
+            format!(
+                "spec enum Choice {{ {variants} }} resource choice() {{ field model: Choice; }}"
+            )
+        };
+        let owns = if width == 0 { "" } else { "owns c: choice();" };
+        let source = format!(
+            r#"verifying "id.c";
+            {preamble}
+            int32 id(int32 x, int32 y) {{
+                {history}
+                {owns}
+                ensures result == x;
+            }} by {{
+                {body}
+                have x == x by close();
+                step();
+                close();
+            }}"#
+        );
+        let ((result, samples), total) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::instrumentation::collect_tactic_work(|| {
+                crate::surface::verify_c_sources(
+                    &source,
+                    &[("id.c", "int id(int x, int y) { return x; }")],
+                )
+            })
+        });
+        result.unwrap_or_else(|error| panic!("{width}, {siblings}: {}", error.report()));
+        let maximum = |kind: &str, expected: usize| {
+            let mut sites = std::collections::BTreeSet::new();
+            let mut cost = 0;
+            for sample in samples.iter().filter(|s| s.tactic.tactic_name == kind) {
+                assert!(
+                    sites.insert(sample.tactic.source_index),
+                    "repeated {kind} in {source}"
+                );
+                cost = cost.max(sample.work);
+            }
+            assert_eq!(sites.len(), expected, "{kind} in {source}");
+            cost
+        };
+        Work {
+            total,
+            step: maximum("step", siblings + 1),
+            assertion: maximum("have", 1),
+            split: if width > 0 {
+                maximum("match", 1)
+            } else {
+                maximum("if", siblings)
+            },
+        }
+    };
+    // Build the prelude before charging work to the first split.
+    measure(0, 0, 0);
+    for wide in [true, false] {
+        let run = |size, history| {
+            if wide {
+                measure(size, 0, history)
+            } else {
+                measure(0, size, history)
+            }
+        };
+        let small = run(8, 0);
+        let large = run(64, 0);
+        let small_history = run(8, 64);
+        let large_history = run(64, 64);
+        // Charging every previous case again at each return used to
+        // increase the maximum statement charge from 30 to 86.
+        for sample in [&large, &small_history, &large_history] {
+            assert!(sample.step <= small.step + 4, "{small:?} -> {sample:?}");
+            assert!(
+                sample.assertion <= small.assertion + 4,
+                "{small:?} -> {sample:?}"
+            );
+            if !wide {
+                assert!(sample.split <= small.split + 32, "{small:?} -> {sample:?}");
+            }
+        }
+        // The width-dependent cost of constructor coverage belongs to
+        // the split itself. Unrelated input facts must not multiply it.
+        assert!(
+            large_history.split <= large.split + 32,
+            "{large:?} -> {large_history:?}"
+        );
+        assert!(large.total <= 9 * small.total, "{small:?} -> {large:?}");
+        assert!(
+            large_history.total.saturating_sub(large.total)
+                <= 2 * small_history.total.saturating_sub(small.total),
+            "{small:?}, {large:?}, {small_history:?}, {large_history:?}",
+        );
+    }
+}
+
 /// A private suffix still owns the joins nested inside it. Leaving the
 /// outer interface must not turn the remaining steps into per-leaf scripts.
 #[test]

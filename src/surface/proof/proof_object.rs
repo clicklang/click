@@ -583,7 +583,9 @@ impl ProofLocals {
 }
 
 struct MaintenanceResourceScope {
-    resource: ResourceClause,
+    names: crate::surface::ProofScopeNames,
+    resource: OpenTarget,
+    source_index: usize,
     restoration: OpenResourceRestoration,
     enclosing: Option<Arc<Self>>,
 }
@@ -4186,17 +4188,15 @@ impl<'a> Proof<'a> {
         self.scope_names().name_of(identity).map(str::to_owned)
     }
 
-    /// This proof's state with its frontier's proof scope names returned to
-    /// `root`'s, as a block that began at `root` ends.
-    fn state_with_scope_names_of(&self, root: Option<&ExecutionProofState>) -> KernelProofHandle {
-        if let (Some(root), Some(execution)) = (root, self.execution())
-            && execution.presentation.recorded_states.scope_names()
-                != root.presentation.recorded_states.scope_names()
+    /// A lexical resource boundary restores the names visible on entry.
+    fn state_with_scope_names(&self, names: &crate::surface::ProofScopeNames) -> KernelProofHandle {
+        if let Some(execution) = self.execution()
+            && execution.presentation.recorded_states.scope_names() != names
         {
             let mut presentation = execution.presentation.clone();
             presentation
                 .recorded_states
-                .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+                .restore_scope_names(names.clone());
             if let Ok(state) = self.state.replace_frontier_presentation(presentation) {
                 return state;
             }

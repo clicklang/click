@@ -550,6 +550,16 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn maintenance_return_restores_the_original_slot_before_closing_the_contract() {
+    let (source, sources) = mdtest_sources("mdtests/with_indexed_iteration_finish.md");
+    let sources = crate::source::source_refs(&sources);
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "ensures result >= 0;");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    assert_eq!(expanded.matches("with(r[n])").count(), 1, "{expanded}");
+    replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+}
+
+#[test]
 fn sequential_surviving_arms_replay_across_a_resource_boundary() {
     let (source, sources) = mdtest_sources("mdtests/with_sequential_surviving_arms.md");
     let sources = crate::source::source_refs(&sources);

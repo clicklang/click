@@ -2115,6 +2115,15 @@ pub(super) struct ReturnScopeEvidence {
     pub(super) closed: Option<Arc<ProofCertificate>>,
 }
 
+/// Where expansion records the restoration of a scope that crossed a return.
+#[derive(Clone, Copy)]
+pub(super) enum RestorationOutput {
+    Inline,
+    DeferredBody,
+    /// The iteration certificate already contains the entire lexical scope.
+    Iteration,
+}
+
 #[derive(Clone)]
 pub(super) enum PostExecutionTactic {
     /// A written leaf the post-execution context admits
@@ -2137,10 +2146,7 @@ pub(super) enum PostExecutionTactic {
         /// A frontier scope has a template already. A scope opened on the
         /// outcome takes its template from the live scope stack.
         restoration: Option<OpenResourceRestoration>,
-        retain_deferred_body: bool,
-        /// A maintenance scope split expands to an explicit unfold and its
-        /// per-path folds, including a fold after the C function returns.
-        emit_fold: bool,
+        output: RestorationOutput,
     },
     Apply(TheoremApplication),
     Have(ProofHave),
@@ -2865,6 +2871,7 @@ pub(super) fn append_loop_return_closers(
                 }
                 ProofStep::Dispatch { arms, .. } => arms.get_mut(side).ok_or_else(missing)?,
                 ProofStep::Match { arms, .. } => &mut arms.get_mut(side).ok_or_else(missing)?.proof,
+                ProofStep::Open { proof, .. } if side == 0 => proof,
                 ProofStep::Loop(clause) => clause.otherwise_proof.as_mut().ok_or_else(missing)?,
                 _ => return Err(missing()),
             };

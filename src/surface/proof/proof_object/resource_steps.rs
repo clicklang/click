@@ -2410,19 +2410,71 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn restore_iterated_scope(
+    /// A loop return is printed inside its original arm. Its explicit
+    /// contract proof follows restoration, so spell the selected element
+    /// at the return state, even if its source index has since changed.
+    pub(in crate::surface::proof) fn iteration_return_fold(
+        &self,
+        resource: &OpenTarget,
+        restoration: &OpenResourceRestoration,
+    ) -> Option<ProofTactic> {
+        use crate::kernel::IteratedStep;
+        match (resource, restoration) {
+            (
+                _,
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body: true,
+                },
+            ) => None,
+            (OpenTarget::Composite(resource), _) => {
+                Some(ProofTactic::FoldResource(resource.clone()))
+            }
+            (OpenTarget::Iterated(target), OpenResourceRestoration::Iterated(step)) => {
+                let mut target = target.clone();
+                if let IteratedStep::FoldSlot { index, .. } = step.as_ref()
+                    && let ProofContext::Execution(context) = self.context.as_ref()
+                    && let Some(view) = self.outcome_fixed_state_view()
+                {
+                    let frame = view.fixed_state;
+                    let _points = surface_synthesis::SynthesisRecordedPointsScope::enter(
+                        frame.recorded_states,
+                    );
+                    if let Some(spelling) =
+                        surface_synthesis::synthesize_surface_machine_operand_expression(
+                            index.operand_view(),
+                            context.parameter_binding(),
+                            frame.state,
+                        )
+                    {
+                        target.index = Some(spelling);
+                    }
+                }
+                Some(ProofTactic::Iterated(IteratedTactic::Fold(target)))
+            }
+            _ => unreachable!("with records its selected restoration"),
+        }
+    }
+
+    pub(in crate::surface::proof) fn holds_iterated_scope(
         &self,
         step: &crate::kernel::IteratedStep,
-    ) -> Result<Self, ClickError> {
+    ) -> bool {
         let state = match self.focused_obligation() {
             Some(Obligation::FunctionOutcome(goal)) => Some(&*goal.data.core.state),
             _ => self
                 .execution()
                 .map(|execution| execution.core.reached_state()),
         };
-        if state.is_some_and(|state| {
+        state.is_some_and(|state| {
             crate::kernel::iterated_scope_is_restored(state, step, self.facts().assumptions())
-        }) {
+        })
+    }
+
+    pub(super) fn restore_iterated_scope(
+        &self,
+        step: &crate::kernel::IteratedStep,
+    ) -> Result<Self, ClickError> {
+        if self.holds_iterated_scope(step) {
             return Ok(self.clone());
         }
         let transition =

@@ -634,8 +634,7 @@ fn deferred_post_execution_open(
         tactic: PostExecutionTactic::CloseOpen {
             resource: resource.clone(),
             restoration: None,
-            retain_deferred_body: false,
-            emit_fold: false,
+            output: RestorationOutput::Inline,
         },
     };
     Ok(DeferredPostExecutionTactic {
@@ -2341,49 +2340,33 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 ..
             } => {
                 proof = proof.with_execution_tactic_index(*index)?;
-                if let OpenTarget::Composite(resource) = resource {
-                    let scope = cursor.in_scope(|cursor| {
-                        advance_preservation_region(
-                            proof.enter_maintenance_resource_scope(resource.clone())?,
-                            body,
-                            cursor,
-                            expansion_capture.as_deref_mut(),
-                            proof_site,
-                            owning_source_index,
-                            claim_label,
-                            leaves,
-                            tree,
-                            unfinished,
-                            Some((*index, "with")),
-                        )
-                    })?;
-                    if scope.continuation.is_none() {
-                        return Ok(scope);
-                    }
-                    proof = scope
-                        .evidence
-                        .leave_maintenance_resource_scope(Some(resource))?;
-                    return Ok(ArmResult::continuing(Some((*index, "with")), proof)
-                        .after(scope.departures));
+                let slots = tree.split(&proof, IterationSplit::Scope(resource.clone()))?;
+                let opened =
+                    proof.enter_maintenance_resource_scope(resource.clone(), *source_index)?;
+                tree.enter(slots, 0, &opened)?;
+                let scope = cursor.in_scope(|cursor| {
+                    advance_preservation_region(
+                        opened,
+                        body,
+                        cursor,
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        claim_label,
+                        leaves,
+                        tree,
+                        unfinished,
+                        Some((*index, "with")),
+                    )
+                })?;
+                if scope.continuation.is_none() {
+                    return Ok(scope);
                 }
-                let scope = proof.begin_open(resource.clone(), *source_index)?;
-                let Ok(scope) = advance_open_region(
-                    scope,
-                    body,
-                    None,
-                    None,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    0,
-                )?
-                else {
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` tactic {index}: `with` did not verify as a checked preservation operation"
-                    )));
-                };
-                proof = scope.complete()?;
-                Ok(ArmResult::continuing(Some((*index, "with")), proof))
+                proof = scope
+                    .evidence
+                    .leave_maintenance_resource_scope(Some(resource))?;
+                tree.resume(slots, &proof)?;
+                Ok(ArmResult::continuing(Some((*index, "with")), proof).after(scope.departures))
             }
         }
     };
@@ -5096,38 +5079,6 @@ fn advance_open_step<'a>(
         );
     }
     Ok(Ok(scope))
-}
-
-/// A resource boundary changes the step operations. The same interpreter
-/// checks the body with the enclosing arm and restoration stack intact.
-fn advance_open_region<'a>(
-    scope: ProofScope<'a>,
-    body: &InternalProofNode,
-    inherited: Option<ScopeExit<'_, 'a>>,
-    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-) -> Driven<LiveBody<'a>> {
-    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-        return decline_region_depth();
-    }
-    let boundary = RestorationStack::enter(inherited, scope.clone());
-    let inherited = Some(&boundary);
-    interpret_live_region(
-        LiveBody::Open(scope),
-        body,
-        expansion_capture,
-        proof_site,
-        owning_source_index,
-        LiveScope::Arm(ArmExecution {
-            depth: depth + 1,
-            enclosing_arm,
-            inherited,
-            ..ArmExecution::default()
-        }),
-    )
 }
 
 pub(in crate::surface::proof) enum CaseAssumptionResult {

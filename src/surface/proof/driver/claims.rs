@@ -6133,8 +6133,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             PostExecutionTactic::CloseOpen {
                                 resource,
                                 restoration,
-                                retain_deferred_body,
-                                emit_fold,
+                                output,
                             } => {
                                 let outcome_scope;
                                 let (restoration, scope_choice, checked_tail, finishes) =
@@ -6167,6 +6166,22 @@ pub(super) fn finish_ordered_proof<'a>(
                                 } else if let OpenResourceRestoration::Named(instance) = restoration
                                 {
                                     evolving.holds_open_instance(instance)?
+                                } else if let OpenResourceRestoration::Iterated(step) = restoration
+                                {
+                                    // A checked explicit fold of the enclosing instance
+                                    // consumes its complete iterated clause. There is
+                                    // then no separate slot left to return.
+                                    evolving.holds_iterated_scope(step)
+                                        || (if let OpenTarget::Iterated(target) = resource
+                                            && let ResourceClause::Named { binding, .. } =
+                                                &target.resource
+                                            && let Some(parent) =
+                                                named_open_templates.get(&binding.instance()?)
+                                        {
+                                            evolving.holds_open_instance(parent)?
+                                        } else {
+                                            false
+                                        })
                                 } else {
                                     false
                                 };
@@ -6214,23 +6229,20 @@ pub(super) fn finish_ordered_proof<'a>(
                                         keep_scope: false,
                                     };
                                     surface_post_choices[choice].scope_end = Some(scope_end);
-                                } else if *emit_fold {
+                                } else if matches!(output, RestorationOutput::Iteration) {
                                     if let Some(tail) = tail {
                                         path_surface_post_tactics.extend(tail.to_proof_tactics());
                                     }
-                                    if let OpenTarget::Composite(resource) = resource
-                                        && !already_restored
-                                        && !matches!(
-                                            restoration,
-                                            OpenResourceRestoration::Declared {
-                                                preserve_exposed_body: true,
-                                            }
-                                        )
+                                    if !already_restored
+                                        && let Some(tactic) = required_outcome(&outcome_proof)?
+                                            .iteration_return_fold(resource, restoration)
                                     {
-                                        path_surface_post_tactics
-                                            .push(ProofTactic::FoldResource(resource.clone()));
+                                        path_surface_post_tactics.push(tactic);
                                     }
-                                } else if tail.is_some() || named || *retain_deferred_body {
+                                } else if tail.is_some()
+                                    || named
+                                    || matches!(output, RestorationOutput::DeferredBody)
+                                {
                                     let deferred = ProofOpen::deferred_block_tail(
                                         resource.clone(),
                                         tail.map_or_else(Vec::new, |proof| {
