@@ -321,7 +321,7 @@ impl<'a> Proof<'a> {
             // to the parent, never to a bounded arm.
             arm_execution.core.frontier.continuations = PersistentSequence::default();
             arm_execution.core.frontier.region = ExecutionRegionKind::BranchArm;
-            arm_execution.presentation.crossed_arm_boundary = false;
+            arm_execution.presentation.private_arm_depth = 0;
             if matches!(selected_branch, ProgramStatement::Skip) {
                 record_statement_program_state(
                     &mut arm_execution.presentation.recorded_states,
@@ -643,7 +643,7 @@ impl<'a> Proof<'a> {
             },
         )?;
         let selected = arm.certificate.clone().into_execution_arm(
-            if arm.execution.presentation.crossed_arm_boundary {
+            if arm.execution.presentation.private_arm_depth > 0 {
                 ExecutionArm::Private
             } else {
                 ExecutionArm::Bounded
@@ -1466,7 +1466,7 @@ impl<'a> Proof<'a> {
                     self.step_error("`branch` arm must reach its boundary before continuing")
                 );
             }
-            self.continue_arm_into_parent_frontier(record)?
+            self.resume_shared_arm(record)?
         } else {
             self.clone()
         };
@@ -1956,7 +1956,7 @@ impl<'a> Proof<'a> {
                     },
                 )?,
                 Some(
-                    if !arms[0].execution.presentation.crossed_arm_boundary
+                    if arms[0].execution.presentation.private_arm_depth == 0
                         && matches!(else_branch.as_ref(), ProgramStatement::Skip)
                     {
                         // The true arm returned inside its C body. The empty
@@ -1965,7 +1965,7 @@ impl<'a> Proof<'a> {
                         [ExecutionArm::Bounded, ExecutionArm::Continuation]
                     } else {
                         arms.each_ref().map(|arm| {
-                            if arm.execution.presentation.crossed_arm_boundary {
+                            if arm.execution.presentation.private_arm_depth > 0 {
                                 ExecutionArm::Private
                             } else {
                                 ExecutionArm::Bounded
@@ -2240,11 +2240,18 @@ impl<'a> Proof<'a> {
             (outcomes, execution_evidence.into(), outcome_evidence.into())
         };
         let mut execution = parent_execution.clone();
-        // A nested private path may also have crossed an enclosing
-        // boundary. Preserve its permission when rendering that arm.
-        execution.presentation.crossed_arm_boundary |= arms
-            .iter()
-            .any(|arm| arm.execution.presentation.crossed_arm_boundary);
+        // Only a C branch owns a bounded arm. Logical splits and call
+        // outcomes pass private transfers through to their enclosing branch.
+        let consumed = usize::from(execution_arms.is_some());
+        for arm in &arms {
+            let remaining = arm
+                .execution
+                .presentation
+                .private_arm_depth
+                .saturating_sub(consumed);
+            execution.presentation.private_arm_depth =
+                execution.presentation.private_arm_depth.max(remaining);
+        }
         execution.core.has_empty_execution_branch_leaf |= arms
             .iter()
             .any(|arm| arm.execution.core.has_empty_execution_branch_leaf);
@@ -3213,6 +3220,11 @@ impl<'a> Proof<'a> {
         )?;
         let mut execution = view.execution.clone();
         self.install_parent_frontier_after_decided(&mut execution, record)?;
+        execution.presentation.private_arm_depth = record
+            .parent_execution
+            .presentation
+            .private_arm_depth
+            .max(execution.presentation.private_arm_depth.saturating_sub(1));
         execution.presentation.branch_path =
             record.parent_execution.presentation.branch_path.clone();
         execution.core.has_empty_execution_branch_leaf = true;
@@ -3690,8 +3702,6 @@ impl<'a> Proof<'a> {
         // sole arm ended at its typed boundary or returned: a function-exit
         // frontier reached inside an arm belongs to the enclosing region, so
         // source-ordered outcome tactics see it as the function's exit.
-        execution.presentation.crossed_arm_boundary |=
-            record.parent_execution.presentation.crossed_arm_boundary;
         execution.core.frontier.region = record.parent_execution.core.frontier.region;
         if !execution.core.frontier.is_at_region_boundary() {
             return Ok(());
@@ -3739,6 +3749,17 @@ impl<'a> Proof<'a> {
         Ok(())
     }
 
+    /// A surviving arm resumes the shared sequence outside the split.
+    pub(in crate::surface::proof) fn resume_shared_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+    ) -> Result<Self, ClickError> {
+        self.resume_arm(
+            record,
+            record.parent_execution.presentation.private_arm_depth,
+        )
+    }
+
     /// The terminal-execution escape from a bounded arm: a smart or
     /// execute-to-exit operation at the arm's typed boundary continues
     /// privately into the parent's continuation, exactly as the container
@@ -3752,12 +3773,28 @@ impl<'a> Proof<'a> {
         let Some(execution) = self.execution() else {
             return Ok(self.clone());
         };
+        self.resume_arm(
+            record,
+            execution.presentation.private_arm_depth
+                + 1
+                + record.parent_execution.presentation.private_arm_depth,
+        )
+    }
+
+    fn resume_arm(
+        &self,
+        record: &ExecutionSplit<'a>,
+        private_arm_depth: usize,
+    ) -> Result<Self, ClickError> {
+        let Some(execution) = self.execution() else {
+            return Ok(self.clone());
+        };
         if !execution.core.frontier.is_at_region_boundary() {
             return Ok(self.clone());
         }
         let mut execution = execution.clone();
         self.install_parent_frontier_after_decided(&mut execution, record)?;
-        execution.presentation.crossed_arm_boundary = true;
+        execution.presentation.private_arm_depth = private_arm_depth;
         let state = self
             .state
             .publish_checked_frontier_transition(
@@ -3809,7 +3846,8 @@ impl<'a> Proof<'a> {
         let mut execution = execution.clone();
         let frontier = &mut execution.core.frontier;
         frontier.region = owner.region;
-        execution.presentation.crossed_arm_boundary = true;
+        execution.presentation.private_arm_depth +=
+            1 + record.parent_execution.presentation.private_arm_depth;
         if !transferred {
             let mut continuations = owner.continuations.clone();
             if let Some(remaining) = record.continuation_remaining.clone() {

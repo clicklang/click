@@ -582,9 +582,10 @@ struct MaintenanceResourceScope {
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
-    /// The arm took its enclosing C continuation privately. Retain the
-    /// transfer for expansion independently of the final return state.
-    crossed_arm_boundary: bool,
+    /// Number of enclosing C arm boundaries privately crossed and still
+    /// awaiting their certificate. A nested split starts at zero and its
+    /// certificate accounts for exactly its own boundary.
+    private_arm_depth: usize,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
@@ -982,7 +983,7 @@ impl ExecutionProofStateExt for ExecutionProofState {
         Self::new(
             core,
             ExecutionProofPresentation {
-                crossed_arm_boundary: false,
+                private_arm_depth: 0,
                 loop_return_proofs: PersistentMap::default(),
                 departures: PersistentMap::default(),
                 maintenance_scope: None,

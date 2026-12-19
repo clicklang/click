@@ -2185,7 +2185,7 @@ fn advance_maintenance_branch<'a>(
                             .step_error("`branch` arm must reach its boundary before continuing"));
                     }
                     let next = arm
-                        .continue_arm_into_parent_frontier(&record)?
+                        .resume_shared_arm(&record)?
                         .restore_branch_local_scope_from(&proof);
                     if let Some(assertions) = ensuring {
                         next.check_sole_arm_interface(assertions)?
