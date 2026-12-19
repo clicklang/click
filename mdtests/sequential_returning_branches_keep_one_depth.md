@@ -1,15 +1,10 @@
-# Returning branches in sequence name the nesting bound
+# Sequential returning branches share one nesting level
 
-`f` allocates twelve cells, returning `-1` after freeing the earlier ones
-when an allocation fails. The proof writes one `branch` per null check, in
-sequence rather than nested: the `then` arm returns and the empty `else` arm
-continues. Written this way the proof nests one region, but the two arms of
-each `branch` end differently, so the driver runs the rest of the proof
-inside the continuing `else` arm, one region deeper. Twelve such branches
-reach one past the checked drivers' bound of eleven; eleven verify.
-
-The driver used to report that bound as a shape "not implemented in this
-execution context". It now names the bound and says why the depth grew.
+`f` allocates twelve cells. If an allocation fails, the proof checks that
+the failure arm frees the earlier cells and returns `-1`. The surviving
+arm takes over the remaining tactics at the same depth. All twelve
+`branch` tactics are siblings, so the limit of eleven nested regions
+does not apply to this sequence.
 
 ```c filename=sequential_returning_branches.c
 void *malloc(unsigned long size);
@@ -344,5 +339,5 @@ int f() {
 ```
 
 ```expect
-fail: checked execution-region recursion exceeds the supported depth of 11
+pass
 ```
