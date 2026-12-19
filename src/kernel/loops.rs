@@ -4,7 +4,7 @@ use super::borrows::{
 };
 use super::prelude::*;
 
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
 
@@ -4270,7 +4270,7 @@ pub(super) fn collect_loop_entry_goals(
     checks: &[LoopInvariantCheck],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    declarations: &mut [Vec<ProofObligation>],
+    declarations: &mut [Vec<LoopEntryGoal>],
 ) -> ExecutionResult<Vec<ProofObligation>> {
     collect_invariant_check_obligations_with_mode(
         state,
@@ -4295,7 +4295,7 @@ fn collect_invariant_check_obligations_with_mode(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     without_search: bool,
-    mut declarations: Option<&mut [Vec<ProofObligation>]>,
+    mut declarations: Option<&mut [Vec<LoopEntryGoal>]>,
 ) -> ExecutionResult<Vec<ProofObligation>> {
     // `iterations` counts the passes completed: none at entry, and at a back
     // edge one more than the head the pass started from.
@@ -4373,7 +4373,10 @@ fn collect_invariant_check_obligations_with_mode(
                         "{context}: this invariant cannot hold here: {reason}"
                     ));
                 if let Some(declarations) = declarations.as_deref_mut() {
-                    declarations[declaration_index].push(goal.clone());
+                    declarations[declaration_index].push(LoopEntryGoal {
+                        obligation: goal.clone(),
+                        declaration_guards: None,
+                    });
                 }
                 append_required_proof_obligations(&mut all_obligations, assumptions, &[goal]);
                 next_contexts.push((facts, obligations, guards, prepared_assumptions));
@@ -4445,7 +4448,10 @@ fn collect_invariant_check_obligations_with_mode(
                         if let Some(context) = invariant_context(check, phase) {
                             goal = goal.with_context(context);
                         }
-                        declarations[declaration_index].push(goal);
+                        declarations[declaration_index].push(LoopEntryGoal {
+                            obligation: goal,
+                            declaration_guards: None,
+                        });
                     }
                 }
                 guards.extend(side_conditions);
@@ -4456,6 +4462,7 @@ fn collect_invariant_check_obligations_with_mode(
                 // a hidden guard with a written connective.
                 let (proposition, guard_introductions) =
                     wrap_path_context_with_introductions(path.proposition.clone(), &facts, &guards);
+                let declaration_guards = guard_introductions.len();
                 let mut introductions = guard_introductions;
                 introductions.extend(path.introductions.iter().cloned());
                 let introductions = std::sync::Arc::new(introductions);
@@ -4465,7 +4472,10 @@ fn collect_invariant_check_obligations_with_mode(
                     if let Some(context) = invariant_context(check, phase) {
                         goal = goal.with_context(context);
                     }
-                    declarations[declaration_index].push(goal);
+                    declarations[declaration_index].push(LoopEntryGoal {
+                        obligation: goal,
+                        declaration_guards: Some(declaration_guards),
+                    });
                 }
                 let before = obligations.len();
                 if without_search {

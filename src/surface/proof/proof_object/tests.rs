@@ -3311,7 +3311,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
         ));
         let entry_before = fact_node_allocations();
         let scope = root
-            .begin_loop_entry_goal(proposition.clone(), &entry_obligation)
+            .begin_loop_entry_goal(&proposition, &entry_obligation, Some(1))
             .unwrap();
         assert_eq!(scope.goal(), Some(&entry_kernel));
         assert!(Arc::ptr_eq(&root.context, &scope.body.context));
@@ -3351,7 +3351,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
                 Box::new(entry_kernel.clone()),
             ));
             let scope = phase
-                .begin_loop_entry_goal(proposition.clone(), &obligation)
+                .begin_loop_entry_goal(&proposition, &obligation, Some(1))
                 .unwrap();
             assert_eq!(scope.goal(), Some(&entry_kernel));
             let checked = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();

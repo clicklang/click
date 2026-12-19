@@ -2507,17 +2507,18 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
     for (index, declaration) in goals.declarations().iter().enumerate() {
         assert_eq!(declaration.len(), 1);
         assert_eq!(
-            declaration[0].context(),
+            declaration[0].obligation.context(),
             Some(format!("invariant {index}").as_str())
         );
-        assert!(declaration[0].introductions().is_some());
+        assert!(declaration[0].obligation.introductions().is_some());
     }
     assert_eq!(
-        goals.declarations()[0][0].proposition(),
-        goals.declarations()[1][0].proposition()
+        goals.declarations()[0][0].obligation.proposition(),
+        goals.declarations()[1][0].obligation.proposition()
     );
     assert!(matches!(
         goals.declarations()[0][0]
+            .obligation
             .proposition()
             .machine_comparison_kind(),
         Some((_, _, true))
@@ -2551,8 +2552,10 @@ fn loop_entry_goals_preserve_guarded_judgments() {
     let goals = loop_entry_goals(&state, &checks, &assumptions).unwrap();
     assert_eq!(goals.declarations().len(), 2);
     assert!(goals.declarations().iter().all(|goals| goals.len() == 1));
-    let first = &goals.declarations()[0][0];
-    let second = &goals.declarations()[1][0];
+    assert_eq!(goals.declarations()[0][0].declaration_guards, Some(0));
+    assert_eq!(goals.declarations()[1][0].declaration_guards, Some(1));
+    let first = &goals.declarations()[0][0].obligation;
+    let second = &goals.declarations()[1][0].obligation;
     assert!(
         matches!(second.proposition(), Proposition::Implies(guard, body)
         if guard.as_ref() == first.proposition() && body.as_ref() == first.proposition())
@@ -2563,7 +2566,7 @@ fn loop_entry_goals_preserve_guarded_judgments() {
             .declarations()
             .iter()
             .flatten()
-            .cloned()
+            .map(|goal| goal.obligation.clone())
             .collect::<Vec<_>>(),
         outstanding
     );

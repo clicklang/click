@@ -427,7 +427,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &[],
         );
         let scope = root
-            .begin_loop_entry_goal(surface.clone(), &obligation)
+            .begin_loop_entry_goal(&surface, &obligation, Some(0))
             .unwrap();
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             (scope).driver().try_solve_closure().unwrap().unwrap()
@@ -463,7 +463,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &[],
         );
         let missing = missing
-            .begin_loop_entry_goal(surface.clone(), &obligation)
+            .begin_loop_entry_goal(&surface, &obligation, Some(0))
             .unwrap();
         assert!(missing.driver().apply_step(ProofStep::CloseByFact).is_err());
         assert!(missing.join().is_err());
@@ -1366,7 +1366,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         );
         let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
             let scope = root
-                .begin_loop_entry_goal(surface.clone(), &obligation)
+                .begin_loop_entry_goal(&surface, &obligation, None)
                 .unwrap();
             let before = scope.body().clone();
             let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();

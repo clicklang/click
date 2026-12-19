@@ -1,8 +1,6 @@
 //! Logical/execution/outcome splits, joins, and `have`/`with` scopes.
 
 use super::*;
-use crate::kernel::constant_u64;
-use crate::kernel::{CompareRelation, MachineIntegerType};
 
 pub(in crate::surface::proof) struct CheckedBothSurfaceChild {
     surface: Option<SyntaxProposition>,
@@ -852,18 +850,20 @@ impl<'a> Proof<'a> {
         Ok(successor)
     }
 
-    /// Selects the exact entry goal produced for one loop invariant. Known
-    /// leading antecedents are consumed by exact lookup; all other connectives
-    /// remain for the written body. The scope shares its phase's persistent
-    /// facts and publishes only the goal its completed body actually proved.
+    /// Consume only guards introduced by the loop rule. A written
+    /// implication remains part of the proposition even if its antecedent
+    /// is already known. Each side condition names its own exact judgment.
     pub(in crate::surface::proof) fn begin_loop_entry_goal(
         &self,
-        proposition: SyntaxProposition,
+        declaration: &SyntaxProposition,
         obligation: &crate::kernel::ProofObligation,
+        declaration_guards: Option<usize>,
     ) -> Result<ProofScope<'a>, ClickError> {
         let mut kernel = obligation.proposition();
         let mut stripped = 0;
-        while let Proposition::Implies(antecedent, body) = kernel {
+        while stripped < declaration_guards.unwrap_or(0)
+            && let Proposition::Implies(antecedent, body) = kernel
+        {
             if !self.facts().contains(antecedent) {
                 break;
             }
@@ -873,50 +873,19 @@ impl<'a> Proof<'a> {
         let introductions = obligation
             .introductions()
             .map(|record| record.get(stripped..).unwrap_or_default().to_vec());
-        let mut body_surface = proposition.clone();
-        // A range declaration also owes its native span bound. That goal
-        // is the count comparison, not the loadability predicate; retaining
-        // a theorem application must use a source spelling of the judgment
-        // it actually checked. Build it from this declaration's endpoints
-        // and validate it against the producer's exact obligation.
-        if let SyntaxProposition::Loadable { segment } = &body_surface
-            && let Some((_, start, end)) = segment.surface_range()
-            && let Some((MachineIntegerType::UInt64, CompareRelation::LessEqual, [_, limit], true)) =
-                kernel.machine_comparison_operands()
-            && let Some((crate::kernel::MachineIntegerType::UInt64, limit)) =
-                limit.written_literal_bits()
-        {
-            // A zero-based span is stored as its end. Its spelling must
-            // name that term, rather than introduce a new subtraction node.
-            let starts_at_zero = matches!(
-                start,
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64), word)) if matches!(word.written_input_view().written_leaf(), Some(crate::kernel::WrittenMachineLeaf::Literal(written,0)) if format == written))
-            ) || matches!(start, SyntaxTerm::IntegerLiteral(value) if value == "0");
-            let candidate = SyntaxProposition::Comparison {
-                left: if starts_at_zero {
-                    end.clone()
-                } else {
-                    SyntaxTerm::Subtract(Box::new(end.clone()), Box::new(start.clone()))
-                },
-                operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::ProgramExpression(
-                    crate::kernel::program_expression::uint64_literal(constant_u64(limit)),
-                ),
-            };
-            if self
-                .lower_surface_proposition(&candidate, "loop span bound")
-                .is_ok_and(|lowered| {
-                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, kernel)
-                })
-            {
-                // Keep the machine span's Integer observation explicit when
-                // a retained application prints this goal as a nested `have`.
-                body_surface = crate::surface::proof::smart_closures::observed_native_arithmetic(
-                    kernel, &candidate,
-                );
-            }
-        }
-        let body = self.focus_fixed_state_goal_with_surface(kernel.clone(), Some(body_surface))?;
+        let proposition = if declaration_guards == Some(stripped) {
+            declaration.clone()
+        } else {
+            self.structural_proposition_candidate(kernel)
+                .ok_or_else(|| {
+                    self.step_error(format!(
+                        "could not express loop entry obligation for `{}`",
+                        crate::surface::printing::source_click_proposition(declaration)
+                    ))
+                })?
+        };
+        let body =
+            self.focus_fixed_state_goal_with_surface(kernel.clone(), Some(proposition.clone()))?;
         let scope = ProofScope {
             root: self.clone(),
             structure: Box::new(ProofScopeStructure::Have {

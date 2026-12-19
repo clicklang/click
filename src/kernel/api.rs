@@ -1836,18 +1836,28 @@ pub fn loop_ranking_obligations_at_back_edge(
     )
 }
 
+/// The exact judgment and its source. Only the declaration body has a
+/// written invariant to quote. Its prefix counts implications inserted by
+/// the loop rule, excluding implications the author wrote. Side conditions
+/// and impossible readings have to state their own proposition.
+#[derive(Clone, Debug)]
+pub struct LoopEntryGoal {
+    pub obligation: ProofObligation,
+    pub declaration_guards: Option<usize>,
+}
+
 /// Exact entry judgments grouped by invariant declaration. Lowering's path
 /// facts and loadability conditions remain guards on each judgment, with their
-/// introduction metadata. A declaration can have several path judgments; an
-/// empty group means no reachable lowering path. These are goals, not evidence
+/// introduction metadata. A declaration can have several path judgments; a
+/// declaration with no reading owes an impossible judgment. These are goals, not evidence
 /// that initialization has proved them.
 #[derive(Clone, Debug)]
 pub struct LoopEntryGoals {
-    declarations: Vec<Vec<ProofObligation>>,
+    declarations: Vec<Vec<LoopEntryGoal>>,
 }
 
 impl LoopEntryGoals {
-    pub fn declarations(&self) -> &[Vec<ProofObligation>] {
+    pub fn declarations(&self) -> &[Vec<LoopEntryGoal>] {
         &self.declarations
     }
 }

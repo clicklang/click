@@ -5911,28 +5911,38 @@ fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
     );
 }
 
-/// An invariant owes its side conditions as entry goals of their own beside
-/// its body: a quantified `viewable` invariant owes the span bound too.
-/// The closer's expansion states one `have` per owed goal, so that
-/// invariant is named twice. The script layout used to accept only one
-/// `have` per invariant, fell back to running the whole script against
-/// every goal, and checked the bound's arithmetic step against the
-/// `viewable` body.
+/// The span bound and viewability judgment of one declaration have
+/// different conclusions. Both must replay as the facts they state.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 4s in the parallel gate"]
-fn initialize_closer_expansion_names_an_invariant_once_per_owed_goal() {
-    let anchor = "            }\n            close();\n        }\n        maintain";
-    let quantified = "have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {\n                intro()";
+#[ignore = "nightly: expands and cold checks two complete loop proofs"]
+fn initialize_expansion_states_the_quantified_span_bound() {
     for fixture in [
         "mdtests/loop_initialize_narrows_a_held_range_under_a_universal.md",
         "mdtests/loop_quantified_viewable_invariant_bounded_by_its_views_clause.md",
     ] {
-        let expanded =
-            expand_mdtest_site_and_reverify(fixture, anchor, "            }\n            ".len());
+        let (source, c_sources) = mdtest_sources(fixture);
+        let sources = crate::source::source_refs(&c_sources);
+        let claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {\n    step();");
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
         let (_, initialization) = expanded.split_once("initialize by {").unwrap();
         let (initialization, _) = initialization.split_once("maintain by {").unwrap();
-        assert_eq!(initialization.matches(quantified).count(), 2, "{expanded}");
+        assert!(
+            initialization
+                .contains("have forall (k: int32) { 0 <= k and k <= n implies k <= 1073741823 }"),
+            "{initialization}"
+        );
+        assert!(
+            initialization.contains("implies viewable(a[0..k]) }"),
+            "{initialization}"
+        );
+        let selected = crate::surface::claim_labels::claim_after_expansion(
+            &source, &expanded, &sources, &claim,
+        );
+        without_proof_search_for_claim(&selected, || {
+            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+        })
+        .unwrap();
     }
 }
 

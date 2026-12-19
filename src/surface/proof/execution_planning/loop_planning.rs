@@ -612,7 +612,8 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
                 initialize_statement_index,
             )
         });
-        for (goal_index, obligation) in goals.iter().enumerate() {
+        for (goal_index, goal) in goals.iter().enumerate() {
+            let obligation = &goal.obligation;
             // The `have` written for this goal, when the invariant is named
             // once per goal it owes.
             let own_body = own_bodies
@@ -633,7 +634,11 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
                     .collect(),
             });
             let checkpoint = phase.checkpoint();
-            let scope = phase.begin_loop_entry_goal(item.proposition().clone(), obligation)?;
+            let scope = phase.begin_loop_entry_goal(
+                item.proposition(),
+                obligation,
+                goal.declaration_guards,
+            )?;
             let body = check_loop_phase_goal(
                 &scope,
                 invariant_proof,
@@ -741,6 +746,12 @@ fn check_loop_phase_goal<'a>(
         SourceProof::Default | SourceProof::Tactic(SmartTactic::Solve) => {
             (scope).driver().try_solve_closure()?
         }
+        SourceProof::Script(tactics)
+            if tactics.is_empty()
+                && crate::surface::proof::implicit_solve_scope::checked_only() =>
+        {
+            Some(scope.driver().apply_step(ProofStep::CloseByFact)?)
+        }
         SourceProof::Script(tactics) => match sites {
             Some(sites) => scope
                 .driver()
@@ -794,9 +805,9 @@ impl CheckedLoopInitialization {
             .iter()
             .flatten()
             .all(|goal| {
-                completions
-                    .next()
-                    .is_some_and(|completion| completion.proposition() == goal.proposition())
+                completions.next().is_some_and(|completion| {
+                    completion.proposition() == goal.obligation.proposition()
+                })
             });
         matched && completions.next().is_none()
     }
