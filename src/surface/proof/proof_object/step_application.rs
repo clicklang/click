@@ -1394,12 +1394,12 @@ impl<'a> Proof<'a> {
                         Some(surface),
                     ) => match written_implication_consequent(surface) {
                         Some(WrittenAntecedent::Implication {
-                            antecedent,
+                            antecedent: _,
                             consequent,
                         }) => {
                             if let Some(kernel) = introduced {
                                 introduced_antecedents += 1;
-                                antecedent_spelling = Some((antecedent.clone(), kernel.clone()));
+                                antecedent_spelling = Some(kernel.clone());
                             }
                             Some(Arc::new(consequent))
                         }
@@ -1630,9 +1630,11 @@ impl<'a> Proof<'a> {
         // pure `have` is; see `ProofLocals::surface_facts`. A spelling is an
         // index, not authority: one that does not record is left out rather
         // than failing the step.
-        if let Some((surface, kernel)) = &antecedent_spelling {
+        if let Some(kernel) = &antecedent_spelling
+            && let Some(surface) = self.structural_goal_spelling(kernel)
+        {
             let mut spelled = locals.surface_facts.clone();
-            if spelled.record_lowering(surface, kernel).is_ok() {
+            if spelled.record_lowering(&surface, kernel).is_ok() {
                 locals.surface_facts = spelled;
             }
         }
