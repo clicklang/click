@@ -1500,9 +1500,8 @@ impl Adapter<'_> {
             }
         }
     }
-    /// The payload type of a `core::option::Option<T>` that is neither an
-    /// option of a box nor one of the iterator protocols' options.
-    fn option_payload<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
+    /// The library Option declaration and its sole type argument.
+    fn option_argument<'t>(&self, ty: &'t a::Ty) -> Option<(&a::TypeDecl, &'t a::Ty)> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
@@ -1510,11 +1509,13 @@ impl Adapter<'_> {
         let [payload] = r.generics.types.as_raw_slice() else {
             return None;
         };
-        (!decl.item_meta.is_local
-            && decl.item_meta.lang_item == Some(LangItem::Option)
-            && self.option_box_payload(ty).is_none()
-            && !self.protocol_option(ty))
-        .then_some(payload)
+        (!decl.item_meta.is_local && decl.item_meta.lang_item == Some(LangItem::Option))
+            .then_some((decl, payload))
+    }
+    /// The payload of an ordinary option, excluding boxes and iterator protocols.
+    fn option_payload<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
+        let (_, payload) = self.option_argument(ty)?;
+        (!self.is_box_payload(payload) && !self.protocol_option(ty)).then_some(payload)
     }
     /// The element type of an `alloc::vec::Vec<T, Global>`.
     fn vec_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
@@ -1625,19 +1626,13 @@ impl Adapter<'_> {
     }
     /// The `Box<R>` an `Option<Box<R>>` of a crate struct `R` holds.
     fn option_box_payload<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [payload] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        (!decl.item_meta.is_local
-            && decl.item_meta.lang_item == Some(LangItem::Option)
-            && matches!(payload.kind(), a::TyKind::Adt(b)
+        let (_, payload) = self.option_argument(ty)?;
+        self.is_box_payload(payload).then_some(payload)
+    }
+    fn is_box_payload(&self, payload: &a::Ty) -> bool {
+        matches!(payload.kind(), a::TyKind::Adt(b)
                 if b.builtin == Some(a::BuiltinAdt::Box)
-                    && b.generics.types.first().is_some_and(|p| self.boxable(p))))
-        .then_some(payload)
+                    && b.generics.types.first().is_some_and(|p| self.boxable(p)))
     }
     /// How a library enum instance's name spells payload `ty`: as a generic
     /// struct's argument is, or a crate enum by its name, so

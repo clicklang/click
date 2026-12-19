@@ -624,6 +624,20 @@ impl<'a> BorrowUses<'a> {
     }
 }
 
+/// The terminator and last marked statement must share a source site.
+fn shared_terminator_site(block: &MirBlock) -> Option<u32> {
+    let site = block.terminator_site?;
+    block
+        .statements
+        .iter()
+        .rev()
+        .find_map(|statement| match statement {
+            S::Site { site } => Some(*site),
+            _ => None,
+        })
+        .filter(|last| *last == site)
+}
+
 fn is_storage_or_site(statement: &S) -> bool {
     matches!(
         statement,
@@ -1384,21 +1398,9 @@ fn fold_scalar_successors(
             {
                 continue;
             }
-            let Some(site) = definition.terminator_site else {
+            let Some(site) = shared_terminator_site(definition) else {
                 continue;
             };
-            let definition_site =
-                definition
-                    .statements
-                    .iter()
-                    .rev()
-                    .find_map(|statement| match statement {
-                        S::Site { site } => Some(*site),
-                        _ => None,
-                    });
-            if definition_site != Some(site) {
-                continue;
-            }
             let value = match consumer
                 .statements
                 .iter_mut()
@@ -2664,21 +2666,9 @@ pub(super) fn bind_copied_slice_elements(
         {
             continue;
         }
-        let Some(site) = blocks[index].terminator_site else {
+        let Some(site) = shared_terminator_site(&blocks[index]) else {
             continue;
         };
-        if blocks[index]
-            .statements
-            .iter()
-            .rev()
-            .find_map(|statement| match statement {
-                S::Site { site } => Some(*site),
-                _ => None,
-            })
-            != Some(site)
-        {
-            continue;
-        }
         let Some((
             position,
             S::Assign {

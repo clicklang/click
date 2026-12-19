@@ -26,14 +26,10 @@ impl Adapter<'_> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [ok, err] = r.generics.types.as_raw_slice() else {
+        if r.builtin.is_some() {
             return None;
-        };
-        (r.builtin.is_none()
-            && !decl.item_meta.is_local
-            && path(&decl.item_meta.name, &["core", "result", "Result"]))
-        .then_some((ok, err))
+        }
+        self.result_payloads(ty)
     }
     /// Whether `ty` is `!` or `core::convert::Infallible`, the uninhabited
     /// `Ok` type of a residual.

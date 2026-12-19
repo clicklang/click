@@ -207,10 +207,7 @@ impl BodyAdapter<'_, '_> {
         };
         if callee.item_meta.is_local
             || !protocol::iterator_method(tr, trait_ref.id, imp, *item_id, method, callee)
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
+            || !protocol::safe_rust_call(callee, call)
         {
             return Err(unsupported("range iterator trait/implementation identity"));
         }

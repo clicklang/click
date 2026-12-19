@@ -33,17 +33,8 @@ impl Adapter<'_> {
     /// The element of the `Option<(usize, &T)>` an enumerated slice
     /// iterator yields.
     pub(super) fn enumerate_option_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        let decl = self.krate.type_decls.get(r.id)?;
-        let [payload] = r.generics.types.as_raw_slice() else {
-            return None;
-        };
-        if decl.item_meta.is_local
-            || decl.item_meta.lang_item != Some(LangItem::Option)
-            || !path(&decl.item_meta.name, &["core", "option", "Option"])
-        {
+        let (decl, payload) = self.option_argument(ty)?;
+        if !path(&decl.item_meta.name, &["core", "option", "Option"]) {
             return None;
         }
         let a::TyKind::Adt(tuple) = payload.kind() else {
@@ -98,12 +89,7 @@ impl BodyAdapter<'_, '_> {
         let [argument] = call.args.as_slice() else {
             return Err(unsupported("enumerate method arity"));
         };
-        if callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || callee.signature.is_variadic
-            || callee.signature.abi != a::Abi::Rust
-            || call.safety == a::CallSafety::Unsafe
-        {
+        if callee.item_meta.is_local || !protocol::safe_rust_call(callee, call) {
             return Err(unsupported("enumerate method declaration"));
         }
         let destination = self.local(local(&call.dest)?)?;
