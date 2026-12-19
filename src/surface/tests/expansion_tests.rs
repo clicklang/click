@@ -18622,10 +18622,13 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         .expect("the quantified postcondition should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(
-        expanded.contains("at(region(2).exit, src[k]) == at(region(2).entry, src[k])"),
+        expanded.contains("0 <= k and k < n implies src[k] == old(src[k])"),
         "{expanded}"
     );
-    assert!(expanded.contains("memory(src[k])"), "{expanded}");
+    assert!(
+        expanded.contains("separate(loop(0).footprint, memory(src[k]))"),
+        "{expanded}"
+    );
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             click_source,

@@ -729,7 +729,7 @@ impl<'a> Proof<'a> {
         )) {
             regions.push(region.clone());
         }
-        if let Some(ok) = self.preserve_from_regions(&facts, records, &regions, None) {
+        if let Some(ok) = self.preserve_from_regions(facts, records, &regions, None) {
             return Some(ok);
         }
         // A resource field is selected while lowering; the term holds only
@@ -739,7 +739,7 @@ impl<'a> Proof<'a> {
         self.lower_surface_proposition_direct(&spelling, "frame goal")
             .ok()?;
         let field = fields.selected().ok()??;
-        self.preserve_from_regions(&facts, records, &regions, Some(field))
+        self.preserve_from_regions(facts, records, &regions, Some(field))
     }
 
     /// Replay the frame rule over each region's footprint and the observed

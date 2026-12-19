@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::schema::{
     CppExceptionBehavior, CppExport, CppLibraryAssertion, CppPreprocessorFile, CppProfile,
-    CppStatement, LANGUAGE, MAX_PREPROCESSOR_FILES, STANDARD, TARGET,
+    CppStatement, MAX_PREPROCESSOR_FILES, STANDARD, TARGET,
 };
 use crate::languages::c::target::COptimization;
 use crate::languages::compiler_process::{CompilerLimits, run_compiler};

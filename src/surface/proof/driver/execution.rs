@@ -3158,7 +3158,7 @@ fn interpret_live_region<'a, 'n>(
                     depth,
                     inherited,
                 ));
-                return accept(state, result, Some(ExecutionExit::Match));
+                accept(state, result, Some(ExecutionExit::Match))
             }
             InternalProofNode::Done => {
                 let proof = match cursor.end(proof, false, |proof, _| finish_terminal_if_arm(proof))
@@ -3166,7 +3166,7 @@ fn interpret_live_region<'a, 'n>(
                     std::ops::ControlFlow::Continue(proof) => proof,
                     std::ops::ControlFlow::Break(completed) => driven!(completed),
                 };
-                return Ok(Ok(ExecutionStep::Stopped(state.replace(proof))));
+                Ok(Ok(ExecutionStep::Stopped(state.replace(proof))))
             }
             InternalProofNode::Linear { tactics, .. } => {
                 let start = std::mem::take(checked_prefix);
@@ -3182,7 +3182,7 @@ fn interpret_live_region<'a, 'n>(
                     cursor,
                     *function,
                 ));
-                return Ok(Ok(ExecutionStep::Applied(checked)));
+                Ok(Ok(ExecutionStep::Applied(checked)))
             }
             InternalProofNode::SwitchBranch {
                 index,
@@ -3202,7 +3202,7 @@ fn interpret_live_region<'a, 'n>(
                     depth,
                     inherited,
                 ));
-                return accept(state, result, Some(ExecutionExit::Branch));
+                accept(state, result, Some(ExecutionExit::Branch))
             }
             InternalProofNode::Branch {
                 index,
@@ -3246,7 +3246,7 @@ fn interpret_live_region<'a, 'n>(
                         &joined.certificate_since(&marker)?.to_proof_tactics(),
                     );
                 }
-                return accept(state, CheckedSplit::Joined(joined), None);
+                accept(state, CheckedSplit::Joined(joined), None)
             }
             InternalProofNode::Open {
                 index,
@@ -3261,12 +3261,12 @@ fn interpret_live_region<'a, 'n>(
                 if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
                     return decline_region_depth();
                 }
-                return Ok(Ok(ExecutionStep::Scope {
+                Ok(Ok(ExecutionStep::Scope {
                     state: LiveBody::Open(child.clone()),
                     body,
                     boundary: child,
                     restore: (state, owner),
-                }));
+                }))
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -3314,7 +3314,7 @@ fn interpret_live_region<'a, 'n>(
                     depth,
                     inherited,
                 ));
-                return accept(state, result, Some(ExecutionExit::Outcomes));
+                accept(state, result, Some(ExecutionExit::Outcomes))
             }
             InternalProofNode::Cases {
                 index,
@@ -3344,7 +3344,7 @@ fn interpret_live_region<'a, 'n>(
                     depth,
                     inherited,
                 ));
-                return accept(state, result, Some(ExecutionExit::Cases));
+                accept(state, result, Some(ExecutionExit::Cases))
             }
             InternalProofNode::If {
                 index,
@@ -3459,7 +3459,7 @@ fn interpret_live_region<'a, 'n>(
                     else_branch,
                     consumed_leading_steps,
                 ));
-                return accept(state, result, Some(ExecutionExit::If));
+                accept(state, result, Some(ExecutionExit::If))
             }
         }
     };
@@ -4283,7 +4283,7 @@ fn advance_open_step<'a>(
     {
         let certificate = scope.certificate_since(&checkpoint)?;
         record_proof_site_tactic_expansion(
-            expansion_capture.as_deref_mut(),
+            expansion_capture,
             site,
             indexed.source_index,
             &certificate.to_proof_tactics(),

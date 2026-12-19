@@ -2691,11 +2691,6 @@ impl<'ctx> Context<'ctx> {
 }
 
 #[cfg(test)]
-mod scaling_tests {
-    include!("../../scaling_tests/languages/rust/lowering/tests.rs");
-}
-
-#[cfg(test)]
 fn check_iterator_field_collisions<const N: usize>(
     mut export: RustExport,
     function: &str,
@@ -2721,4 +2716,9 @@ fn check_iterator_field_collisions<const N: usize>(
     });
     mir.locals.extend(colliding);
     lower(&export).unwrap();
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/languages/rust/lowering/tests.rs");
 }

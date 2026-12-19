@@ -274,7 +274,14 @@ fn widened_native_narrow_operators_are_linear() {
                 let op = ops[index as usize % ops.len()];
                 let (a, b) = (
                     var(Ty::UInt8, 185_000 + 2 * index),
-                    var(Ty::UInt8, 185_001 + 2 * index),
+                    var(
+                        if op == Op::ShiftLeft {
+                            Ty::Int32
+                        } else {
+                            Ty::UInt8
+                        },
+                        185_001 + 2 * index,
+                    ),
                 );
                 let native = binary(Ty::UInt8, op, &a, &b);
                 let right = if op == Op::ShiftLeft { b } else { widen(b) };
