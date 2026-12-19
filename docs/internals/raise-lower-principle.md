@@ -1074,9 +1074,9 @@ current for messages: `intro` peels the written connective, and `all`
 hands each conjunct its written half. The antecedent a written
 implication introduces is spelled into the local spelling index
 (`ProofLocals::surface_facts`) by raising the kernel fact, and a citation of
-it is matched by its kernel term. One `intro` use remains beyond messages:
-where lowering recorded no head chain, the binding for a written
-universal's name comes from the copy. The expanded `both` step labels each arm with its
+it is matched by its kernel term. Where lowering recorded no head chain,
+`intro` binds the introduced name from the raised goal's binder and the
+kernel binder's sort. No proof decision reads the copy. The expanded `both` step labels each arm with its
 conjunct raised from the kernel goal. A diagnostic names a goal as its
 author wrote it when there is written text, and by its raised form
 otherwise. The copy is why expansion can print a

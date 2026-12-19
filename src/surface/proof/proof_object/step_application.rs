@@ -1356,6 +1356,7 @@ impl<'a> Proof<'a> {
                     ),
                     _ => None,
                 };
+                let bound_name = introduced_name.clone();
                 if let Some(name) = introduced_name {
                     if let PropositionIntroduction::Universal { variable, .. } = &introduction
                         && let Some(Proposition::ForAll { sort, .. }) = self.goal()
@@ -1369,6 +1370,45 @@ impl<'a> Proof<'a> {
                     if let Some(name) = name.written() {
                         self.retain_intro_outer_bindings(name, &mut locals, &mut surface_bindings);
                         shadowed = true;
+                    }
+                }
+                // Where lowering recorded no head chain, the introduced name
+                // is bound from the raised goal's binder and the kernel
+                // binder's sort; the written copy only keeps message text.
+                let raised_range = matches!(naming_goal, Some(SyntaxProposition::RangeAll { .. }));
+                if recorded.is_none()
+                    && let PropositionIntroduction::Universal {
+                        variable, algebraic, ..
+                    } = &introduction
+                    && let Some(name) = bound_name.as_ref()
+                    && !(raised_range && algebraic.is_some())
+                {
+                    let variable = *variable;
+                    if let Some(algebraic_type) = algebraic {
+                        algebraic_binding =
+                            Some((name.clone(), variable, algebraic_type.clone()));
+                        surface_bindings =
+                            surface_bindings.with_inserted(name.clone(), name.reference());
+                    } else if !raised_range
+                        && matches!(
+                            self.goal(),
+                            Some(Proposition::ForAll {
+                                sort: crate::kernel::Sort::Integer,
+                                ..
+                            })
+                        )
+                    {
+                        integer_binding = Some((name.kernel_name(), variable));
+                    } else {
+                        surface_bindings = surface_bindings.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            )),
+                        );
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1465,41 +1505,9 @@ impl<'a> Proof<'a> {
                     }
                     (
                         None,
-                        PropositionIntroduction::Universal {
-                            variable,
-                            algebraic,
-                            ..
-                        },
-                        Some(SyntaxProposition::ForAll { name, body, .. }),
-                    ) => {
-                        if let Some(algebraic_type) = algebraic {
-                            algebraic_binding =
-                                Some((SurfaceBinder::from(name), variable, algebraic_type.clone()));
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SurfaceBinder::from(name).reference(),
-                            );
-                        } else if matches!(
-                            self.goal(),
-                            Some(Proposition::ForAll {
-                                sort: crate::kernel::Sort::Integer,
-                                ..
-                            })
-                        ) {
-                            integer_binding = Some((name.kernel_name(), variable));
-                        } else {
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                    match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                        Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                    },
-                                )),
-                            );
-                        }
-                        Some(Arc::new(body.as_ref().clone()))
-                    }
+                        PropositionIntroduction::Universal { .. },
+                        Some(SyntaxProposition::ForAll { body, .. }),
+                    ) => Some(Arc::new(body.as_ref().clone())),
                     // A range quantifier stated where no lowering head chain
                     // was recorded (a `have` at an execution frontier) names
                     // its variable like a written `forall`. Its range guard
@@ -1509,7 +1517,6 @@ impl<'a> Proof<'a> {
                     (
                         None,
                         PropositionIntroduction::Universal {
-                            variable,
                             algebraic: None,
                             ..
                         },
@@ -1521,15 +1528,6 @@ impl<'a> Proof<'a> {
                             ..
                         }),
                     ) => {
-                        surface_bindings = surface_bindings.with_inserted(
-                            item.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                },
-                            )),
-                        );
                         let bound = item.reference();
                         let guard = SyntaxProposition::And(
                             Box::new(SyntaxProposition::Comparison {
