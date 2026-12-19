@@ -3,6 +3,38 @@
 use super::*;
 
 impl<'a> Proof<'a> {
+    pub(in crate::surface::proof) fn is_loop_entry_goal(&self) -> bool {
+        self.proposition_obligation()
+            .is_some_and(|goal| goal.presentation.loop_entry.is_some())
+    }
+
+    pub(in crate::surface::proof) fn focus_loop_entry(
+        &self,
+        goals: &crate::kernel::LoopEntryGoals,
+        members: Vec<LoopEntryMember>,
+    ) -> Result<Self, ClickError> {
+        let single = match members.as_slice() {
+            [member] => Some(member),
+            _ => None,
+        };
+        let proof = self
+            .focus_fixed_state_goal_with_surface(
+                goals.proposition(),
+                single.and_then(|member| member.declaration.clone()),
+            )?
+            .with_recorded_goal_introductions(
+                single.and_then(|member| member.obligation.introductions().cloned()),
+            );
+        let state = proof
+            .state
+            .with_focused_proposition_presentation(|presentation| PropositionPresentation {
+                loop_entry: Some(members.into()),
+                ..presentation.clone()
+            })
+            .expect("fixed-state loop entry focuses a proposition");
+        Ok(proof.with_kernel_state(state))
+    }
+
     /// Attaches the head chain the kernel recorded while lowering this
     /// root goal.
     ///

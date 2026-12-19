@@ -37,5 +37,5 @@ int32 doubled(int32 n) {
 ```
 
 ```expect
-fail: loop initialization body did not close its goal
+fail: loop 0 invariant 1 entry, owing `(to_integer(i) + 1) == iterations`
 ```

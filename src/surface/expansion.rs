@@ -2297,6 +2297,13 @@ pub(super) struct BatchExpansionCapture {
     pub(super) active_source: Option<usize>,
 }
 
+/// Source-indexed and nested selections share the same recorders while
+/// an execution proof checks a proposition script.
+pub(super) struct PropositionScriptCapture {
+    pub(super) nested: Arc<NestedTacticCapture>,
+    pub(super) targets: Vec<(usize, Arc<NestedTacticCapture>)>,
+}
+
 impl ExpansionCapture {
     /// Fork presentation recorders, including nested sites, for one loop-entry path.
     pub(super) fn fork_loop_entry(&self) -> Self {
@@ -2497,6 +2504,83 @@ impl ExpansionCapture {
         } else {
             Some(self)
         }
+    }
+
+    /// A proposition script in an execution proof uses the ordinary proof
+    /// driver's block paths. Map the selected flat source positions to those
+    /// paths once, without inferring any ownership from the proof's contents.
+    pub(super) fn proposition_script(
+        &self,
+        site: &ProofSite,
+        start: usize,
+        tactics: &[ProofTactic],
+    ) -> Option<PropositionScriptCapture> {
+        if &self.site != site || self.source_index.is_none() && self.batch.is_none() {
+            return None;
+        }
+        let mut recorders = BTreeMap::new();
+        let mut targets = Vec::new();
+        let mut index = start;
+        // Keep a single path during the walk. Only a selected position
+        // needs to own a copy, even under deeply nested arms.
+        let mut path = Vec::new();
+        let mut pending = vec![(tactics.iter().enumerate(), None)];
+        while let Some((steps, parent)) = pending.last_mut() {
+            let Some((position, tactic)) = steps.next() else {
+                pending.pop();
+                continue;
+            };
+            if matches!(tactic, ProofTactic::Synthetic(_)) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some((depth, arm)) = *parent {
+                path.truncate(depth);
+                path.extend([arm, position]);
+            } else {
+                path.clear();
+                path.push(index);
+            }
+            if self.selects(site, index) {
+                crate::instrumentation::record_deterministic_work(path.len());
+                let recorder = Arc::new(NestedTacticCapture::new(site.clone(), path.clone()));
+                recorders.insert(path.clone(), recorder.clone());
+                targets.push((index, recorder));
+                let selected = self
+                    .batch
+                    .as_ref()
+                    .map_or(self, |batch| &batch.targets[&index]);
+                if let Some(nested) = &selected.nested {
+                    let mut add = |child: &Arc<NestedTacticCapture>| {
+                        let mut full = path.clone();
+                        full.extend_from_slice(&child.path[1..]);
+                        recorders.insert(full, child.clone());
+                    };
+                    if nested.children.is_empty() {
+                        add(nested);
+                    } else {
+                        nested.children.values().for_each(add);
+                    }
+                }
+            }
+            index += 1;
+            // These arms have their own claim-wide positions. Bodies of
+            // `have`, `intro` and `all` already use relative paths.
+            if matches!(
+                tactic,
+                ProofTactic::If(_) | ProofTactic::Match(_) | ProofTactic::Cases(_)
+            ) {
+                for (arm, child) in tactic.children().into_iter().enumerate().rev() {
+                    if let TacticChild::Continuing(ChildProof::Script(body)) = child {
+                        pending.push((body.iter().enumerate(), Some((path.len(), arm))));
+                    }
+                }
+            }
+        }
+        (!recorders.is_empty()).then(|| PropositionScriptCapture {
+            nested: Arc::new(NestedTacticCapture::collection(site.clone(), recorders)),
+            targets,
+        })
     }
 
     /// The nested-tactic recorder that proofs checking `site` carry, if this

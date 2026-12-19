@@ -111,7 +111,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have_kernel	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_source_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_invariant_bundle_closure	driver	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_addressed_linear_script	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_arithmetic_fact_closure	try_arithmetic_fact_closure	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_authoritative_linear_script	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_authoritative_linear_script_reporting	driver	1
@@ -165,10 +164,8 @@ src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_prepared_theorem	
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_application	driver	1
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::check_loop_phase_goal	driver	4
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::check_loop_phase_goal	try_solve_closure	2
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::check_loop_phase_have	driver	1
-src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_initialization_pure_proof	driver	1
+src/surface/proof/execution_planning/loop_planning.rs	driver	ProofDriver::close_loop_entry	driver	3
+src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_initialization_pure_proof	driver	2
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_loop_otherwise	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	driver	3
 src/surface/proof/execution_planning/loop_planning.rs	mixed	::verify_one_loop_preservation_proof	try_solve_closure_with_surfaces	1
@@ -539,7 +536,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_structural_solve_closure_with_surfaces	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_unsigned_order_step	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_upper_bound_split_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	scalar_equality_goal_is_refuted	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_connected_fact_closure	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_direct_logical_closure	1

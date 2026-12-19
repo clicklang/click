@@ -19,6 +19,13 @@ primitive certificate application is unchanged. Registering these helpers expose
 existing search-only callers without adding runtime work. Invariant-bundle
 closure, its scope wrapper and member solve dispatch now live on the driver;
 selected-obligation diagnostics and explicit Both/Intro certificates are preserved.
+At loop entry, `try_solve_closure_strategies` dispatches to
+`ProofDriver::close_loop_entry` after exact closure misses. The driver
+closes missing members and checks the final conjunction from facts.
+On an impossible reading it checks for a contradiction at the root and
+reports the original refusal if that fails.
+The fast path never invokes member search. The old per-invariant script
+dispatch and its scope wrapper are gone.
 Resource-opening candidate selection now lives on `ProofSearch`; explicit
 unfold and statement operations are unchanged. Live-state transport premise
 planning and returned-state transport planning are also on `ProofSearch`.
@@ -102,8 +109,7 @@ Paths below are relative to `src/surface/`.
 
 | Caller | Records | Classification and source evidence |
 | --- | ---: | --- |
-| `check_initialization_body` | 2 | Driver dispatch. In `proof/execution_planning/loop_planning.rs`, omitted/written solve calls the solver; a written script calls the script interpreter. |
-| `verify_loop_initialization_pure_proof` | 1 | Driver dispatch. Executes explicit phase-helper unfolds and `have` bodies. |
+| `verify_loop_initialization_pure_proof` | 2 | Driver dispatch. Checks one addressed proposition script. Checked-only replay may end with exact fact closure. |
 | `verify_one_loop_preservation_proof` | 2 | Driver dispatch. Invariant search is under `region_solve.is_some()`; retained bodies take a different route. Also prepares invariant obligations through the driver. The surrounding state-join/revalidation work still needs its own cost audit. |
 | `check_direct_pure_goal_with_proof` | 2 | Driver dispatch. Discharges entry obligations, then runs ordinary solve for an omitted or written solver proof. |
 | `check_pure_script_with_proof` | 1 | Driver dispatch. Runs written proof steps and discharges outstanding entry obligations. |

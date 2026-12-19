@@ -3296,71 +3296,35 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             &theorem_environment,
             &[],
         );
-        // An entry scope selects the producer's goal without rebuilding the
-        // ambient facts. Terminal completion retains the full guarded judgment.
-        let entry_kernel = root
+        // A joint entry proof focuses a single proposition. It shares the
+        // ambient facts and cannot publish a partial completion.
+        let member = root
             .driver()
             .open_have(proposition.clone())
             .unwrap()
             .goal()
             .unwrap()
             .clone();
-        let entry_obligation = crate::kernel::ProofObligation::new(Proposition::Implies(
-            Box::new(indexed_fact(size - 1)),
-            Box::new(entry_kernel.clone()),
-        ));
+        let joint = Proposition::And(Box::new(indexed_fact(size - 1)), Box::new(member));
         let entry_before = fact_node_allocations();
-        let scope = root
-            .begin_loop_entry_goal(proposition.clone(), &entry_obligation)
-            .unwrap();
-        assert_eq!(scope.goal(), Some(&entry_kernel));
-        assert!(Arc::ptr_eq(&root.context, &scope.body.context));
-        assert!(
-            scope.clone().join().is_err(),
-            "an unfinished entry cannot publish its guard"
-        );
-        let checked_scope = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
-        let completion = checked_scope.completed_loop_entry_goal().unwrap();
+        let focused = root.focus_fixed_state_goal(joint.clone()).unwrap();
+        assert!(Arc::ptr_eq(&root.context, &focused.context));
+        assert!(focused.completed_proposition().is_err());
+        let checked = focused.driver().apply_step(ProofStep::CloseByFact).unwrap();
+        let completion = checked.completed_proposition().unwrap();
         assert!(
             completion
                 .root_assumptions()
                 .shares_assumptions_with(root.facts())
         );
-        let phase = checked_scope.join().unwrap();
-        assert_eq!(phase.certificate().steps().len(), 1);
-        assert_eq!(completion.proposition(), entry_obligation.proposition());
-        assert!(!phase.facts().contains(entry_obligation.proposition()));
-        assert!(phase.facts().contains(&entry_kernel));
-        assert!(!root.facts().contains(entry_obligation.proposition()));
+        assert_eq!(completion.proposition(), &joint);
+        assert!(!root.facts().contains(&joint));
         let allocations = fact_node_allocations() - entry_before;
         let height = (u32::BITS - size.leading_zeros()) as usize;
         assert!(
             allocations <= 40 * height + 160,
-            "entry scope at size {size} allocated {allocations} fact nodes"
+            "entry proof at size {size} allocated {allocations} fact nodes"
         );
-
-        // A loop entry join publishes only its proved body, keeping the guarded
-        // judgment on `completed_loop_entry_goal`. Successive scopes discharge
-        // guards over previously proved bodies without consuming a source-level
-        // introduction or re-publishing the whole guarded implication.
-        let mut phase = phase;
-        let previous = entry_kernel.clone();
-        for _ in 0..4 {
-            let obligation = crate::kernel::ProofObligation::new(Proposition::Implies(
-                Box::new(previous.clone()),
-                Box::new(entry_kernel.clone()),
-            ));
-            let scope = phase
-                .begin_loop_entry_goal(proposition.clone(), &obligation)
-                .unwrap();
-            assert_eq!(scope.goal(), Some(&entry_kernel));
-            let checked = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
-            let completion = checked.completed_loop_entry_goal().unwrap();
-            assert_eq!(completion.proposition(), obligation.proposition());
-            phase = checked.join().unwrap();
-            assert!(!phase.facts().contains(obligation.proposition()));
-            assert!(phase.facts().contains(&entry_kernel));
-        }
 
         let retained_root = root.clone();
         let before = fact_node_allocations();
@@ -14833,7 +14797,10 @@ fn a_generated_tactic_is_not_addressed_as_a_source_tactic() {
 
 #[test]
 fn generated_scripts_inside_have_bodies_never_capture_written_tactics() {
-    let written = ProofStepSite::default().at_source_tactic(3).in_have_body(0);
+    let written = ProofStepSite::default()
+        .at_source_tactic(3)
+        .nested(ProofStepBlock::Have)
+        .at_block_position(0);
     assert_eq!(written.written_source_tactic_path(), Some(vec![3, 0]));
     let generated = written.at_source_tactic(usize::MAX);
     assert_eq!(generated.written_source_tactic_path(), None);
@@ -14847,7 +14814,13 @@ fn generated_scripts_inside_have_bodies_never_capture_written_tactics() {
         generated.at_block_position(0).written_source_tactic_path(),
         None
     );
-    assert_eq!(generated.in_have_body(0).written_source_tactic_path(), None);
+    assert_eq!(
+        generated
+            .nested(ProofStepBlock::Have)
+            .at_block_position(0)
+            .written_source_tactic_path(),
+        None
+    );
     assert_eq!(
         generated.in_arm(0, "then", 0).written_source_tactic_path(),
         None

@@ -2507,17 +2507,18 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
     for (index, declaration) in goals.declarations().iter().enumerate() {
         assert_eq!(declaration.len(), 1);
         assert_eq!(
-            declaration[0].context(),
+            declaration[0].obligation.context(),
             Some(format!("invariant {index}").as_str())
         );
-        assert!(declaration[0].introductions().is_some());
+        assert!(declaration[0].obligation.introductions().is_some());
     }
     assert_eq!(
-        goals.declarations()[0][0].proposition(),
-        goals.declarations()[1][0].proposition()
+        goals.declarations()[0][0].obligation.proposition(),
+        goals.declarations()[1][0].obligation.proposition()
     );
     assert!(matches!(
         goals.declarations()[0][0]
+            .obligation
             .proposition()
             .machine_comparison_kind(),
         Some((_, _, true))
@@ -2530,7 +2531,7 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
 }
 
 #[test]
-fn loop_entry_goals_preserve_guarded_judgments() {
+fn loop_entry_proves_each_member_once_without_repeating_earlier_guards() {
     let state =
         ExecutionState::new().with_local("i", crate::kernel::test_terms::int32_variable_value(600));
     let proposition = SpecProposition::Comparison {
@@ -2553,19 +2554,39 @@ fn loop_entry_goals_preserve_guarded_judgments() {
     assert!(goals.declarations().iter().all(|goals| goals.len() == 1));
     let first = &goals.declarations()[0][0];
     let second = &goals.declarations()[1][0];
-    assert!(
-        matches!(second.proposition(), Proposition::Implies(guard, body)
-        if guard.as_ref() == first.proposition() && body.as_ref() == first.proposition())
-    );
-    let outstanding = loop_invariant_obligations_at_entry(&state, &checks, &assumptions).unwrap();
+    assert!(first.uses_declaration && second.uses_declaration);
+    let body = first.obligation.proposition();
+    assert_eq!(second.obligation.proposition(), body);
     assert_eq!(
-        goals
-            .declarations()
-            .iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>(),
-        outstanding
+        goals.proposition(),
+        Proposition::And(Box::new(body.clone()), Box::new(body.clone()))
+    );
+    // Separate outstanding judgments still condition later checks on the
+    // earlier ones. It is only the joint proof that already owes both.
+    let outstanding = loop_invariant_obligations_at_entry(&state, &checks, &assumptions).unwrap();
+    assert_eq!(outstanding[0].proposition(), body);
+    assert!(
+        matches!(outstanding[1].proposition(), Proposition::Implies(guard, conclusion)
+        if guard.as_ref() == body && conclusion.as_ref() == body)
+    );
+
+    // The very same implication written by the author must stay in focus,
+    // even when the previous declaration establishes its antecedent.
+    let written = LoopInvariantCheck::new(
+        SpecProposition::Implies(Box::new(proposition.clone()), Box::new(proposition)),
+        None,
+        None,
+    );
+    let goals = loop_entry_goals(&state, &[checks[0].clone(), written], &assumptions).unwrap();
+    let implication = &goals.declarations()[1][0];
+    assert!(implication.uses_declaration);
+    assert_eq!(
+        implication.obligation.proposition(),
+        outstanding[1].proposition()
+    );
+    assert_eq!(
+        implication.obligation.introductions().unwrap().as_slice(),
+        &[crate::kernel::reasoning::path_facts::LoweringIntroduction::WrittenImplication],
     );
 }
 

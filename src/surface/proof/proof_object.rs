@@ -454,9 +454,6 @@ pub(super) struct ProofScope<'a> {
     structure: Box<ProofScopeStructure>,
     body: Proof<'a>,
     introduced_facts: Vec<Proposition>,
-    /// The selected producer judgment and its consumed implication prefix.
-    /// Shared metadata; source-step descendants never copy the original goal.
-    loop_entry_goal: Option<(Arc<crate::kernel::ProofObligation>, usize)>,
 }
 
 #[derive(Clone)]
@@ -1175,7 +1172,6 @@ impl PreparedReturnHave {
             body,
             structure: self.structure.clone(),
             introduced_facts: Vec::new(),
-            loop_entry_goal: None,
         }
         .join()
     }
@@ -3210,6 +3206,9 @@ pub(in crate::surface::proof) struct PropositionPresentation {
     /// that may wrap each child; they are consumed only by `both` when the
     /// generated Surface spelling needs that chain's written body.
     pub(in crate::surface::proof) both_children: Option<Arc<[BothChildPresentation; 2]>>,
+    /// Member boundaries and source sites for closing this exact loop
+    /// entry goal. An arm proving the same goal shares these records.
+    pub(in crate::surface::proof) loop_entry: Option<Arc<[LoopEntryMember]>>,
     /// Exact kernel parent retained by a checked witness refinement when its
     /// substituted Surface body cannot be lowered independently.
     pub(in crate::surface::proof) witness_refinement_kernel: Option<Proposition>,
@@ -4072,6 +4071,7 @@ impl<'a> Proof<'a> {
                 introductions: GoalIntroductions::default(),
                 introduced_antecedents: goal.introduced_antecedents,
                 both_children: None,
+                loop_entry: None,
                 witness_refinement_kernel,
             },
             _ => PropositionPresentation {
@@ -4394,6 +4394,9 @@ impl<'a> Proof<'a> {
     fn proof_context_description(&self) -> &'static str {
         match self.context.as_ref() {
             ProofContext::Pure(_) => "pure proposition proof",
+            ProofContext::FixedState(_) if self.is_loop_entry_goal() => {
+                "pure proof at loop entry (`initialize`)"
+            }
             ProofContext::FixedState(_) => "fixed-state proposition proof",
             ProofContext::Execution(_) if self.goal().is_some() => {
                 "proposition proof at a fixed C execution state"

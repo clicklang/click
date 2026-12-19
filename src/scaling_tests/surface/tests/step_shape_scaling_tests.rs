@@ -2831,10 +2831,10 @@ fn sequential_branch_work_ignores_previous_interfaces() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
-fn initialize_shared_helpers_after_apply_and_invariant_have_run_once_and_expand() {
+fn initialize_script_runs_once_and_expands_after_apply_and_have() {
     let c = "int32 spin(int32 n) {\n    int32 i = 0;\n    while (i < n) {\n        i = i + 1;\n    }\n    return i;\n}\n";
-    let build = |helper_count: usize| {
-        let invariants = (0..8)
+    let build = |size: usize, helper_count: usize| {
+        let invariants = (0..size)
             .map(|k| format!("        invariant 0 <= n + {k};\n"))
             .collect::<String>();
         let helpers = (0..helper_count)
@@ -2872,25 +2872,58 @@ int32 spin(int32 n) {{
 "#
         )
     };
-    let entry_work = [2usize, 12].map(|helper_count| {
-        let proof = build(helper_count);
+    let samples = [(8usize, 2), (8, 12), (16, 12)].map(|(size, helper_count)| {
+        let proof = build(size, helper_count);
         let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
             verify_c_sources(&proof, &[("spin.c", c)])
         });
-        result.unwrap_or_else(|error| panic!("helper_count={helper_count}: {}", error.report()));
-        let per_invariant: Vec<usize> = samples
+        result.unwrap_or_else(|error| {
+            panic!("size={size}, helpers={helper_count}: {}", error.report())
+        });
+        // Positions 0..3 are the two steps and the loop. Only the written
+        // initialization steps own the following positions. In particular
+        // a matching have before an apply is still one ordinary fact.
+        let entry = samples
             .iter()
-            .filter(|sample| sample.tactic.tactic_name == "plan_invariant_entry")
-            .map(|sample| sample.work)
-            .collect();
-        assert_eq!(per_invariant.len(), 9, "{per_invariant:?}");
-        per_invariant.into_iter().sum::<usize>()
+            .filter(|sample| {
+                (3..=5 + helper_count).contains(&sample.tactic.source_index)
+                    && sample
+                        .tactic
+                        .source_tactic_path
+                        .as_ref()
+                        .is_some_and(|path| path.len() == 1)
+                    && (matches!(sample.tactic.tactic_name.as_str(), "apply" | "have")
+                        || sample.tactic.tactic_name == "close" && sample.tactic.class == "simple")
+            })
+            .collect::<Vec<_>>();
+        for index in 3..=5 + helper_count {
+            assert_eq!(
+                entry
+                    .iter()
+                    .filter(|sample| sample.tactic.source_index == index)
+                    .count(),
+                1,
+                "entry tactic at {index} was not checked once: {entry:?}"
+            );
+        }
+        let work = |position| {
+            entry
+                .iter()
+                .find(|sample| sample.tactic.source_index == position)
+                .unwrap()
+                .work
+        };
+        (work(3), work(5 + helper_count))
     });
     assert!(
-        entry_work[1] <= entry_work[0] + 200,
-        "shared initialize helpers after an invariant `have` and `apply` must not re-run per invariant: {entry_work:?}"
+        samples[1].1 <= samples[0].1 + 200,
+        "the closer replayed unrelated helpers: {samples:?}"
     );
-    let proof = build(4);
+    assert!(
+        samples[2].0 <= samples[1].0 + 128,
+        "a single written have revisited the declarations: {samples:?}"
+    );
+    let proof = build(8, 4);
     let expanded = crate::surface::expand_c_claim_source_by_label(
         &proof,
         &[("spin.c", c)],
@@ -2900,16 +2933,11 @@ int32 spin(int32 n) {{
             "ensures result == n;\n} ‸by {",
         ),
     )
-    .unwrap_or_else(|error| {
-        panic!(
-            "initialize with hoisted apply should expand: {}",
-            error.report()
-        )
-    });
+    .unwrap_or_else(|error| panic!("initialize with apply should expand: {}", error.report()));
     assert_eq!(
         expanded.matches("apply(nonneg_shift(n))").count(),
         1,
-        "hoisted apply should appear once in expanded initialize:\n{expanded}"
+        "apply should appear once in expanded initialize:\n{expanded}"
     );
     crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[("spin.c", c)]))
         .unwrap_or_else(|error| panic!("expanded initialize must verify cold: {}", error.report()));

@@ -1,17 +1,9 @@
-# A smart `have` inside `initialize by { ... }` is its invariant's own proof
+# Each smart `have` in a loop initializer expands where it was written
 
-An `initialize by { ... }` script that writes one `have` per declared
-invariant names each invariant's proof individually. Before this fixture the
-entry planner was handed the whole phase script as *every* invariant's proof,
-so a smart `have` in it had no expansion of its own: `click verify` accepted
-the sidecar while `click audit` failed the site with "Grouped proof has no
-source tactic N", and the one expansion that was retained replaced the first
-`have` with the certificate of the entire phase.
-
-Each `have` below is now planned from its own body, so it expands to the same
-`have` with a checked body, printed where it was written. `maintain by close();`
-is the same shape one phase over: a single smart tactic standing for the whole
-phase, whose expansion is the planned preservation certificate.
+The two facts below establish the invariants in reverse declaration order.
+Both steps keep their own expansion sites. The implicit closer uses their
+results to finish the joint goal. The separate `maintain by close();` asks
+Click to prove one iteration.
 
 ```c filename=loop_initialize_smart_have_per_invariant.c
 int spin(int n) {
@@ -39,9 +31,8 @@ int spin(int n) {
         invariant i <= n;
 
         initialize by {
-            have i >= 0;
             have i <= n;
-            close();
+            have i >= 0;
         }
         maintain by close();
     }

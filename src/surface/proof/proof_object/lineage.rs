@@ -136,12 +136,6 @@ impl ProofStepSite {
         self.with_position(ProofStepPosition::InBlock(index))
     }
 
-    /// The site of the `index`th tactic written in the body of the `have`
-    /// this site addresses.
-    pub(in crate::surface::proof) fn in_have_body(&self, index: usize) -> Self {
-        self.nested(ProofStepBlock::Have).at_block_position(index)
-    }
-
     /// The site of the `index`th tactic written in arm `arm` (spelled
     /// `name`) of the structured tactic this site addresses.
     pub(in crate::surface::proof) fn in_arm(

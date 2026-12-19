@@ -3844,6 +3844,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             scope.succeed();
             return Ok(Some(proof));
         }
+        // Each entry member keeps its own spelling and binder record. Only
+        // a miss on the entire proposition asks for individual proofs.
+        if let Some(members) = search_input
+            .proposition_obligation()
+            .and_then(|goal| goal.presentation.loop_entry.as_deref())
+        {
+            let proof = search_input.driver().close_loop_entry(members)?;
+            scope.succeed();
+            return Ok(Some(proof));
+        }
         // A goal the facts refute outright has no proof here once direct
         // fact closure has missed; every strategy below would only spend its
         // budget failing to find one.

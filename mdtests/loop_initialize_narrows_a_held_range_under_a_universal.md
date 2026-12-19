@@ -2,17 +2,15 @@
 
 The loop states that every prefix of the viewed range is viewable:
 `forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) }`. Its
-`initialize` proof is the same one a function body writes for the same fact:
-introduce `k` and its antecedent, extract the two bounds, and let `close()`
-narrow the held `views a[0..n]`.
+`initialize` proof uses one `have` to introduce `k` and its antecedent,
+extract the two bounds, and let `close()` narrow the held `views a[0..n]`.
+The implicit closer at the end of the block still owes the other invariants
+and the quantified span bound. Its expansion states that bound separately.
 
 The local `steps` is declared before the loop, so the loop-entry memory is a
 later state than function entry. The function body relates the two when it
 spells the contract's range for a narrowing step; the `initialize` phase is a
-fixed-state proof at the loop entry, and its planner used to see no fixed-state
-view there at all. `close()` then had no spelling for the entry-state range and
-refused to narrow it, although an explicit `transport` of the same fact checked.
-A fixed-state proof now offers its own state to that planner.
+fixed-state proof whose planner can refer to the range at loop entry.
 
 The back edge owes the invariant's span bound for every `k`, the `uint32`
 order `k <=u 1073741823`. The back edge closes that member the way it closes
@@ -58,7 +56,6 @@ int32 count_up(int32 *a, int32 n) {
                     }
                 }
             }
-            close();
         }
         maintain by {
             step();

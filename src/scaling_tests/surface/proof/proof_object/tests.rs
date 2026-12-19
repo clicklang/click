@@ -385,14 +385,8 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    // Loop producers may capture a value that the phase's source naming
-    // tables do not spell. The producer's kernel judgment is authoritative;
-    // its source proposition is a presentation, not a replacement judgment.
-    let surface = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into())),
-        operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-    };
+    // A fixed-state goal selects an exact premise among ambient assumptions
+    // without raising unrelated values or rebuilding the proof context.
     let goal = Proposition::condition_is(
         t::root_condition::uint64_less_than(
             t::uint64_var(crate::kernel::Variable(1_000_000)),
@@ -400,7 +394,6 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         ),
         true,
     );
-    let obligation = crate::kernel::ProofObligation::new(goal.clone());
     let mut previous_work = None;
     for size in [16_u32, 64, 256, 1024] {
         let mut facts = (0..size)
@@ -426,24 +419,18 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &theorems,
             &[],
         );
-        let scope = root
-            .begin_loop_entry_goal(surface.clone(), &obligation)
-            .unwrap();
+        let focused = root.focus_fixed_state_goal(goal.clone()).unwrap();
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            (scope).driver().try_solve_closure().unwrap().unwrap()
+            focused.driver().apply_close().unwrap()
         });
-        assert_eq!(
-            checked.body().certificate().steps(),
-            &[ProofStep::CloseByFact]
-        );
-        let completion = checked.completed_loop_entry_goal().unwrap();
+        assert_eq!(checked.certificate().steps(), &[ProofStep::CloseByFact]);
+        let completion = checked.completed_proposition().unwrap();
         assert_eq!(completion.proposition(), &goal);
         assert!(
             completion
                 .root_assumptions()
                 .shares_assumptions_with(root.facts())
         );
-        assert!(checked.join().unwrap().facts().contains(&goal));
         if let Some(previous) = previous_work {
             assert!(
                 work <= previous + 128,
@@ -462,11 +449,9 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             &theorems,
             &[],
         );
-        let missing = missing
-            .begin_loop_entry_goal(surface.clone(), &obligation)
-            .unwrap();
+        let missing = missing.focus_fixed_state_goal(goal.clone()).unwrap();
         assert!(missing.driver().apply_step(ProofStep::CloseByFact).is_err());
-        assert!(missing.join().is_err());
+        assert!(missing.completed_proposition().is_err());
     }
 }
 
@@ -1304,28 +1289,6 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         t::root_condition::uint64_less_equal(span, t::uint64_literal(i64::MAX as u64)),
         true,
     );
-    let obligation = crate::kernel::ProofObligation::new(goal.clone());
-    let base = ProgramExpression::Variable("buf".into());
-    let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
-    let end = ProgramExpression::Add(
-        Box::new(ProgramExpression::value(ProgramValue::uint64_literal(16))),
-        Box::new(ProgramExpression::Variable("len".into())),
-    );
-    let surface = SyntaxProposition::Loadable {
-        segment: ContractSegment {
-            element_type: None,
-            uninitialized: false,
-            state: ContractSegmentState::Current,
-            base: base.clone(),
-            start: start.clone(),
-            end: end.clone(),
-            surface: ContractSegmentSurface::Range {
-                base: SyntaxTerm::ProgramExpression(base),
-                start: SyntaxTerm::ProgramExpression(start),
-                end: SyntaxTerm::ProgramExpression(end),
-            },
-        },
-    };
     let arguments = vec![
         ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
@@ -1365,10 +1328,12 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
             &[],
         );
         let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
-            let scope = root
-                .begin_loop_entry_goal(surface.clone(), &obligation)
+            let spelling = root
+                .structural_proposition_candidate(&goal)
+                .expect("span bound has its own source");
+            let before = root
+                .focus_fixed_state_goal_with_surface(goal.clone(), Some(spelling))
                 .unwrap();
-            let before = scope.body().clone();
             let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();
             let retained = before.retain_completed_goal(&completed, &[]).unwrap();
             assert!(retained.facts().contains(&goal));

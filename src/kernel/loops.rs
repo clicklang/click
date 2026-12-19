@@ -4,7 +4,7 @@ use super::borrows::{
 };
 use super::prelude::*;
 
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
 
@@ -4270,7 +4270,7 @@ pub(super) fn collect_loop_entry_goals(
     checks: &[LoopInvariantCheck],
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    declarations: &mut [Vec<ProofObligation>],
+    declarations: &mut [Vec<LoopEntryGoal>],
 ) -> ExecutionResult<Vec<ProofObligation>> {
     collect_invariant_check_obligations_with_mode(
         state,
@@ -4295,7 +4295,7 @@ fn collect_invariant_check_obligations_with_mode(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
     without_search: bool,
-    mut declarations: Option<&mut [Vec<ProofObligation>]>,
+    mut declarations: Option<&mut [Vec<LoopEntryGoal>]>,
 ) -> ExecutionResult<Vec<ProofObligation>> {
     // `iterations` counts the passes completed: none at entry, and at a back
     // edge one more than the head the pass started from.
@@ -4373,7 +4373,10 @@ fn collect_invariant_check_obligations_with_mode(
                         "{context}: this invariant cannot hold here: {reason}"
                     ));
                 if let Some(declarations) = declarations.as_deref_mut() {
-                    declarations[declaration_index].push(goal.clone());
+                    declarations[declaration_index].push(LoopEntryGoal {
+                        obligation: goal.clone(),
+                        uses_declaration: false,
+                    });
                 }
                 append_required_proof_obligations(&mut all_obligations, assumptions, &[goal]);
                 next_contexts.push((facts, obligations, guards, prepared_assumptions));
@@ -4429,26 +4432,44 @@ fn collect_invariant_check_obligations_with_mode(
                     "loop invariant bundle",
                     "invariant obligations: retain required members",
                 );
-                // `merge` keeps the earlier obligations as a prefix and
-                // appends this path's own; those are their own guards.
-                let mut guards = guards.clone();
-                let side_conditions = obligations.iter().skip(guards.len()).cloned();
-                // This path's own side conditions are invariant content: the
-                // head assumes them (`assume_invariant_checks`), so the entry
-                // owes each as a judgment of its own, exactly as the back
-                // edge's bundle carries each as a member. Wrapping them only
-                // as antecedents of the declaration's goal would let a proved
-                // entry owe nothing for them.
                 if let Some(declarations) = declarations.as_deref_mut() {
-                    for side_condition in side_conditions.clone() {
-                        let mut goal = side_condition;
+                    // Entry has one proof of the entire conjunction. In
+                    // A and (A implies B), A is owed independently, so the
+                    // second member can be B. Every successor extends this
+                    // path's facts. Keep those path guards and every written
+                    // connective, but never construct the quadratic prefixes
+                    // of earlier obligations. Only the prepared assumptions
+                    // need to see the members on the way to the next reading.
+                    let members = &mut declarations[declaration_index];
+                    let mut push = |mut obligation: ProofObligation, uses_declaration| {
                         if let Some(context) = invariant_context(check, phase) {
-                            goal = goal.with_context(context);
+                            obligation = obligation.with_context(context);
                         }
-                        declarations[declaration_index].push(goal);
+                        members.push(LoopEntryGoal {
+                            obligation,
+                            uses_declaration,
+                        });
+                    };
+                    for side_condition in obligations {
+                        push(side_condition, false);
                     }
+                    let (body, mut introductions) =
+                        wrap_path_context_with_introductions(path.proposition.clone(), &facts, &[]);
+                    let uses_declaration = introductions.is_empty();
+                    introductions.extend(path.introductions.iter().cloned());
+                    push(
+                        ProofObligation::new(body).with_introductions(introductions),
+                        uses_declaration,
+                    );
+                    crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
+                    let prepared = obligation_assumptions.assume_proposition(path.proposition);
+                    next_contexts.push((facts, Vec::new(), Vec::new(), prepared));
+                    continue;
                 }
-                guards.extend(side_conditions);
+                // Individual outstanding obligations, including back-edge
+                // judgments, retain their prefix of earlier guards.
+                let mut guards = guards.clone();
+                guards.extend(obligations.iter().skip(guards.len()).cloned());
                 // The guards this wrap inserts, then the head chain the
                 // invariant's own lowering recorded: one record for the
                 // obligation proposition, produced by the same wrap that
@@ -4459,14 +4480,6 @@ fn collect_invariant_check_obligations_with_mode(
                 let mut introductions = guard_introductions;
                 introductions.extend(path.introductions.iter().cloned());
                 let introductions = std::sync::Arc::new(introductions);
-                if let Some(declarations) = declarations.as_deref_mut() {
-                    let mut goal = ProofObligation::new(proposition.clone())
-                        .with_shared_introductions(Some(&introductions));
-                    if let Some(context) = invariant_context(check, phase) {
-                        goal = goal.with_context(context);
-                    }
-                    declarations[declaration_index].push(goal);
-                }
                 let before = obligations.len();
                 if without_search {
                     add_required_proof_obligation_without_search(

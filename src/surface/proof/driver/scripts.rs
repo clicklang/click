@@ -958,7 +958,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Ok(None)
             }
         };
-        let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_));
+        let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_))
+            || driver_proof.is_loop_entry_goal();
         if tactics.is_empty() && !implicit_tail && arm_end.is_none() {
             *declined = Some(LinearScriptDecline::Shape);
             return Ok(None);
