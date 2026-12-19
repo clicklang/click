@@ -1253,6 +1253,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if crate::surface::proof::implicit_solve_scope::checked_only() {
             return Err(search_input.step_error("checked-only verification forbids arithmetic search; write its proof steps explicitly"));
         }
+        let premises = &search_input.spelled_citations(premises);
         if let Some(closed) = Self::try_quotient_shift_using(search_input, premises)? {
             return Ok(closed);
         }
@@ -1419,17 +1420,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // they do not prevent an Integer plan from using those bounds.
                 continue;
             }
-            // The emitter reads a premise's comparison from its spelling. A
-            // fact cited by name has none, so spell it from its kernel term:
-            // `deduce(h)` and `deduce(x + 1 <= 10)` cite the same fact.
-            let surface = if search_input.named_fact(surface).is_some() {
-                search_input
-                    .structural_goal_spelling(&kernel)
-                    .unwrap_or_else(|| surface.clone())
-            } else {
-                surface.clone()
-            };
-            pairs.push((kernel, surface));
+            pairs.push((kernel, surface.clone()));
         }
         let kernels = pairs
             .iter()

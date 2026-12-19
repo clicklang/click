@@ -7,6 +7,7 @@
 use super::*;
 
 const INC_C: &str = "#include <stdint.h>\nint32_t inc(int32_t x) { return x + 1; }\n";
+const MUL_C: &str = "#include <stdint.h>\nint32_t mul(int32_t a, int32_t b) { return a * b; }\n";
 
 struct Respelling {
     name: &'static str,
@@ -163,6 +164,27 @@ int32 inc(int32 x) {
         spellings: ["h", "x + 1 <= 10"],
         verifies: true,
     },
+    Respelling {
+        name: "a machine product bound cited by name or by text",
+        c_source: Some(("mul.c", MUL_C)),
+        template: r#"
+verifying "mul.c";
+int32 mul(int32 a, int32 b) {
+    requires 0 <= a;
+    requires a <= 100;
+    requires 0 <= b;
+    requires b <= 100;
+    ensures result <= 10000 by {
+        have ha: a <= 100 by { close(); }
+        have a * b <= 10000 by { deduce({A}, b <= 100, 0 <= a, 0 <= b); }
+        step_until(function.exit);
+        close();
+    }
+}
+"#,
+        spellings: ["ha", "a <= 100"],
+        verifies: true,
+    },
 ];
 
 fn outcome(case: &Respelling, spelling: &str) -> Result<(), String> {
@@ -196,6 +218,91 @@ fn respelling_a_proof_without_changing_its_kernel_terms_keeps_its_outcome() {
                 "{}: refused before any proof step: {message}",
                 case.name,
             );
+        }
+    }
+}
+
+const CLAMP_C: &str =
+    "#include <stdint.h>\nint32_t clamp(int32_t x) { if (x < 10) { return x; } return 10; }\n";
+
+/// A respelled proof whose claim must also expand: expansion reads the
+/// recorded proof, so a step matched by its written text rather than its
+/// kernel term can verify yet fail to expand.
+struct ExpandedRespelling {
+    name: &'static str,
+    c_source: (&'static str, &'static str),
+    template: &'static str,
+    /// The claim to expand, by its unique text.
+    claim: &'static str,
+    spellings: &'static [&'static str],
+}
+
+const EXPANDED_CASES: &[ExpandedRespelling] = &[
+    ExpandedRespelling {
+        name: "a proof `if` over the C condition, read now or at entry",
+        c_source: ("clamp.c", CLAMP_C),
+        template: r#"
+verifying "clamp.c";
+int32 clamp(int32 x) {
+    ensures result <= 10 by {
+        if {A} {
+            step_until(function.exit);
+            close();
+        } else {
+            step_until(function.exit);
+            close();
+        }
+    }
+}
+"#,
+        claim: "ensures result <= 10 by {",
+        spellings: &["x < 10", "at(function.entry, x) < 10", "old(x) < 10"],
+    },
+    ExpandedRespelling {
+        name: "a fact proved before a program step, cited by name or by text",
+        c_source: ("inc.c", INC_C),
+        template: r#"
+verifying "inc.c";
+int32 inc(int32 x) {
+    requires x < 10;
+    ensures result <= 10 by {
+        have h: x + 1 <= 10 by { deduce(x < 10); }
+        step_until(function.exit);
+        have x + 2 <= 11 by { deduce({A}); }
+        close();
+    }
+}
+"#,
+        claim: "ensures result <= 10 by {",
+        spellings: &["h", "x + 1 <= 10"],
+    },
+];
+
+#[test]
+fn respelling_a_proof_without_changing_its_kernel_terms_keeps_it_expandable() {
+    for case in EXPANDED_CASES {
+        for spelling in case.spellings {
+            let source = case.template.replace("{A}", spelling);
+            let c_sources = [case.c_source];
+            verify_c_sources(&source, &c_sources)
+                .unwrap_or_else(|error| panic!("{}: `{spelling}`: {}", case.name, error.report()));
+            let label = crate::surface::claim_labels::claim(&source, &c_sources, case.claim);
+            let expanded =
+                crate::surface::expand_c_claim_source_by_label(&source, &c_sources, &label)
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "{}: `{spelling}` did not expand: {}",
+                            case.name,
+                            error.report()
+                        )
+                    });
+            verify_c_sources(&expanded, &c_sources).unwrap_or_else(|error| {
+                panic!(
+                    "{}: `{spelling}` expanded to a refused proof: {}",
+                    case.name,
+                    error.report()
+                )
+            });
         }
     }
 }
