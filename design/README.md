@@ -18,7 +18,7 @@ and superseded proposals in Git.
 | [Proof-language rulings](proof-language-rulings.md) | Accepted | Syntax decisions and their rationale |
 | [Proof reuse](proof-reuse.md) | Implemented | When to consolidate case proofs and retain mutation coverage |
 | [Proof operations and search](proof-operations-and-search.md) | Accepted | Driver, obligations and remaining dependencies on search |
-| [One branching interpreter](branching-interpreter.md) | Proposed | Ownership of proof control flow and criteria for removing duplicate scheduling |
+| [One branching interpreter](branching-interpreter.md) | Implemented | Ownership of proof control flow and regression tests for shared continuations |
 | [Proof boundary classification](proof-boundary-classification.md) | Historical | Caller inventory at a fixed revision |
 | [Kernel types](kernel-types.md) | Accepted | Canonical type constructors, formation rules and incremental migration |
 | [Kernel terms](kernel-terms.md) | Implemented | Typed term identity, substitutive equality, scoped congruence and observation boundaries |
