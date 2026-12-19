@@ -550,6 +550,19 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn finished_logical_arms_replay_with_their_own_resource_restoration() {
+    let (source, sources) = mdtest_sources("mdtests/with_finished_logical_arms.md");
+    let sources = crate::source::source_refs(&sources);
+    for name in ["inside", "by_cases", "implicit_exit"] {
+        let location =
+            format!("int32 {name}(int32* p, int32 x) {{\n    owns r: slot(p);\n    ‸ensures");
+        let claim = crate::surface::claim_labels::claim(&source, &sources, &location);
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+        replay_expanded_claim(&source, &expanded, &sources, &claim).unwrap();
+    }
+}
+
+#[test]
 fn live_if_keeps_the_written_finish_when_inlining_a_return_selector() {
     let (source, sources) = mdtest_sources("mdtests/proof_if_arms_rejoin_at_the_implicit_tail.md");
     let sources = crate::source::source_refs(&sources);

@@ -1006,6 +1006,19 @@ pub(super) fn append_surface_tactics_by_leaf(
         }
     }
 
+    append_execution_paths(steps, &path_steps, false)
+}
+
+pub(super) fn append_execution_paths(
+    steps: &mut Vec<ProofStep>,
+    path_steps: &[Vec<ProofStep>],
+    private_arms: bool,
+) -> Result<(), String> {
+    struct Cursor {
+        next: usize,
+        private_arms: bool,
+    }
+
     // Share the enclosing resource names between sibling certificates.
     // Each leaf consumes its own restorations in innermost-first order.
     struct EnclosingOpen<'a> {
@@ -1016,7 +1029,7 @@ pub(super) fn append_surface_tactics_by_leaf(
     fn append_certificate(
         proof: &mut ProofCertificate,
         path_steps: &[Vec<ProofStep>],
-        next_path: &mut usize,
+        next_path: &mut Cursor,
         open_scope: Option<&EnclosingOpen<'_>>,
     ) {
         if !proof.is_pruned_execution_arm() {
@@ -1027,7 +1040,7 @@ pub(super) fn append_surface_tactics_by_leaf(
     pub(super) fn append(
         steps: &mut Vec<ProofStep>,
         path_steps: &[Vec<ProofStep>],
-        next_path: &mut usize,
+        next_path: &mut Cursor,
         open_scope: Option<&EnclosingOpen<'_>>,
     ) {
         #[cfg(test)]
@@ -1074,15 +1087,22 @@ pub(super) fn append_surface_tactics_by_leaf(
         }) = steps.last_mut()
             && matches!(
                 proof.steps().last(),
-                Some(ProofStep::If { .. } | ProofStep::CallOutcomes { .. })
+                Some(
+                    ProofStep::If { .. }
+                        | ProofStep::Cases { .. }
+                        | ProofStep::CallOutcomes { .. }
+                        | ProofStep::Open { .. }
+                )
             )
-            && path_steps.get(*next_path).is_some_and(|suffix| {
+            // The first arm may already have folded this resource.
+            // Private arms still own their respective contract proofs.
+            && (next_path.private_arms || path_steps.get(next_path.next).is_some_and(|suffix| {
                 suffix.iter().any(|step| {
                     matches!(step, ProofStep::Open {
                     resource: closing, deferred_tail: Some(_), ..
                 } if closing == resource)
                 })
-            })
+            }))
         {
             // A scope shared by several return paths needs each path's
             // restoration proof in its own arm, before its closing fold.
@@ -1143,7 +1163,7 @@ pub(super) fn append_surface_tactics_by_leaf(
             // arm's, as a C `if` joins then before else.
             append_certificate(returned_proof, path_steps, next_path, open_scope);
             append_certificate(threw_proof, path_steps, next_path, open_scope);
-        } else if let Some(suffix) = path_steps.get(*next_path) {
+        } else if let Some(suffix) = path_steps.get(next_path.next) {
             let mut pending = open_scope;
             for step in suffix {
                 // A path that already folded an inner instance may only
@@ -1167,12 +1187,16 @@ pub(super) fn append_surface_tactics_by_leaf(
                 }
                 append_scoped_leaf_step(steps, step, closing);
             }
-            *next_path += 1;
+            next_path.next += 1;
         }
     }
 
-    let mut next_path = 0;
-    append(steps, &path_steps, &mut next_path, None);
+    let mut cursor = Cursor {
+        next: 0,
+        private_arms,
+    };
+    append(steps, path_steps, &mut cursor, None);
+    let next_path = cursor.next;
     if next_path == path_steps.len() {
         Ok(())
     } else {

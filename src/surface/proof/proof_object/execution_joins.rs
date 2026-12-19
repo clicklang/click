@@ -4168,19 +4168,45 @@ impl<'a> Proof<'a> {
             self.join_focused_execution_branch(record)
         }?;
         if joined.is_at_function_exit() {
-            return joined.finish_execution_split("branch");
+            return joined.finish_execution_split(ExecutionExit::Branch);
         }
         Ok(joined)
     }
 
     pub(in crate::surface::proof) fn finish_execution_split(
         self,
-        tactic: &'static str,
+        exit: ExecutionExit,
+    ) -> Result<Self, ClickError> {
+        self.with_execution_continuation(ExecutionContinuation::Finished(exit))
+    }
+
+    pub(in crate::surface::proof) fn with_execution_continuation(
+        self,
+        continuation: ExecutionContinuation,
     ) -> Result<Self, ClickError> {
         let (finished, ()) = self.edit_execution_presentation(|presentation| {
-            presentation.finished_execution_split = Some(tactic);
+            presentation.continuation = continuation;
         })?;
         Ok(finished)
+    }
+
+    pub(in crate::surface::proof) fn check_execution_continuation(
+        &self,
+        source_index: usize,
+        step: ScheduledStep,
+    ) -> Result<(), ClickError> {
+        let Some(exit) = self
+            .execution()
+            .and_then(|state| state.presentation.continuation.blocked(step))
+        else {
+            return Ok(());
+        };
+        let proof = self.clone().at_source_tactic(source_index);
+        Err(match exit {
+            ExecutionExit::LoopGuard => proof
+                .step_error("the loop's finishing guard leaves no continuation for this tactic"),
+            split => proof.no_split_continuation(split.name()),
+        })
     }
 
     pub(in crate::surface::proof) fn no_split_continuation(&self, tactic: &str) -> ClickError {

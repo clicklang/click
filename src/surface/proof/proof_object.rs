@@ -1,3 +1,4 @@
+use super::driver::branching::{ExecutionContinuation, ExecutionExit, ScheduledStep};
 use super::pure_theorems::{
     PureInductionSetup, PureStructuralInductionBranchSetup, PureTheoremContext,
 };
@@ -625,9 +626,7 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Frontier-local loop clauses, paired with the kernel-owned verified
     /// rules and migrated across joins as arm deltas.
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
-    pub(in crate::surface::proof) finished_by_loop_guard: bool,
-    /// A written split has no surviving execution arm.
-    pub(in crate::surface::proof) finished_execution_split: Option<&'static str>,
+    pub(in crate::surface::proof) continuation: ExecutionContinuation,
     /// Outcome tactics deferred during execution, applied in order at
     /// finalization; joins carry each arm's suffix.
     pub(in crate::surface::proof) post_execution_tactics:
@@ -1003,8 +1002,7 @@ impl ExecutionProofStateExt for ExecutionProofState {
                 listed_case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
-                finished_by_loop_guard: false,
-                finished_execution_split: None,
+                continuation: ExecutionContinuation::Ready,
                 post_execution_tactics: PersistentSequence::default(),
                 deferred_value_bindings: DeferredValueBindings::default(),
                 partitioned_post_execution_tactics: PersistentSequence::default(),

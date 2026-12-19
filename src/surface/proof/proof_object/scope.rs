@@ -1083,7 +1083,11 @@ impl<'a> ProofScope<'a> {
         entry.certificate_since(&self.body.checkpoint())?;
         let mut body = entry.certificate().into_steps();
         body.push(scope_step);
-        let closed = terminal.join_focused_execution_if_terminal(record)?;
+        let closed = terminal
+            .join_focused_execution_if_terminal(record)?
+            .with_execution_continuation(ExecutionContinuation::PrivateArms(
+                ExecutionExit::logical(record.is_cases()),
+            ))?;
         self.finish_open_terminal_split(closed, ProofCertificate::from_steps(body)?)
     }
 
@@ -1094,7 +1098,11 @@ impl<'a> ProofScope<'a> {
         record: &ExecutionSplit<'a>,
         terminal: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
-        let closed = terminal.join_focused_execution_split(record, false, None)?;
+        let closed = terminal
+            .join_focused_execution_split(record, false, None)?
+            .with_execution_continuation(ExecutionContinuation::PrivateArms(
+                ExecutionExit::Branch,
+            ))?;
         closed.certificate_since(&self.body.checkpoint())?;
         let body = closed.certificate();
         self.finish_open_terminal_split(closed, body)
@@ -1106,7 +1114,11 @@ impl<'a> ProofScope<'a> {
         record: &ExecutionSplit<'a>,
         terminal: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
-        let closed = terminal.join_focused_call_outcomes_terminal(record)?;
+        let closed = terminal
+            .join_focused_call_outcomes_terminal(record)?
+            .with_execution_continuation(ExecutionContinuation::PrivateArms(
+                ExecutionExit::Outcomes,
+            ))?;
         closed.certificate_since(&self.body.checkpoint())?;
         let body = closed.certificate();
         self.finish_open_terminal_split(closed, body)
@@ -1194,16 +1206,8 @@ impl<'a> ProofScope<'a> {
             }
             let mut facts = body.facts().clone();
             if deferred {
-                // Expanded terminal `if` and `cases` can put their return
-                // proofs after the scope's deferred restoration. A C
-                // `branch` still ends the surrounding execution proof.
-                if matches!(
-                    execution.presentation.finished_execution_split,
-                    Some("cases" | "if")
-                ) {
-                    execution.presentation.finished_execution_split =
-                        root_execution.and_then(|root| root.presentation.finished_execution_split);
-                }
+                // Restoration is required even for a finished split. Keep
+                // the body's continuation when leaving its lexical scope.
                 // Terminal matches already route deferred operations to their
                 // lexical arms. Other scopes need their close to mark the end
                 // of any operations they added after execution.
