@@ -29,7 +29,6 @@ pub(super) struct ExpansionCursor {
     /// its continuation can reuse a local ordinal.
     pub(super) batch_deferred_captures: imbl::OrdMap<usize, DeferredTacticCapture>,
     pub(super) batch_branch_skeleton: Option<Arc<Vec<ProofTactic>>>,
-    pub(super) deferred_expansion_path_choices: PersistentSequence<SurfacePathChoice>,
 }
 
 /// One arm of a proof `match` as a path-aligned case.
@@ -37,8 +36,8 @@ pub(super) struct ExpansionCursor {
 /// `source` is the whole `match` as written, shared by every arm of one plan,
 /// so paths that took different arms compare it by pointer. The certificate
 /// merge rebuilds the `match` from it, replacing each arm that produced paths
-/// with their merged certificate and keeping the written tactics of an arm
-/// that produced none — the arm a checked `contradiction` closed.
+/// with their merged certificate and keeping the checked refutation of an
+/// arm that produced no contract path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ProofMatchArmCase {
     pub(super) source: Arc<ProofMatch>,
@@ -385,7 +384,6 @@ pub(super) fn proof_site_for_claims(
 pub(super) fn begin_tactic_expansion_capture(
     capture: Option<&mut ExpansionCapture>,
     source_index: usize,
-    cursor: &ExpansionCursor,
     proof_site: Option<&ProofSite>,
 ) -> bool {
     let Some(capture) = capture else {
@@ -398,11 +396,7 @@ pub(super) fn begin_tactic_expansion_capture(
     let Some(capture) = outer.target_mut(source_index) else {
         return false;
     };
-    let sibling_branch_capture = capture.active
-        && !cursor.deferred_expansion_path_choices.is_empty()
-        && capture.source_index == Some(source_index)
-        && proof_site == Some(&capture.site);
-    if capture.active && !sibling_branch_capture
+    if capture.active
         || capture.source_index != Some(source_index)
         || proof_site != Some(&capture.site)
     {
@@ -455,28 +449,6 @@ pub(super) fn tactic_expansion_capture_is_active(capture: Option<&ExpansionCaptu
             .is_some_and(|target| target.active),
         None => capture.active,
     })
-}
-
-/// Takes one path-local selected-tactic expansion while leaving the capture
-/// installed for a sibling execution path. Frontier-local `branch` uses this
-/// to collect the certificate produced at one shared source occurrence under
-/// each C arm before it emits their logical case split.
-pub(super) fn take_path_tactic_expansion_capture(
-    capture: Option<&mut ExpansionCapture>,
-) -> Result<Vec<ProofTactic>, ClickError> {
-    let Some(capture) = capture else {
-        return Err(ClickError::new(
-            "selected-tactic expansion capture was lost between branch paths",
-        ));
-    };
-    let capture = capture
-        .active_target_mut()
-        .ok_or_else(|| ClickError::new("selected branch capture lost its active source"))?;
-    let result = capture.result.take().ok_or_else(|| {
-        ClickError::new("selected tactic completed without recording its branch expansion")
-    })?;
-    capture.active = false;
-    result.map_err(ClickError::new)
 }
 
 pub(super) fn resume_deferred_tactic_expansion_capture(
@@ -1587,12 +1559,6 @@ pub(super) fn surface_has_repeated_branch_conditions(steps: &[ProofStep]) -> boo
         }
     }
     false
-}
-
-pub(super) fn synthesize_surface_alternatives(
-    paths: Vec<ProofCertificateBuilder>,
-) -> Result<Vec<ProofStep>, String> {
-    synthesize_surface_alternatives_with_returns(paths, &[], &[])
 }
 
 pub(super) fn synthesize_surface_alternatives_with_returns(

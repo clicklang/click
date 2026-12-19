@@ -357,7 +357,6 @@ impl<'a> Proof<'a> {
                 if begin_tactic_expansion_capture(
                     expansion_capture,
                     nested_source_index,
-                    &execution.presentation.expansion,
                     context.constants.proof_site.as_ref(),
                 ) {
                     Some(DeferredTacticCapture {
@@ -373,7 +372,6 @@ impl<'a> Proof<'a> {
             } else if begin_tactic_expansion_capture(
                 expansion_capture,
                 source_index,
-                &execution.presentation.expansion,
                 context.constants.proof_site.as_ref(),
             ) {
                 Some(DeferredTacticCapture {

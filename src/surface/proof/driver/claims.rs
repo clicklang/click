@@ -2081,32 +2081,40 @@ pub(in crate::surface) fn prove_claims_by_tactics(
         &arguments,
     )?;
     if let Ok(proof) = direct_proof {
-        match finish_ordered_proof_units(
-            expansion_capture,
-            vec![proof],
-            source_path,
-            function_block,
-            parsed_function,
-            claims,
-            grouped,
-            spec_definitions,
-            resource_environment,
-            theorem_environment,
-            function_environment,
-            &function,
-            &arguments,
-            tactics,
-        ) {
-            Ok(theorems) => {
-                #[cfg(test)]
-                FLAT_PROOF_UNITS.with(|units| units.set(units.get() + 1));
-                if let Some(attempt) = root_attempt {
-                    attempt.commit();
-                }
-                return Ok(ClaimProofResult { theorems });
-            }
-            Err(error) => return Err(error),
+        // All paths belong to this proof. Share the source and the
+        // resulting certificate across the theorems it issues.
+        let block = Arc::new(function_block.clone());
+        let script = Arc::from(tactics);
+        let theorems = crate::instrumentation::measure_operation(
+            function_block.signature().name(),
+            function_block.contract_claim_label().as_str(),
+            "proof context finishing",
+            || {
+                finish_ordered_proof(
+                    expansion_capture,
+                    proof,
+                    source_path,
+                    &block,
+                    parsed_function,
+                    claims,
+                    grouped,
+                    spec_definitions,
+                    resource_environment,
+                    function_environment,
+                    &function,
+                    &arguments,
+                    &script,
+                )
+            },
+        )?;
+        #[cfg(test)]
+        FLAT_PROOF_UNITS.with(|units| units.set(units.get() + 1));
+        if let Some(attempt) = root_attempt {
+            attempt.commit();
         }
+        return Ok(ClaimProofResult {
+            theorems: distinct_path_theorems(theorems, claims.len()),
+        });
     }
     let claim_labels = claims
         .iter()
@@ -4913,7 +4921,34 @@ fn opens_outcome_claim_scope(tactic: &ProofTactic) -> bool {
     )
 }
 
-pub(super) fn finish_ordered_proof<'a>(
+/// One outcome issues one theorem per claim. Multiple outcomes can
+/// establish the exact same theorem, so retain the first copy in path order.
+fn distinct_path_theorems(
+    theorems: Vec<VerifiedProgramTheorem>,
+    claim_count: usize,
+) -> Vec<VerifiedProgramTheorem> {
+    if theorems.len() <= claim_count {
+        return theorems;
+    }
+    let mut positions = BTreeMap::<_, Vec<usize>>::new();
+    let mut distinct = Vec::with_capacity(theorems.len());
+    for theorem in theorems {
+        let claim = match &theorem.claim {
+            VerifiedClaim::Ensure { index, .. } => (false, *index),
+            VerifiedClaim::ExceptionalEnsure { index, .. } => (true, *index),
+        };
+        let issued = positions
+            .entry((claim, theorem.theorem.clone()))
+            .or_default();
+        if !issued.iter().any(|&i| distinct[i] == theorem) {
+            issued.push(distinct.len());
+            distinct.push(theorem);
+        }
+    }
+    distinct
+}
+
+fn finish_ordered_proof<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof: Proof<'a>,
     source_path: &str,
@@ -4923,12 +4958,10 @@ pub(super) fn finish_ordered_proof<'a>(
     require_explicit_closers: bool,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
-    _theorem_environment: &TheoremEnvironment,
     function_environment: &ExecutionEnvironment,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     certificate_tactics: &std::sync::Arc<[ProofTactic]>,
-    claim_surface_builders: &mut Vec<(VerifiedClaim, std::sync::Arc<ProofCertificateBuilder>)>,
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), arguments);
     let binding_ends = std::cell::OnceCell::new();
@@ -4950,6 +4983,11 @@ pub(super) fn finish_ordered_proof<'a>(
     // goals now, and the working-set parity invariant below must hold for
     // every drain before its working vector is finalized.
     let direct_view = proof.finalization_view()?;
+    resume_deferred_tactic_expansion_capture(
+        expansion_capture.as_deref_mut(),
+        &direct_view.execution.presentation.expansion,
+        direct_view.context.constants.proof_site.as_ref(),
+    )?;
     let (state, frontier, proof_execution, proof_context, branch_path) = (
         direct_view.state,
         direct_view.frontier,
@@ -7659,17 +7697,6 @@ pub(super) fn finish_ordered_proof<'a>(
                 theorem.expanded_proof = expanded_certificate.clone();
                 theorem.expansion_blocker = expanded.blocker.clone();
             }
-            // Surface synthesis follows proof contexts, not the number of
-            // semantic execution paths they contribute. A proof branch can
-            // be vacuous after outcome filtering while its checked
-            // surface arm is still required to check the surrounding `if`.
-            // Record exactly one builder per declared claim for this context;
-            // tying builders to produced theorems silently dropped such arms
-            // (and duplicated builders when a context certified many paths).
-            let expanded = std::sync::Arc::new(expanded);
-            for claim in claims {
-                claim_surface_builders.push((claim.verified_claim(), expanded.clone()));
-            }
         } else {
             for (claim_index, claim) in claims.iter().enumerate() {
                 let mut expanded = retained_surface.clone();
@@ -7738,15 +7765,13 @@ pub(super) fn finish_ordered_proof<'a>(
                         theorem.expansion_blocker = expanded.blocker.clone();
                     }
                 }
-                claim_surface_builders.push((verified_claim, std::sync::Arc::new(expanded)));
             }
         }
         if tactic_expansion_capture_is_active(expansion_capture.as_deref())
             && expansion_capture
                 .as_ref()
                 .is_none_or(|capture| capture.batch.is_none())
-        {
-            let Some(deferred) = proof_execution
+            && let Some(deferred) = proof_execution
                 .presentation
                 .expansion
                 .deferred_tactic_capture
@@ -7756,23 +7781,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         .iter()
                         .find_map(|(proof, _, _, _)| proof.capture.as_ref())
                 })
-            else {
-                // Structured proofs produce one check context per logical
-                // case.  A selected deferred tactic activates the expansion
-                // capture while those contexts are being built, but contexts
-                // from sibling branches legitimately have no capture.  Let
-                // them finish; the matching context records the expansion,
-                // or the expansion entry reports that no result was seen.
-                if !verified.is_empty() {
-                    let preferred = verified
-                        .iter()
-                        .any(|theorem| !theorem.frontier_loop_rules.is_empty());
-                    completed_strategy
-                        .with_loop_rules(proof_execution.core.frontier_loop_rules.to_vec().into())
-                        .publish(preferred);
-                }
-                return Ok(verified);
-            };
+        {
             finish_deferred_expansion(
                 expansion_capture.as_deref_mut(),
                 deferred,

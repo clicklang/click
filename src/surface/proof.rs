@@ -86,7 +86,6 @@ use crate::kernel::proof::{
 pub(in crate::surface) use crate::kernel::proof::{
     MemoryErasedPropositionKey, memory_erased_proposition_key,
 };
-use claim_proofs::finish_ordered_proof;
 pub(super) use claim_proofs::{
     TacticTarget, finish_contract_body_root, prove_claims_by_grouped_script,
     prove_claims_by_implicit_tail, prove_claims_by_tactics,
