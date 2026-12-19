@@ -963,7 +963,7 @@ pub(super) fn c_layouts(
             calls
                 .entry(function.source_name().to_string())
                 .or_default()
-                .extend(super::c_statement_calls(&function).into_iter().flatten());
+                .extend(super::c_statement_calls(&function));
             record_function_tables(&mut tables, function);
         }
     }

@@ -563,19 +563,11 @@ pub(super) fn lower(
             }
             T::Drop { local, record, .. } => {
                 check(local, record)?;
-                let r = cx.records.get(record.as_str()).ok_or("unknown drop type")?;
-
-                if let Some(destructor) = &r.destructor {
-                    let name = match destructor {
-                        Destructor::Implicit => RustDestructor {
-                            record: record.clone(),
-                        }
-                        .contract_name(),
-                        Destructor::Explicit(name) => name.clone(),
-                    };
-                    if !cx.functions.contains_key(name.as_str()) {
-                        return Err("destructor body missing from prepared Rust input".into());
-                    }
+                if let Some(name) = destructor_name(
+                    cx,
+                    record,
+                    "destructor body missing from prepared Rust input",
+                )? {
                     program_call(
                         name,
                         vec![crate::kernel::program_expression::cast(
@@ -663,18 +655,14 @@ pub(super) fn lower(
                     .functions
                     .get(function.as_str())
                     .ok_or("missing MIR call definition")?;
-                let (prefix, mut arguments_values) = cx.prepared_arguments(function, arguments)?;
-                let mut indices = BTreeSet::new();
+                let (prefix, mut arguments_values) = cx.prepared_arguments(callee, arguments)?;
                 let mut moved_results = Vec::new();
                 let mut previous_index = None;
                 let mut aggregate_steps = Vec::new();
                 for argument in owned_arguments {
                     if previous_index.is_some_and(|previous| previous >= argument.index)
-                        || !indices.insert(argument.index)
-                        || callee.parameters.get(argument.index).map(|p| &p.value_type)
-                            != Some(&Type::Record {
-                                name: argument.record.clone(),
-                            })
+                        || !matches!(callee.parameters.get(argument.index).map(|p| &p.value_type),
+                            Some(Type::Record { name }) if name == &argument.record)
                     {
                         return Err("owned call metadata disagrees with callee and operands".into());
                     }
@@ -692,7 +680,7 @@ pub(super) fn lower(
                                 .local_id()
                                 .is_some_and(LocalBindingId::is_prepared_argument)
                             {
-                                moved_results.push((argument.index, argument.record.clone()));
+                                moved_results.push(argument);
                             }
                         }
                         (
@@ -703,23 +691,24 @@ pub(super) fn lower(
                             }),
                             None,
                         ) if argument.moved
-                            && cx
-                                .functions
-                                .get(function.as_str())
-                                .map(|producer| &producer.return_type)
-                                == Some(&Type::Record {
-                                    name: argument.record.clone(),
-                                }) =>
+                            && matches!(cx.functions.get(function.as_str()).map(|producer| &producer.return_type),
+                                Some(Type::Record { name }) if name == &argument.record) =>
                         {
                             aggregate_steps.push(*call);
-                            moved_results.push((argument.index, argument.record.clone()));
+                            moved_results.push(argument);
                         }
                         _ => return Err("owned call metadata disagrees with operand".into()),
                     }
                 }
-                if callee.parameters.iter().enumerate().any(|(index, p)| {
-                    matches!(p.value_type, Type::Record { .. }) && !indices.contains(&index)
-                }) {
+                // The indices are strictly increasing and all designate record
+                // parameters, so equal counts prove complete coverage.
+                if owned_arguments.len()
+                    != callee
+                        .parameters
+                        .iter()
+                        .filter(|p| matches!(p.value_type, Type::Record { .. }))
+                        .count()
+                {
                     return Err("owned call operand lacks transfer metadata".into());
                 }
                 // A by-value record argument that is not already the call's
@@ -729,7 +718,9 @@ pub(super) fn lower(
                 // moves or copies it.
                 let mut binding = program_skip();
                 let mut prepared = Vec::new();
-                for (index, record) in moved_results {
+                for argument in moved_results {
+                    let index = argument.index;
+                    let record = &argument.record;
                     let layout = cx
                         .layouts
                         .get(record.as_str())
@@ -751,26 +742,12 @@ pub(super) fn lower(
                         }
                         _ => LocalBindingId::prepared_argument(owner.clone(), ordinal),
                     };
-                    id.initialize_struct_name(&record);
+                    id.initialize_struct_name(record);
                     let object = BindingName::from(id);
-                    binding = program_seq(
-                        binding,
-                        program_seq(
-                            crate::kernel::program_allocate_aggregate_destination(
-                                object.clone(),
-                                layout.clone(),
-                            ),
-                            crate::kernel::program_copy_aggregate(
-                                crate::kernel::program_expression::variable(object.clone()),
-                                arguments_values[index].clone(),
-                                layout,
-                            ),
-                        ),
-                    );
-                    arguments_values[index] = crate::kernel::program_expression::cast(
-                        crate::kernel::program_expression::variable(object.clone()),
-                        ProgramType::UInt8Pointer,
-                    );
+                    let (copy, pointer) =
+                        prepare_record_argument(&object, layout, arguments_values[index].clone());
+                    binding = program_seq(binding, copy);
+                    arguments_values[index] = pointer;
                     prepared.push(object);
                 }
                 let prefix = program_seq(prefix, binding);
@@ -1820,6 +1797,41 @@ fn switch(
     })
 }
 
+/// Copy a by-value record into the object whose lifetime the caller manages.
+fn prepare_record_argument(
+    object: &BindingName,
+    layout: AggregateLayout,
+    source: ProgramExpression,
+) -> (ProgramStatement, ProgramExpression) {
+    use crate::kernel::program_expression::{cast, variable};
+    let destination = variable(object.clone());
+    let copy = program_seq(
+        program_allocate_aggregate_destination(object.clone(), layout.clone()),
+        program_copy_aggregate(destination.clone(), source, layout),
+    );
+    (copy, cast(destination, ProgramType::UInt8Pointer))
+}
+
+fn destructor_name(
+    cx: &Context<'_>,
+    record: &str,
+    missing: &str,
+) -> Result<Option<String>, String> {
+    let r = cx.records.get(record).ok_or("unknown drop type")?;
+    let name = match &r.destructor {
+        Some(Destructor::Explicit(name)) => name.clone(),
+        Some(Destructor::Implicit) => RustDestructor {
+            record: record.to_owned(),
+        }
+        .contract_name(),
+        None => return Ok(None),
+    };
+    if !cx.functions.contains_key(name.as_str()) {
+        return Err(missing.into());
+    }
+    Ok(Some(name))
+}
+
 fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
     let record = cx.records.get(name).ok_or("unknown copied record")?;
     if record.destructor.is_some() || record.fields.iter().any(|field| {
@@ -1852,20 +1864,8 @@ fn box_drop(
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
         ValueDrop::Destructor { record } => {
-            let r = cx.records.get(record.as_str()).ok_or("unknown drop type")?;
-            let name = match &r.destructor {
-                Some(Destructor::Explicit(name)) => name.clone(),
-                Some(Destructor::Implicit) => RustDestructor {
-                    record: record.clone(),
-                }
-                .contract_name(),
-                None => {
-                    return Err("box contents' destructor missing from prepared Rust input".into());
-                }
-            };
-            if !cx.functions.contains_key(name.as_str()) {
-                return Err("box contents' destructor missing from prepared Rust input".into());
-            }
+            let missing = "box contents' destructor missing from prepared Rust input";
+            let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
             program_call(name, vec![observe_operand(boxed)])
         }
         // A type parameter's value or a generic struct is dropped by the
@@ -1896,26 +1896,12 @@ fn box_drop(
                 let id = LocalBindingId::prepared_argument(owner.clone(), ordinal);
                 id.initialize_struct_name(name);
                 let object = BindingName::from(id);
+                let (copy, pointer) =
+                    prepare_record_argument(&object, layout, observe_operand(boxed.clone()));
                 program_seq(
+                    copy,
                     program_seq(
-                        crate::kernel::program_allocate_aggregate_destination(
-                            object.clone(),
-                            layout.clone(),
-                        ),
-                        crate::kernel::program_copy_aggregate(
-                            crate::kernel::program_expression::variable(object.clone()),
-                            observe_operand(boxed.clone()),
-                            layout,
-                        ),
-                    ),
-                    program_seq(
-                        program_call(
-                            function,
-                            vec![crate::kernel::program_expression::cast(
-                                crate::kernel::program_expression::variable(object.clone()),
-                                ProgramType::UInt8Pointer,
-                            )],
-                        ),
+                        program_call(function, vec![pointer]),
                         ProgramStatement::EndAutomaticLifetimes {
                             names: vec![object],
                             steps: Vec::new(),

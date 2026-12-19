@@ -1579,7 +1579,7 @@ pub fn c_incremental_selection(
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
     for parsed in [&current_parsed, &baseline_parsed] {
         for (caller, (_, function)) in parsed {
-            for dependency in c_statement_calls(function).into_iter().flatten() {
+            for dependency in c_statement_calls(function) {
                 reverse
                     .entry(dependency)
                     .or_default()
@@ -2550,7 +2550,7 @@ fn verify_program_in_context(
                 Some(function_block.signature()),
             )? && c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains(PthreadOperation::Create.name()))
+                .any(|name| name == PthreadOperation::Create.name())
             {
                 create_callers.insert(function_block.signature().name().to_string());
             }
@@ -2608,7 +2608,7 @@ fn verify_program_in_context(
             .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
             if c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains(PthreadOperation::Create.name()))
+                .any(|name| name == PthreadOperation::Create.name())
             {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
@@ -3192,7 +3192,6 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .expect("queued dependency has a recorded path");
         for dependency in c_statement_calls(function)
             .into_iter()
-            .flatten()
             .filter(|dependency| required.contains(dependency))
         {
             if paths.contains_key(&dependency) {
@@ -3344,14 +3343,10 @@ fn required_functions(
             return Err(undefined_callee(&name));
         };
         let Some(report) = report.as_mut() else {
-            pending.extend(c_statement_calls(parsed).into_iter().flatten());
+            pending.extend(c_statement_calls(parsed));
             continue;
         };
-        pending.extend(
-            c_statement_calls_recording(parsed, report.operations)
-                .into_iter()
-                .flatten(),
-        );
+        pending.extend(c_statement_calls_recording(parsed, report.operations));
         if let Some(constructor) = parsed.opaque_exception_constructor() {
             report.operations.insert((ModelFamily::CppStd, constructor));
         }
@@ -3848,9 +3843,11 @@ fn with_modeled_pthread_workers(
     Ok(selected)
 }
 
+/// Dependencies in statement traversal order, sorted and deduplicated within
+/// each statement. The order determines which dependency path is reported.
 pub(in crate::surface) fn c_statement_calls(
     function: &crate::languages::interface::ImportedFunction,
-) -> Vec<BTreeSet<String>> {
+) -> Vec<String> {
     c_statement_calls_recording(function, &mut BTreeSet::new())
 }
 
@@ -3885,7 +3882,7 @@ fn source_struct_names(
 fn c_statement_calls_recording(
     function: &crate::languages::interface::ImportedFunction,
     operations: &mut BTreeSet<(ModelFamily, &'static str)>,
-) -> Vec<BTreeSet<String>> {
+) -> Vec<String> {
     fn collect_function_pointer_names(
         statement: &syntax::CStatement,
         names: &mut BTreeSet<String>,
@@ -4105,7 +4102,7 @@ fn c_statement_calls_recording(
 
     fn visit(
         statement: &syntax::CStatement,
-        calls: &mut Vec<BTreeSet<String>>,
+        calls: &mut Vec<String>,
         function_pointer_names: &BTreeSet<String>,
         operations: &mut BTreeSet<(ModelFamily, &'static str)>,
     ) {
@@ -4116,11 +4113,8 @@ fn c_statement_calls_recording(
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
                 operations.insert((ModelFamily::Primitive, "__builtin_constant_p"));
-                calls.push(BTreeSet::new());
             }
-            syntax::CStatement::Goto { .. } | syntax::CStatement::FillArrayTail { .. } => {
-                calls.push(BTreeSet::new());
-            }
+            syntax::CStatement::Goto { .. } | syntax::CStatement::FillArrayTail { .. } => {}
             syntax::CStatement::Label { statement, .. } => {
                 visit(statement, calls, function_pointer_names, operations)
             }
@@ -4136,7 +4130,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 visit(then_branch, calls, function_pointer_names, operations);
                 visit(else_branch, calls, function_pointer_names, operations);
             }
@@ -4154,7 +4148,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 let post_test = matches!(statement, syntax::CStatement::DoWhile { .. });
                 if !post_test && let Some(test) = test {
                     visit(test, calls, function_pointer_names, operations);
@@ -4174,7 +4168,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 visit(initializer, calls, function_pointer_names, operations);
                 if let Some(test) = test {
                     visit(test, calls, function_pointer_names, operations);
@@ -4187,7 +4181,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
                 for case in cases {
                     visit(case.body(), calls, function_pointer_names, operations);
                 }
@@ -4222,7 +4216,7 @@ fn c_statement_calls_recording(
                 for argument in arguments {
                     collect_function_addresses(argument, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::IndirectCall {
                 function,
@@ -4234,9 +4228,9 @@ fn c_statement_calls_recording(
                 for argument in arguments {
                     collect_function_addresses(argument, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
-            syntax::CStatement::DeclareStructValue { .. } => calls.push(BTreeSet::new()),
+            syntax::CStatement::DeclareStructValue { .. } => {}
             syntax::CStatement::Declare {
                 initializer,
                 zero_fill,
@@ -4250,7 +4244,7 @@ fn c_statement_calls_recording(
                 ) {
                     collect_function_addresses(expression, &mut dependencies);
                 }
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Assign { expression, .. }
             | syntax::CStatement::HeapAllocate {
@@ -4279,25 +4273,25 @@ fn c_statement_calls_recording(
                 }
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(expression, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Store { pointer, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(pointer, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::SequentialStore { target, value, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(value, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::AggregateCopy { target, source, .. } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(source, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Update {
                 target, operand, ..
@@ -4305,7 +4299,7 @@ fn c_statement_calls_recording(
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(target, &mut dependencies);
                 collect_function_addresses(operand, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
             syntax::CStatement::Assert { condition, .. }
             | syntax::CStatement::LoopTest { condition, .. }
@@ -4315,7 +4309,7 @@ fn c_statement_calls_recording(
             } => {
                 let mut dependencies = BTreeSet::new();
                 collect_function_addresses(condition, &mut dependencies);
-                calls.push(dependencies);
+                calls.extend(dependencies);
             }
         }
     }
@@ -5266,7 +5260,7 @@ fn attach_callee_static_storage(
     for (name, (_, function)) in functions.iter_mut() {
         let callees = match function.prelowered_kernel_function() {
             Some(lowered) => crate::kernel::program_function_callees(lowered),
-            None => c_statement_calls(function).into_iter().flatten().collect(),
+            None => c_statement_calls(function).into_iter().collect(),
         };
         let own = &storage[name];
         let additional = callees
@@ -5909,7 +5903,7 @@ pub(in crate::surface) fn build_function_environment(
     // building one costs an entry construction.
     let mut referenced = BTreeSet::new();
     for (_, parsed) in parsed_sources.values() {
-        referenced.extend(c_statement_calls(parsed).into_iter().flatten());
+        referenced.extend(c_statement_calls(parsed));
     }
     // A prepared frontend's bodiless library function keeps its prepared
     // interface, which can return a constructed record by value; the
