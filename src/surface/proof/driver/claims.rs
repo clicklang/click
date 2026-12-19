@@ -5725,8 +5725,14 @@ pub(super) fn finish_ordered_proof<'a>(
                                 path_grouped_surface_closers.len(),
                             );
                         }
-                        outcome_proof =
-                            outcome_proof.map(|proof| proof.at_source_tactic(*source_index));
+                        // The scheduled tail has an expansion occurrence but
+                        // no written tactic, just like the fallback closer.
+                        let site = if matches!(post_tactic, PostExecutionTactic::ImplicitSolve) {
+                            usize::MAX
+                        } else {
+                            *source_index
+                        };
+                        outcome_proof = outcome_proof.map(|proof| proof.at_source_tactic(site));
                         // Expansion still needs the checked certificate at this
                         // occurrence. No tactic runs on a successor's assumptions.
                         if let Some((next, checked)) = outcome_proof
