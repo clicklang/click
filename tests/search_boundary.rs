@@ -1294,7 +1294,7 @@ fn branch_primitives_cannot_interpret_scripts_or_schedule_search() {
         ),
         (
             "src/surface/proof/proof_object/execution_joins.rs",
-            "impl Proof { fn focus_expanded_execution_arm_entry(&self) { invoke!(ProofSearch::proves(facts, goal)); } }",
+            "impl Proof { fn frontier_branch_entries(&self) { invoke!(ProofSearch::proves(facts, goal)); } }",
         ),
         (
             "src/surface/proof/proof_object/splits_and_scopes.rs",

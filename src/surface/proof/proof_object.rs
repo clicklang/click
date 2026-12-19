@@ -1,4 +1,4 @@
-use super::driver::branching::{ExecutionContinuation, ExecutionExit, ScheduledStep};
+use super::driver::branching::{ExecutionContinuation, ExecutionExit};
 use super::pure_theorems::{
     PureInductionSetup, PureStructuralInductionBranchSetup, PureTheoremContext,
 };

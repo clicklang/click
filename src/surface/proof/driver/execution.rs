@@ -1,11 +1,11 @@
 use super::*;
 use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
-    ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionStep,
-    LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
+    ArmResult, CheckedSplit, Departures, EnclosingArm, ExecutionContinuation, ExecutionExit,
+    ExecutionStep, LiveArm, LiveFrame, LiveStep, PairRoute, Partition, RestorationStack, Survivors,
     checked_pair_route, interpret_execution_pair, interpret_execution_sequence,
     interpret_iteration_sequence, interpret_partition, interpret_return_schedule,
-    interpret_siblings, region_nodes,
+    interpret_siblings, leave_bounded_arm, region_nodes,
 };
 
 #[cfg(test)]
@@ -235,23 +235,6 @@ fn closes_loop_invariants(tactic: &ProofTactic) -> bool {
     )
 }
 
-fn expanded_execution_arm_supported(steps: &[ProofStep]) -> bool {
-    steps.is_empty()
-        || (matches!(steps.first(), Some(ProofStep::Step))
-            && matches!(steps.last(), Some(ProofStep::Step | ProofStep::If { .. })))
-}
-
-fn linear_execution_tactics(node: &InternalProofNode) -> Option<&[IndexedTactic]> {
-    match node {
-        InternalProofNode::Done => Some(&[]),
-        InternalProofNode::Linear {
-            tactics,
-            continuation,
-        } if matches!(continuation.as_ref(), InternalProofNode::Done) => Some(tactics),
-        _ => None,
-    }
-}
-
 pub(in crate::surface::proof) fn internal_proof_first_index(
     node: &InternalProofNode,
 ) -> Option<usize> {
@@ -274,21 +257,11 @@ pub(in crate::surface::proof) fn internal_proof_first_index(
     }
 }
 
-// The source interpreter applies the same bound below. The direct structural
-// driver enforces it before recursive descent so nested explicit branches do
-// not reserve an unbounded Rust stack either.
-//
-// Bound active recursive proof regions, excluding linear runs and sibling
-// continuations, which the drivers walk iteratively. A completed first `if`
-// case also leaves only a retained join record: its remaining else case runs
-// in the same cursor. Written nesting therefore is not a recursion bound.
-// Other arm, case, call-outcome, and open-body descents still charge a level,
-// including a shared continuation run inside a continuing arm. Constructor
-// family splits have their own independent bound below.
+// Bound recursive C arm, match and call-outcome checks. Source siblings,
+// logical splits and resource bodies have interpreter frames of their own.
 const MAX_CHECKED_EXECUTION_REGION_DEPTH: usize = 12;
 
-/// The deepest active recursive region the checked drivers accept. Written
-/// else nesting may be deeper because terminal cases run iteratively.
+/// The deepest active recursive region the checked drivers accept.
 pub(in crate::surface::proof) const MAX_CHECKED_PROOF_REGION_RECURSION: usize =
     MAX_CHECKED_EXECUTION_REGION_DEPTH - 1;
 
@@ -1003,46 +976,6 @@ fn finish_terminal_if_arm(proof: Proof<'_>) -> Driven<Proof<'_>> {
     apply_frontier_source_tactic(proof, &execute, None, None, 0, None)
 }
 
-/// Only a bounded C arm needs to splice the parent's remaining statements
-/// into the private path. The split also supplies context for loop steps
-/// in call outcomes and in continuations that already crossed the boundary.
-#[derive(Clone, Copy)]
-pub(in crate::surface::proof) struct EnclosingArm<'r, 'a> {
-    record: &'r ExecutionSplit<'a>,
-    owner: Option<crate::kernel::proof::BranchId>,
-}
-
-impl<'r, 'a> EnclosingArm<'r, 'a> {
-    fn bounded(record: &'r ExecutionSplit<'a>, take_then: bool) -> Self {
-        Self {
-            record,
-            owner: Some(record.arm_id(take_then).expect("focused branch has an arm")),
-        }
-    }
-
-    fn context(record: &'r ExecutionSplit<'a>) -> Self {
-        Self {
-            record,
-            owner: None,
-        }
-    }
-}
-
-/// Both a written finish and a C control transfer leave the bounded
-/// region. The checker attaches the C suffix only on fallthrough.
-fn leave_bounded_arm<'a>(
-    proof: Proof<'a>,
-    owner: Option<EnclosingArm<'_, 'a>>,
-) -> Result<Proof<'a>, ClickError> {
-    match owner {
-        Some(EnclosingArm {
-            record,
-            owner: Some(id),
-        }) => proof.finish_bounded_arm(record, id),
-        _ => Ok(proof),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum FinishEvidence {
     Written,
@@ -1725,7 +1658,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                             tree.finish(&proof)?;
                             return Ok(ArmResult::continuing(last_tactic, proof));
                         }
-                        LiveStep::Run(owner) => owner,
+                        LiveStep::Run(owner) => *owner,
                     };
                     // A refuted path owes no invariant or measure and contributes
                     // no back edge or exit. Retain its terminal step for replay.
@@ -2749,6 +2682,13 @@ fn advance_execution_run<'a>(
                 }
                 LiveStep::Run(owner) => owner,
             };
+            let body = if matches!(indexed.tactic, ProofTactic::Step) {
+                let next = EnclosingArm::enter_parent(owner, body.proof().clone())?;
+                body.replace(next)
+            } else {
+                body
+            };
+            let owner = *owner;
             if let Some(closed) = close_refuted_execution_path(
                 body.proof(),
                 indexed,
@@ -3195,7 +3135,7 @@ fn advance_execution_match_arm<'a>(
         owning_source_index,
         depth + 1,
         allow_finish.then_some(FinishEvidence::Written),
-        false,
+        0,
         scope_exit,
     ));
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
@@ -3226,7 +3166,7 @@ fn advance_focused_execution_region<'a>(
         owning_source_index,
         depth,
         None,
-        false,
+        0,
         None,
     )
 }
@@ -3273,7 +3213,7 @@ fn advance_call_outcome_arms<'a, 'n>(
                 owning_source_index,
                 depth + 1,
                 Some(FinishEvidence::Written),
-                false,
+                0,
                 scope_exit,
             ));
             let next = next.leave_call_outcome_arm(owner);
@@ -3351,7 +3291,7 @@ enum PendingRegion<'a> {
 }
 
 type ExecutionFrame<'n, 'a> =
-    LiveFrame<EnclosingArm<'n, 'a>, FinishEvidence, &'a crate::surface::ClaimId, ProofScope<'a>>;
+    LiveFrame<'n, 'a, FinishEvidence, &'a crate::surface::ClaimId, ProofScope<'a>>;
 
 /// `depth` is the nesting depth of the region this cursor is in. Descending
 /// into an arm, a `then`/`else` case, or a call outcome opens a region one
@@ -3369,7 +3309,7 @@ fn interpret_execution_arm<'a>(
     owning_source_index: usize,
     depth: usize,
     finish_evidence: Option<FinishEvidence>,
-    skip_first: bool,
+    checked_prefix: usize,
     inherited: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<Proof<'a>> {
     #[cfg(test)]
@@ -3387,7 +3327,7 @@ fn interpret_execution_arm<'a>(
             depth,
             enclosing_arm,
             finish_evidence,
-            skip_first,
+            checked_prefix,
             inherited,
         }),
     )
@@ -3405,7 +3345,7 @@ struct ArmExecution<'r, 'a> {
     enclosing_arm: Option<EnclosingArm<'r, 'a>>,
     inherited: Option<ScopeExit<'r, 'a>>,
     finish_evidence: Option<FinishEvidence>,
-    skip_first: bool,
+    checked_prefix: usize,
 }
 
 /// A resource changes how a leaf is checked and how its result is
@@ -3505,11 +3445,11 @@ fn interpret_live_region<'a, 'n>(
         enclosing_arm,
         inherited,
         finish_evidence,
-        skip_first,
+        checked_prefix,
     } = arm;
     let frame = LiveFrame {
         cursor: LiveArm::function(enclosing_arm, finish_evidence),
-        skip_first,
+        checked_prefix,
         function,
         depth,
         scopes: inherited.cloned(),
@@ -3519,7 +3459,7 @@ fn interpret_live_region<'a, 'n>(
                    frame: &mut ExecutionFrame<'n, 'a>| {
         let LiveFrame {
             cursor,
-            skip_first,
+            checked_prefix,
             function,
             depth,
             scopes,
@@ -3527,16 +3467,8 @@ fn interpret_live_region<'a, 'n>(
         let depth = *depth;
         let inherited = scopes.as_ref();
         let nested = function.is_none();
-        let restore = |checked: Proof<'a>, owner: &Proof<'a>| {
-            if nested {
-                checked.restore_execution_tactic_attribution(owner)
-            } else {
-                Ok(checked)
-            }
-        };
+        let proof = cursor.enter_node(state.proof().clone(), region)?;
         let enclosing_arm = cursor.owner();
-        let proof = state.proof().clone();
-        proof.check_execution_node(region)?;
         let scoped = state.scope().is_some();
         let owner = proof.clone();
         let accept = |parent: LiveBody<'a>, split: LiveSplit<'n, 'a>, exit| {
@@ -3625,7 +3557,7 @@ fn interpret_live_region<'a, 'n>(
                 return Ok(Ok(ExecutionStep::Stopped(state.replace(proof))));
             }
             InternalProofNode::Linear { tactics, .. } => {
-                let start = usize::from(std::mem::take(skip_first));
+                let start = std::mem::take(checked_prefix);
                 let Some(tactics) = tactics.get(start..) else {
                     return decline();
                 };
@@ -3819,27 +3751,19 @@ fn interpret_live_region<'a, 'n>(
                 if ensuring.is_some() {
                     proof_at_if = proof_at_if.prepare_entry_interface()?;
                 }
-                let branch_prefix =
-                    expanded_execution_if_has_branch_prefix(then_branch, else_branch);
-                let expanded_steps = if branch_prefix || ensuring.is_none() {
-                    match expanded_execution_if_steps(then_branch, else_branch) {
-                        Ok(steps) => steps,
-                        Err(decline) => return Ok(Err(decline)),
-                    }
-                } else {
-                    None
-                };
-                if branch_prefix
-                    && expanded_steps.is_none()
+                // An expanded C fork is identified by its checked entry
+                // operations alone. Every later arm node, including a nested
+                // interface or finish, belongs to the ordinary interpreter.
+                if expanded_entry_candidate(then_branch, else_branch)
                     && let Some(entries) = proof_at_if.frontier_branch_entries(condition)?
                     && let (split, record) = proof_at_if.split_focused_execution_branch()?
-                    // Expansion leaves an infeasible arm empty. Only a live
-                    // edge has branch-entry operations to account for.
                     && [then_branch.as_ref(), else_branch.as_ref()]
                         .into_iter()
                         .zip(entries)
                         .zip([true, false])
-                        .all(|((arm, count), side)| record.arm_id(side).is_none() || has_branch_entry_steps(arm, count))
+                        .all(|((arm, count), side)| {
+                            record.arm_id(side).is_none() || has_branch_entry_steps(arm, count)
+                        })
                 {
                     let branch_owner = if nested {
                         owner.clone()
@@ -3847,35 +3771,10 @@ fn interpret_live_region<'a, 'n>(
                         proof_at_if.clone()
                     };
                     state = state.replace(proof_at_if.clone());
-                    if ensuring.is_none()
-                        && let Some(take_then) = record.sole_feasible_arm()
-                    {
-                        let arm = if take_then { then_branch } else { else_branch };
-                        let (focused, remaining, arm_continuation) =
-                            checked_expanded_execution_arm_prefix(
-                                &split, &record, take_then, condition, arm,
-                            )?;
-                        if focused.is_at_region_boundary() {
-                            let joined = focused
-                                .join_focused_execution_split(&record, false, None)?
-                                .restore_execution_tactic_attribution(&branch_owner)?;
-                            let next = driven!(advance_focused_execution_arm(
-                                joined,
-                                remaining,
-                                expansion_capture.as_deref_mut(),
-                                proof_site,
-                                owning_source_index,
-                            ));
-                            return Ok(Ok(ExecutionStep::Selected(
-                                state.replace(next),
-                                arm_continuation,
-                            )));
-                        }
-                    }
                     let arms = driven!(advance_checked_branch_arms(
                         split,
                         &record,
-                        Some(condition),
+                        Some((entries, enclosing_arm)),
                         ensuring,
                         then_branch,
                         else_branch,
@@ -3885,22 +3784,9 @@ fn interpret_live_region<'a, 'n>(
                         depth,
                         inherited,
                     ));
-                    let result = CheckedSplit::Joined(
-                        arms.restore_execution_tactic_attribution(&branch_owner)?,
-                    );
-                    return accept(state, result, None);
-                }
-                if ensuring.is_none()
-                    && let Some((then_steps, else_steps)) = expanded_steps
-                    && proof_at_if.frontier_is_execution_branch(condition)?
-                {
-                    let checked = proof_at_if.driver().apply_expanded_execution_if(
-                        condition,
-                        &then_steps,
-                        &else_steps,
-                    )?;
+                    let checked = arms.restore_execution_tactic_attribution(&branch_owner)?;
                     let next = match state {
-                        LiveBody::Plain(_) => LiveBody::Plain(restore(checked, &owner)?),
+                        LiveBody::Plain(_) => LiveBody::Plain(checked),
                         LiveBody::Open(scope) => {
                             LiveBody::Open(scope.with_completed_execution_if(checked)?)
                         }
@@ -4555,7 +4441,7 @@ fn advance_dispatch_arms<'a, 'n>(
                 owning_source_index,
                 depth + 1,
                 Some(FinishEvidence::Written),
-                false,
+                0,
                 scope_exit,
             ));
             certificates.push(advanced.execution_match_arm_certificate(&arm_marker)?);
@@ -4584,7 +4470,7 @@ fn advance_dispatch_arms<'a, 'n>(
 fn advance_checked_branch_arms<'a>(
     split: Proof<'a>,
     record: &ExecutionSplit<'a>,
-    expanded_condition: Option<&SyntaxProposition>,
+    expanded: Option<([usize; 2], Option<EnclosingArm<'_, 'a>>)>,
     ensuring: &Option<Vec<ProofAssertion>>,
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
@@ -4604,31 +4490,23 @@ fn advance_checked_branch_arms<'a>(
                 note_dropped_execution_region(expansion_capture.as_deref_mut(), proof_site, region);
                 return Ok(Ok(None));
             }
-            let (focused, body) = if let Some(condition) = expanded_condition {
-                let (focused, remaining, body) = checked_expanded_execution_arm_prefix(
-                    cursor, record, take_then, condition, region,
-                )?;
-                let checked = driven!(advance_focused_execution_arm(
-                    focused,
-                    remaining,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                ));
-                (checked, body)
+            let mut owner = EnclosingArm::bounded(record, take_then);
+            let checked_prefix = if let Some((entries, parent)) = &expanded {
+                owner = owner.replaying(parent.as_ref());
+                entries[usize::from(!take_then)]
             } else {
-                (cursor.focus_split_arm(record, take_then)?, region)
+                0
             };
             let next = driven!(interpret_execution_arm(
-                focused,
-                Some(EnclosingArm::bounded(record, take_then)),
-                body,
+                cursor.focus_split_arm(record, take_then)?,
+                Some(owner),
+                region,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
                 depth + 1,
                 Some(FinishEvidence::EnclosingScope),
-                false,
+                checked_prefix,
                 scope_exit,
             ));
             Ok(Ok(Some(next)))
@@ -4690,127 +4568,14 @@ fn advance_checked_branch_arms<'a>(
         .map(Ok)
 }
 
-/// Why an arm does not spell simple expanded execution steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ArmStepsMiss {
-    /// The arm holds a tactic or region the expanded form does not spell.
-    Shape,
-    /// The arm nests proof `if`s past the checked region depth. Its shape
-    /// below the bound is not read, so no other route may claim it: the
-    /// bound refuses the proof rather than choosing what it means.
-    Depth,
-}
-
-/// The simple execution steps an expanded arm spells: its simple tactics,
-/// and a nested proof `if` whose arms each spell simple steps that advance
-/// execution (a case split inside the arm, or a nested C branch). Anything
-/// else, including an `if` after the path has exited, is left to the
-/// structural driver.
-fn arm_execution_steps(
-    node: &InternalProofNode,
-    depth: usize,
-) -> Result<Vec<ProofStep>, ArmStepsMiss> {
-    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-        return Err(ArmStepsMiss::Depth);
-    }
-    let mut steps = Vec::new();
-    let mut node = node;
-    loop {
-        match node {
-            InternalProofNode::Done => return Ok(steps),
-            InternalProofNode::Linear {
-                tactics,
-                continuation,
-            } => {
-                for indexed in tactics {
-                    steps.push(
-                        SourceContext::ExecutionFrontier
-                            .leaf_step(&indexed.tactic)
-                            .ok_or(ArmStepsMiss::Shape)?,
-                    );
-                }
-                node = continuation;
-            }
-            InternalProofNode::If {
-                condition,
-                then_branch,
-                else_branch,
-                continuation,
-                ..
-            } => {
-                let (then_steps, else_steps) = both_arm_execution_steps(
-                    arm_execution_steps(then_branch, depth + 1),
-                    arm_execution_steps(else_branch, depth + 1),
-                )?;
-                if !steps_advance_execution(&then_steps) || !steps_advance_execution(&else_steps) {
-                    return Err(ArmStepsMiss::Shape);
-                }
-                let certificate = |steps| {
-                    ProofCertificate::from_steps(steps)
-                        .map(Box::new)
-                        .map_err(|_| ArmStepsMiss::Shape)
-                };
-                steps.push(ProofStep::If {
-                    condition: condition.clone(),
-                    ensuring: None,
-                    then_proof: certificate(then_steps)?,
-                    else_proof: certificate(else_steps)?,
-                });
-                node = continuation;
-            }
-            _ => return Err(ArmStepsMiss::Shape),
-        }
-    }
-}
-
-/// A shape miss in either arm decides that the expanded form does not
-/// apply; only when neither arm misses on shape does a depth miss refuse.
-fn both_arm_execution_steps(
-    then_steps: Result<Vec<ProofStep>, ArmStepsMiss>,
-    else_steps: Result<Vec<ProofStep>, ArmStepsMiss>,
-) -> Result<(Vec<ProofStep>, Vec<ProofStep>), ArmStepsMiss> {
-    match (then_steps, else_steps) {
-        (Ok(then_steps), Ok(else_steps)) => Ok((then_steps, else_steps)),
-        (Err(ArmStepsMiss::Shape), _) | (_, Err(ArmStepsMiss::Shape)) => Err(ArmStepsMiss::Shape),
-        _ => Err(ArmStepsMiss::Depth),
-    }
-}
-
-fn steps_advance_execution(steps: &[ProofStep]) -> bool {
-    steps.iter().any(|step| match step {
-        ProofStep::Step => true,
-        ProofStep::If {
-            then_proof,
-            else_proof,
-            ..
-        } => {
-            steps_advance_execution(then_proof.steps())
-                && steps_advance_execution(else_proof.steps())
-        }
-        _ => false,
-    })
-}
-
-/// An expanded C branch can leave out an infeasible arm or prefix each
-/// live arm with its checked branch-entry steps. If one arm already ends,
-/// its proof of the exit can follow those steps inside the arm.
-fn expanded_execution_if_has_branch_prefix(
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> bool {
-    let starts_with_step = |arm| {
-        execution_region_leading_tactic(arm)
-            .is_some_and(|indexed| matches!(indexed.tactic, ProofTactic::Step))
-    };
-    let steps_only = |arm| {
-        linear_execution_tactics(arm).is_some_and(|steps| {
-            steps
-                .iter()
-                .all(|step| matches!(step.tactic, ProofTactic::Step))
-        })
-    };
-    (steps_only(then_branch) && starts_with_step(else_branch))
-        || (steps_only(else_branch) && starts_with_step(then_branch))
+/// Look only at the first source operation of each arm. An infeasible
+/// edge may be absent from the expansion.
+fn expanded_entry_candidate(left: &InternalProofNode, right: &InternalProofNode) -> bool {
+    let arms = [left, right];
+    arms.iter().any(|arm| has_branch_entry_steps(arm, 1))
+        && arms
+            .iter()
+            .all(|arm| matches!(arm, InternalProofNode::Done) || has_branch_entry_steps(arm, 1))
 }
 
 /// One step into an empty arm can be an ordinary logical case. Recognize
@@ -4819,59 +4584,6 @@ fn has_branch_entry_steps(arm: &InternalProofNode, count: usize) -> bool {
     matches!(arm,InternalProofNode::Linear{tactics,..} if tactics.get(..count).is_some_and(|prefix| prefix.iter().all(|step| matches!(step.tactic,ProofTactic::Step))))
 }
 
-/// Borrow the written body after the exact entry operations already checked
-/// by the C split. The split remains the sole authority for selecting an arm.
-fn checked_expanded_execution_arm_prefix<'a, 'r>(
-    proof: &Proof<'a>,
-    record: &ExecutionSplit<'a>,
-    take_then: bool,
-    condition: &SyntaxProposition,
-    region: &'r InternalProofNode,
-) -> Result<(Proof<'a>, &'r [IndexedTactic], &'r InternalProofNode), ClickError> {
-    let expected =
-        proof.checked_expanded_execution_arm_entry_steps(record, take_then, Some(condition))?;
-    let InternalProofNode::Linear {
-        tactics,
-        continuation,
-    } = region
-    else {
-        return Err(
-            proof.step_error("expanded execution arm is missing its checked branch-entry steps")
-        );
-    };
-    if !has_branch_entry_steps(region, expected.len()) {
-        return Err(
-            proof.step_error("expanded execution arm is missing its checked branch-entry steps")
-        );
-    }
-    Ok((
-        proof.focus_split_arm(record, take_then)?,
-        &tactics[expected.len()..],
-        continuation,
-    ))
-}
-
-/// The expanded C branch a proof `if` spells, if it spells one. Whether it
-/// does is read from the written arms alone. Arms that nest past the checked
-/// region depth refuse with `Decline::RegionDepth`: falling through would let
-/// the bound hand the same proof to a route that reads its arms differently.
-fn expanded_execution_if_steps(
-    then_branch: &InternalProofNode,
-    else_branch: &InternalProofNode,
-) -> Result<Option<(Vec<ProofStep>, Vec<ProofStep>)>, Decline> {
-    let (then_steps, else_steps) = match both_arm_execution_steps(
-        arm_execution_steps(then_branch, 0),
-        arm_execution_steps(else_branch, 0),
-    ) {
-        Ok(steps) => steps,
-        Err(ArmStepsMiss::Shape) => return Ok(None),
-        Err(ArmStepsMiss::Depth) => return Err(Decline::RegionDepth),
-    };
-    Ok((expanded_execution_arm_supported(&then_steps)
-        && expanded_execution_arm_supported(&else_steps)
-        && !(then_steps.is_empty() && else_steps.is_empty()))
-    .then_some((then_steps, else_steps)))
-}
 /// Advances a linear resource scope one checked node at a time. A nested
 /// `have` is joined back through the scope API, so its selected theorem steps
 /// and its published proposition are retained by the same immutable proof.

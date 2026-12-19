@@ -1,7 +1,7 @@
 //! A split retains evidence from every arm, including arms which left the
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
-use crate::surface::proof::proof_object::ReturnEdge;
+use crate::surface::proof::proof_object::{ExecutionSplit, ReturnEdge};
 use crate::surface::proof::{
     DeferredPostExecutionTactic, IndexedTactic, InternalProofNode, PersistentSequence,
     PostExecutionTactic, Proof, ProofTactic,
@@ -74,6 +74,110 @@ enum EnclosingGoal {
     Proposition,
 }
 
+/// Only a bounded C arm needs to splice the parent's remaining statements
+/// into the private path. The split also supplies context for loop steps
+/// in call outcomes and in continuations that already crossed the boundary.
+#[derive(Clone, Copy)]
+pub(in crate::surface::proof) struct EnclosingArm<'r, 'a> {
+    pub(in crate::surface::proof) record: &'r ExecutionSplit<'a>,
+    owner: Option<crate::kernel::proof::BranchId>,
+    // Expanded C steps can run privately past the local C boundary.
+    // The parent is borrowed from the enclosing split, never copied.
+    boundary: ExecutionBoundary<'r, 'a>,
+}
+
+#[derive(Clone, Copy)]
+enum ExecutionBoundary<'r, 'a> {
+    Bounded,
+    Private(Option<&'r EnclosingArm<'r, 'a>>),
+}
+
+impl<'r, 'a> EnclosingArm<'r, 'a> {
+    pub(in crate::surface::proof) fn bounded(
+        record: &'r ExecutionSplit<'a>,
+        take_then: bool,
+    ) -> Self {
+        Self {
+            record,
+            owner: Some(record.arm_id(take_then).expect("focused branch has an arm")),
+            boundary: ExecutionBoundary::Bounded,
+        }
+    }
+
+    pub(in crate::surface::proof) fn context(record: &'r ExecutionSplit<'a>) -> Self {
+        Self {
+            record,
+            owner: None,
+            boundary: ExecutionBoundary::Bounded,
+        }
+    }
+
+    pub(in crate::surface::proof) fn replaying(mut self, parent: Option<&'r Self>) -> Self {
+        self.boundary = ExecutionBoundary::Private(parent);
+        self
+    }
+
+    /// An expanded terminal path may advance C through the enclosing
+    /// records. Each crossing consumes a boundary of this path only.
+    pub(in crate::surface::proof) fn enter_parent(
+        owner: &mut Option<Self>,
+        mut proof: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        while let Some(Self {
+            record,
+            boundary: ExecutionBoundary::Private(parent),
+            ..
+        }) = *owner
+            && proof.is_at_region_boundary()
+        {
+            proof = proof.continue_arm_into_parent_frontier(record)?;
+            *owner = parent.copied();
+        }
+        Ok(proof)
+    }
+}
+
+impl<'r, 'a, E> LiveArm<EnclosingArm<'r, 'a>, E> {
+    /// Admit each structural node before evaluating its condition.
+    pub(in crate::surface::proof) fn enter_node(
+        &mut self,
+        proof: Proof<'a>,
+        node: &InternalProofNode,
+    ) -> Result<Proof<'a>, ClickError> {
+        proof.execution_continuation().check_node(&proof, node)?;
+        if matches!(node, InternalProofNode::If { .. }) {
+            EnclosingArm::enter_parent(&mut self.owner, proof)
+        } else {
+            Ok(proof)
+        }
+    }
+
+    /// A private C path may cross a boundary while it runs. Its shared
+    /// successor is bounded by the enclosing source arm. Lexical scopes
+    /// introduce no fork and preserve the current path.
+    fn rejoined(&mut self) {
+        if let Some(owner) = self.owner.as_mut() {
+            owner.boundary = ExecutionBoundary::Bounded;
+        }
+    }
+}
+
+/// Both a written finish and a C control transfer leave the bounded
+/// region. The checker attaches the C suffix only on fallthrough.
+pub(in crate::surface::proof) fn leave_bounded_arm<'a>(
+    proof: Proof<'a>,
+    owner: Option<EnclosingArm<'_, 'a>>,
+) -> Result<Proof<'a>, ClickError> {
+    match owner {
+        Some(EnclosingArm {
+            record,
+            owner: Some(id),
+            ..
+        }) => proof.finish_bounded_arm(record, id),
+        _ => Ok(proof),
+    }
+}
+
 /// A live arm may inherit a bounded execution owner across logical splits.
 /// Each child has its own finish permission. Transferring the owner once
 /// lets the private suffix execute outside the original join.
@@ -85,8 +189,8 @@ pub(in crate::surface::proof) struct LiveArm<O, E> {
     flow: Flow,
 }
 
-pub(in crate::surface::proof) enum LiveStep<O, E> {
-    Run(Option<O>),
+pub(in crate::surface::proof) enum LiveStep<'o, O, E> {
+    Run(&'o mut Option<O>),
     Finish(Option<O>, E),
 }
 
@@ -99,7 +203,7 @@ impl<O: Copy, E> LiveArm<O, E> {
         proof: P,
         steps: &[IndexedTactic],
         view: impl Fn(&P) -> &Proof<'a>,
-        mut check: impl FnMut(S, P, &IndexedTactic, LiveStep<O, E>) -> Result<ArmResult<S, P>, X>,
+        mut check: impl FnMut(S, P, &IndexedTactic, LiveStep<'_, O, E>) -> Result<ArmResult<S, P>, X>,
     ) -> Result<ArmResult<S, P>, X> {
         let mut steps = steps.iter();
         let checked = try_interpret_sequence(
@@ -116,7 +220,7 @@ impl<O: Copy, E> LiveArm<O, E> {
                     })?;
                     LiveStep::Finish(owner, evidence)
                 } else {
-                    LiveStep::Run(self.owner)
+                    LiveStep::Run(&mut self.owner)
                 };
                 check(state, proof, step, event)
             },
@@ -1111,6 +1215,11 @@ pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickErro
         let step = match event {
             SequenceEvent::Step(step, ()) => step,
             SequenceEvent::Restore(close, (), _) => {
+                proof.execution_continuation().check(
+                    &proof,
+                    close.source_index,
+                    ScheduledStep::Restore,
+                )?;
                 proof = record(&proof, close, true)?;
                 continue;
             }
@@ -1118,6 +1227,17 @@ pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickErro
                 unreachable!("no selected arm")
             }
         };
+        // The enclosing sequence already admitted the outer node. Steps
+        // decoded inside it are admitted here, before condition checking.
+        if cursor.has_open_scopes() {
+            let kind = match step.tactic {
+                PostExecutionTactic::ImplicitSolve => ScheduledStep::ImplicitClose,
+                _ => ScheduledStep::Written,
+            };
+            proof
+                .execution_continuation()
+                .check(&proof, step.source_index, kind)?;
+        }
         if let Some((body, close)) = step.scope_body() {
             cursor.open(Some(body), (), close, ());
         }
@@ -1129,8 +1249,6 @@ pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickErro
                 continue;
             }
         };
-        // A nested split must not inspect the condition on a dead cursor.
-        proof.check_execution_continuation(step.source_index, ScheduledStep::Written)?;
         let checked = partition(&proof, step, exit)?;
         proof = record(&checked.evidence, step, false)?;
         if checked.continuation.is_none() {
@@ -1480,9 +1598,6 @@ impl<'n, S, J> CheckedSplit<'n, S, J> {
 pub(in crate::surface::proof) enum ExecutionStep<'n, S, J, B> {
     Applied(S),
     Stopped(S),
-    /// Expanded entry steps already selected an edge. Its remaining body
-    /// belongs to the same sequence and has no independent end operation.
-    Selected(S, &'n InternalProofNode),
     /// The child borrows its enclosing arm's goal until restoration.
     Scope {
         state: S,
@@ -1503,19 +1618,19 @@ pub(in crate::surface::proof) enum ExecutionStep<'n, S, J, B> {
 
 /// A sequence owns its goal, position after any certified entry step,
 /// and the lexical scopes to restore on a private exit.
-pub(in crate::surface::proof) struct LiveFrame<O, T, F, B> {
-    pub(in crate::surface::proof) cursor: LiveArm<O, T>,
-    pub(in crate::surface::proof) skip_first: bool,
+pub(in crate::surface::proof) struct LiveFrame<'r, 'a, T, F, B> {
+    pub(in crate::surface::proof) cursor: LiveArm<EnclosingArm<'r, 'a>, T>,
+    pub(in crate::surface::proof) checked_prefix: usize,
     pub(in crate::surface::proof) function: Option<F>,
     pub(in crate::surface::proof) depth: usize,
     pub(in crate::surface::proof) scopes: Option<RestorationStack<B>>,
 }
 
-impl<O: Copy, T, F, B: Clone> LiveFrame<O, T, F, B> {
+impl<T, F, B: Clone> LiveFrame<'_, '_, T, F, B> {
     fn arm(&self, evidence: T, consumed_entry: bool) -> Self {
         Self {
             cursor: self.cursor.child(evidence),
-            skip_first: consumed_entry,
+            checked_prefix: usize::from(consumed_entry),
             function: None,
             depth: self.depth,
             scopes: self.scopes.clone(),
@@ -1536,8 +1651,9 @@ enum PendingChild<'n, S> {
 /// to that transfer, and a chain of final arms consumes no Rust call stack.
 pub(in crate::surface::proof) fn interpret_execution_sequence<
     'n,
+    'r,
+    'a,
     S,
-    O: Copy,
     T: Copy,
     F,
     J,
@@ -1545,40 +1661,36 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<
     D,
 >(
     state: S,
-    frame: LiveFrame<O, T, F, B>,
+    frame: LiveFrame<'r, 'a, T, F, B>,
     region: &'n InternalProofNode,
     arm_evidence: T,
     refuted: impl Fn(&S) -> bool,
     mut advance: impl FnMut(
         S,
         &'n InternalProofNode,
-        &mut LiveFrame<O, T, F, B>,
+        &mut LiveFrame<'r, 'a, T, F, B>,
     ) -> Result<Result<ExecutionStep<'n, S, J, B>, D>, ClickError>,
     mut focus_sibling: impl FnMut(&S, &J) -> Result<S, ClickError>,
-    mut complete: impl FnMut(Option<S>, S, J, &LiveFrame<O, T, F, B>) -> Result<S, ClickError>,
+    mut complete: impl FnMut(Option<S>, S, J, &LiveFrame<'r, 'a, T, F, B>) -> Result<S, ClickError>,
 ) -> Result<Result<S, D>, ClickError> {
     let result = try_interpret_sequence(
         (region_nodes(region), frame, Vec::new()),
         state,
         |(nodes, _, _)| nodes.next(),
         |(mut nodes, mut frame, mut pending), state, node| {
-            // Only a selected expansion can end without an arm boundary.
-            let at_end = matches!(node, InternalProofNode::Done);
-            if at_end && matches!(pending.last(), Some((_, None))) {
-                let (parent, _) = pending.pop().expect("selected expansion");
-                return Ok(ArmResult::continuing((parent, frame, pending), state));
-            }
             let checked = advance(state, node, &mut frame).map_err(Err)?.map_err(Ok)?;
-            let mut stopped = at_end;
+            let mut stopped = false;
             let mut state = match checked {
-                ExecutionStep::Applied(state) => state,
-                ExecutionStep::Stopped(state) => {
-                    stopped = true;
+                ExecutionStep::Applied(state) => {
+                    if let Some(exit) = ExecutionExit::split(node)
+                        && exit != ExecutionExit::With
+                    {
+                        frame.cursor.rejoined();
+                    }
                     state
                 }
-                ExecutionStep::Selected(state, body) => {
-                    pending.push((nodes, None));
-                    nodes = region_nodes(body);
+                ExecutionStep::Stopped(state) => {
+                    stopped = true;
                     state
                 }
                 ExecutionStep::Scope {
@@ -1589,12 +1701,12 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<
                 } => {
                     let child = LiveFrame {
                         cursor: frame.cursor.scope(),
-                        skip_first: false,
+                        checked_prefix: 0,
                         function: None,
                         depth: frame.depth + 1,
                         scopes: Some(RestorationStack::enter(frame.scopes.as_ref(), boundary)),
                     };
-                    pending.push((nodes, Some((frame, join, PendingChild::Only))));
+                    pending.push((nodes, frame, join, PendingChild::Only));
                     nodes = region_nodes(body);
                     frame = child;
                     state
@@ -1610,14 +1722,14 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<
                     let remaining = sibling.map_or(PendingChild::Only, |arm| {
                         PendingChild::First(arm, consumed_entry)
                     });
-                    pending.push((nodes, Some((frame, join, remaining))));
+                    pending.push((nodes, frame, join, remaining));
                     nodes = region_nodes(body);
                     frame = child;
                     state
                 }
             };
             while stopped || refuted(&state) {
-                let Some((siblings, parent)) = pending.pop() else {
+                let Some((siblings, mut outer, join, remaining)) = pending.pop() else {
                     let end = ArmResult::continuing((nodes, frame, pending), state);
                     return Ok(if refuted(&end.evidence) {
                         end.refute()
@@ -1626,27 +1738,28 @@ pub(in crate::surface::proof) fn interpret_execution_sequence<
                     });
                 };
                 nodes = siblings;
-                if let Some((mut outer, join, remaining)) = parent {
-                    let first = match remaining {
-                        PendingChild::First(body, consumed_entry) => {
-                            let next = focus_sibling(&state, &join).map_err(Err)?;
-                            frame = outer.arm(arm_evidence, consumed_entry);
-                            pending.push((nodes, Some((outer, join, PendingChild::Last(state)))));
-                            nodes = region_nodes(body);
-                            state = next;
-                            stopped = false;
-                            continue;
-                        }
-                        PendingChild::Only => None,
-                        PendingChild::Last(first) => Some(first),
-                    };
-                    if frame.cursor.restore {
-                        outer.cursor.resume_scope(frame.cursor);
+
+                let first = match remaining {
+                    PendingChild::First(body, consumed_entry) => {
+                        let next = focus_sibling(&state, &join).map_err(Err)?;
+                        frame = outer.arm(arm_evidence, consumed_entry);
+                        pending.push((nodes, outer, join, PendingChild::Last(state)));
+                        nodes = region_nodes(body);
+                        state = next;
+                        stopped = false;
+                        continue;
                     }
-                    state = complete(first, state, join, &outer).map_err(Err)?;
-                    frame = outer;
-                    stopped = false;
+                    PendingChild::Only => None,
+                    PendingChild::Last(first) => Some(first),
+                };
+                if frame.cursor.restore {
+                    outer.cursor.resume_scope(frame.cursor);
+                } else {
+                    outer.cursor.rejoined();
                 }
+                state = complete(first, state, join, &outer).map_err(Err)?;
+                frame = outer;
+                stopped = false;
             }
             Ok(ArmResult::continuing((nodes, frame, pending), state))
         },
@@ -1675,6 +1788,7 @@ pub(in crate::surface::proof) fn interpret_iteration_sequence<'a, S>(
     let mut stopped = None;
     let checked =
         interpret_sequence_with_evidence(state, proof, &mut nodes, |state, proof, node| {
+            proof.execution_continuation().check_node(&proof, node)?;
             let checked = advance(state, proof, node)?;
             if checked.continuation.is_none() {
                 stopped = match node {
@@ -1748,18 +1862,14 @@ pub(in crate::surface::proof) enum ExecutionContinuation {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::surface::proof) enum ScheduledStep {
+enum ScheduledStep {
     Written,
     Restore,
     ImplicitClose,
 }
 
 impl ExecutionContinuation {
-    pub(in crate::surface::proof) fn check_indexed(
-        self,
-        proof: &Proof<'_>,
-        step: &IndexedTactic,
-    ) -> Result<(), ClickError> {
+    fn check_indexed(self, proof: &Proof<'_>, step: &IndexedTactic) -> Result<(), ClickError> {
         let kind = if matches!(step.tactic, ProofTactic::ImplicitSolve) {
             ScheduledStep::ImplicitClose
         } else {
@@ -1768,11 +1878,7 @@ impl ExecutionContinuation {
         self.check(proof, step.source_index, kind)
     }
 
-    pub(in crate::surface::proof) fn check_node(
-        self,
-        proof: &Proof<'_>,
-        node: &InternalProofNode,
-    ) -> Result<(), ClickError> {
+    fn check_node(self, proof: &Proof<'_>, node: &InternalProofNode) -> Result<(), ClickError> {
         if self == Self::Ready {
             return Ok(());
         }
@@ -1792,7 +1898,7 @@ impl ExecutionContinuation {
         }
     }
 
-    pub(in crate::surface::proof) fn check(
+    fn check(
         self,
         proof: &Proof<'_>,
         source_index: usize,
@@ -1817,7 +1923,7 @@ impl ExecutionContinuation {
         }
     }
 
-    pub(in crate::surface::proof) fn blocked(self, step: ScheduledStep) -> Option<ExecutionExit> {
+    fn blocked(self, step: ScheduledStep) -> Option<ExecutionExit> {
         match (self, step) {
             (Self::Ready, _) | (_, ScheduledStep::Restore | ScheduledStep::ImplicitClose) => None,
             (Self::Finished(exit) | Self::PrivateArms(exit), ScheduledStep::Written) => Some(exit),
@@ -1997,11 +2103,10 @@ mod tests {
             let arm = script(&[2, 7]);
             let second = script(&[9]);
             let outer = script(&[3, 6]);
-            let inner = script(&[4]);
-            let selected = script(&[5]);
+            let inner = script(&[4, 5]);
             let frame = LiveFrame {
-                cursor: LiveArm::function(Some(42), None),
-                skip_first: false,
+                cursor: LiveArm::function(None, None),
+                checked_prefix: 0,
                 function: Some(()),
                 depth: 0,
                 scopes: None,
@@ -2027,7 +2132,7 @@ mod tests {
                             consumed_entry: true,
                         },
                         2 | 3 => {
-                            assert_eq!(frame.skip_first, site == 2);
+                            assert_eq!(frame.checked_prefix, usize::from(site == 2));
                             ExecutionStep::Scope {
                                 state: log,
                                 body: if site == 2 { &outer } else { &inner },
@@ -2035,25 +2140,25 @@ mod tests {
                                 join: 10 + site,
                             }
                         }
-                        4 => ExecutionStep::Selected(log, &selected),
+                        4 => ExecutionStep::Applied(log),
                         5 => {
                             assert_eq!(frame.depth, 2);
-                            assert_eq!(frame.cursor.finish(), Some((Some(42), ())));
+                            assert!(matches!(frame.cursor.finish(), Some((None, ()))));
                             ExecutionStep::Applied(log)
                         }
                         6 | 7 => {
-                            assert_eq!(frame.cursor.finish(), None);
-                            assert_eq!(frame.cursor.owner(), None);
+                            assert!(frame.cursor.finish().is_none());
+                            assert!(frame.cursor.owner().is_none());
                             ExecutionStep::Applied(log)
                         }
                         9 => {
-                            assert!(frame.skip_first);
-                            assert_eq!(frame.cursor.finish(), Some((Some(42), ())));
+                            assert_eq!(frame.checked_prefix, 1);
+                            assert!(matches!(frame.cursor.finish(), Some((None, ()))));
                             ExecutionStep::Applied(log)
                         }
                         8 => {
                             assert_eq!(frame.function, Some(()));
-                            assert_eq!(frame.cursor.owner(), Some(42));
+                            assert!(frame.cursor.finish().is_none());
                             ExecutionStep::Applied(log)
                         }
                         _ => unreachable!(),

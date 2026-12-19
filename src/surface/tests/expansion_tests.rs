@@ -550,6 +550,54 @@ fn returned_resource_scope_matches_replay_before_contract_closure() {
 }
 
 #[test]
+fn expanded_branch_checks_the_nested_interface_before_its_continuation() {
+    let program = [(
+        "nested.c",
+        r#"
+        int nested(int x, int y) {
+            if (x == 0) {
+                if (y == 0) { x = 1; } else { x = 1; }
+            } else {
+                x = 1;
+            }
+            return x;
+        }
+    "#,
+    )];
+    let source = r#"
+        verifying "nested.c";
+        int32 nested(int32 x, int32 y) {
+            ensures result == 1;
+        } by {
+            if at(region(0).entry, x) == at(region(0).entry, 0) {
+                step();
+                if at(region(1).entry, y) == at(region(1).entry, 0)
+                    ensuring { fact x == 1; }
+                then { step(); step(); }
+                else { step(); step(); }
+            } else {
+                step(); step();
+            }
+            step();
+        }
+    "#;
+    verify_c_sources(source, &program).unwrap();
+    // The false edge violates the join, even though the enclosing
+    // return still establishes the postcondition on every path.
+    let invalid = source.replace("fact x == 1", "fact y == 0");
+    let failure = verify_c_sources(&invalid, &program).expect_err("the inner interface was erased");
+    let report = failure.report();
+    assert!(
+        report.contains("in else arm of C `if` at region(1)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("did not establish fact `y == 0`"),
+        "{report}"
+    );
+}
+
+#[test]
 fn maintenance_return_restores_the_original_slot_before_closing_the_contract() {
     let (source, sources) = mdtest_sources("mdtests/with_indexed_iteration_finish.md");
     let sources = crate::source::source_refs(&sources);

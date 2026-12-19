@@ -264,14 +264,6 @@ impl<'a> Proof<'a> {
                 self.step_error("post-execution tactics can be scheduled only at function exit")
             );
         }
-        self.check_execution_continuation(
-            source_index,
-            match &tactic {
-                PostExecutionTactic::ImplicitSolve => ScheduledStep::ImplicitClose,
-                PostExecutionTactic::CloseOpen { .. } => ScheduledStep::Restore,
-                _ => ScheduledStep::Written,
-            },
-        )?;
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
         // Capture the persistent map here, before that lexical scope is left.

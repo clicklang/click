@@ -77,32 +77,9 @@ fn merge_common_arm_facts(
 }
 
 impl<'a> Proof<'a> {
-    /// Opens the C `if` at an execution frontier into its kernel-feasible
-    /// checked arms.
-    ///
-    /// This is a structural operation rather than a surface `Step`: branch
-    /// entry owns condition certification, path-fact admission, and movement
-    /// to each selected arm. The enclosing `Branch` certificate is recorded
-    /// only when those descendants join.
-    /// Performs the audited C-branch entry work shared by the container
-    /// and the in-`Proof` sibling split: guards, source resolution, the
-    /// kernel condition transitions, and each feasible arm's checked facts,
-    /// state, path-fact delta, and condition theorem. There is exactly
-    /// one implementation of this branch-entry law.
-    /// Whether the execution frontier is a C `if` whose condition, spelled
-    /// at the statement entry, is `surface_condition`. A proof `if` whose
-    /// arms begin with statement steps has the same shape whether it enters
-    /// a C branch or splits the proof logically; only the frontier decides.
-    /// The C condition anchored at a different statement entry is a checked
-    /// branch spelling that names the wrong statement; that is an error, not
-    /// a logical split.
-    pub(in crate::surface::proof) fn frontier_is_execution_branch(
-        &self,
-        surface_condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        Ok(self.frontier_branch_entries(surface_condition)?.is_some())
-    }
-
+    /// Recognize the expanded condition only at the checked statement
+    /// entry. Its C bodies determine the required entry operation counts.
+    /// A condition anchored at a different statement is a source error.
     pub(in crate::surface::proof) fn frontier_branch_entries(
         &self,
         surface_condition: &SyntaxProposition,
@@ -3849,116 +3826,6 @@ impl<'a> Proof<'a> {
         proof.split_focused_execution_if(anchored)
     }
 
-    /// Validates and applies one already-expanded logical execution arm.
-    ///
-    /// Terminal and decided branches render one structural branch-entry
-    /// `step()` (two for an empty C arm). The split already performed
-    /// those transitions, so this checks the exact Surface operations against
-    /// the C branch and applies only the remaining body steps to the focused branch
-    /// sibling. No certificate is constructed or interpreted.
-    pub(in crate::surface::proof) fn checked_expanded_execution_arm_entry_steps(
-        &self,
-        record: &ExecutionSplit<'a>,
-        take_then: bool,
-        surface_condition: Option<&SyntaxProposition>,
-    ) -> Result<Vec<ProofStep>, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            unreachable!("execution branch retained a non-execution context")
-        };
-        let (_, current_state, statement, _) = next_top_level_statement_from_frontier_position(
-            record.parent_execution.view(),
-            &record.parent_execution.core.state,
-            context.function,
-            context.arguments,
-            context.claim_label.printed(),
-            context.tactic_index,
-            "expanded execution branch",
-        )?;
-        let ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } = statement
-        else {
-            return Err(self.step_error("expanded execution branch root is not a C `if`"));
-        };
-        if let Some(surface_condition) = surface_condition {
-            let entry = ProgramPointRef {
-                region: CodeRegionRef::Region(record.statement_index),
-                kind: ProgramPointKind::Entry,
-            };
-            let checked = surface_program_condition(
-                &condition,
-                &current_state,
-                Some(&record.parent_execution.presentation.recorded_states),
-            )?;
-            if !super::same_branch_condition(
-                surface_condition,
-                &surface_at_program_point(&checked, &entry)?,
-            ) && !(context.constants.source_layout.has_call_captures()
-                && super::same_branch_condition(
-                    surface_condition,
-                    &surface_at_program_point(
-                        &surface_program_condition(&condition, &current_state, None)?,
-                        &entry,
-                    )?,
-                ))
-            {
-                return Err(self.step_error(
-                    "expanded execution branch condition does not match the checked C branch",
-                ));
-            }
-        }
-        let source_arm = if take_then {
-            then_branch.as_ref()
-        } else {
-            else_branch.as_ref()
-        };
-        let entry_steps = branch_entry_steps(source_arm);
-        let mut expected = vec![ProofStep::Step];
-        expected.resize_with(entry_steps, || ProofStep::Step);
-        Ok(expected)
-    }
-
-    pub(in crate::surface::proof) fn focus_expanded_execution_arm_entry(
-        &self,
-        record: &ExecutionSplit<'a>,
-        take_then: bool,
-        surface_condition: &SyntaxProposition,
-        steps: &[ProofStep],
-    ) -> Result<Option<(Self, usize)>, ClickError> {
-        let expected = self.checked_expanded_execution_arm_entry_steps(
-            record,
-            take_then,
-            Some(surface_condition),
-        )?;
-        let entry_steps = expected.len();
-        if record.arm_id(take_then).is_none() {
-            // A common extracted surface tree may retain the checked entry
-            // prefix for an arm that earlier path facts make unreachable on
-            // this particular outcome. Validate that prefix exactly before
-            // declining to apply the remaining, structurally classified
-            // syntax: there is no successor Proof on which it could act.
-            if !steps.is_empty() && !arm_entry_steps_match(steps, &expected) {
-                return Err(self.step_error(format!(
-                    "expanded execution infeasible {} arm does not begin with its {entry_steps} checked branch-entry step(s)",
-                    if take_then { "then" } else { "else" },
-                )));
-            }
-            return Ok(None);
-        }
-        if !arm_entry_steps_match(steps, &expected) {
-            return Err(self.step_error(format!(
-                "expanded execution {} arm does not begin with its {entry_steps} checked branch-entry step(s)",
-                if take_then { "then" } else { "else" },
-            )));
-        }
-        Ok(Some((
-            self.focus_split_arm(record, take_then)?,
-            entry_steps,
-        )))
-    }
-
     pub(in crate::surface::proof) fn execution_frontier_statement(
         &self,
     ) -> Result<Option<&ProgramStatement>, ClickError> {
@@ -4242,26 +4109,10 @@ impl<'a> Proof<'a> {
         Ok(finished)
     }
 
-    pub(in crate::surface::proof) fn check_execution_continuation(
-        &self,
-        source_index: usize,
-        step: ScheduledStep,
-    ) -> Result<(), ClickError> {
-        self.execution_continuation()
-            .check(self, source_index, step)
-    }
-
     pub(in crate::surface::proof) fn execution_continuation(&self) -> ExecutionContinuation {
         self.execution()
             .map(|state| state.presentation.continuation)
             .unwrap_or_default()
-    }
-
-    pub(in crate::surface::proof) fn check_execution_node(
-        &self,
-        node: &InternalProofNode,
-    ) -> Result<(), ClickError> {
-        self.execution_continuation().check_node(self, node)
     }
 
     pub(in crate::surface::proof) fn no_split_continuation(&self, tactic: &str) -> ClickError {
@@ -4533,15 +4384,6 @@ impl<'a> Proof<'a> {
         });
         Ok(Some((successor, record)))
     }
-}
-
-/// Whether an arm's leading steps are its checked branch-entry steps.
-fn arm_entry_steps_match(steps: &[ProofStep], expected: &[ProofStep]) -> bool {
-    steps.len() >= expected.len()
-        && steps
-            .iter()
-            .zip(expected)
-            .all(|(actual, expected)| actual == expected)
 }
 
 /// Continues a joined execution from the higher of its arms' fresh-variable
@@ -4910,9 +4752,6 @@ fn step_until_refusal(
 }
 
 mod search;
-
-#[path = "../driver/joins.rs"]
-mod driver;
 
 /// Carries the store-search misses each arm recorded after the split root,
 /// so a refusal after the join still names the store that dropped a cell it

@@ -200,7 +200,7 @@ impl Boundary<'_> {
                 && matches!(
                     self.function.as_str(),
                     "split_focused_execution_branch"
-                        | "focus_expanded_execution_arm_entry"
+                        | "frontier_branch_entries"
                         | "join_focused_execution_split"
                         | "execution_frontier_is_switch"
                 ))
