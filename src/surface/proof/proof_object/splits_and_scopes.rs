@@ -1007,7 +1007,34 @@ impl<'a> Proof<'a> {
         }
         let spelling =
             crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &spelling);
-        self.begin_have_of(spelling, kernel, None)
+        // Expansion prints this generated universal as a range. Record
+        // its binder here, before raising can turn it into a plain forall.
+        // Both the generated certificate and its replay then scope the
+        // membership implication under the same introduction.
+        let range = match (&kernel, &spelling) {
+            (
+                Proposition::ForAll {
+                    var, sort, body, ..
+                },
+                SyntaxProposition::RangeAll { item, .. },
+            ) if matches!(body.as_ref(), Proposition::Implies(..)) => {
+                Some(crate::kernel::LoweringIntroduction::WrittenUniversal {
+                    name: item.kernel_name(),
+                    variable: **var,
+                    pointer: false,
+                    integer: matches!(sort, crate::kernel::Sort::Integer),
+                    range: true,
+                })
+            }
+            _ => None,
+        };
+        let mut scope = self.begin_have_of(spelling, kernel, None)?;
+        if let Some(binder) = range {
+            scope.body = scope
+                .body
+                .with_recorded_goal_introductions(Some(vec![binder]));
+        }
+        Ok(scope)
     }
 
     fn begin_have_of(

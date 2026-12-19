@@ -156,14 +156,40 @@ pub(in crate::surface::proof) fn regions_naming_goal_reads(
             .region_writing_memory(&crate::kernel::intern_memory_ref(memory))
             .cloned()
     };
+    let mut record = |anchor: &ProgramPoint| {
+        if let Some((ProgramPointSelector::ProgramPoint(point), state)) =
+            records.point_naming_read(anchor)
+        {
+            regions.push(point.region.clone());
+            if let Some(writer) = writing(state.memory()) {
+                regions.push(writer);
+            } else if let ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Entry,
+            } = point
+                && let Some(previous) = index.checked_sub(1)
+            {
+                // Rebinding a resource can change the entry snapshot without
+                // writing program bytes. Try the preceding write, still subject
+                // to the kernel's footprint and endpoint checks.
+                regions.extend(region_writing_read(records, previous));
+            }
+        }
+    };
     if let Some(reads) = goal_comparison_reads(search_input) {
         for read in reads.into_iter().flatten() {
-            let Some((selector, state)) = records.point_naming_read(&read.point) else {
-                continue;
-            };
-            let ProgramPointSelector::ProgramPoint(point) = selector;
-            regions.push(point.region.clone());
-            regions.extend(writing(state.memory()));
+            record(&read.point);
+        }
+    } else if let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() {
+        // A pointer equality retains each read on its loaded address,
+        // outside the integer operand pair.
+        let view = condition.operand_view();
+        if let Some(pointers) = view.written_pointer_values() {
+            for pointer in pointers {
+                if let Some(read) = pointer.address().as_loaded_value() {
+                    record(&read.point);
+                }
+            }
         }
     }
     if let Some(
