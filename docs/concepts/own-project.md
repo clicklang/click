@@ -255,9 +255,9 @@ unsuccessful search:
   case: [length >= 32u64]
 
 goal: false
-  --> label.click:4:5
-  4 |     ensures result < 16;
-    |     ^^^^^^^
+  --> label.click:3:1
+  3 | uint64 label_fit(uint64 length) {
+    | ^^^^^^
 
 To get a trace:
   click verify --trace-proof label_fit label.click

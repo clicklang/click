@@ -783,12 +783,15 @@ int32 short_sum(int32 seed) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
-        for claim in [
-            "ensures to_integer(total + 1) == 9 by {",
-            "ensures to_integer(total) == to_integer(seed + 1) by {",
+        for (claim, condition) in [
+            ("ensures to_integer(total + 1) == 9 by {", "IntegerEqual"),
+            (
+                "ensures to_integer(total) == to_integer(seed + 1) by {",
+                "Compare(int32 ==)",
+            ),
         ] {
             let claim = &crate::surface::claim_labels::claim(source, &[], claim);
-            let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\trewrite\t");
+            let prefix = format!("same\tgoal\tcondition:{condition}\t{claim}\trewrite\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line.split('\t').nth(7).is_some_and(|raised| {
