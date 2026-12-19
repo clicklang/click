@@ -1110,6 +1110,15 @@ A user-written claim is spelled by its author, not raised, and its written
 form stays with the claim. What is retired is the copy that steps carry
 forward as they refine a goal.
 
+The spelling-invariance test (`src/surface/tests/spelling_invariance_tests.rs`)
+writes one proof twice, changing only what the kernel does not see:
+names, binders, parentheses, a type ascription, or whether a fact is cited
+by its name or by its text. Both versions must have the same outcome. When a
+search route reads a premise's comparison from its spelling, it spells a
+premise cited by name from the premise's kernel term (`Proof::structural_goal_spelling`),
+so `deduce(h)` and `deduce(x + 1 <= 10)` take the same route. Add a case
+whenever a decision is found to depend on how a kernel term was written.
+
 ## When a fact has no Surface form
 
 Report it as a tooling defect (the `inexpressible-fact` outcome in

@@ -1393,7 +1393,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 // they do not prevent an Integer plan from using those bounds.
                 continue;
             }
-            pairs.push((kernel, surface.clone()));
+            // The emitter reads a premise's comparison from its spelling. A
+            // fact cited by name has none, so spell it from its kernel term:
+            // `deduce(h)` and `deduce(x + 1 <= 10)` cite the same fact.
+            let surface = if search_input.named_fact(surface).is_some() {
+                search_input
+                    .structural_goal_spelling(&kernel)
+                    .unwrap_or_else(|| surface.clone())
+            } else {
+                surface.clone()
+            };
+            pairs.push((kernel, surface));
         }
         let kernels = pairs
             .iter()
