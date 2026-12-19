@@ -13,5 +13,5 @@ theorem integer_quantifier_shadow(z: Integer) {
 ```
 
 ```expect
-fail: could not establish `z == 0`
+fail: could not establish `(z : Integer) == 0`
 ```
