@@ -96,8 +96,8 @@ which paths should have run.
 - [Source and replay tests](../src/surface/tests/expansion_tests.rs)
   compare the same split at zero, one and two resource depths. They check
   selected arms, private exits, failing interfaces, source locations and
-  checked-only replay. Expanded C branches go through the ordinary node
-  dispatcher. The checked entry steps are consumed once, and a nested
+  checked-only replay. Expanded C branches retain `branch` and use the ordinary node
+  dispatcher. Private continuations use `finish()`, and a nested
   `ensuring` is still checked. The [negative continuation case](../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
   keeps the shared successor inside its enclosing C boundary.
 - [Execution scaling tests](../src/scaling_tests/surface/proof/driver/execution.rs)

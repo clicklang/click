@@ -20,11 +20,20 @@ pub struct ProofCertificate {
     pub(super) steps: std::sync::Arc<Vec<ProofStep>>,
     // Presentation only: the checked C split proved this arm unreachable.
     pub(super) pruned_execution_arm: bool,
-    // Synthetic entry steps for replay when this arm is written under a proof `if`.
-    checked_branch_entry_steps: Option<u8>,
+    // The condition routes outcome evidence internally, but this arm belongs to a C split.
+    execution_arm: Option<ExecutionArm>,
     // Presentation only. Outcome suffixes belong to the arm that left
     // the join even when its sibling rejoins several enclosing splits.
     pub(super) departures: Option<std::sync::Arc<Vec<usize>>>,
+}
+
+/// Presentation of an arm whose C condition is retained for outcome routing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ExecutionArm {
+    Bounded,
+    Private,
+    /// The opposite arm returns and this empty C arm owns the shared suffix.
+    Continuation,
 }
 
 impl PartialEq for ProofCertificate {
@@ -248,7 +257,7 @@ impl ProofCertificate {
         validate_certificate_tactics(tactics, &mut Vec::new())?;
         Ok(Self {
             pruned_execution_arm: false,
-            checked_branch_entry_steps: None,
+            execution_arm: None,
             departures: None,
             steps: std::sync::Arc::new(
                 tactics
@@ -264,7 +273,7 @@ impl ProofCertificate {
         Self {
             steps: std::sync::Arc::new(Vec::new()),
             pruned_execution_arm: true,
-            checked_branch_entry_steps: None,
+            execution_arm: None,
             departures: None,
         }
     }
@@ -315,7 +324,7 @@ impl ProofCertificate {
         })?;
         let certificate = Self {
             pruned_execution_arm: false,
-            checked_branch_entry_steps: None,
+            execution_arm: None,
             departures: None,
             steps: std::sync::Arc::new(steps),
         };
@@ -349,14 +358,14 @@ impl ProofCertificate {
     pub(super) fn from_validated_steps(steps: Vec<ProofStep>) -> Self {
         Self {
             pruned_execution_arm: false,
-            checked_branch_entry_steps: None,
+            execution_arm: None,
             departures: None,
             steps: std::sync::Arc::new(steps),
         }
     }
 
-    pub(super) fn with_checked_branch_entry_steps(mut self, count: u8) -> Self {
-        self.checked_branch_entry_steps = Some(count);
+    pub(super) fn into_execution_arm(mut self, arm: ExecutionArm) -> Self {
+        self.execution_arm = Some(arm);
         self
     }
 
@@ -366,7 +375,27 @@ impl ProofCertificate {
 
     fn steps_to_proof_tactics(steps: &[ProofStep]) -> Vec<ProofTactic> {
         let mut tactics = Vec::with_capacity(steps.len());
-        for step in steps {
+        let mut remaining = steps.iter();
+        while let Some(step) = remaining.next() {
+            // Sequential early returns are siblings. Consume the empty
+            // arm's continuation here, without nesting the next branch.
+            if let ProofStep::If {
+                then_proof,
+                else_proof,
+                ensuring: None,
+                ..
+            } = step
+                && remaining.len() == 0
+                && else_proof.execution_arm == Some(ExecutionArm::Continuation)
+            {
+                tactics.push(ProofTactic::Branch(ProofBranch {
+                    ensuring: None,
+                    then_tactics: then_proof.to_proof_tactics(),
+                    else_tactics: Vec::new(),
+                }));
+                remaining = else_proof.steps().iter();
+                continue;
+            }
             // A loop's back edge closes as a function's exit does: a bundle
             // closed member by member, `have m by { ... }` for each and then
             // the bundle from those facts, is written as those `have`s, and
@@ -566,7 +595,7 @@ impl ProofCertificate {
         };
         Self {
             pruned_execution_arm: false,
-            checked_branch_entry_steps: None,
+            execution_arm: None,
             departures: None,
             steps: std::sync::Arc::new(
                 tactics
@@ -1105,19 +1134,18 @@ impl ProofStep {
                 then_proof,
                 else_proof,
                 ..
-            } if let (Some(then_entry), Some(else_entry)) = (
-                then_proof.checked_branch_entry_steps,
-                else_proof.checked_branch_entry_steps,
-            ) =>
-            {
+            } if then_proof.execution_arm.is_some() && else_proof.execution_arm.is_some() => {
+                let arm = |body: &ProofCertificate| {
+                    let mut tactics = body.to_proof_tactics();
+                    if body.execution_arm != Some(ExecutionArm::Bounded) {
+                        tactics.insert(0, ProofTactic::Finish);
+                    }
+                    tactics
+                };
                 ProofTactic::Branch(ProofBranch {
                     ensuring: ensuring.clone(),
-                    then_tactics: ProofCertificate::steps_to_proof_tactics(
-                        &then_proof.steps()[usize::from(then_entry)..],
-                    ),
-                    else_tactics: ProofCertificate::steps_to_proof_tactics(
-                        &else_proof.steps()[usize::from(else_entry)..],
-                    ),
+                    then_tactics: arm(then_proof),
+                    else_tactics: arm(else_proof),
                 })
             }
             Self::If {

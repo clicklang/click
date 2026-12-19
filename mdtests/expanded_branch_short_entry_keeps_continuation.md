@@ -1,8 +1,7 @@
-# A short branch entry keeps its logical continuation
+# Logical cases step the program independently
 
-The empty C arm would need two entry steps in an expanded branch.
-The single step in the second proof arm leaves the final return to
-the shared continuation.
+Naming the C condition at its entry leaves this a logical split. The
+first step in each arm selects the corresponding edge.
 
 ```c filename=early.c
 int early(int x) {

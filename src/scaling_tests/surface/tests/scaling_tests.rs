@@ -8281,35 +8281,18 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
     );
 }
 
-/// The `step_until(function.exit); close();` proof of [`early_return_fan_out`] written with
-/// simple tactics only, as `click expand` writes it. Each C test is a proof
-/// `if` written after the previous one: its `then` arm steps into the return
-/// and closes that path, and its `else` arm takes the C `if`'s two entry
-/// steps and stops at the join. Written this way the proof does not nest, so
-/// it stays within the checked region depth at every size; nesting each test
-/// in the previous `else` is refused past eleven
-/// (`mdtests/early_return_fan_out_nested_proof_if_bound_named.md`).
+/// Sequential C tests keep the next statement outside the branch.
 fn early_return_fan_out_explicit_proof(returns: usize) -> String {
-    let closer = "        have result == a or result == -1 by {\n            close();\n        }\n        close();\n";
-    let case = |statement: usize, variable: &str, value: usize, last: bool| {
-        format!(
-            "    if at(region({statement}).entry, {variable}) == at(region({statement}).entry, {value}) {{\n        step();\n        step();\n{closer}    }} else {{\n        step();\n        step();\n{}    }}\n",
-            if last {
-                format!("        step();\n{closer}")
-            } else {
-                String::new()
-            }
-        )
-    };
     let mut proof = String::from(
         "verifying \"fan_out.c\";\n\nint g(int a) {\n    ensures result == a or result == -1;\n} by {\n    step();\n    step();\n",
     );
-    proof.push_str(&case(2, "p", 0, false));
+    let case = "    branch { true => { step(); have result == a or result == -1 by { close(); } close(); } false => {} }\n";
+    proof.push_str(case);
     proof.push_str("    step();\n    step();\n");
-    for index in 0..returns {
-        proof.push_str(&case(7 + 3 * index, "a", index, index + 1 == returns));
+    for _ in 0..returns {
+        proof.push_str(case);
     }
-    proof.push_str("}\n");
+    proof.push_str("    step(); have result == a or result == -1 by { close(); } close();\n}\n");
     proof
 }
 
@@ -10866,10 +10849,7 @@ fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
     }
 }
 
-/// The proof `click expand` writes for [`early_return_project`]'s implicit
-/// proof: each return in its own proof `if`. A case's `else` arm takes the
-/// C `if`'s two entry steps and stops at its shared continuation; the next
-/// case's store follows the proof `if`, and the last `else` arm returns.
+/// Each true arm checks a return. Only the false arm reaches the next store.
 fn early_return_expanded_closers(returns: usize) -> String {
     return_closers_with_call(returns, None)
 }
@@ -10882,20 +10862,9 @@ fn return_closers_with_call(returns: usize, call: Option<usize>) -> String {
         if call == Some(index) {
             proof.push_str("    step();\n");
         }
-        let statement = 1 + 4 * index + usize::from(call.is_some_and(|at| index >= at));
-        let (last, next) = if index + 1 == returns {
-            (
-                "        step();\n        close();\n        close();\n        close();\n        close();\n        close();\n",
-                "",
-            )
-        } else {
-            ("", "    step();\n")
-        };
-        proof.push_str(&format!(
-            "    if at(region({statement}).entry, x) == at(region({statement}).entry, {index}) {{\n        step();\n        step();\n        close();\n        close();\n        close();\n        close();\n        close();\n    }} else {{\n        step();\n        step();\n{last}    }}\n{next}"
-        ));
+        proof.push_str("    branch { true => { step(); close(); close(); close(); close(); close(); } false => {} }\n    step();\n");
     }
-    proof.push_str("}\n");
+    proof.push_str("    close(); close(); close(); close(); close();\n}\n");
     proof
 }
 

@@ -405,8 +405,8 @@ crate::surface::tests::test_batches! {
         expanded_bitvector_facts_print_parseable_negative_literals,
     ],
     expansion_api_batch_10: [
-        expanded_branch_condition_names_a_local_struct_pointer_field,
-        expanded_branch_condition_names_a_field_through_a_loaded_pointer,
+        expanded_branch_replays_a_local_struct_pointer_field,
+        expanded_branch_replays_a_field_through_a_loaded_pointer,
         expanded_contract_let_facts_remain_source_indexable,
     ],
     expansion_api_batch_11: [
@@ -2856,23 +2856,17 @@ int32 compare_swap2(int32 p[2]) {
         .expect("the implicit tail should expand its branch from retained Proof steps");
     verify_c_sources(&expanded_tail, &[("compare_swap2.c", c_source)])
         .expect("the expanded implicit tail should verify normally");
-    let original_condition = "if at(region(1).entry, p[1]) < at(region(1).entry, p[0]) {";
-    let corrupted_condition = "if at(region(1).entry, p[1]) >= at(region(1).entry, p[0]) {";
-    let corrupted_tail = expanded_tail.replacen(original_condition, corrupted_condition, 1);
-    assert_ne!(
-        corrupted_tail, expanded_tail,
-        "the retained branch condition should be present"
-    );
-    verify_c_sources(&corrupted_tail, &[("compare_swap2.c", c_source)])
-        .expect_err("ordinary verification should reject a corrupted branch condition");
+    assert!(expanded_tail.contains("branch {"), "{expanded_tail}");
+    let reversed = c_source.replace("p[1] < p[0]", "p[1] >= p[0]");
+    verify_c_sources(&expanded_tail, &[("compare_swap2.c", &reversed)])
+        .expect_err("the checked comparison must come from the current C branch");
 }
 
-/// A branch over a field read through a struct pointer expands to a
-/// condition that names the field, as a sidecar writes it.
+/// Replay checks the field read directly from the C condition.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
-fn expanded_branch_condition_names_a_struct_pointer_field() {
+fn expanded_branch_replays_a_struct_pointer_field() {
     let c_source = "struct cell { int first; int second; };\nint pick(struct cell *p) { if (p->second > 0) { return 1; } return 0; }";
     let click_source = "verifying \"pick.c\";\nint32 pick(struct cell* p) { views p->second; ensures result >= 0; }\n";
     let expanded = expand_top_level_tactic_for_test(
@@ -2883,18 +2877,14 @@ fn expanded_branch_condition_names_a_struct_pointer_field() {
         0,
     )
     .expect("a branch over a field should expand");
-    assert!(
-        expanded.contains("if at(region(0).entry, p->second) > at(region(0).entry, 0) {"),
-        "{expanded}"
-    );
-    verify_c_sources(&expanded, &[("pick.c", c_source)])
-        .expect("the expansion naming the field should verify");
+    assert!(expanded.contains("branch {"), "{expanded}");
+    verify_c_sources(&expanded, &[("pick.c", c_source)]).expect("the field branch should verify");
 }
 
 /// The same through a local struct pointer.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_10")]
-fn expanded_branch_condition_names_a_local_struct_pointer_field() {
+fn expanded_branch_replays_a_local_struct_pointer_field() {
     let c_source = "struct cell { int first; int second; };\nint pick(struct cell *p) { struct cell *q = p; if (q->second > 0) { return 1; } return 0; }";
     let click_source = "verifying \"pick.c\";\nint32 pick(struct cell* p) { views p->second; ensures result >= 0; }\n";
     let expanded = expand_top_level_tactic_for_test(
@@ -2906,9 +2896,8 @@ fn expanded_branch_condition_names_a_local_struct_pointer_field() {
     )
     .expect("a branch over a field should expand");
     assert!(!expanded.contains("load<int32>("), "{expanded}");
-    assert!(expanded.contains("->second) > "), "{expanded}");
-    verify_c_sources(&expanded, &[("pick.c", c_source)])
-        .expect("the expansion naming the field should verify");
+    assert!(expanded.contains("branch {"), "{expanded}");
+    verify_c_sources(&expanded, &[("pick.c", c_source)]).expect("the field branch should verify");
 }
 
 /// A field of a struct nested in another, and a pointer field to a struct,
@@ -2916,17 +2905,12 @@ fn expanded_branch_condition_names_a_local_struct_pointer_field() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn expanded_branch_condition_names_nested_and_pointer_fields() {
-    for (c_body, click_views, expected) in [
-        (
-            "if (p->in.y > 0) { return 1; } return 0;",
-            "views p->in.y;",
-            "p->in.y) > ",
-        ),
+fn expanded_branch_replays_nested_and_pointer_fields() {
+    for (c_body, click_views) in [
+        ("if (p->in.y > 0) { return 1; } return 0;", "views p->in.y;"),
         (
             "if (p->next == 0) { return 2; } return 0;",
             "views p->next;",
-            "p->next",
         ),
     ] {
         let c_source = format!(
@@ -2943,18 +2927,17 @@ fn expanded_branch_condition_names_nested_and_pointer_fields() {
             0,
         )
         .expect("branches over nested fields should expand");
-        assert!(expanded.contains(expected), "{expanded}");
+        assert!(expanded.contains("branch {"), "{expanded}");
         assert!(!expanded.contains("load_"), "{expanded}");
         verify_c_sources(&expanded, &[("pick.c", c_source.as_str())])
-            .expect("the expansion naming the fields should verify");
+            .expect("the field branchs should verify");
     }
 }
 
-/// A field read through a pointer that was itself loaded from a field is
-/// written as the place, `p->next->second`, not as a byte offset from it.
+/// Replay follows a pointer loaded from another field.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_10")]
-fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
+fn expanded_branch_replays_a_field_through_a_loaded_pointer() {
     let c_source = "struct node { int first; int second; struct node *next; };\nint pick(struct node *p) { if (p->next->second > 0) { return 1; } return 0; }";
     let click_source = "verifying \"pick.c\";\nint32 pick(struct node* p) { views p->next; views p->next->second; ensures result >= 0; }\n";
     let expanded = expand_top_level_tactic_for_test(
@@ -2965,10 +2948,9 @@ fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
         0,
     )
     .expect("a branch over a field through a loaded pointer should expand");
-    assert!(expanded.contains("p->next->second) > "), "{expanded}");
+    assert!(expanded.contains("branch {"), "{expanded}");
     assert!(!expanded.contains("load_"), "{expanded}");
-    verify_c_sources(&expanded, &[("pick.c", c_source)])
-        .expect("the expansion naming the field should verify");
+    verify_c_sources(&expanded, &[("pick.c", c_source)]).expect("the field branch should verify");
 }
 
 /// `deduce` on a `uint64` goal expands to the bridge steps it took,
@@ -4794,73 +4776,32 @@ int32 choose(struct arena* arena, int32 count) {
 }
 
 #[test]
-fn branch_transfers_cannot_claim_an_unreachable_return() {
-    use crate::kernel::{program_if, program_return, program_seq, program_skip};
-    let branch = |body| {
-        program_if(
-            crate::kernel::program_expression::int32_literal(1),
-            body,
-            program_skip(),
-        )
-    };
-    assert!(
-        returning_then_arms(&branch(program_return(
-            crate::kernel::program_expression::int32_literal(0)
-        )))
-        .contains_key(&0)
-    );
-    assert!(
-        returning_then_arms(&branch(program_seq(
-            program_skip(),
-            program_return(crate::kernel::program_expression::int32_literal(0))
-        )))
-        .contains_key(&0)
-    );
-    for transfer in [
-        ProgramStatement::Break,
-        ProgramStatement::Continue,
-        ProgramStatement::Goto {
-            target: crate::kernel::ControlTargetId(7),
-            exited_locals: Default::default(),
-        },
-        ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(0)),
-    ] {
-        assert!(
-            returning_then_arms(&branch(program_seq(
-                transfer,
-                program_return(crate::kernel::program_expression::int32_literal(0))
-            )))
-            .is_empty()
-        );
-    }
-}
-
-#[test]
-fn a_caught_call_can_bypass_its_branch_return() {
-    use crate::kernel::{program_if, program_return, program_seq, program_skip};
-    let body = program_if(
-        crate::kernel::program_expression::int32_literal(1),
-        program_seq(
-            ProgramStatement::Call {
-                dispatch: crate::kernel::CallDispatch::Direct,
-                reference_binding: None,
-                function_name: "may_throw".into(),
-                arguments: Vec::new(),
-                callee: None,
-            },
-            program_return(crate::kernel::program_expression::int32_literal(0)),
+fn private_branch_paths_use_finish_to_prove_the_return() {
+    let sources = [(
+        "f.c",
+        "int f(int x) { if (x) x = 1; else x = 2; return x; }",
+    )];
+    let source = r#"verifying "f.c"; int32 f(int32 x) { ensures result == 1 or result == 2; }"#;
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            source,
+            &sources,
+            "ensures result == 1 or result == 2;",
         ),
-        program_skip(),
-    );
-    assert!(returning_then_arms(&body).contains_key(&0));
-    let caught = ProgramStatement::TryCatchInt32 {
-        try_body: Box::new(body),
-        binding: "error".into(),
-        handler: Box::new(program_skip()),
-    };
+    )
+    .unwrap();
+    assert_eq!(expanded.matches("branch {").count(), 1, "{expanded}");
+    assert_eq!(expanded.matches("finish();").count(), 2, "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    let unbounded = expanded.replacen("finish();", "", 1);
+    let failure = verify_c_sources(&unbounded, &sources).unwrap_err();
     assert!(
-        returning_then_arms(&caught).is_empty(),
-        "a handler may continue after the if without returning"
+        failure
+            .message()
+            .contains("past the end of its branch body"),
+        "{failure:?}"
     );
 }
 

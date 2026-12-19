@@ -511,33 +511,6 @@ impl<'a> ProofScope<'a> {
         Ok(next)
     }
 
-    /// Incorporate the direct branch successor after the driver runs its arms.
-    pub(in crate::surface::proof) fn with_completed_execution_if(
-        &self,
-        body: Proof<'a>,
-    ) -> Result<Self, ClickError> {
-        let Some(parent) = body.node.parent.as_ref() else {
-            return Err(self
-                .root
-                .step_error("expanded execution branch produced a root without lineage"));
-        };
-        if !Arc::ptr_eq(parent, &self.body.node) {
-            return Err(self.root.step_error(
-                "expanded execution branch did not produce one direct checked successor",
-            ));
-        }
-        #[cfg(test)]
-        CHECKED_EXPANDED_EXECUTION_IFS.with(|count| count.set(count.get() + 1));
-        let mut next = self.clone();
-        for fact in body.added_facts() {
-            if !next.introduced_facts.contains(fact) {
-                next.introduced_facts.push(fact.clone());
-            }
-        }
-        next.body = body;
-        Ok(next)
-    }
-
     pub(in crate::surface::proof) fn checkpoint(&self) -> ProofCheckpoint<'a> {
         self.body.checkpoint()
     }

@@ -230,31 +230,31 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
 }
 
 #[test]
-fn returning_arm_index_visits_selected_c_once_at_multiple_sizes() {
-    use crate::kernel::{program_if, program_return, program_seq, program_skip};
-    let mut samples = Vec::new();
+fn sequential_return_certificates_render_at_constant_depth() {
+    use crate::surface::proof_certificate::ExecutionArm;
     for size in [4usize, 16, 64, 256] {
-        let mut body = program_skip();
+        let arm = || ProofCertificate::from_validated_steps(vec![ProofStep::Step]);
+        let mut proof = arm();
         for _ in 0..size {
-            body = program_seq(
-                body,
-                program_if(
-                    crate::kernel::program_expression::int32_literal(1),
-                    program_return(crate::kernel::program_expression::int32_literal(0)),
-                    program_skip(),
-                ),
-            );
+            proof = ProofCertificate::from_validated_steps(vec![ProofStep::If {
+                condition: SyntaxProposition::Comparison {
+                    left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        crate::kernel::api::int32(1),
+                    )),
+                    operator: ComparisonOperator::Equal,
+                    right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        crate::kernel::api::int32(1),
+                    )),
+                },
+                ensuring: None,
+                then_proof: Box::new(arm().into_execution_arm(ExecutionArm::Bounded)),
+                else_proof: Box::new(proof.into_execution_arm(ExecutionArm::Continuation)),
+            }]);
         }
-        let (returning, work) =
-            crate::instrumentation::measure_deterministic_work(|| returning_then_arms(&body));
-        assert_eq!(returning.len(), size);
-        samples.push((size, work));
+        let tactics = proof.to_proof_tactics();
+        assert_eq!(tactics.len(), size + 1);
+        assert!(tactics[..size].iter().all(|step| matches!(step, ProofTactic::Branch(branch)
+            if branch.else_tactics.is_empty() && matches!(branch.then_tactics.as_slice(), [ProofTactic::Step]))));
+        assert!(matches!(tactics.last(), Some(ProofTactic::Step)));
     }
-    let base = samples[0].1;
-    assert!(
-        samples
-            .iter()
-            .all(|(size, work)| *work <= base * size / samples[0].0 + 8),
-        "C return indexing repeated source work: {samples:?}"
-    );
 }

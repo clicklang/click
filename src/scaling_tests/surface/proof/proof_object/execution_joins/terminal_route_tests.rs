@@ -12,37 +12,25 @@ fn fan_out(returns: usize, last: i32) -> String {
     c
 }
 
-/// The proof `click expand` writes for [`fan_out`]: one proof `if` per C
-/// test, written after the previous one. Each `then` arm closes its path
-/// after reaching function exit, so every C branch joins on a terminal route.
+/// Each early return leaves the next branch to the surviving arm.
 fn flat_proof(returns: usize) -> String {
-    let closer = "        have result == a or result == -1 by {\n            close();\n        }\n        close();\n";
-    let case = |statement: usize, variable: &str, value: usize, last: bool| {
-        format!(
-            "    if at(region({statement}).entry, {variable}) == at(region({statement}).entry, {value}) {{\n        step();\n        step();\n{closer}    }} else {{\n        step();\n        step();\n{}    }}\n",
-            if last {
-                format!("        step();\n{closer}")
-            } else {
-                String::new()
-            }
-        )
-    };
     let mut proof = String::from(
         "verifying \"fan_out.c\";\n\nint g(int a) {\n    ensures result == a or result == -1;\n} by {\n    step();\n    step();\n",
     );
-    proof.push_str(&case(2, "p", 0, false));
+    let case = "    branch { true => { step(); have result == a or result == -1 by { close(); } close(); } false => {} }\n";
+    proof.push_str(case);
     proof.push_str("    step();\n    step();\n");
-    for index in 0..returns {
-        proof.push_str(&case(7 + 3 * index, "a", index, index + 1 == returns));
+    for _ in 0..returns {
+        proof.push_str(case);
     }
-    proof.push_str("}\n");
+    proof.push_str("    step(); have result == a or result == -1 by { close(); } close();\n}\n");
     proof
 }
 
 /// A C branch records its terminal route in each arm as the arm opens, so a
 /// terminal join shares its arms' publication instead of writing the route
 /// into every path below it. In an early-return chain written as
-/// sequential proof `if`s, the continuing `else` arm carries every later
+/// sequential branches, the continuing false arm carries every later
 /// path; recording the route per path at each join visited 20, 54, 170, 594
 /// and 2210 paths for 4 through 64 returns, and shared none.
 #[test]

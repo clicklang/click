@@ -27,9 +27,6 @@ thread_local! {
     static CHECKED_EXECUTION_INTERFACE_JOINS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
-    static CHECKED_EXPANDED_EXECUTION_IFS: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
     static FINALIZATION_VIEW_CONSTRUCTIONS: std::cell::Cell<usize> = const {
         std::cell::Cell::new(0)
     };
@@ -62,16 +59,6 @@ pub(in crate::surface) fn count_finalization_view_constructions<R>(
     let before = FINALIZATION_VIEW_CONSTRUCTIONS.with(std::cell::Cell::get);
     let result = operation();
     let after = FINALIZATION_VIEW_CONSTRUCTIONS.with(std::cell::Cell::get);
-    (result, after - before)
-}
-
-#[cfg(test)]
-pub(in crate::surface) fn count_checked_expanded_execution_ifs<R>(
-    operation: impl FnOnce() -> R,
-) -> (R, usize) {
-    let before = CHECKED_EXPANDED_EXECUTION_IFS.with(std::cell::Cell::get);
-    let result = operation();
-    let after = CHECKED_EXPANDED_EXECUTION_IFS.with(std::cell::Cell::get);
     (result, after - before)
 }
 
@@ -595,6 +582,9 @@ struct MaintenanceResourceScope {
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
+    /// The arm took its enclosing C continuation privately. Retain the
+    /// transfer for expansion independently of the final return state.
+    crossed_arm_boundary: bool,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) departures: PersistentMap<usize, Arc<OutcomeEvidence>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
@@ -992,6 +982,7 @@ impl ExecutionProofStateExt for ExecutionProofState {
         Self::new(
             core,
             ExecutionProofPresentation {
+                crossed_arm_boundary: false,
                 loop_return_proofs: PersistentMap::default(),
                 departures: PersistentMap::default(),
                 maintenance_scope: None,
