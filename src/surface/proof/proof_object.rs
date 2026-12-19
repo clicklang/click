@@ -1340,18 +1340,20 @@ impl ReturnStepEvidence {
     }
 }
 
+/// A checked route enters an arm or takes the single edge from a join.
+/// These are distinct even when the join has just one surviving arm.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::surface::proof) enum ReturnEdge {
+    Arm(usize, usize),
+    Join(usize),
+}
+
 /// Keeps source order for certificate stitching and an exact-condition index
 /// for case selection. Looking up one condition never walks path history.
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
-    /// (Source occurrence, arm index) edges, including private exits.
-    /// Binary splits use 0 for then and 1 for else. Matches use written order.
-    return_sites: PersistentSequence<(usize, usize)>,
+    return_sites: PersistentSequence<ReturnEdge>,
     checked_joins: PersistentMap<usize, SurfacePathSelector>,
-    /// A split after finish still has one continuation. Its arm check has
-    /// to wait for the private contract state reached at the written site.
-    rejoined_sites: PersistentMap<usize, ()>,
-    private_coverage: Option<Arc<crate::surface::proof::claim_proofs::ReturnCoverage>>,
     opened_scopes: PersistentMap<usize, ReturnScopeEvidence>,
     sequence_steps: PersistentMap<usize, Arc<ReturnStepEvidence>>,
     sequence_locals: Option<Arc<ProofLocals>>,

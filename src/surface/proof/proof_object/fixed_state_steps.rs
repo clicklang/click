@@ -221,7 +221,7 @@ fn partition_outcome_match(
             child
                 .branch_decisions
                 .return_sites
-                .push((node.occurrence, written));
+                .push(ReturnEdge::Arm(node.occurrence, written));
             child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
             let arm_query = added.iter().fold(query.clone(), |query, fact| {
                 query.with_kernel_checked_fact(fact.clone())
@@ -275,7 +275,7 @@ fn descend_outcome_case(
     child
         .branch_decisions
         .return_sites
-        .push((node.occurrence, usize::from(!take_then)));
+        .push(ReturnEdge::Arm(node.occurrence, usize::from(!take_then)));
     if node.bound_guard {
         child
             .branch_decisions
@@ -430,8 +430,8 @@ impl OutcomeBlock<'_, '_> {
         if matches!(fork, OutcomeEvidenceFork::Rejoin { .. }) {
             self.evidence
                 .branch_decisions
-                .rejoined_sites
-                .insert(split.site, ());
+                .return_sites
+                .push(ReturnEdge::Join(split.site));
         }
         if !matches!(fork, OutcomeEvidenceFork::Keep) {
             self.sequence.push(fork);
@@ -707,7 +707,7 @@ fn partition_outcome_if(
         outcome_evidence
             .branch_decisions
             .return_sites
-            .push((node.occurrence, usize::from(!value)));
+            .push(ReturnEdge::Arm(node.occurrence, usize::from(!value)));
         return partition_outcome_block(
             partitioner,
             outcome_cursor(node.arms[usize::from(!value)], node.scope),
@@ -2993,15 +2993,6 @@ impl<'a> Proof<'a> {
             .checked_joins
             .get(&site)
             .cloned()
-    }
-
-    pub(in crate::surface::proof) fn private_join_coverage(
-        &self,
-        site: usize,
-    ) -> Option<&crate::surface::proof::claim_proofs::ReturnCoverage> {
-        let decisions = &self.focused_outcome_data()?.branch_decisions;
-        decisions.rejoined_sites.get(&site)?;
-        decisions.private_coverage.as_deref()
     }
 
     pub(in crate::surface::proof) fn resumes_return_join(&self) -> bool {

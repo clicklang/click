@@ -2,7 +2,7 @@ use super::driver::branching::{
     ArmResult, Continuations, ExecutionContinuation, ScopeExit, Selected, SelectedGoal,
     SelectedOperations, Selection, SequenceStack, interpret_arms, interpret_block,
 };
-use super::proof_object::ProofCheckpoint;
+use super::proof_object::{ProofCheckpoint, ReturnEdge};
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
 use super::*;
 #[cfg(test)]
@@ -469,7 +469,7 @@ fn return_arm_source_step(step: &DeferredPostExecutionTactic) -> Option<ProofTac
 /// One cursor per piece of expansion evidence. All cursors at the same
 /// lexical position share a single proof state until the next fork.
 struct ReturnCursor<'r> {
-    edges: std::slice::Iter<'r, (usize, usize)>,
+    edges: std::slice::Iter<'r, ReturnEdge>,
     continues: bool,
     body: Vec<ProofStep>,
     choices: Vec<SurfacePathChoice>,
@@ -502,7 +502,7 @@ pub(in crate::surface::proof) struct ReturnCoverage {
     // A scope's entry and restoration have the same source occurrence.
     pub(in crate::surface::proof) restorations:
         BTreeMap<usize, Arc<super::proof_object::PreparedReturnStep>>,
-    pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<(usize, usize)>)>>,
+    pub(in crate::surface::proof) nested: BTreeMap<usize, Vec<(bool, Vec<ReturnEdge>)>>,
     pub(in crate::surface::proof) disjunctions:
         BTreeMap<usize, Arc<(Proposition, ProofCertificate)>>,
     pub(in crate::surface::proof) partitions:
@@ -545,7 +545,7 @@ fn check_return_interface_step<'a>(
 struct ReturnRouting<'r, 'a> {
     inherited: &'r ReturnPrefix<'a>,
     coverage: &'r ReturnCoverage,
-    prefixes: &'r mut BTreeMap<usize, ReturnPrefix<'a>>,
+    prefixes: &'r mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
 }
 
 /// Each arm inherits the evidence checked before its fork.
@@ -619,12 +619,16 @@ fn interpret_return_arm<'a>(
             let Some(child) = child else {
                 return Ok(ArmResult::continuing((state, prefix), ()));
             };
-            if private
-                && (paths.iter().all(|cursor| cursor.edges.len() == 0)
-                    || matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)))
-            {
-                // The private cursor owns the remaining contract proof.
-                return Ok(ArmResult::continuing((state, prefix), ()).finish());
+            if private {
+                if paths.iter().all(|cursor| cursor.edges.len() == 0) {
+                    // The contract cursor owns the rest of this private path.
+                    return Ok(ArmResult::continuing((state, prefix), ()).finish());
+                }
+                if matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)) {
+                    // We have left the outer join, but still own the prefix
+                    // shared by the children of a subsequent split.
+                    return Ok(ArmResult::continuing((state, prefix), ()));
+                }
             }
             let state = state.at_source_tactic(child.source_index);
             if let PostExecutionTactic::Open {
@@ -705,12 +709,32 @@ fn interpret_return_arm<'a>(
                 PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. }
             ) {
                 prefix.end = Some(state.clone());
-                prefixes.insert(child.source_index, prefix.clone());
                 if let Some(routes) = coverage.nested.get(&child.source_index) {
                     let (end, selector) =
                         check_return_routes(&state, child, routes, coverage, &prefix, prefixes)?;
                     prefix.joins.insert(child.source_index, selector.clone());
+                    prefix.end = Some(end.clone());
+                    let joined = ReturnEdge::Join(child.source_index);
+                    prefixes.insert(joined, prefix.clone());
                     for path in paths.iter_mut() {
+                        match path.edges.as_slice().first() {
+                            Some(edge) if *edge == joined => {
+                                path.edges.next();
+                            }
+                            Some(ReturnEdge::Arm(site, _))
+                                if !path.continues && *site == child.source_index =>
+                            {
+                                // The nested partition owned this departing route.
+                                path.edges = [].iter();
+                                continue;
+                            }
+                            None if !path.continues => continue,
+                            _ => {
+                                return Err(
+                                    state.step_error("missing continuation of nested return split")
+                                );
+                            }
+                        }
                         path.choices.push(SurfacePathChoice {
                             occurrence: child.source_index,
                             selector: selector.clone(),
@@ -775,7 +799,7 @@ fn interpret_return_split<'a>(
     cursors: &mut [&mut ReturnCursor<'_>],
     inherited: &ReturnPrefix<'a>,
     coverage: &ReturnCoverage,
-    prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
+    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
 ) -> Result<ArmResult<Proof<'a>, ()>, ClickError> {
     let (root, name, assertions, written, arms, cases) = match &step.tactic {
         PostExecutionTactic::Match { source, arms, .. } => {
@@ -860,11 +884,10 @@ fn interpret_return_split<'a>(
         let mut index = width - 1;
         let slot = cursor.choices.len();
         loop {
-            let Some(&(site, edge)) = cursor
-                .edges
-                .as_slice()
-                .first()
-                .filter(|(site, _)| *site == node.source_index)
+            let Some(&entered @ ReturnEdge::Arm(site, edge)) =
+                cursor.edges.as_slice().first().filter(
+                    |edge| matches!(edge, ReturnEdge::Arm(site, _) if *site == node.source_index),
+                )
             else {
                 if !cursor.continues {
                     break;
@@ -872,6 +895,9 @@ fn interpret_return_split<'a>(
                 return Err(root.step_error("missing outcome join edge"));
             };
             cursor.edges.next();
+            if inherited.end.is_some() && !cursor.continues {
+                prefixes.insert(entered, inherited.clone());
+            }
             if let PostExecutionTactic::Match { source, .. } = &node.tactic {
                 cursor.choices.push(SurfacePathChoice {
                     occurrence: site,
@@ -1059,9 +1085,9 @@ pub(in crate::surface::proof) fn time_return_step(
 pub(in crate::surface::proof) fn check_joined_return<'a>(
     root: &Proof<'a>,
     step: &DeferredPostExecutionTactic,
-    routes: &[(bool, Vec<(usize, usize)>)],
+    routes: &[(bool, Vec<ReturnEdge>)],
     coverage: &ReturnCoverage,
-    prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
+    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
 ) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
     check_return_routes(
         root,
@@ -1076,10 +1102,10 @@ pub(in crate::surface::proof) fn check_joined_return<'a>(
 fn check_return_routes<'a>(
     root: &Proof<'a>,
     step: &DeferredPostExecutionTactic,
-    routes: &[(bool, Vec<(usize, usize)>)],
+    routes: &[(bool, Vec<ReturnEdge>)],
     coverage: &ReturnCoverage,
     inherited: &ReturnPrefix<'a>,
-    prefixes: &mut BTreeMap<usize, ReturnPrefix<'a>>,
+    prefixes: &mut BTreeMap<ReturnEdge, ReturnPrefix<'a>>,
 ) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
     let mut cursors = routes
         .iter()
@@ -1257,22 +1283,7 @@ impl<'a, 'p>
             deferred.tactic,
             PostExecutionTactic::Match { .. } | PostExecutionTactic::If { .. }
         ) {
-            let root = required_outcome(proof)?;
-            if let Some(selector) = root.checked_return_join(deferred.source_index) {
-                Some(selector)
-            } else if let Some(coverage) = root.private_join_coverage(deferred.source_index) {
-                let (end, selector) = check_joined_return(
-                    &root.at_source_tactic(deferred.source_index),
-                    deferred,
-                    &coverage.nested[&deferred.source_index],
-                    coverage,
-                    &mut BTreeMap::new(),
-                )?;
-                *proof = Some(end);
-                Some(selector)
-            } else {
-                None
-            }
+            required_outcome(proof)?.checked_return_join(deferred.source_index)
         } else {
             None
         };

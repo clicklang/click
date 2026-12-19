@@ -956,6 +956,7 @@ fn a_private_throw_inside_a_c_arm_does_not_replay_the_outer_suffix() {
         .count();
     assert_eq!(visits, 1);
 }
+
 /// A private suffix still owns the joins nested inside it. Leaving the
 /// outer interface must not turn the remaining steps into per-leaf scripts.
 #[test]
@@ -964,10 +965,22 @@ fn a_split_after_finish_checks_its_private_continuation_once() {
         ContractProofClaim, expand_c_claim_source, verify_c_sources, without_implicit_solve,
     };
     let sources = [("id.c", "int id(int x, int y) { return x; }")];
-    for splits in [1, 3] {
-        let nested = (0..splits)
-            .map(|i| format!("if y == {i} {{}} else {{}} "))
-            .collect::<String>();
+    for (nested, expected) in [
+        ("if y == 0 {} else {}", 1),
+        (
+            "if y == 0 {} else {} if y == 1 {} else {} if y == 2 {} else {}",
+            1,
+        ),
+        (
+            "have x == 0 by close(); if y == 0 { finish(); close(); } else {}",
+            2,
+        ),
+        (
+            "have x == 0 by close(); if y == 0 { finish(); close(); } else { have y != 0 by close(); }
+             have y != 0 by close(); if y == 1 { finish(); close(); } else {}",
+            4,
+        ),
+    ] {
         let source = format!(
             r#"verifying "id.c";
             int32 id(int32 x, int32 y) {{
@@ -989,7 +1002,7 @@ fn a_split_after_finish_checks_its_private_continuation_once() {
         let visits = events.iter().filter(|event| {
             matches!(event, VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "have")
         }).count();
-        assert_eq!(visits, 1, "{source}");
+        assert_eq!(visits, expected, "{source}");
         let expanded = expand_c_claim_source(&source, &sources, "id", ContractProofClaim::Grouped)
             .unwrap_or_else(|error| panic!("{error:?}"));
         without_implicit_solve(|| verify_c_sources(&expanded, &sources))

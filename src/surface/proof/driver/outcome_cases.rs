@@ -569,8 +569,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .enumerate()
                     .map(|(i, ev)| {
                         let continues = survivors.next_if_eq(&i).is_some();
-                        for (site, _) in ev.branch_decisions.return_sites.iter() {
-                            if let Some(proved) = ev.case_obligations.get(site) {
+                        for edge in ev.branch_decisions.return_sites.iter() {
+                            if let ReturnEdge::Arm(site, _) = edge
+                                && let Some(proved) = ev.case_obligations.get(site)
+                            {
                                 coverage
                                     .disjunctions
                                     .entry(*site)
@@ -616,15 +618,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     &mut prefixes,
                 )
                 .map_err(OutcomeSplitFailure::Obligation)?;
-                let nested = (!coverage.nested.is_empty()).then(|| Arc::new(coverage));
                 for i in first_output..write {
                     let evidence = &mut outcome_evidence[i];
-                    evidence.branch_decisions.private_coverage = nested.clone();
                     let Some(prefix) = evidence
                         .branch_decisions
                         .return_sites
                         .iter()
-                        .filter_map(|(site, _)| prefixes.get(site))
+                        .filter_map(|edge| prefixes.get(edge))
                         .next_back()
                     else {
                         continue;
@@ -642,7 +642,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             .opened_scopes
                             .insert(*site, template.clone());
                     }
-                    if !prefix.steps.is_empty() || !prefix.opened.is_empty() {
+                    if !prefix.steps.is_empty()
+                        || !prefix.opened.is_empty()
+                        || !prefix.joins.is_empty()
+                    {
                         departures_to_advance.push((
                             i,
                             path_index,
