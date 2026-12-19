@@ -1045,10 +1045,6 @@ impl InternalProofNode {
     }
 }
 
-/// The empty proof, for a driver that holds a borrowed node after consuming
-/// the rest of a script.
-static DONE_PROOF: InternalProofNode = InternalProofNode::Done;
-
 impl Clone for InternalProofNode {
     /// Copies the continuation chain node by node in a loop, as `Drop` frees
     /// it, so a long run of sequential control tactics is copied without a

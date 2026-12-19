@@ -464,6 +464,17 @@ state. When no arm continues, the scheduler rejects further written
 tactics and identifies the split or finishing loop guard. Required
 restorations and implicit closers can still complete the proof.
 
+A finished split leaves the next source operation for the scheduler to
+diagnose at its own location. A split that already checked the suffix on
+a surviving arm consumes it. This distinction also applies to structural
+tactics and splits in loop maintenance.
+
+An expanded C branch is recognized from the current frontier, condition
+and arm operations. A branch entry into an empty C arm requires two
+steps. A shorter prefix can still introduce an ordinary logical case.
+A selected arm can run inline and return to its siblings. Pending joins
+for sequential early returns do not increase the region nesting depth.
+
 A resource scope preserves the continuation of its body. If every arm
 of a live split returns or calls `finish()`, closing the resource cannot
 create a continuation. Each arm owns its contract suffix. Expansion

@@ -2,7 +2,8 @@
 
 The C `if` has no `else`, and its then arm calls a function that may throw.
 The proof `if` at that C `if` is checked as one `branch`, so each arm stops at
-the shared continuation after the C `if`. The first `step()` after
+the shared continuation after the C `if`. The two entry steps in the
+empty arm identify the expanded C branch. The first `step()` after
 `outcomes` completes the assignment on the returned path. The second
 reaches past the branch boundary and gets the ordinary branch-step refusal.
 
@@ -45,6 +46,7 @@ int32 inside(int32 x) throws int32 {
             step();
             step();
         } else {
+            step();
             step();
         }
     }
