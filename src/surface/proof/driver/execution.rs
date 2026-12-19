@@ -91,28 +91,6 @@ fn decline_region_depth<T>() -> Driven<T> {
     Ok(Err(Decline::RegionDepth))
 }
 
-/// Whether a tactic only relates facts and resources at the frontier where it
-/// stands, without running C. These tactics can establish falsehood before
-/// an arm closes.
-fn bridges_without_executing(tactic: &ProofTactic) -> bool {
-    matches!(
-        tactic,
-        ProofTactic::Have(_)
-            | ProofTactic::UnfoldResource(_)
-            | ProofTactic::DestroyResource(_)
-            | ProofTactic::UnfoldWitnesses { .. }
-            | ProofTactic::Reveal(_)
-            | ProofTactic::ObserveResource(_)
-            | ProofTactic::Instantiate { .. }
-            | ProofTactic::ApplyFact(_)
-            | ProofTactic::ApplyFactUsing { .. }
-            | ProofTactic::ObserveSubject(_)
-            | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::PlannedStep(_)
-            | ProofTactic::UserTactic(_)
-    )
-}
-
 /// A post-execution split whose written condition does not lower at the
 /// function exit, reported at that split rather than at the step before it.
 fn unlowered_condition(
@@ -1457,42 +1435,30 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 proof = proof.prepare_execution_match(*source_index)?;
                 let marker = proof.checkpoint();
                 let plan = proof.plan_execution_match(proof_match)?;
-                let live = plan.live_cases();
-                let mut certificates = (0..arms.len())
-                    .map(|i| plan.excluded_certificate(i).cloned())
-                    .collect::<Vec<_>>();
+                let cases = (0..arms.len()).collect::<Vec<_>>();
+                let mut certificates = vec![None; arms.len()];
                 let slots = tree.split(&proof, IterationSplit::Match(proof_match.clone()))?;
-                for (i, cert) in certificates.iter().enumerate() {
-                    if let Some(cert) = cert {
-                        tree.excluded(slots, i, cert);
-                    }
-                }
                 let mut continuing = Vec::new();
-                let result = if live.is_empty() {
-                    ArmResult::continuing(None, proof.finish_refuted_execution_match(&plan)?)
-                        .refute()
-                } else {
-                    advance_preservation_match_group(
-                        cursor,
-                        proof,
-                        &plan,
-                        arms,
-                        &live,
-                        &mut certificates,
-                        &mut continuing,
-                        proof_match.ensuring.as_deref(),
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        claim_label,
-                        leaves,
-                        tree,
-                        slots,
-                        unfinished,
-                        0,
-                        *index,
-                    )?
-                };
+                let result = advance_preservation_match_group(
+                    cursor,
+                    proof,
+                    &plan,
+                    arms,
+                    &cases,
+                    &mut certificates,
+                    &mut continuing,
+                    proof_match.ensuring.as_deref(),
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    claim_label,
+                    leaves,
+                    tree,
+                    slots,
+                    unfinished,
+                    0,
+                    *index,
+                )?;
                 if result.continuation.is_none() {
                     return Ok(result);
                 }
@@ -1502,7 +1468,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 {
                     proof = proof.check_sole_arm_interface(assertions)?;
                 }
-                if continuing.len() == live.len() {
+                if continuing.len() == arms.len() {
                     let proofs = certificates
                         .into_iter()
                         .collect::<Option<Vec<_>>>()
@@ -2679,47 +2645,6 @@ fn advance_execution_run<'a>(
     driven_result(checked.map(|result| result.evidence))
 }
 
-/// Checks the proof prefix of a match arm that ends by refuting itself.
-/// Unlike [`advance_focused_execution_arm`], it never defers a tactic to the
-/// post-execution phase at function exit: the refuted arm has no outcome
-/// path for a deferred tactic to run on. Each prefix tactic is checked in
-/// the arm's own state without executing C.
-fn advance_refuting_bridge<'a>(
-    mut proof: Proof<'a>,
-    tactics: &[IndexedTactic],
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-) -> Driven<Proof<'a>> {
-    if !tactics.is_empty() && proof.is_at_function_exit() {
-        (proof, ()) = proof.edit_execution_presentation(|presentation| {
-            presentation.refuting_exit_match_arm = true;
-        })?;
-    }
-    let mut cursor = LiveArm::function(None, Some(()));
-    let checked = cursor.interpret_steps((), proof, tactics, |(), proof, indexed, event| {
-        let proof = proof.at_source_tactic(indexed.source_index);
-        let proof = match event {
-            // A constructor refutation has no C return to attach.
-            LiveStep::Finish(..) => proof.retain_proposition_arm_finish(),
-            LiveStep::Run(_) => {
-                let claim_label = proof.claim_label().as_str().to_string();
-                apply_frontier_source_tactic(
-                    proof,
-                    indexed,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
-                    Some(&claim_label),
-                )?
-                .map_err(DriverStop::Declined)?
-            }
-        };
-        Ok(ArmResult::continuing((), proof))
-    });
-    driven_result(checked.map(|result| result.evidence))
-}
-
 fn execution_region_leading_tactic(region: &InternalProofNode) -> Option<&IndexedTactic> {
     let InternalProofNode::Linear { tactics, .. } = region else {
         return None;
@@ -2758,43 +2683,6 @@ fn record_source_successor_smart_expansions(
     }
 }
 
-fn close_refuted_arm<'a>(proof: &Proof<'a>, source_index: usize) -> Result<Proof<'a>, ClickError> {
-    proof
-        .driver()
-        .apply_step_at(ProofStep::CloseUnreachable, source_index)
-}
-
-fn live_closer_error(proof: Proof<'_>, last: &IndexedTactic) -> ClickError {
-    let name = tactic_name(&last.tactic);
-    let proof = proof.at_source_tactic(last.source_index);
-    proof
-        .step_error(closer_before_exit_reason(&proof, name))
-        .with_failed_tactic(name)
-}
-
-fn refuting_arm_prefix(
-    arm: &InternalProofNode,
-    can_finish: bool,
-) -> Option<(&[IndexedTactic], &IndexedTactic)> {
-    let InternalProofNode::Linear {
-        tactics,
-        continuation,
-    } = arm
-    else {
-        return None;
-    };
-    let (last, prefix) = tactics.split_last()?;
-    (matches!(
-        last.tactic,
-        ProofTactic::Close | ProofTactic::CloseUnreachable
-    ) && matches!(continuation.as_ref(), InternalProofNode::Done)
-        && prefix.iter().all(|indexed| match indexed.tactic {
-            ProofTactic::Finish => can_finish,
-            _ => bridges_without_executing(&indexed.tactic),
-        }))
-    .then_some((prefix, last))
-}
-
 /// Checks the existing model-match rule from its exact prepared marker.
 /// Both ordinary execution and resource scopes use this same driver.
 fn advance_prepared_execution_match<'a, 'n>(
@@ -2802,201 +2690,51 @@ fn advance_prepared_execution_match<'a, 'n>(
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
-    mut expansion_capture: Option<&mut ExpansionCapture>,
+    expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<LiveSplit<'n, 'a>> {
-    let starts_at_exit = proof.is_at_function_exit();
-    let marker = proof.checkpoint();
-    let mut plan = proof.plan_execution_match(source)?;
-    // Only a returned match can need constructor exclusion at a fixed
-    // outcome. A live arm records its own refutation at the closing step.
-    for (index, arm) in (if starts_at_exit { arms } else { &[] }).iter().enumerate() {
-        let Some((bridge, last)) = refuting_arm_prefix(arm, false) else {
-            continue;
-        };
-        // An arm can establish its own contradiction by opening a resource.
-        // A prefix that cannot run on the shared returned state has to
-        // justify leaving the join. Check it once, even if the constructor
-        // was still possible on entry. Other live arms run on their outcome.
-        let must_refute = source.ensuring.is_some()
-            && bridge
-                .iter()
-                .any(|step| !SourceContext::admits_return_arm_step(&step.tactic, true));
-        if starts_at_exit && !plan.arm_holds_false(index) && !must_refute {
-            continue;
-        }
-        let scoped = proof.enter_execution_match_arm(&plan, index)?;
-        let entered = scoped.checkpoint();
-        let scoped = driven!(advance_refuting_bridge(
-            scoped,
-            bridge,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-        ))
-        .at_source_tactic(last.source_index);
-        let Some(partition) = scoped.execution_match_arm_unreachable(&plan, index) else {
-            if starts_at_exit {
-                return Err(scoped.step_error("this constructor is still possible after the arm's proof. Restore the resource before rejoining or prove the arm impossible")
-                    .with_failed_tactic("close").with_proof_refusal(ProofRefusal::Tactic));
-            }
-            return Err(live_closer_error(scoped, last));
-        };
-        let closed = close_refuted_arm(&scoped, last.source_index)?;
-        closed.finish_execution_match_arm_exclusion(&mut plan, index, &entered, partition)?;
-        if last.source_index != owning_source_index
-            && let Some(site) = proof_site
-            && capture_selects_source(expansion_capture.as_deref(), site, last.source_index)
-        {
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                last.source_index,
-                &[ProofTactic::CloseUnreachable],
-            );
-        }
-    }
-    // A checked refutation covers its dead constructor without a C outcome,
-    // so only the live arms are executed and joined. Certificates are placed by
-    // constructor index, not by the order the live arms are visited.
-    let mut certificates: Vec<Option<ProofCertificate>> = (0..arms.len())
-        .map(|index| plan.excluded_certificate(index).cloned())
-        .collect();
-    let live = plan.live_cases();
-    if live.is_empty() {
-        let certificates = certificates
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| proof.step_error("match lost a checked constructor refutation"))?;
-        let proof = proof.finish_refuted_execution_match(&plan)?;
-        let proof =
-            proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
-        return Ok(Ok(CheckedSplit::Joined(
-            proof.finish_execution_split(ExecutionExit::Match)?,
-        )));
-    }
-    if !starts_at_exit {
-        let checked = driven!(interpret_execution_partition(
-            &proof,
-            live,
-            |index, capture| {
-                let advanced = driven!(advance_execution_match_arm(
-                    enclosing_arm,
-                    proof.clone(),
-                    &plan,
-                    arms,
-                    index,
-                    &mut certificates,
-                    capture,
-                    proof_site,
-                    owning_source_index,
-                    depth,
-                    true,
-                    scope_exit,
-                ));
-                Ok(Ok(Some(advanced)))
-            },
-            "match",
-            |indices| plan.condition(indices),
-            source.ensuring.as_deref(),
-            expansion_capture,
-            scope_exit,
-        ));
-        let certificates = certificates
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                checked
-                    .proof
-                    .step_error("match lost a checked constructor arm")
-            })?;
-        return checked.record(
-            proof,
-            PartitionCertificate::Match(source.clone(), certificates, plan.take_trace()),
-        );
-    }
-    let proof = driven!(advance_returned_match_group(
-        proof,
-        &plan,
-        arms,
-        &live,
-        &mut certificates,
+    let plan = proof.plan_execution_match(source)?;
+    let mut certificates = vec![None; arms.len()];
+    let checked = driven!(interpret_execution_partition(
+        &proof,
+        0..arms.len(),
+        |index, capture| {
+            let advanced = driven!(advance_execution_match_arm(
+                enclosing_arm,
+                proof.clone(),
+                &plan,
+                arms,
+                index,
+                &mut certificates,
+                capture,
+                proof_site,
+                owning_source_index,
+                depth,
+                scope_exit,
+            ));
+            Ok(Ok(Some(advanced)))
+        },
+        "match",
+        |indices| plan.condition(indices),
+        source.ensuring.as_deref(),
         expansion_capture,
-        proof_site,
-        owning_source_index,
-        depth,
-        0,
+        scope_exit,
     ));
-    let Some(certificates) = certificates.into_iter().collect::<Option<Vec<_>>>() else {
-        return Err(ClickError::new(
-            "proof `match` left a constructor without a checked arm certificate",
-        ));
-    };
-    let proof = proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
-    if plan.has_sole_live_case()
-        && let Some(assertions) = source.ensuring.as_deref()
-    {
-        return Ok(Ok(CheckedSplit::Joined(
-            proof.check_sole_arm_interface(assertions)?,
-        )));
-    }
-    Ok(Ok(CheckedSplit::Joined(proof)))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn advance_returned_match_group<'a>(
-    proof: Proof<'a>,
-    plan: &super::super::proof_object::ExecutionMatchPlan,
-    arms: &[InternalProofNode],
-    live: &[usize],
-    certificates: &mut [Option<ProofCertificate>],
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-    depth: usize,
-    split_depth: usize,
-) -> Driven<Proof<'a>> {
-    if split_depth >= MAX_CHECKED_EXECUTION_SPLIT_DEPTH {
-        return decline();
-    }
-    if let [index] = live {
-        return advance_execution_match_arm(
-            None,
-            proof,
-            plan,
-            arms,
-            *index,
-            certificates,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-            depth,
-            false,
-            None,
-        );
-    }
-    // Multi-arm returned matches with an interface were deferred above.
-    let (left, right) = live.split_at(live.len() / 2);
-    let (mut proof, record) = proof.split_execution_match_group(plan.condition(left))?;
-    for (take_left, group) in [(true, left), (false, right)] {
-        let focused = proof.focus_execution_if_arm(&record, take_left)?;
-        proof = driven!(advance_returned_match_group(
-            focused,
-            plan,
-            arms,
-            group,
-            certificates,
-            expansion_capture.as_deref_mut(),
-            proof_site,
-            owning_source_index,
-            depth,
-            split_depth + 1,
-        ));
-    }
-    Ok(Ok(proof.join_focused_execution_if_terminal(&record)?))
+    let certificates = certificates
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            checked
+                .proof
+                .step_error("match lost a checked constructor arm")
+        })?;
+    checked.record(
+        proof,
+        PartitionCertificate::Match(source.clone(), certificates, plan.take_trace()),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3011,7 +2749,6 @@ fn advance_execution_match_arm<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-    allow_finish: bool,
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<Proof<'a>> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
@@ -3027,7 +2764,7 @@ fn advance_execution_match_arm<'a>(
         proof_site,
         owning_source_index,
         depth + 1,
-        allow_finish.then_some(FinishEvidence::Written),
+        Some(FinishEvidence::Written),
         0,
         scope_exit,
     ));

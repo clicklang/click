@@ -79,7 +79,6 @@ src/surface/proof/driver/execution.rs	driver	::source_application	driver	1
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_execute_to_exit	1
 src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	3
 src/surface/proof/driver/execution.rs	driver	::apply_written_theorem	driver	1
-src/surface/proof/driver/execution.rs	driver	::close_refuted_arm	driver	1
 src/surface/proof/driver/execution.rs	driver	::defer_return_control	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	driver	1
 src/surface/proof/driver/execution.rs	driver	::preservation_smart_step	try_smart_statement_step	1

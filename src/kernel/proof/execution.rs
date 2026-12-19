@@ -3674,12 +3674,6 @@ impl CheckedProofCasePartition {
             .map(|(case, _)| case)
     }
 
-    fn is_refuted_match(&self) -> bool {
-        self.witness_scope.is_some()
-            && !self.excluded.is_empty()
-            && self.live_cases().next().is_none()
-    }
-
     /// Excludes a constructor whose arm refutes itself after bridging steps.
     ///
     /// `arm_facts` are the facts the arm's own proof reached: this case's
@@ -9595,7 +9589,6 @@ impl ExecutionProofCore {
     /// checking the contradiction at this frontier.
     pub(crate) fn finish_refuted_frontier(
         &mut self,
-        partition: Option<&CheckedProofCasePartition>,
         facts: &PureFactStore,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
@@ -9603,26 +9596,15 @@ impl ExecutionProofCore {
         if self.evidence_completed || self.execution_evidence.len() != 1 {
             return Err("a refutation requires one open execution trace");
         }
-        let refuting_context = match partition {
-            Some(partition)
-                if partition.is_refuted_match()
-                    && partition
-                        .witness_scope
-                        .as_ref()
-                        .is_some_and(|scope| scope.shares_storage_with(&self.state))
-                    && partition.root_facts.introduced_since(facts).is_some() =>
-            {
-                partition.root_facts()
-            }
-            None if facts.holds_false() => facts,
-            _ => return Err("the checked facts do not refute this frontier"),
-        };
+        if !facts.holds_false() {
+            return Err("the checked facts do not refute this frontier");
+        }
         let start = self.frontier.execution_start_state(&self.state).clone();
-        self.advance_path_context(refuting_context.assumptions());
+        self.advance_path_context(facts.assumptions());
         self.execution_evidence[0].push(CheckedExecutionEvent::RefutedFrontier(Box::new(
             CheckedFrontierRefutation {
                 state: self.state.clone(),
-                facts: refuting_context.clone(),
+                facts: facts.clone(),
             },
         )));
         self.evidence_completed = true;
@@ -9664,76 +9646,6 @@ impl ExecutionProofCore {
                 .iter()
                 .any(|event| matches!(event, CheckedExecutionEvent::RefutedFrontier(_)))
         })
-    }
-
-    /// Retains the sole surviving case of a logical split. The sibling's
-    /// checked facts must refute the exact case it entered, and the live
-    /// trace must still be at its case entry.
-    pub(crate) fn exclude_refuted_case_sibling(
-        &mut self,
-        parent: &Self,
-        refuted: &Self,
-        refuted_facts: &PureFactStore,
-    ) -> Result<(), &'static str> {
-        let ([parent_trace], [live_trace], [refuted_trace]) = (
-            parent.execution_evidence.as_slice(),
-            self.execution_evidence.as_slice(),
-            refuted.execution_evidence.as_slice(),
-        ) else {
-            return Err("logical refutation requires one trace per case");
-        };
-        let live_events = live_trace
-            .suffix_since(parent_trace)
-            .ok_or("the live case did not start from this split")?;
-        let [CheckedExecutionEvent::ProofCase(live)] = live_events.as_slice() else {
-            return Err("the live case already advanced from its entry");
-        };
-        let refuted_events = refuted_trace
-            .suffix_since(parent_trace)
-            .ok_or("the refuted case did not start from this split")?;
-        let Some(CheckedExecutionEvent::ProofCase(dead)) = refuted_events.first() else {
-            return Err("the refutation did not enter a logical case");
-        };
-        if refuted.evidence_completed
-            || !refuted.frontier.at_same_program_point(&parent.frontier)
-            || !refuted_events[1..].iter().all(|event| {
-                matches!(
-                    event,
-                    CheckedExecutionEvent::ResourceObservation(_)
-                        | CheckedExecutionEvent::ResourceRewrite(_)
-                        | CheckedExecutionEvent::PopulationAuthorityRewrite(_)
-                        | CheckedExecutionEvent::PopulationMemberRewrite(_)
-                        | CheckedExecutionEvent::TacticApplication(_)
-                )
-            })
-        {
-            return Err("a case refutation must leave the C frontier unchanged");
-        }
-        if !Arc::ptr_eq(&live.partition, &dead.partition)
-            || live.width() != 2
-            || live.arm_index == dead.arm_index
-            || live.partition.witness_scope.is_some()
-            || refuted_facts.introduced_since(&dead.facts).is_none()
-            || !refuted_facts.holds_false()
-        {
-            return Err("the sibling's own facts do not refute its case");
-        }
-        let mut partition = (*live.partition).clone();
-        partition.identity = Arc::new(());
-        partition.excluded[dead.arm_index] = Some(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::constant(false),
-            true,
-        ));
-        let mut trace = parent_trace.clone();
-        trace.push(CheckedExecutionEvent::ProofCase(Box::new(
-            CheckedProofCaseArm {
-                partition: Arc::new(partition),
-                arm_index: live.arm_index,
-                facts: live.facts.clone(),
-            },
-        )));
-        self.execution_evidence = vec![trace].into();
-        Ok(())
     }
 
     /// Rejoins the live arms of the partition they entered and continues
@@ -11042,9 +10954,6 @@ impl ExecutionProofCore {
     }
 
     /// Construct and retain the selected unfold at the reached state.
-    /// A refuting exit-match arm uses the kernel-produced delta directly.
-    /// It needs neither names for later C reads nor an execution event.
-    #[allow(clippy::too_many_arguments)]
     pub fn unfold_resource_instance_with_children(
         &mut self,
         function: &ProgramFunction,
@@ -11052,7 +10961,6 @@ impl ExecutionProofCore {
         before_facts: &PureFactStore,
         instance: &crate::kernel::ResourceInstance,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
-        refuting_exit_match_arm: bool,
         destroy: bool,
     ) -> Result<
         (
@@ -11061,7 +10969,7 @@ impl ExecutionProofCore {
         ),
         InstanceUnfoldError,
     > {
-        if self.evidence_completed && !refuting_exit_match_arm {
+        if self.evidence_completed {
             return Err(InstanceUnfoldError::Recording(
                 "a resource rewrite was recorded after the trace completed".into(),
             ));
@@ -11075,11 +10983,7 @@ impl ExecutionProofCore {
             })?;
         CheckedResourceRewrite::check_instance_definition(function, definition)
             .map_err(|message| InstanceUnfoldError::Recording(message.into()))?;
-        let before = if self.evidence_completed {
-            &*self.state
-        } else {
-            self.reached_state()
-        };
+        let before = self.reached_state();
         let capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
             &self.checked_call_events,
         );
@@ -11121,9 +11025,6 @@ impl ExecutionProofCore {
             .fold(before_facts.clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
-        if self.evidence_completed {
-            return Ok((result, after_facts));
-        }
         let checked = CheckedResourceRewrite {
             before_state: before.clone(),
             after_state: result.state.clone(),

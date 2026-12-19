@@ -11,22 +11,47 @@ use crate::kernel::{AlgebraicTermNode, AlgebraicValue, Term};
 
 pub(in crate::surface::proof) struct ExecutionMatchPlan {
     partition: Arc<CheckedProofCasePartition>,
-    source: Arc<ProofMatch>,
     /// One shared copy of the written `match`, so every arm of this plan
     /// records the same path-aligned case identity.
-    arm_case_source: Arc<ProofMatch>,
+    source: Arc<ProofMatch>,
+    terminal_locals: std::cell::OnceCell<Box<ProofLocals>>,
     case_indices: Vec<usize>,
     matched_instance: Option<crate::kernel::ResourceInstance>,
     bindings: Vec<PersistentBinderMap<SyntaxTerm>>,
     integer_bindings: Vec<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
     parent_locals: ProofLocals,
     deferred_base: PersistentSequence<DeferredPostExecutionTactic>,
-    excluded: Vec<Option<ProofCertificate>>,
     entry_cases: PersistentSequence<CaseAssumption>,
     trace: Option<std::cell::RefCell<crate::surface::proof_trace::TraceMatch>>,
 }
 
 impl ExecutionMatchPlan {
+    /// Final contract checking shares the same surface names across
+    /// returned paths. Build the index once, only if an arm returns.
+    fn terminal_locals(&self) -> &ProofLocals {
+        self.terminal_locals.get_or_init(|| {
+            let mut locals = self.parent_locals.clone();
+            // A binder no other arm also names stays bound on the finished
+            // paths: each such name has one value, its own arm's.
+            let mut arms_naming = BTreeMap::<&str, usize>::new();
+            for arm in &self.source.arms {
+                for name in &arm.bindings {
+                    *arms_naming.entry(name.as_str()).or_default() += 1;
+                }
+            }
+            for (arm, bindings) in self.source.arms.iter().zip(&self.bindings) {
+                for name in &arm.bindings {
+                    if arms_naming[name.as_str()] == 1
+                        && let Some(value) = bindings.get(name)
+                    {
+                        locals.set_values(locals.values.with_inserted(name.clone(), value.clone()));
+                    }
+                }
+            }
+            Box::new(locals)
+        })
+    }
+
     pub(in crate::surface::proof) fn take_trace(
         &self,
     ) -> Option<crate::surface::proof_trace::TraceMatch> {
@@ -38,32 +63,6 @@ impl ExecutionMatchPlan {
                 arms: std::mem::take(&mut trace.arms),
             }
         })
-    }
-
-    pub(in crate::surface::proof) fn excluded_certificate(
-        &self,
-        index: usize,
-    ) -> Option<&ProofCertificate> {
-        self.excluded[index].as_ref()
-    }
-    pub(in crate::surface::proof) fn arm_holds_false(&self, index: usize) -> bool {
-        self.partition
-            .facts_for_case(self.case_indices[index])
-            .is_some_and(|facts| facts.holds_false())
-    }
-
-    /// The arms this match still has to execute: every constructor whose arm
-    /// still has an open execution path.
-    pub(in crate::surface::proof) fn live_cases(&self) -> Vec<usize> {
-        (0..self.excluded.len())
-            .filter(|&index| self.excluded[index].is_none())
-            .collect()
-    }
-
-    /// True when exactly one constructor survives, so its arm runs directly on
-    /// the parent frontier and never passes through a terminal join.
-    pub(in crate::surface::proof) fn has_sole_live_case(&self) -> bool {
-        self.excluded.iter().filter(|case| case.is_none()).count() == 1
     }
 
     pub(in crate::surface::proof) fn constructor_equality(
@@ -1002,14 +1001,13 @@ impl<'a> Proof<'a> {
         let plan = ExecutionMatchPlan {
             partition,
             source: Arc::clone(source),
-            arm_case_source: Arc::clone(source),
+            terminal_locals: std::cell::OnceCell::new(),
             case_indices,
             matched_instance,
             bindings,
             integer_bindings,
             parent_locals,
             deferred_base: execution.presentation.post_execution_tactics.clone(),
-            excluded: vec![None; source.arms.len()],
             entry_cases: execution.presentation.case_assumptions.clone(),
             trace: crate::surface::proof_trace::enabled_for(self.claim_label()).then(|| {
                 std::cell::RefCell::new(crate::surface::proof_trace::TraceMatch {
@@ -1023,32 +1021,6 @@ impl<'a> Proof<'a> {
             }),
         };
         Ok(plan)
-    }
-
-    /// Uses the arm's indexed falsehood to exclude this constructor.
-    pub(in crate::surface::proof) fn execution_match_arm_unreachable(
-        &self,
-        plan: &ExecutionMatchPlan,
-        index: usize,
-    ) -> Option<Arc<CheckedProofCasePartition>> {
-        plan.partition
-            .excluding_constructor_case_in(plan.case_indices[index], self.facts())
-    }
-
-    /// Publishes the retained partition and the closed arm's certificate.
-    /// `self` is the successor of the bridge and its terminal closure.
-    /// `entered` is the checkpoint taken on entry to that arm.
-    pub(in crate::surface::proof) fn finish_execution_match_arm_exclusion(
-        &self,
-        plan: &mut ExecutionMatchPlan,
-        index: usize,
-        entered: &ProofCheckpoint<'a>,
-        partition: Arc<CheckedProofCasePartition>,
-    ) -> Result<(), ClickError> {
-        plan.excluded[index] = Some(self.execution_match_arm_certificate(entered)?);
-        self.record_execution_match_arm_trace(plan, index, entered);
-        plan.partition = partition;
-        Ok(())
     }
 
     pub(in crate::surface::proof) fn enter_execution_match_arm(
@@ -1087,7 +1059,7 @@ impl<'a> Proof<'a> {
         // this path's tactics it was taken. Path merging rebuilds the `match`
         // from those.
         let arm_case = ProofMatchArmCase {
-            source: plan.arm_case_source.clone(),
+            source: plan.source.clone(),
             destination: ProofMatchDestination::Constructor(index),
         };
         // This path's own steps: the proof also retains the steps of the
@@ -1284,30 +1256,15 @@ impl<'a> Proof<'a> {
             Ok::<_, &'static str>(())
         })?;
         result.map_err(|message| self.step_error(message))?;
-        let mut locals = plan.parent_locals.clone();
-        if keep_binders {
-            // A binder no other arm also names stays bound on the finished
-            // paths: each such name has one value, its own arm's.
-            let mut arms_naming = BTreeMap::<&str, usize>::new();
-            for arm in &plan.source.arms {
-                for name in &arm.bindings {
-                    *arms_naming.entry(name.as_str()).or_default() += 1;
-                }
-            }
-            for (arm, bindings) in plan.source.arms.iter().zip(&plan.bindings) {
-                for name in &arm.bindings {
-                    if arms_naming[name.as_str()] == 1
-                        && let Some(value) = bindings.get(name)
-                    {
-                        locals.set_values(locals.values.with_inserted(name.clone(), value.clone()));
-                    }
-                }
-            }
-        }
+        let mut locals = if keep_binders {
+            plan.terminal_locals().clone()
+        } else {
+            plan.parent_locals.clone()
+        };
         locals.next_choice_variable = locals
             .next_choice_variable
             .max(self.state.locals().next_choice_variable);
-        let proof = if plan.has_sole_live_case() {
+        let proof = if plan.source.arms.len() == 1 {
             // A sole live arm runs on the parent frontier, so unlike any
             // joined arm it never passed through merge_terminal_execution_join.
             // Restore the same outer routing scope here: case evidence is
@@ -1345,22 +1302,6 @@ impl<'a> Proof<'a> {
                 _retained: Box::new(self.node.clone()),
             });
         }
-    }
-
-    pub(in crate::surface::proof) fn finish_refuted_execution_match(
-        &self,
-        plan: &ExecutionMatchPlan,
-    ) -> Result<Self, ClickError> {
-        let view = self.execution_view()?;
-        let state = self
-            .state
-            .finish_refuted_frontier(
-                Some(&plan.partition),
-                view.context.function,
-                view.context.arguments,
-            )
-            .map_err(|message| self.step_error(message))?;
-        Ok(self.with_kernel_state(state))
     }
 
     pub(in crate::surface::proof) fn finish_execution_match(
@@ -1428,7 +1369,7 @@ impl<'a> Proof<'a> {
                 value: true,
                 fact: None,
                 match_arm: Some(ProofMatchArmCase {
-                    source: plan.arm_case_source.clone(),
+                    source: plan.source.clone(),
                     destination: ProofMatchDestination::Continuation(certificates.into()),
                 }),
             });

@@ -169,7 +169,7 @@ impl<'a> Proof<'a> {
         let view = proof.execution_view()?;
         let state = proof
             .state
-            .finish_refuted_frontier(None, view.context.function, view.context.arguments)
+            .finish_refuted_frontier(view.context.function, view.context.arguments)
             .map_err(|message| proof.step_error(message))?;
         let node = ProofNode::step_child(
             &proof.node,

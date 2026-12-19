@@ -875,7 +875,6 @@ impl<'a> Proof<'a> {
                 self.facts(),
                 instance,
                 selected_children.clone(),
-                execution.presentation.refuting_exit_match_arm,
                 lifecycle,
             )
         }

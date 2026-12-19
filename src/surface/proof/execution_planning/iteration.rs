@@ -177,17 +177,6 @@ impl IterationProof {
         Ok(())
     }
 
-    pub(in crate::surface::proof) fn excluded(
-        &mut self,
-        arms: IterationArms,
-        index: usize,
-        proof: &ProofCertificate,
-    ) {
-        self.blocks[arms.first + index]
-            .items
-            .push(Item::Steps(proof.steps().to_vec()));
-    }
-
     pub(in crate::surface::proof) fn resume(
         &mut self,
         arms: IterationArms,

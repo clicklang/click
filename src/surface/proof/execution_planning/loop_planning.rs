@@ -1387,11 +1387,6 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
             splits += 1;
             let slots = tree.split(&prepared, IterationSplit::Match(split.clone()))?;
             for index in 0..split.arms.len() {
-                if let Some(cert) = plan.excluded_certificate(index) {
-                    tree.excluded(slots, index, cert);
-                }
-            }
-            for index in plan.live_cases() {
                 let child = prepared.enter_execution_match_arm(&plan, index)?;
                 tree.enter(slots, index, &child)?;
                 tree.finish(&child)?;
