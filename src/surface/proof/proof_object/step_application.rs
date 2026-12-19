@@ -1282,6 +1282,13 @@ impl<'a> Proof<'a> {
         let renamed_surface = surface_name
             .map(|name| self.universal_goal_renamed_for_intro(name))
             .transpose()?;
+        // The binder a universal introduces is named from the goal raised
+        // from its kernel term; the written copy only keeps message text.
+        let raised_goal = if renamed_surface.is_none() {
+            self.goal_spelling()
+        } else {
+            None
+        };
         let mut locals = self.state.locals().clone();
         let mut shadowed = false;
         let mut integer_binding = None;
@@ -1318,7 +1325,8 @@ impl<'a> Proof<'a> {
                 let current_surface = renamed_surface
                     .as_ref()
                     .or(current.surface.as_deref());
-                let introduced_name = match (&introduction, recorded, current_surface) {
+                let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
                         Some(LoweringIntroduction::WrittenUniversal { name, .. }),
@@ -1327,13 +1335,25 @@ impl<'a> Proof<'a> {
                     (
                         PropositionIntroduction::Universal { .. },
                         _,
-                        Some(SyntaxProposition::ForAll { name, .. }),
-                    ) => Some(SurfaceBinder::from(name)),
+                        Some(SyntaxProposition::ForAll {
+                            name, written_name, ..
+                        }),
+                    ) => Some(
+                        written_name
+                            .as_ref()
+                            .map_or_else(|| SurfaceBinder::from(name), SurfaceBinder::from),
+                    ),
                     (
                         PropositionIntroduction::Universal { .. },
                         None,
-                        Some(SyntaxProposition::RangeAll { item, .. }),
-                    ) => Some(item.clone()),
+                        Some(SyntaxProposition::RangeAll {
+                            item, written_item, ..
+                        }),
+                    ) => Some(
+                        written_item
+                            .as_ref()
+                            .map_or_else(|| item.clone(), SurfaceBinder::from),
+                    ),
                     _ => None,
                 };
                 if let Some(name) = introduced_name {
