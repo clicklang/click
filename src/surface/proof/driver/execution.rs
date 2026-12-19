@@ -3,8 +3,8 @@ use crate::surface::proof::driver::OutcomeSplitFailure;
 use crate::surface::proof::driver::branching::{
     ArmResult, CheckedSplit, Departures, ExecutionContinuation, ExecutionExit, ExecutionNext,
     LiveArm, LiveStep, PairRoute, Partition, PendingJoins, RestorationStack, Survivors,
-    interpret_execution_sequence, interpret_iteration_sequence, interpret_joined_sequence,
-    interpret_pair, interpret_partition, interpret_siblings, region_nodes, try_interpret_arms,
+    interpret_iteration_sequence, interpret_joined_sequence, interpret_pair, interpret_partition,
+    interpret_siblings, region_nodes, try_interpret_arms,
 };
 
 #[cfg(test)]
@@ -1459,7 +1459,6 @@ fn interpret_execution_cases<'a, 'n>(
     then_branch: &InternalProofNode,
     else_branch: &'n InternalProofNode,
     consumed_leading_steps: bool,
-    function_continuation: Option<&InternalProofNode>,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -1507,11 +1506,7 @@ fn interpret_execution_cases<'a, 'n>(
             }
             if let Some(evidence) = &refuted {
                 focused = focused.retain_case_after_sibling_refutation(&record, evidence)?;
-            } else if allow_tail
-                && i == 1
-                && advanced.is_at_function_exit()
-                && matches!(function_continuation, Some(InternalProofNode::Done))
-            {
+            } else if allow_tail && i == 1 && advanced.is_at_function_exit() {
                 return Err(CaseStop::Tail(focused));
             }
             advanced = interpret_execution_arm(
@@ -1524,6 +1519,7 @@ fn interpret_execution_cases<'a, 'n>(
                 depth + 1,
                 Some(FinishEvidence::Written),
                 consumed_leading_steps,
+                scope_exit,
             )?
             .map_err(CaseStop::Declined)?;
             // An enclosing split must retain the lexical owner of a
@@ -1568,7 +1564,7 @@ fn interpret_execution_cases<'a, 'n>(
         Err(CaseStop::Tail(state)) => {
             return Ok(Ok(CheckedSplit::LastArm {
                 state,
-                join: (PendingSplit::Logical(record), owner),
+                join: (record, owner),
                 arm: else_branch,
                 consumed_entry: consumed_leading_steps,
             }));
@@ -2723,7 +2719,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                     scope,
                     body,
                     None,
-                    &mut PendingJoins::new(),
+                    None,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
@@ -3370,7 +3366,6 @@ fn advance_prepared_execution_match<'a, 'n>(
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
-    function_continuation: Option<&InternalProofNode>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -3466,13 +3461,13 @@ fn advance_prepared_execution_match<'a, 'n>(
                     owning_source_index,
                     depth,
                     true,
+                    scope_exit,
                 ));
                 Ok(Ok(Some(advanced)))
             },
             "match",
             |indices| plan.condition(indices),
             source.ensuring.as_deref(),
-            function_continuation,
             expansion_capture,
             scope_exit,
         ));
@@ -3546,6 +3541,7 @@ fn advance_returned_match_group<'a>(
             owning_source_index,
             depth,
             false,
+            None,
         );
     }
     // Multi-arm returned matches with an interface were deferred above.
@@ -3582,6 +3578,7 @@ fn advance_execution_match_arm<'a>(
     owning_source_index: usize,
     depth: usize,
     allow_finish: bool,
+    scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<Proof<'a>> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return decline_region_depth();
@@ -3597,7 +3594,8 @@ fn advance_execution_match_arm<'a>(
         owning_source_index,
         depth + 1,
         allow_finish.then_some(FinishEvidence::Written),
-        false
+        false,
+        scope_exit,
     ));
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
     proof.record_execution_match_arm_trace(plan, index, &marker);
@@ -3628,6 +3626,7 @@ fn advance_focused_execution_region<'a>(
         depth,
         None,
         false,
+        None,
     )
 }
 
@@ -3683,7 +3682,8 @@ fn advance_call_outcome_arms<'a, 'n>(
                 owning_source_index,
                 depth + 1,
                 Some(FinishEvidence::Written),
-                false
+                false,
+                scope_exit,
             ));
             let next = next.leave_call_outcome_arm(owner);
             if !returned {
@@ -3747,30 +3747,15 @@ fn resume_execution_edge<'a>(
 }
 
 /// Only a transferred cursor defers assembly of its enclosing certificate.
-enum PendingSplit<'a> {
-    Open(Box<ProofScope<'a>>),
-    Logical(ExecutionProofCaseSplit<'a>),
-    Partition(Box<PartitionJoin<'a>>),
-}
-
-type LiveJoin<'a> = (PendingSplit<'a>, Proof<'a>);
+type LiveJoin<'a> = (ExecutionProofCaseSplit<'a>, Proof<'a>);
 type LiveJoins<'a> = PendingJoins<LiveJoin<'a>>;
 type LiveSplit<'n, 'a> = CheckedSplit<'n, Proof<'a>, LiveJoin<'a>>;
 
-fn complete_split<'a>(
-    proof: Proof<'a>,
-    (split, owner): (PendingSplit<'a>, Proof<'a>),
-) -> Driven<Proof<'a>> {
-    let proof = match split {
-        PendingSplit::Open(scope) => scope.finish_restored_partition(proof)?,
-        PendingSplit::Partition(join) => {
-            let proof = driven!(finish_terminal_if_arm(proof));
-            join.complete(&owner, proof)?
-        }
-        PendingSplit::Logical(record) if proof.is_at_function_exit() => {
-            proof.join_focused_execution_if_terminal(&record)?
-        }
-        PendingSplit::Logical(record) => proof.resume_after_departure(&record, false, None)?,
+fn complete_split<'a>(proof: Proof<'a>, (record, owner): LiveJoin<'a>) -> Driven<Proof<'a>> {
+    let proof = if proof.is_at_function_exit() {
+        proof.join_focused_execution_if_terminal(&record)?
+    } else {
+        proof.resume_after_departure(&record, false, None)?
     }
     .restore_execution_tactic_attribution(&owner)?;
     Ok(Ok(proof))
@@ -3793,6 +3778,7 @@ fn interpret_execution_arm<'a>(
     depth: usize,
     finish_evidence: Option<FinishEvidence>,
     skip_first: bool,
+    inherited: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<Proof<'a>> {
     #[cfg(test)]
     DEEPEST_REGION_DEPTH.with(|deepest| deepest.set(deepest.get().max(depth)));
@@ -3810,6 +3796,7 @@ fn interpret_execution_arm<'a>(
             enclosing_arm,
             finish_evidence,
             skip_first,
+            inherited,
         }),
     )
 }
@@ -3825,16 +3812,13 @@ struct FunctionProgress<'a> {
 enum LiveScope<'r, 'a> {
     Function(&'r mut FunctionProgress<'a>),
     Arm(ArmExecution<'r, 'a>),
-    Resource {
-        depth: usize,
-        outside: Option<&'r Restorations<'r, 'a>>,
-    },
 }
 
 #[derive(Default)]
 struct ArmExecution<'r, 'a> {
     depth: usize,
     enclosing_arm: Option<EnclosingArm<'r, 'a>>,
+    inherited: Option<ScopeExit<'r, 'a>>,
     finish_evidence: Option<FinishEvidence>,
     skip_first: bool,
 }
@@ -3876,19 +3860,6 @@ impl<'a> LiveBody<'a> {
         }
     }
 
-    fn restore(self) -> Result<Self, ClickError> {
-        match self {
-            Self::Open(scope) => {
-                let body = scope.body();
-                Ok(Self::Plain(scope.restore_open_split_arm(
-                    body.clone(),
-                    !body.is_at_function_exit(),
-                )?))
-            }
-            restored => Ok(restored),
-        }
-    }
-
     fn refuted(&self) -> bool {
         self.proof().ends_with_frontier_close()
     }
@@ -3909,7 +3880,6 @@ fn advance_live_region<'a, 'n>(
         proof_site,
         owning_source_index,
         scope,
-        None
     ));
     Ok(Ok(body.complete()?))
 }
@@ -3921,26 +3891,19 @@ fn interpret_live_region<'a, 'n>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     scope: LiveScope<'n, 'a>,
-    shared: Option<&mut LiveJoins<'a>>,
 ) -> Driven<LiveBody<'a>> {
-    let (mut function, arm, outside) = match scope {
-        LiveScope::Function(progress) => (Some(progress), ArmExecution::default(), None),
-        LiveScope::Arm(arm) => (None, arm, None),
-        LiveScope::Resource { depth, outside } => (
-            None,
-            ArmExecution {
-                depth,
-                ..ArmExecution::default()
-            },
-            outside,
-        ),
+    let (mut function, arm) = match scope {
+        LiveScope::Function(progress) => (Some(progress), ArmExecution::default()),
+        LiveScope::Arm(arm) => (None, arm),
     };
     let ArmExecution {
         depth,
         enclosing_arm,
+        inherited,
         finish_evidence,
         mut skip_first,
     } = arm;
+    let outside = RestorationStack::from_boundary(inherited);
     let nested = function.is_none();
     let restore = |checked: Proof<'a>, owner: &Proof<'a>| {
         if nested {
@@ -3950,34 +3913,22 @@ fn interpret_live_region<'a, 'n>(
         }
     };
     let mut cursor = LiveArm::function(enclosing_arm, finish_evidence);
-    let mut advance =
-        |mut state: LiveBody<'a>,
-         region: &'n InternalProofNode,
-         siblings: &mut LiveJoins<'a>,
-         expansion_capture: &mut Option<&mut ExpansionCapture>| {
-            let enclosing_arm = cursor.owner();
-            let mut proof = state.proof().clone();
-            proof.check_execution_node(region)?;
-            if proof.ends_with_frontier_close() {
-                return Ok(Ok((state, ExecutionNext::Complete)));
-            }
-            let scoped = state.scope().is_some();
-            let at_function = if scoped {
-                !proof.is_at_function_exit()
-                    && proof.execution().is_some_and(|execution| {
-                        execution.core.frontier.region
-                            == crate::kernel::proof::ExecutionRegionKind::Function
-                    })
-            } else {
-                enclosing_arm.is_none()
-            };
-            let owner = proof.clone();
-            // A completed split publishes facts at its own marker. A survivor
-            // carries its private lineage until the interpreter closes the join.
-            let mut accept = |state: LiveBody<'a>,
-                              siblings: &mut LiveJoins<'a>,
-                              split: LiveSplit<'n, 'a>,
-                              exit| {
+    let advance = |mut state: LiveBody<'a>,
+                   region: &'n InternalProofNode,
+                   siblings: &mut LiveJoins<'a>,
+                   expansion_capture: &mut Option<&mut ExpansionCapture>| {
+        let enclosing_arm = cursor.owner();
+        let mut proof = state.proof().clone();
+        proof.check_execution_node(region)?;
+        if proof.ends_with_frontier_close() {
+            return Ok(Ok((state, ExecutionNext::Complete)));
+        }
+        let scoped = state.scope().is_some();
+        let owner = proof.clone();
+        // A completed split publishes facts at its own marker. A survivor
+        // carries its private lineage until the interpreter closes the join.
+        let mut accept =
+            |state: LiveBody<'a>, siblings: &mut LiveJoins<'a>, split: LiveSplit<'n, 'a>, exit| {
                 let step = siblings.accept(
                     state,
                     split,
@@ -3998,378 +3949,363 @@ fn interpret_live_region<'a, 'n>(
                 )?;
                 Ok(Ok(step))
             };
-            // A written `match`, `if`, `cases`, or `branch` is a control tactic:
-            // its own planning and joins charge its budget, not the enclosing one.
-            let _node_scope = TacticTiming::structural_node(
-                proof.claim_label().as_str(),
+        // A written `match`, `if`, `cases`, or `branch` is a control tactic:
+        // its own planning and joins charge its budget, not the enclosing one.
+        let _node_scope = TacticTiming::structural_node(
+            proof.claim_label().as_str(),
+            region,
+            proof.execution_frontier_index().unwrap_or_default(),
+        );
+        if let Some(function) = function.as_mut() {
+            function.saw_structure |= !matches!(
                 region,
-                proof.execution_frontier_index().unwrap_or_default(),
+                InternalProofNode::Done | InternalProofNode::Linear { .. }
             );
-            if let Some(function) = function.as_mut() {
-                function.saw_structure |= !matches!(
-                    region,
-                    InternalProofNode::Done | InternalProofNode::Linear { .. }
-                );
-            }
-            match region {
-                InternalProofNode::Match {
-                    index,
-                    source_index,
-                    proof_match,
-                    arms,
-                    continuation,
-                    ..
-                } => {
-                    // Like every other structure in this region, the match is
-                    // attributed to its own tactic only while it runs. Its
-                    // result continues the enclosing region (an enclosing
-                    // branch arm, case, or outcome), so it carries the owner's
-                    // exact diagnostic context back out: the enclosing join and
-                    // certificate checkpoint compare that context by identity.
-                    if proof.is_at_function_exit()
-                        && let Ok(deferred) = defer_post_execution_match(
-                            proof.clone(),
-                            *index,
-                            *source_index,
-                            proof_match,
-                            arms,
-                            expansion_capture.as_deref_mut(),
-                        )?
-                    {
-                        proof = deferred;
-                        return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
-                    }
-                    let prepared = proof
-                        .with_execution_tactic_index(*index)?
-                        .prepare_execution_match(*source_index)?;
-                    state = state.replace(prepared.clone());
-                    let result = driven!(advance_prepared_execution_match(
-                        enclosing_arm,
-                        prepared,
+        }
+        match region {
+            InternalProofNode::Match {
+                index,
+                source_index,
+                proof_match,
+                arms,
+                ..
+            } => {
+                // Like every other structure in this region, the match is
+                // attributed to its own tactic only while it runs. Its
+                // result continues the enclosing region (an enclosing
+                // branch arm, case, or outcome), so it carries the owner's
+                // exact diagnostic context back out: the enclosing join and
+                // certificate checkpoint compare that context by identity.
+                if proof.is_at_function_exit()
+                    && let Ok(deferred) = defer_post_execution_match(
+                        proof.clone(),
+                        *index,
+                        *source_index,
                         proof_match,
                         arms,
-                        at_function.then_some(continuation.as_ref()),
+                        expansion_capture.as_deref_mut(),
+                    )?
+                {
+                    proof = deferred;
+                    return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
+                }
+                let prepared = proof
+                    .with_execution_tactic_index(*index)?
+                    .prepare_execution_match(*source_index)?;
+                state = state.replace(prepared.clone());
+                let result = driven!(advance_prepared_execution_match(
+                    enclosing_arm,
+                    prepared,
+                    proof_match,
+                    arms,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    outside.including(state.scope()),
+                ));
+                return accept(state, siblings, result, Some(ExecutionExit::Match));
+            }
+            InternalProofNode::Done => {
+                let proof = match cursor.end(proof, false, |proof, _| finish_terminal_if_arm(proof))
+                {
+                    std::ops::ControlFlow::Continue(proof) => proof,
+                    std::ops::ControlFlow::Break(completed) => driven!(completed),
+                };
+                return Ok(Ok((state.replace(proof), ExecutionNext::Complete)));
+            }
+            InternalProofNode::Linear { tactics, .. } => {
+                if let LiveBody::Open(scope) = state {
+                    let scope = driven!(advance_linear_open_scope(
+                        scope,
+                        tactics,
                         expansion_capture.as_deref_mut(),
                         proof_site,
-                        owning_source_index,
-                        depth,
-                        state.scope().zip(outside),
+                        owning_source_index
                     ));
-                    return accept(state, siblings, result, Some(ExecutionExit::Match));
+                    return Ok(Ok((LiveBody::Open(scope), ExecutionNext::Sibling)));
                 }
-                InternalProofNode::Done => {
-                    let proof =
-                        match cursor.end(proof, false, |proof, _| finish_terminal_if_arm(proof)) {
-                            std::ops::ControlFlow::Continue(proof) => proof,
-                            std::ops::ControlFlow::Break(completed) => driven!(completed),
-                        };
-                    return Ok(Ok((state.replace(proof), ExecutionNext::Complete)));
-                }
-                InternalProofNode::Linear { tactics, .. } => {
-                    if let LiveBody::Open(scope) = state {
-                        let scope = driven!(advance_linear_open_scope(
-                            scope,
-                            tactics,
-                            expansion_capture.as_deref_mut(),
-                            proof_site,
-                            owning_source_index
-                        ));
-                        return Ok(Ok((LiveBody::Open(scope), ExecutionNext::Sibling)));
-                    }
-                    if let Some(function) = function.as_mut() {
-                        let (advanced, unconsumed) = driven!(advance_checked_linear_tactics(
-                            proof,
-                            tactics,
-                            expansion_capture.as_deref_mut(),
-                            proof_site,
-                            owning_source_index,
-                            Some(function.claim_label.as_str()),
-                        ));
-                        proof = advanced;
-                        if !unconsumed.is_empty() {
-                            if !proof.is_at_function_exit() {
-                                function.remaining = unconsumed;
-                                return Ok(Ok((state.replace(proof), ExecutionNext::Complete)));
-                            }
-                            // Schedule on the owning exit before resolving pending
-                            // joins. This also handles the last linear run.
-                            for indexed in &unconsumed {
-                                check_verification_deadline()?;
-                                let next = driven!(defer_post_exit_outcome_tactic(
-                                    proof,
-                                    indexed,
-                                    expansion_capture.as_deref_mut(),
-                                ));
-                                proof = next;
-                            }
-                            function.saw_structure = true;
-                        }
-                        return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
-                    }
-                    // Consume the transition at the written position. A nested
-                    // arm consumes its own copy of the enclosing owner.
-                    let start = usize::from(std::mem::take(&mut skip_first));
-                    let Some(tactics) = tactics.get(start..) else {
-                        return decline();
-                    };
-                    proof = driven!(advance_focused_execution_arm_in_branch(
+                if let Some(function) = function.as_mut() {
+                    let (advanced, unconsumed) = driven!(advance_checked_linear_tactics(
                         proof,
                         tactics,
                         expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
-                        &mut cursor,
+                        Some(function.claim_label.as_str()),
                     ));
+                    proof = advanced;
+                    if !unconsumed.is_empty() {
+                        if !proof.is_at_function_exit() {
+                            function.remaining = unconsumed;
+                            return Ok(Ok((state.replace(proof), ExecutionNext::Complete)));
+                        }
+                        // Schedule on the owning exit before resolving pending
+                        // joins. This also handles the last linear run.
+                        for indexed in &unconsumed {
+                            check_verification_deadline()?;
+                            let next = driven!(defer_post_exit_outcome_tactic(
+                                proof,
+                                indexed,
+                                expansion_capture.as_deref_mut(),
+                            ));
+                            proof = next;
+                        }
+                        function.saw_structure = true;
+                    }
+                    return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
                 }
-                InternalProofNode::SwitchBranch {
-                    index,
-                    source_index,
+                // Consume the transition at the written position. A nested
+                // arm consumes its own copy of the enclosing owner.
+                let start = usize::from(std::mem::take(&mut skip_first));
+                let Some(tactics) = tactics.get(start..) else {
+                    return decline();
+                };
+                proof = driven!(advance_focused_execution_arm_in_branch(
+                    proof,
+                    tactics,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    &mut cursor,
+                ));
+            }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch,
+                ..
+            } => {
+                let result = driven!(advance_switch_branch(
+                    proof,
                     branch,
-                    continuation,
-                } => {
-                    let result = driven!(advance_switch_branch(
-                        proof,
-                        branch,
-                        *index,
-                        *source_index,
-                        continuation,
-                        enclosing_arm,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
-                        state.scope().zip(outside),
-                    ));
-                    return accept(state, siblings, result, Some(ExecutionExit::Branch));
+                    *index,
+                    *source_index,
+                    enclosing_arm,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    outside.including(state.scope()),
+                ));
+                return accept(state, siblings, result, Some(ExecutionExit::Branch));
+            }
+            InternalProofNode::Branch {
+                index,
+                source_index,
+                ensuring,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let capture_here = proof_site.is_some_and(|site| {
+                    capture_selects_source(expansion_capture.as_deref(), site, *source_index)
+                });
+                if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
+                    return decline_region_depth();
                 }
-                InternalProofNode::Branch {
-                    index,
-                    source_index,
+                let at_branch = proof
+                    .at_source_tactic(*source_index)
+                    .with_execution_tactic_index(*index)?;
+                state = state.replace(at_branch.clone());
+                let marker = capture_here.then(|| at_branch.checkpoint());
+                let (split, record) = at_branch.split_focused_execution_branch()?;
+                let arms = driven!(advance_checked_branch_arms(
+                    split,
+                    &record,
+                    None,
                     ensuring,
                     then_branch,
                     else_branch,
-                    ..
-                } => {
-                    let capture_here = proof_site.is_some_and(|site| {
-                        capture_selects_source(expansion_capture.as_deref(), site, *source_index)
-                    });
-                    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-                        return decline_region_depth();
-                    }
-                    let at_branch = proof
-                        .at_source_tactic(*source_index)
-                        .with_execution_tactic_index(*index)?;
-                    state = state.replace(at_branch.clone());
-                    let marker = capture_here.then(|| at_branch.checkpoint());
-                    let (split, record) = at_branch.split_focused_execution_branch()?;
-                    let arms = driven!(advance_checked_branch_arms(
-                        split,
-                        &record,
-                        None,
-                        ensuring,
-                        then_branch,
-                        else_branch,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    outside.including(state.scope()),
+                ));
+                let joined = arms.restore_execution_tactic_attribution(&at_branch)?;
+                if let (Some(marker), Some(site)) = (marker, proof_site) {
+                    record_proof_site_tactic_expansion(
                         expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
-                        state.scope().zip(outside),
-                    ));
-                    let joined = arms.restore_execution_tactic_attribution(&at_branch)?;
-                    if let (Some(marker), Some(site)) = (marker, proof_site) {
-                        record_proof_site_tactic_expansion(
-                            expansion_capture.as_deref_mut(),
-                            site,
-                            *source_index,
-                            &joined.certificate_since(&marker)?.to_proof_tactics(),
-                        );
-                    }
-                    return accept(state, siblings, CheckedSplit::Joined(joined), None);
+                        site,
+                        *source_index,
+                        &joined.certificate_since(&marker)?.to_proof_tactics(),
+                    );
                 }
-                InternalProofNode::Open {
-                    index,
-                    source_index,
-                    resource,
+                return accept(state, siblings, CheckedSplit::Joined(joined), None);
+            }
+            InternalProofNode::Open {
+                index,
+                source_index,
+                resource,
+                body,
+                ..
+            } => {
+                if proof.is_at_function_exit() {
+                    let open = post_execution_open(&proof, *index, *source_index, resource, body)?;
+                    proof = schedule_return_scope(proof, &open, expansion_capture.as_deref_mut())?;
+                    return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
+                }
+                let opened = proof.with_execution_tactic_index(*index)?;
+                let child = opened.begin_open(resource.clone(), *source_index)?;
+                state = state.replace(opened);
+                let checked = driven!(advance_open_region(
+                    child,
                     body,
-                    ..
-                } => {
-                    if proof.is_at_function_exit() {
-                        let open =
-                            post_execution_open(&proof, *index, *source_index, resource, body)?;
-                        proof =
-                            schedule_return_scope(proof, &open, expansion_capture.as_deref_mut())?;
-                        return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
+                    outside.including(state.scope()),
+                    enclosing_arm,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                ));
+                let next = match (state, checked) {
+                    (parent, LiveBody::Plain(restored)) => parent.replace(restored),
+                    (LiveBody::Open(parent), LiveBody::Open(nested)) => {
+                        LiveBody::Open(parent.driver().complete_nested_scope(nested)?)
                     }
-                    let opened = proof.with_execution_tactic_index(*index)?;
-                    let child = opened.begin_open(resource.clone(), *source_index)?;
-                    state = state.replace(opened);
-                    let stack = match state.scope() {
-                        Some(scope) => outside.map(|parent| parent.push(scope)),
-                        None => Some(RestorationStack::outer()),
-                    };
-                    let checked = driven!(advance_open_region(
-                        child,
-                        body,
-                        stack.as_ref().map(|s| (
-                            s,
-                            if scoped {
-                                state.proof().clone()
-                            } else {
-                                owner.clone()
-                            }
-                        )),
-                        siblings,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
+                    (LiveBody::Plain(_), LiveBody::Open(scope)) => {
+                        LiveBody::Plain(restore(scope.driver().complete_scope()?, &owner)?)
+                    }
+                };
+                return Ok(Ok((next, ExecutionNext::Sibling)));
+            }
+            InternalProofNode::CallOutcomes {
+                index,
+                ensuring,
+                payload_bindings,
+                returned_branch,
+                threw_branch,
+                ..
+            } => {
+                if proof.is_at_function_exit() {
+                    return Err(proof.with_execution_tactic_index(*index)?.step_error(
+                        "`outcomes` requires a maybe-throwing call at the execution frontier",
                     ));
-                    let next = match (state, checked) {
-                        (parent, LiveBody::Plain(restored)) => parent.replace(restored),
-                        (LiveBody::Open(parent), LiveBody::Open(nested)) => {
-                            LiveBody::Open(parent.driver().complete_nested_scope(nested)?)
-                        }
-                        (LiveBody::Plain(_), LiveBody::Open(scope)) => {
-                            LiveBody::Plain(restore(scope.driver().complete_scope()?, &owner)?)
-                        }
-                    };
-                    return Ok(Ok((next, ExecutionNext::Sibling)));
                 }
-                InternalProofNode::CallOutcomes {
-                    index,
-                    ensuring,
-                    payload_bindings,
-                    returned_branch,
-                    threw_branch,
-                    ..
-                } => {
-                    if proof.is_at_function_exit() {
-                        return Err(proof.with_execution_tactic_index(*index)?.step_error(
+                let unplaced = if nested {
+                    Decline::Unplaced {
+                        tactic: "outcomes",
+                        index: *index,
+                    }
+                } else {
+                    Decline::Shape
+                };
+                let at_outcomes = proof.with_execution_tactic_index(*index)?;
+                state = state.replace(at_outcomes.clone());
+                let start = if scoped { &at_outcomes } else { &owner };
+                let Some((split, record)) =
+                    at_outcomes.split_focused_call_outcomes(payload_bindings.clone())?
+                else {
+                    if scoped {
+                        return Err(at_outcomes.step_error(
                             "`outcomes` requires a maybe-throwing call at the execution frontier",
                         ));
                     }
-                    let unplaced = if nested {
-                        Decline::Unplaced {
-                            tactic: "outcomes",
-                            index: *index,
-                        }
-                    } else {
-                        Decline::Shape
-                    };
-                    let at_outcomes = proof.with_execution_tactic_index(*index)?;
-                    state = state.replace(at_outcomes.clone());
-                    let start = if scoped { &at_outcomes } else { &owner };
-                    let Some((split, record)) =
-                        at_outcomes.split_focused_call_outcomes(payload_bindings.clone())?
-                    else {
-                        if scoped {
-                            return Err(at_outcomes.step_error("`outcomes` requires a maybe-throwing call at the execution frontier"));
-                        }
-                        return Ok(Err(unplaced));
-                    };
-                    let result = driven!(advance_call_outcome_arms(
-                        start,
-                        split,
-                        &record,
-                        [returned_branch, threw_branch],
-                        ensuring.as_deref(),
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
-                        state.scope().zip(outside),
-                    ));
-                    return accept(state, siblings, result, Some(ExecutionExit::Outcomes));
-                }
-                InternalProofNode::Cases {
-                    index,
-                    source_index,
-                    disjunction,
-                    ensuring,
-                    then_branch,
-                    else_branch,
-                    continuation,
-                } => {
-                    if proof.is_at_function_exit() {
-                        proof = driven!(defer_post_execution_case_split(
-                            proof,
-                            *index,
-                            *source_index,
-                            disjunction,
-                            true,
-                            ensuring.as_deref(),
-                            then_branch,
-                            else_branch,
-                            expansion_capture.as_deref_mut(),
-                        ));
-                        return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
-                    }
-                    let proof_at_cases = proof
-                        .with_execution_tactic_index(*index)?
-                        .prepare_entry_interface()?;
-                    state = state.replace(proof_at_cases.clone());
-                    let proof_at_cases = proof_at_cases
-                        .driver()
-                        .prove_cases_disjunction(disjunction)?;
-                    let result = driven!(advance_execution_cases(
-                        proof_at_cases,
+                    return Ok(Err(unplaced));
+                };
+                let result = driven!(advance_call_outcome_arms(
+                    start,
+                    split,
+                    &record,
+                    [returned_branch, threw_branch],
+                    ensuring.as_deref(),
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    outside.including(state.scope()),
+                ));
+                return accept(state, siblings, result, Some(ExecutionExit::Outcomes));
+            }
+            InternalProofNode::Cases {
+                index,
+                source_index,
+                disjunction,
+                ensuring,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                if proof.is_at_function_exit() {
+                    proof = driven!(defer_post_execution_case_split(
+                        proof,
+                        *index,
+                        *source_index,
                         disjunction,
+                        true,
                         ensuring.as_deref(),
                         then_branch,
                         else_branch,
-                        at_function.then_some(continuation.as_ref()),
-                        enclosing_arm,
                         expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth,
-                        state.scope().zip(outside),
                     ));
-                    return accept(state, siblings, result, Some(ExecutionExit::Cases));
+                    return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
                 }
-                InternalProofNode::If {
-                    index,
-                    source_index,
-                    condition,
-                    ensuring,
+                let proof_at_cases = proof
+                    .with_execution_tactic_index(*index)?
+                    .prepare_entry_interface()?;
+                state = state.replace(proof_at_cases.clone());
+                let proof_at_cases = proof_at_cases
+                    .driver()
+                    .prove_cases_disjunction(disjunction)?;
+                let result = driven!(advance_execution_cases(
+                    proof_at_cases,
+                    disjunction,
+                    ensuring.as_deref(),
                     then_branch,
                     else_branch,
-                    continuation,
-                    ..
-                } => {
-                    if proof.is_at_function_exit() {
-                        proof = driven!(defer_post_execution_case_split(
-                            proof,
-                            *index,
-                            *source_index,
-                            condition,
-                            false,
-                            ensuring.as_deref(),
-                            then_branch,
-                            else_branch,
-                            expansion_capture.as_deref_mut(),
-                        ));
-                        return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
+                    enclosing_arm,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    outside.including(state.scope()),
+                ));
+                return accept(state, siblings, result, Some(ExecutionExit::Cases));
+            }
+            InternalProofNode::If {
+                index,
+                source_index,
+                condition,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } => {
+                if proof.is_at_function_exit() {
+                    proof = driven!(defer_post_execution_case_split(
+                        proof,
+                        *index,
+                        *source_index,
+                        condition,
+                        false,
+                        ensuring.as_deref(),
+                        then_branch,
+                        else_branch,
+                        expansion_capture.as_deref_mut(),
+                    ));
+                    return Ok(Ok((state.replace(proof), ExecutionNext::Sibling)));
+                }
+                let mut proof_at_if = proof
+                    .with_execution_tactic_index(*index)?
+                    // The split's trace and refusals name the `if` itself, so
+                    // `--trace-to` a line in one arm finds that arm.
+                    .at_source_tactic(*source_index);
+                if ensuring.is_some() {
+                    proof_at_if = proof_at_if.prepare_entry_interface()?;
+                }
+                let branch_prefix =
+                    expanded_execution_if_has_branch_prefix(then_branch, else_branch);
+                let expanded_steps = if branch_prefix || ensuring.is_none() {
+                    match expanded_execution_if_steps(then_branch, else_branch) {
+                        Ok(steps) => steps,
+                        Err(decline) => return Ok(Err(decline)),
                     }
-                    let mut proof_at_if = proof
-                        .with_execution_tactic_index(*index)?
-                        // The split's trace and refusals name the `if` itself, so
-                        // `--trace-to` a line in one arm finds that arm.
-                        .at_source_tactic(*source_index);
-                    if ensuring.is_some() {
-                        proof_at_if = proof_at_if.prepare_entry_interface()?;
-                    }
-                    let branch_prefix =
-                        expanded_execution_if_has_branch_prefix(then_branch, else_branch);
-                    let expanded_steps = if branch_prefix || ensuring.is_none() {
-                        match expanded_execution_if_steps(then_branch, else_branch) {
-                            Ok(steps) => steps,
-                            Err(decline) => return Ok(Err(decline)),
-                        }
-                    } else {
-                        None
-                    };
-                    if branch_prefix
+                } else {
+                    None
+                };
+                if branch_prefix
                     && expanded_steps.is_none()
                     && let Some(entries) = proof_at_if.frontier_branch_entries(condition)?
                     && let (split, record) = proof_at_if.split_focused_execution_branch()?
@@ -4380,147 +4316,145 @@ fn interpret_live_region<'a, 'n>(
                         .zip(entries)
                         .zip([true, false])
                         .all(|((arm, count), side)| record.arm_id(side).is_none() || has_branch_entry_steps(arm, count))
-                    {
-                        let branch_owner = if nested {
-                            owner.clone()
-                        } else {
-                            proof_at_if.clone()
-                        };
-                        state = state.replace(proof_at_if.clone());
-                        if ensuring.is_none()
-                            && let Some(take_then) = record.sole_feasible_arm()
-                        {
-                            let arm = if take_then { then_branch } else { else_branch };
-                            let (focused, remaining, arm_continuation) =
-                                checked_expanded_execution_arm_prefix(
-                                    &split, &record, take_then, condition, arm,
-                                )?;
-                            if focused.is_at_region_boundary() {
-                                let joined = focused
-                                    .join_focused_execution_split(&record, false, None)?
-                                    .restore_execution_tactic_attribution(&branch_owner)?;
-                                let next = driven!(advance_focused_execution_arm(
-                                    joined,
-                                    remaining,
-                                    expansion_capture.as_deref_mut(),
-                                    proof_site,
-                                    owning_source_index,
-                                ));
-                                return Ok(Ok((
-                                    state.replace(next),
-                                    ExecutionNext::Inline(arm_continuation),
-                                )));
-                            }
-                        }
-                        let arms = driven!(advance_checked_branch_arms(
-                            split,
-                            &record,
-                            Some(condition),
-                            ensuring,
-                            then_branch,
-                            else_branch,
-                            expansion_capture.as_deref_mut(),
-                            proof_site,
-                            owning_source_index,
-                            depth,
-                            state.scope().zip(outside),
-                        ));
-                        let result = CheckedSplit::Joined(
-                            arms.restore_execution_tactic_attribution(&branch_owner)?,
-                        );
-                        return accept(state, siblings, result, None);
-                    }
-                    if ensuring.is_none()
-                        && let Some((then_steps, else_steps)) = expanded_steps
-                        && proof_at_if.frontier_is_execution_branch(condition)?
-                    {
-                        let checked = proof_at_if.driver().apply_expanded_execution_if(
-                            condition,
-                            &then_steps,
-                            &else_steps,
-                        )?;
-                        let next = match state {
-                            LiveBody::Plain(_) => LiveBody::Plain(restore(checked, &owner)?),
-                            LiveBody::Open(scope) => {
-                                LiveBody::Open(scope.with_completed_execution_if(checked)?)
-                            }
-                        };
-                        return Ok(Ok((next, ExecutionNext::Sibling)));
-                    }
-                    if ensuring.is_none() {
-                        proof_at_if = proof_at_if.prepare_entry_interface()?;
-                    }
-                    state = state.replace(proof_at_if.clone());
-                    let arm_steps = match (
-                        execution_region_leading_tactic(then_branch),
-                        execution_region_leading_tactic(else_branch),
-                    ) {
-                        (Some(then_tactic), Some(else_tactic)) => match (
-                            source_successor_if_arm_step(then_tactic),
-                            source_successor_if_arm_step(else_tactic),
-                        ) {
-                            (Some(then_step), Some(else_step)) => Some([then_step, else_step]),
-                            _ => None,
-                        },
-                        _ => None,
+                {
+                    let branch_owner = if nested {
+                        owner.clone()
+                    } else {
+                        proof_at_if.clone()
                     };
-                    // An `ensuring` interface joins the arms where they end, so
-                    // their leading steps are not folded into the split.
-                    let arm_steps = arm_steps.filter(|_| ensuring.is_none());
-                    let product = if let Some(arm_steps) = arm_steps.as_ref() {
-                        let product = proof_at_if.driver().try_split_source_successor_if(
-                            condition,
-                            [
-                                (arm_steps[0].0, arm_steps[0].1),
-                                (arm_steps[1].0, arm_steps[1].1),
-                            ],
-                        )?;
-                        if product.is_some() {
-                            record_source_successor_smart_expansions(
-                                arm_steps,
+                    state = state.replace(proof_at_if.clone());
+                    if ensuring.is_none()
+                        && let Some(take_then) = record.sole_feasible_arm()
+                    {
+                        let arm = if take_then { then_branch } else { else_branch };
+                        let (focused, remaining, arm_continuation) =
+                            checked_expanded_execution_arm_prefix(
+                                &split, &record, take_then, condition, arm,
+                            )?;
+                        if focused.is_at_region_boundary() {
+                            let joined = focused
+                                .join_focused_execution_split(&record, false, None)?
+                                .restore_execution_tactic_attribution(&branch_owner)?;
+                            let next = driven!(advance_focused_execution_arm(
+                                joined,
+                                remaining,
                                 expansion_capture.as_deref_mut(),
                                 proof_site,
                                 owning_source_index,
-                            );
+                            ));
+                            return Ok(Ok((
+                                state.replace(next),
+                                ExecutionNext::Inline(arm_continuation),
+                            )));
                         }
-                        product
-                    } else {
-                        None
-                    };
-                    let consumed_leading_steps = product.is_some();
-                    let (split, record) = if let Some(split) = product {
-                        split
-                    } else {
-                        proof_at_if.split_focused_execution_if(condition.clone())?
-                    };
-                    let tail = nested && !scoped && arm_steps.is_some() && enclosing_arm.is_none();
-                    let result = driven!(interpret_execution_cases(
-                        if scoped { proof_at_if } else { owner.clone() },
+                    }
+                    let arms = driven!(advance_checked_branch_arms(
                         split,
-                        record,
-                        ensuring.as_deref(),
+                        &record,
+                        Some(condition),
+                        ensuring,
                         then_branch,
                         else_branch,
-                        consumed_leading_steps,
-                        (at_function || !scoped).then_some(continuation.as_ref()),
-                        enclosing_arm,
                         expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
                         depth,
-                        tail,
-                        state.scope().zip(outside),
+                        outside.including(state.scope()),
                     ));
-                    return accept(state, siblings, result, Some(ExecutionExit::If));
+                    let result = CheckedSplit::Joined(
+                        arms.restore_execution_tactic_attribution(&branch_owner)?,
+                    );
+                    return accept(state, siblings, result, None);
                 }
+                if ensuring.is_none()
+                    && let Some((then_steps, else_steps)) = expanded_steps
+                    && proof_at_if.frontier_is_execution_branch(condition)?
+                {
+                    let checked = proof_at_if.driver().apply_expanded_execution_if(
+                        condition,
+                        &then_steps,
+                        &else_steps,
+                    )?;
+                    let next = match state {
+                        LiveBody::Plain(_) => LiveBody::Plain(restore(checked, &owner)?),
+                        LiveBody::Open(scope) => {
+                            LiveBody::Open(scope.with_completed_execution_if(checked)?)
+                        }
+                    };
+                    return Ok(Ok((next, ExecutionNext::Sibling)));
+                }
+                if ensuring.is_none() {
+                    proof_at_if = proof_at_if.prepare_entry_interface()?;
+                }
+                state = state.replace(proof_at_if.clone());
+                let arm_steps = match (
+                    execution_region_leading_tactic(then_branch),
+                    execution_region_leading_tactic(else_branch),
+                ) {
+                    (Some(then_tactic), Some(else_tactic)) => match (
+                        source_successor_if_arm_step(then_tactic),
+                        source_successor_if_arm_step(else_tactic),
+                    ) {
+                        (Some(then_step), Some(else_step)) => Some([then_step, else_step]),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                // An `ensuring` interface joins the arms where they end, so
+                // their leading steps are not folded into the split.
+                let arm_steps = arm_steps.filter(|_| ensuring.is_none());
+                let product = if let Some(arm_steps) = arm_steps.as_ref() {
+                    let product = proof_at_if.driver().try_split_source_successor_if(
+                        condition,
+                        [
+                            (arm_steps[0].0, arm_steps[0].1),
+                            (arm_steps[1].0, arm_steps[1].1),
+                        ],
+                    )?;
+                    if product.is_some() {
+                        record_source_successor_smart_expansions(
+                            arm_steps,
+                            expansion_capture.as_deref_mut(),
+                            proof_site,
+                            owning_source_index,
+                        );
+                    }
+                    product
+                } else {
+                    None
+                };
+                let consumed_leading_steps = product.is_some();
+                let (split, record) = if let Some(split) = product {
+                    split
+                } else {
+                    proof_at_if.split_focused_execution_if(condition.clone())?
+                };
+                let tail = nested
+                    && !scoped
+                    && arm_steps.is_some()
+                    && enclosing_arm.is_none()
+                    && matches!(continuation.as_ref(), InternalProofNode::Done);
+                let result = driven!(interpret_execution_cases(
+                    if scoped { proof_at_if } else { owner.clone() },
+                    split,
+                    record,
+                    ensuring.as_deref(),
+                    then_branch,
+                    else_branch,
+                    consumed_leading_steps,
+                    enclosing_arm,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                    tail,
+                    outside.including(state.scope()),
+                ));
+                return accept(state, siblings, result, Some(ExecutionExit::If));
             }
-            Ok(Ok((state.replace(proof), ExecutionNext::Sibling)))
-        };
-    if let Some(pending) = shared {
-        return interpret_execution_sequence(initial, region, LiveBody::refuted, |body, node| {
-            advance(body, node, pending, &mut expansion_capture)
-        });
-    }
+        }
+        Ok(Ok((state.replace(proof), ExecutionNext::Sibling)))
+    };
     interpret_joined_sequence(
         initial,
         region,
@@ -4572,17 +4506,8 @@ fn restore_departing_arm<'a>(
     arm: Proof<'a>,
 ) -> Result<Proof<'a>, ClickError> {
     outside.depart(scope, arm, |proof, boundary| {
-        boundary.restore_open_split_arm(proof, false)
+        boundary.restore_open_split_arm(proof)
     })
-}
-
-/// The live group still has its own lineage. Only after it completes
-/// can we attach its suffix to the parent certificate.
-struct PartitionJoin<'a> {
-    live: Proof<'a>,
-    finished: CheckedCaseGroup<'a>,
-    condition: SyntaxProposition,
-    certificate: PartitionCertificate,
 }
 
 enum PartitionCertificate {
@@ -4599,30 +4524,18 @@ enum PartitionCertificate {
     ),
 }
 
-impl<'a> PartitionJoin<'a> {
-    fn complete(self, owner: &Proof<'a>, proof: Proof<'a>) -> Result<Proof<'a>, ClickError> {
-        let advanced = proof.restore_execution_tactic_attribution(&self.live)?;
-        let suffix = advanced.certificate_since(&self.live.checkpoint())?;
-        let joined =
-            owner.merge_checked_cases([self.finished.proof, advanced], self.condition, None)?;
-        self.certificate
-            .record(owner, joined, self.finished.indices, Some(suffix), true)
-    }
-}
-
 impl PartitionCertificate {
     fn record<'a>(
         self,
         owner: &Proof<'a>,
         joined: Proof<'a>,
         finished: Vec<usize>,
-        suffix: Option<ProofCertificate>,
         terminal: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let (marker, parent) = owner.dispatch_checkpoint();
         let (joined, exit) = match self {
             Self::Match(mut source, arms, trace) => {
-                if terminal && suffix.is_none() {
+                if terminal {
                     Arc::make_mut(&mut source).ensuring = None;
                 }
                 (
@@ -4631,7 +4544,7 @@ impl PartitionCertificate {
                         &source,
                         arms,
                         trace,
-                        suffix,
+                        None,
                         &finished,
                     )?,
                     ExecutionExit::Match,
@@ -4645,7 +4558,7 @@ impl PartitionCertificate {
                         ensuring,
                         arms,
                         finished,
-                        continuation: suffix.map(Box::new),
+                        continuation: None,
                     },
                 )?,
                 exit,
@@ -4663,28 +4576,27 @@ impl<'a> CheckedPartition<'a> {
     fn record<'n>(
         self,
         owner: Proof<'a>,
-        certificate: PartitionCertificate,
+        mut certificate: PartitionCertificate,
     ) -> Driven<LiveSplit<'n, 'a>> {
-        if let Some((finished, condition)) = self.pending {
-            let join = (
-                PendingSplit::Partition(Box::new(PartitionJoin {
-                    live: self.proof.clone(),
-                    finished,
-                    condition,
-                    certificate,
-                })),
-                owner,
-            );
-            return Ok(Ok(CheckedSplit::Survivor(self.proof, join)));
+        let mut proof = self.proof;
+        let arms = match &mut certificate {
+            PartitionCertificate::Match(_, arms, _)
+            | PartitionCertificate::Dispatch(_, _, arms, _) => arms,
+        };
+        for arm in self.departures {
+            let [index] = arm.indices.as_slice() else {
+                return Err(owner.step_error("a departing arm requires its own certificate"));
+            };
+            proof = proof.retain_dispatch_arm(&owner, &arm.proof, &mut arms[*index])?;
         }
-        let joined = certificate.record(&owner, self.proof, self.finished, None, self.terminal)?;
+        let joined = certificate.record(&owner, proof, self.finished, self.terminal)?;
         Ok(Ok(CheckedSplit::Joined(joined)))
     }
 }
 
 struct CheckedPartition<'a> {
-    pending: Option<(CheckedCaseGroup<'a>, SyntaxProposition)>,
     proof: Proof<'a>,
+    departures: Vec<CheckedCaseGroup<'a>>,
     finished: Vec<usize>,
     terminal: bool,
 }
@@ -4697,7 +4609,6 @@ fn interpret_execution_partition<'a>(
     tactic: &'static str,
     condition: impl Fn(&[usize]) -> SyntaxProposition,
     ensuring: Option<&[ProofAssertion]>,
-    continuation: Option<&InternalProofNode>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     scope_exit: Option<ScopeExit<'_, 'a>>,
 ) -> Driven<CheckedPartition<'a>> {
@@ -4722,37 +4633,25 @@ fn interpret_execution_partition<'a>(
             }
             let joined = reduce_checked_cases(owner, finished, &condition, None)?;
             return Ok(Ok(CheckedPartition {
-                pending: None,
+                departures: Vec::new(),
                 proof: joined.proof,
                 finished: joined.indices,
                 terminal: true,
             }));
         }
-        Ok(Partition::Continue(live)) => (live, None),
-        Ok(Partition::Mixed { live, finished }) => (live, Some(finished)),
+        Ok(Partition::Continue(live)) => (live, Vec::new()),
+        Ok(Partition::Mixed { live, finished }) => (live, finished),
     };
     let continuing = join_live_cases(owner, live, tactic, &condition, ensuring)?;
-    let Some(mut finished) = finished else {
-        return Ok(Ok(CheckedPartition {
-            pending: None,
-            proof: continuing.proof,
-            finished: Vec::new(),
-            terminal: false,
-        }));
-    };
-    if continuation.is_none() {
-        return decline();
-    }
+    let mut finished = finished;
     if let Some((scope, outside)) = scope_exit {
         for arm in &mut finished {
             arm.proof = restore_departing_arm(scope, outside, arm.proof.clone())?;
         }
     }
-    let finished = reduce_checked_cases(owner, finished, &condition, None)?;
-    let guard = condition(&finished.indices);
     Ok(Ok(CheckedPartition {
         proof: continuing.proof,
-        pending: Some((finished, guard)),
+        departures: finished,
         finished: Vec::new(),
         terminal: false,
     }))
@@ -4975,7 +4874,6 @@ fn advance_switch_branch<'a, 'n>(
     branch: &ProofSwitchBranch,
     index: usize,
     source_index: usize,
-    continuation: &InternalProofNode,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -4997,7 +4895,6 @@ fn advance_switch_branch<'a, 'n>(
         conditions,
         bodies.iter().collect(),
         branch.ensuring.as_deref(),
-        Some(continuation),
         enclosing_arm,
         expansion_capture,
         proof_site,
@@ -5014,7 +4911,6 @@ fn advance_execution_cases<'a, 'n>(
     ensuring: Option<&[ProofAssertion]>,
     mut earlier: &InternalProofNode,
     last: &'n InternalProofNode,
-    continuation: Option<&InternalProofNode>,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -5044,7 +4940,6 @@ fn advance_execution_cases<'a, 'n>(
             earlier,
             last,
             false,
-            continuation,
             enclosing_arm,
             expansion_capture,
             proof_site,
@@ -5071,7 +4966,6 @@ fn advance_execution_cases<'a, 'n>(
         conditions,
         bodies,
         ensuring,
-        continuation,
         enclosing_arm,
         expansion_capture,
         proof_site,
@@ -5089,7 +4983,6 @@ fn advance_dispatch_arms<'a, 'n>(
     conditions: Vec<SyntaxProposition>,
     bodies: Vec<&InternalProofNode>,
     ensuring: Option<&[ProofAssertion]>,
-    continuation: Option<&InternalProofNode>,
     enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
@@ -5130,7 +5023,8 @@ fn advance_dispatch_arms<'a, 'n>(
                 owning_source_index,
                 depth + 1,
                 Some(FinishEvidence::Written),
-                false
+                false,
+                scope_exit,
             ));
             certificates.push(advanced.execution_match_arm_certificate(&arm_marker)?);
             Ok(Ok(Some(advanced.restore_branch_local_scope_from(&proof))))
@@ -5138,7 +5032,6 @@ fn advance_dispatch_arms<'a, 'n>(
         tactic,
         |indices| dispatch_condition(&conditions, indices),
         ensuring,
-        continuation,
         expansion_capture,
         scope_exit,
     ));
@@ -5204,6 +5097,7 @@ fn advance_checked_branch_arms<'a>(
                 depth + 1,
                 Some(FinishEvidence::EnclosingScope),
                 false,
+                scope_exit,
             ));
             Ok(Ok(Some(next)))
         }
@@ -5570,45 +5464,34 @@ fn advance_linear_open_scope<'a>(
     Ok(Ok(scope))
 }
 
-/// A named function scope can pass a surviving frontier to its caller.
-/// Other scopes must resolve their evidence before handing back the body.
+/// A resource boundary changes the step operations. The same interpreter
+/// checks the body with the enclosing arm and restoration stack intact.
 fn advance_open_region<'a>(
     scope: ProofScope<'a>,
     body: &InternalProofNode,
-    outside: Option<(&Restorations<'_, 'a>, Proof<'a>)>,
-    parent: &mut LiveJoins<'a>,
+    inherited: Option<ScopeExit<'_, 'a>>,
+    enclosing_arm: Option<EnclosingArm<'_, 'a>>,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<LiveBody<'a>> {
-    let outside = outside.filter(|_| scope.has_named_restoration());
-    let stack = outside.as_ref().map(|(stack, _)| *stack);
-    let boundary = outside.map(|(_, owner)| (PendingSplit::Open(Box::new(scope.clone())), owner));
-    let run = |pending: Option<&mut LiveJoins<'a>>| {
-        interpret_live_region(
-            LiveBody::Open(scope),
-            body,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-            LiveScope::Resource {
-                depth,
-                outside: stack,
-            },
-            pending,
-        )
-    };
-    if let Some(boundary) = boundary {
-        parent.scoped(
-            boundary,
-            |joins| run(Some(joins)),
-            std::convert::identity,
-            LiveBody::restore,
-        )
-    } else {
-        run(None)
+    if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
+        return decline_region_depth();
     }
+    interpret_live_region(
+        LiveBody::Open(scope),
+        body,
+        expansion_capture,
+        proof_site,
+        owning_source_index,
+        LiveScope::Arm(ArmExecution {
+            depth: depth + 1,
+            enclosing_arm,
+            inherited,
+            ..ArmExecution::default()
+        }),
+    )
 }
 
 pub(in crate::surface::proof) enum CaseAssumptionResult {

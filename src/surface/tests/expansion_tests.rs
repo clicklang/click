@@ -30969,3 +30969,47 @@ fn mixed_inner_branch_hands_control_back_to_the_outer_join() {
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
     }
 }
+
+/// A private dispatch edge and a live edge have distinct proof owners.
+/// A nested dispatch is allowed to hand its survivor to a bounded C arm.
+#[test]
+fn mixed_dispatch_inside_a_bounded_arm_restores_lexical_resources() {
+    let c = [(
+        "nested.c",
+        "int f(int *p, int x, int a) { if (a) { a = x; } return x; }",
+    )];
+    for split in [
+        "cases { x == 0 => { finish(); step(); step(); } x == 1 => {} x > 1 => {} }",
+        "match c.model { Choice::A => { finish(); step(); step(); }, Choice::B => {}, Choice::C => {}, }",
+    ] {
+        for body in [
+            format!("branch {{ true => {{ {split} step(); }} false => {{}} }}"),
+            format!("with(r) {{ branch {{ true => {{ {split} step(); }} false => {{}} }} }}"),
+            format!("branch {{ true => {{ with(r) {{ {split} }} step(); }} false => {{}} }}"),
+        ] {
+            let source = format!(
+                r#"verifying "nested.c";
+                spec enum Choice {{ A, B, C }}
+                resource choice() {{ field model: Choice; }}
+                resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+                int32 f(int32* p, int32 x, int32 a) {{
+                    requires x == 0 or x == 1 or x > 1;
+                    owns c: choice();
+                    owns r: slot(p);
+                    ensures result == x;
+                }} by {{
+                    {body}
+                    with(r) {{ have x == x; }}
+                    step();
+                    close();
+                }}"#
+            );
+            verify_c_sources(&source, &c).unwrap_or_else(|e| panic!("{body}: {}", e.report()));
+            let claim = crate::surface::claim_labels::claim(&source, &c, "ensures result == x;");
+            let expanded = expand_c_claim_source_by_label(&source, &c, &claim)
+                .unwrap_or_else(|e| panic!("{body}: {}", e.report()));
+            replay_expanded_claim(&source, &expanded, &c, &claim)
+                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        }
+    }
+}

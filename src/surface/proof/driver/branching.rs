@@ -9,10 +9,19 @@ use std::ops::ControlFlow;
 pub(in crate::surface::proof) struct RestorationStack<'s, B>(Option<(&'s B, &'s Self)>);
 
 impl<'s, B> RestorationStack<'s, B> {
-    pub(in crate::surface::proof) fn outer() -> Self {
-        Self(None)
+    pub(in crate::surface::proof) fn from_boundary(parent: Option<(&'s B, &'s Self)>) -> Self {
+        Self(parent)
     }
-    pub(in crate::surface::proof) fn push(&'s self, boundary: &'s B) -> Self {
+
+    pub(in crate::surface::proof) fn including(
+        &'s self,
+        scope: Option<&'s B>,
+    ) -> Option<(&'s B, &'s Self)> {
+        scope.map(|scope| (scope, self)).or(self.0)
+    }
+
+    #[cfg(test)]
+    fn push(&'s self, boundary: &'s B) -> Self {
         Self(Some((boundary, self)))
     }
     pub(in crate::surface::proof) fn depart<S, X>(
@@ -1109,7 +1118,6 @@ pub(in crate::surface::proof) fn region_nodes(
 pub(in crate::surface::proof) enum CheckedSplit<'n, S, J> {
     Joined(S),
     Refuted(S),
-    Survivor(S, J),
     LastArm {
         state: S,
         join: J,
@@ -1134,30 +1142,6 @@ pub(in crate::surface::proof) struct PendingJoins<J>(Vec<J>);
 impl<J> PendingJoins<J> {
     pub(in crate::surface::proof) fn new() -> Self {
         Self(Vec::new())
-    }
-
-    /// Reserve the scope certificate before any joins in the body. When
-    /// a survivor takes over the outer sequence, restore the resource at
-    /// the boundary and leave its certificate for inside-out completion.
-    pub(in crate::surface::proof) fn scoped<E, T, D>(
-        &mut self,
-        boundary: J,
-        run: impl FnOnce(&mut Self) -> Result<Result<E, D>, ClickError>,
-        close: impl FnOnce(E) -> T,
-        restore: impl FnOnce(E) -> Result<T, ClickError>,
-    ) -> Result<Result<T, D>, ClickError> {
-        self.retain(boundary);
-        let depth = self.0.len();
-        let state = match run(self)? {
-            Ok(state) => state,
-            Err(reason) => return Ok(Err(reason)),
-        };
-        if self.0.len() == depth {
-            self.0.pop();
-            Ok(Ok(close(state)))
-        } else {
-            restore(state).map(Ok)
-        }
     }
 
     fn resolve<E, D>(
@@ -1187,10 +1171,6 @@ impl<J> PendingJoins<J> {
         Ok(match split {
             CheckedSplit::Joined(state) => (publish(parent, state)?, ExecutionNext::Sibling),
             CheckedSplit::Refuted(state) => (publish(parent, state)?, ExecutionNext::Complete),
-            CheckedSplit::Survivor(state, join) => {
-                self.retain(join);
-                (carry(parent, state), ExecutionNext::Sibling)
-            }
             CheckedSplit::LastArm {
                 state,
                 join,
@@ -1235,7 +1215,7 @@ pub(in crate::surface::proof) fn interpret_joined_sequence<'n, E, D, J, C>(
 /// Most nodes fall through to their sibling. A split may consume the suffix
 /// or transfer control to a remaining arm at this same stack depth. Replacing
 /// the iterator discards the old suffix, so it cannot be scheduled twice.
-pub(in crate::surface::proof) fn interpret_execution_sequence<'n, E, D>(
+fn interpret_execution_sequence<'n, E, D>(
     proof: E,
     region: &'n InternalProofNode,
     refuted: impl Fn(&E) -> bool,
@@ -1771,7 +1751,7 @@ mod tests {
 
     #[test]
     fn private_departures_restore_inner_scopes_first() {
-        let outer = RestorationStack::outer();
+        let outer = RestorationStack::from_boundary(None);
         let middle = outer.push(&5);
         let inner = middle.push(&3);
         let mut seen = Vec::new();

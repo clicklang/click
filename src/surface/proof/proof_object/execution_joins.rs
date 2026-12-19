@@ -1653,26 +1653,46 @@ impl<'a> Proof<'a> {
         )
     }
 
-    /// Return the live proof to its parent identity now. Each newly finished
-    /// path is attached to its own source arm for final checking and expansion.
-    fn rejoin_survivor(
+    /// Attach a private arm of a many-way dispatch to the checked live
+    /// frontier. Keep its source identity on the arm certificate, exactly
+    /// as for the two-child kernel split below.
+    pub(in crate::surface::proof) fn retain_dispatch_arm(
         &self,
-        marker: &ProofCheckpoint<'a>,
-        split: SplitId,
-        children: [BranchId; 2],
-        parent: &ExecutionProofState,
+        owner: &Self,
         finished: &Self,
-        call_edge: Option<bool>,
-        make_step: impl FnOnce([ProofCertificate; 2]) -> ProofStep,
+        certificate: &mut ProofCertificate,
     ) -> Result<Self, ClickError> {
-        let [left, right] = self.partition_steps_since(marker, split, children)?;
-        let terminal = finished
+        let parent = owner
             .execution()
-            .ok_or_else(|| self.step_error("lost finishing execution"))?;
+            .ok_or_else(|| self.step_error("dispatch lost its parent"))?;
         let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("lost continuing execution"))?;
+        certificate.departures =
+            Some(self.retain_departing_paths(&mut execution, parent, finished, None)?);
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("retain checked dispatch exit", error))?;
+        Ok(self.with_kernel_state(state))
+    }
+
+    fn retain_departing_paths(
+        &self,
+        execution: &mut ExecutionProofState,
+        parent: &ExecutionProofState,
+        finished: &Self,
+        call_edge: Option<bool>,
+    ) -> Result<Arc<Vec<usize>>, ClickError> {
+        let terminal = finished
+            .execution()
+            .ok_or_else(|| self.step_error("lost finishing execution"))?;
         let paths =
             terminal.core.frontier.execution().ok_or_else(|| {
                 self.step_error("an arm must reach its exit before leaving the join")
@@ -1729,12 +1749,34 @@ impl<'a> Proof<'a> {
                 .departures
                 .insert(id, Arc::new(outcome));
         }
+        Ok(Arc::new(departures))
+    }
+
+    /// Return the live proof to its parent identity now. Each newly finished
+    /// path is attached to its own source arm for final checking and expansion.
+    fn rejoin_survivor(
+        &self,
+        marker: &ProofCheckpoint<'a>,
+        split: SplitId,
+        children: [BranchId; 2],
+        parent: &ExecutionProofState,
+        finished: &Self,
+        call_edge: Option<bool>,
+        make_step: impl FnOnce([ProofCertificate; 2]) -> ProofStep,
+    ) -> Result<Self, ClickError> {
+        let [left, right] = self.partition_steps_since(marker, split, children)?;
+        let mut execution = self
+            .execution()
+            .cloned()
+            .ok_or_else(|| self.step_error("lost continuing execution"))?;
+        let departures =
+            self.retain_departing_paths(&mut execution, parent, finished, call_edge)?;
         let mut certificates = [
             ProofCertificate::from_steps(left)?,
             ProofCertificate::from_steps(right)?,
         ];
         let departed = usize::from(finished.focused_branch_id() == children[1]);
-        certificates[departed].departures = Some(Arc::new(departures));
+        certificates[departed].departures = Some(departures);
         let joined = self.resume_parent_after_sibling_join_from_marker(
             marker,
             split,

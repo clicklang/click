@@ -911,7 +911,6 @@ impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn restore_open_split_arm(
         &self,
         arm: Proof<'a>,
-        emit_fold: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let ProofScopeStructure::Open {
             resource,
@@ -921,70 +920,10 @@ impl<'a> ProofScope<'a> {
         else {
             return Err(self.root.step_error("expected a resource scope"));
         };
-        if emit_fold
-            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
-                (resource, restoration)
-        {
-            return if arm.holds_open_instance(instance)? {
-                Ok(arm)
-            } else {
-                arm.apply_explicit_open_instance_fold(resource, instance)
-            };
-        }
         let mut scope = self.clone();
         scope.body = arm.clone();
         let restored = scope.close_open_scope_from(&arm, resource, *source_index, restoration)?;
         Ok(arm.with_kernel_state(restored.state))
-    }
-
-    pub(in crate::surface::proof) fn has_named_restoration(&self) -> bool {
-        matches!(
-            self.structure.as_ref(),
-            ProofScopeStructure::Open {
-                restoration: OpenResourceRestoration::Named(_),
-                ..
-            }
-        )
-    }
-
-    /// The shared interpreter already restored each path. Attach the
-    /// completed body only after all of its pending splits have joined.
-    pub(in crate::surface::proof) fn finish_restored_partition(
-        &self,
-        closed: Proof<'a>,
-    ) -> Result<Proof<'a>, ClickError> {
-        let mut closed = closed.restore_execution_tactic_attribution(&self.body)?;
-        if let ExecutionContinuation::Finished(exit) = closed.execution_continuation() {
-            closed =
-                closed.with_execution_continuation(ExecutionContinuation::PrivateArms(exit))?;
-        }
-        let body = closed.certificate();
-        self.finish_open_terminal_split(closed, body)
-    }
-
-    fn finish_open_terminal_split(
-        &self,
-        closed: Proof<'a>,
-        body: ProofCertificate,
-    ) -> Result<Proof<'a>, ClickError> {
-        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
-            return Err(self.root.step_error("expected a resource scope"));
-        };
-        let node = ProofNode::step_child(
-            &self.root.node,
-            closed.focused_branch_id(),
-            Arc::new(ProofStep::Open {
-                resource: resource.clone(),
-                proof: Box::new(body),
-                deferred_tail: None,
-            }),
-        );
-        Ok(Proof {
-            site: self.root.site.clone(),
-            context: self.root.context.clone(),
-            state: closed.state,
-            node,
-        })
     }
 
     /// Closes this `with` scope from `body`, this scope's body or one that
