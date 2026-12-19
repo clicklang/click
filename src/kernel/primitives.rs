@@ -247,7 +247,7 @@ mod memory_construction_tests;
 pub(crate) use load::allow_cross_arena_loads;
 #[cfg(any(test, feature = "test-support"))]
 pub use load::interned_load_contents;
-#[cfg(any(test, debug_assertions))]
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
 pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
