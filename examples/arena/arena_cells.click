@@ -5205,7 +5205,7 @@ int32 arena_pipeline(
         close();
     } else {
         step();
-        step();
+        step_until(statement(20).entry);
         have allocated == 1 by {
             cases {
                 allocated == 0 => {
