@@ -131,6 +131,42 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
     region_writing_read(records, index)
 }
 
+/// The regions the goal's observations are anchored at: for each read of a
+/// goal comparison, the region its recorded point belongs to, as
+/// `at(point, ..)` spells it, and the region that wrote the memory it reads;
+/// for a goal stated over one memory state, the region that wrote it. One
+/// index lookup each.
+pub(in crate::surface::proof) fn regions_naming_goal_reads(
+    search_input: &Proof<'_>,
+    records: &RecordedStates,
+) -> Vec<CodeRegionRef> {
+    let mut regions = Vec::new();
+    let writing = |memory: &crate::kernel::SymbolicMemory| {
+        records
+            .region_writing_memory(&crate::kernel::intern_memory_ref(memory))
+            .cloned()
+    };
+    if let Some(reads) = goal_comparison_reads(search_input) {
+        for read in reads.into_iter().flatten() {
+            let Some((selector, state)) = records.point_naming_read(&read.point) else {
+                continue;
+            };
+            let ProgramPointSelector::ProgramPoint(point) = selector;
+            regions.push(point.region.clone());
+            regions.extend(writing(state.memory()));
+        }
+    }
+    if let Some(
+        Proposition::ResourceViewable { memory, .. }
+        | Proposition::MemoryLoadable { memory, .. }
+        | Proposition::MemoryReadDefined { memory, .. },
+    ) = search_input.goal()
+    {
+        regions.extend(writing(memory));
+    }
+    regions
+}
+
 /// The location, selected state and kind of a comparison operand's read.
 struct ComparisonRead {
     point: ProgramPoint,
