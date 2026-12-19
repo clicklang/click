@@ -38,7 +38,10 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     (
         StructuralClause,
         Vec<Proposition>,
-        Option<FinishingLoopGuard>,
+        Option<(
+            FinishingLoopGuard,
+            crate::surface::proof::driver::branching::GuardTransfer,
+        )>,
     ),
     ClickError,
 > {
@@ -485,7 +488,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             certificates
                 .otherwise
                 .as_ref()
-                .map_or_else(Vec::new, |certificate| {
+                .map_or_else(Vec::new, |(certificate, _)| {
                     certificate.to_proof_tactics().to_vec()
                 }),
         ));
@@ -614,6 +617,16 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             .push(loop_rule.clone());
     }
     execution.core.frontier_loop_rules.push(loop_rule);
+    let guard = guard
+        .map(|guard| {
+            let transfer = certificates
+                .otherwise
+                .as_ref()
+                .and_then(|(_, transfer)| *transfer)
+                .ok_or_else(|| ClickError::new("a finishing loop guard lost its source cursor"))?;
+            Ok::<_, ClickError>((guard, transfer))
+        })
+        .transpose()?;
     Ok((expanded_loop, introduced, guard))
 }
 

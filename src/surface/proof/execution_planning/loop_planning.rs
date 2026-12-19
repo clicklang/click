@@ -1083,7 +1083,14 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     guard_points: Option<&RecordedRegionPoints>,
     context: &PlanningExecutionContext,
     environment: &ExecutionProofEnvironment<'_>,
-) -> Result<(crate::kernel::ExecutionFacts, ProofCertificate), ClickError> {
+) -> Result<
+    (
+        crate::kernel::ExecutionFacts,
+        ProofCertificate,
+        Option<crate::surface::proof::driver::branching::GuardTransfer>,
+    ),
+    ClickError,
+> {
     let source = environment.frontier_loop_source;
     let mut recorded_states = context.recorded_states.clone();
     record_code_region_program_state(
@@ -1098,7 +1105,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     }
     let mut available = context.pure_facts.clone();
     available.extend(exit_facts.iter().map(|fact| fact.proposition().clone()));
-    let mut phase = Proof::for_fixed_state_frontier(
+    let phase = Proof::for_fixed_state_frontier(
         &source.claim_label,
         0,
         &available,
@@ -1124,38 +1131,42 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     );
     let entry_facts = phase.facts().clone();
     let mut restated = Vec::new();
-    let mut index = source
-        .otherwise_source_index
-        .unwrap_or(source.loop_source_index);
-    for tactic in tactics {
-        phase = phase.at_source_tactic(index);
-        let selected = source
-            .proof_site
-            .as_ref()
-            .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
-        let checkpoint = selected.map(|_| phase.checkpoint());
-        phase = phase.driver().run_fixed_state_fact_step(tactic)?;
-        // An explicit have may restate an entry fact absent from the loop's
-        // ordinary exit facts. Preserve that written export as well.
-        if matches!(tactic, ProofTactic::Have(_)) {
-            restated.extend(
-                phase
-                    .last_checked_facts()
-                    .iter()
-                    .filter(|fact| entry_facts.contains_top_level(fact))
-                    .cloned(),
-            );
-        }
-        if let Some((site, checkpoint)) = selected.zip(checkpoint) {
-            record_proof_site_tactic_expansion(
-                expansion_capture.as_deref_mut(),
-                site,
-                index,
-                &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
-            );
-        }
-        index += source_tactic_count(std::slice::from_ref(tactic));
-    }
+    let (phase, transfer) = crate::surface::proof::driver::branching::interpret_guard_sequence(
+        phase,
+        tactics,
+        source
+            .otherwise_source_index
+            .unwrap_or(source.loop_source_index),
+        |mut phase, index, tactic| {
+            phase = phase.at_source_tactic(index);
+            let selected = source
+                .proof_site
+                .as_ref()
+                .filter(|site| capture_selects_source(expansion_capture.as_deref(), site, index));
+            let checkpoint = selected.map(|_| phase.checkpoint());
+            phase = phase.driver().run_fixed_state_fact_step(tactic)?;
+            // An explicit have may restate an entry fact absent from the loop's
+            // ordinary exit facts. Preserve that written export as well.
+            if matches!(tactic, ProofTactic::Have(_)) {
+                restated.extend(
+                    phase
+                        .last_checked_facts()
+                        .iter()
+                        .filter(|fact| entry_facts.contains_top_level(fact))
+                        .cloned(),
+                );
+            }
+            if let Some((site, checkpoint)) = selected.zip(checkpoint) {
+                record_proof_site_tactic_expansion(
+                    expansion_capture.as_deref_mut(),
+                    site,
+                    index,
+                    &phase.certificate_since(&checkpoint)?.to_proof_tactics(),
+                );
+            }
+            Ok(phase)
+        },
+    )?;
     let facts = phase
         .facts()
         .introduced_since(&entry_facts)
@@ -1167,6 +1178,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
             .map(ExecutionPureFact::new)
             .collect(),
         phase.certificate(),
+        transfer,
     ))
 }
 

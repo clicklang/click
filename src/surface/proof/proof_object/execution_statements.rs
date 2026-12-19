@@ -2281,25 +2281,12 @@ impl<'a> Proof<'a> {
             // and state, so its report has a trace like any other step's.
             .map_err(|error| self.attach_step_diagnostic(error))?;
         let mut maintenance_arm = None;
-        if let Some(guard) = guard {
-            let source = crate::surface::proof::execution_planning::FrontierLoopProofSource::new(
-                loop_clause,
-                context.constants.proof_site.clone(),
-                context.claim_label,
-                tactic_index,
-                source_index,
-            );
+        if let Some((guard, transfer)) = guard {
             let otherwise = loop_clause
                 .otherwise_proof()
                 .and_then(SourceProof::tactics)
                 .ok_or_else(|| self.step_error("a finishing loop guard lost its source body"))?;
-            let (prefix, Some(suffix)) =
-                crate::surface::verification::split_loop_otherwise(otherwise)
-            else {
-                return Err(self.step_error("a finishing loop guard lost `finish()`"));
-            };
-            let finish = source.otherwise_source_index.expect("otherwise source")
-                + source_tactic_count(prefix);
+            let (suffix, finish) = transfer.resume(otherwise);
             let loop_index = match expanded_loop.region() {
                 CodeRegion::Loop(index) => *index,
                 _ => unreachable!("a checked loop has an index"),

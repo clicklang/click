@@ -658,6 +658,7 @@ fn advance_execution_proof_statement(
     let input = opening.cloned().unwrap_or_else(|| statement.into());
     let mut advanced = Vec::new();
     let mut otherwise_certificates = Vec::new();
+    let mut otherwise_transfer = None;
     for (context_index, mut context) in contexts.into_iter().enumerate() {
         record_code_region_program_state(
             &mut context.recorded_states,
@@ -721,11 +722,10 @@ fn advance_execution_proof_statement(
                 &guard_points_by_context.expect("checked guard point records")[context_index][index]
             });
             let (index, tactics) = otherwise.expect("only installed for an otherwise block");
-            let (prefix, finishing) = crate::surface::verification::split_loop_otherwise(tactics);
             match verify_loop_otherwise(
                 expansion_capture.as_deref_mut(),
                 index,
-                prefix,
+                tactics,
                 loop_entry,
                 exit_state,
                 facts,
@@ -733,7 +733,8 @@ fn advance_execution_proof_statement(
                 &context,
                 environment,
             ) {
-                Ok((facts, certificate)) => {
+                Ok((facts, certificate, finishing)) => {
+                    otherwise_transfer = finishing;
                     otherwise_certificate = Some(certificate);
                     Some(if finishing.is_some() {
                         crate::kernel::LoopOtherwiseExit::Finishing(facts)
@@ -1042,10 +1043,13 @@ fn advance_execution_proof_statement(
         environment
             .frontier_loop_certificates
             .borrow_mut()
-            .otherwise = Some(merge_path_aligned_certificates(
-            environment.frontier_loop_source.claim_label.printed(),
-            otherwise_certificates,
-        )?);
+            .otherwise = Some((
+            merge_path_aligned_certificates(
+                environment.frontier_loop_source.claim_label.printed(),
+                otherwise_certificates,
+            )?,
+            otherwise_transfer,
+        ));
     }
     Ok(advanced)
 }

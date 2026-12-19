@@ -8032,19 +8032,6 @@ pub(in crate::surface) fn validate_region_proof_clause(
     Ok(())
 }
 
-/// The fact-producing prefix and the optional private suffix of a loop guard.
-pub(in crate::surface) fn split_loop_otherwise(
-    tactics: &[ProofTactic],
-) -> (&[ProofTactic], Option<&[ProofTactic]>) {
-    match tactics
-        .iter()
-        .position(|tactic| matches!(tactic, ProofTactic::Finish))
-    {
-        Some(index) => (&tactics[..index], Some(&tactics[index + 1..])),
-        None => (tactics, None),
-    }
-}
-
 pub(in crate::surface) fn validate_loop_phase_proof(
     phase: &str,
     proof: Option<&SourceProof>,

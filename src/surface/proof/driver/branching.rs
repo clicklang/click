@@ -929,6 +929,50 @@ pub(in crate::surface::proof) fn try_interpret_sequence<S, T, E, X>(
     })
 }
 
+/// A false loop guard first checks facts at a fixed state. Its execution
+/// cursor can only be materialized once the kernel has certified the exit.
+/// Store the position reached by this cursor, never a copy of the suffix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::surface::proof) struct GuardTransfer {
+    next: usize,
+    finish: usize,
+}
+
+impl GuardTransfer {
+    pub(in crate::surface::proof) fn resume(
+        self,
+        steps: &[ProofTactic],
+    ) -> (&[ProofTactic], usize) {
+        (&steps[self.next..], self.finish)
+    }
+}
+
+pub(in crate::surface::proof) fn interpret_guard_sequence<P>(
+    proof: P,
+    steps: &[ProofTactic],
+    mut source: usize,
+    mut check: impl FnMut(P, usize, &ProofTactic) -> Result<P, ClickError>,
+) -> Result<(P, Option<GuardTransfer>), ClickError> {
+    let checked = interpret_sequence_with_evidence(
+        (),
+        (proof, None),
+        steps.iter().enumerate(),
+        |(), (proof, _), (index, step)| {
+            if matches!(step, ProofTactic::Finish) {
+                let transfer = GuardTransfer {
+                    next: index + 1,
+                    finish: source,
+                };
+                return Ok(ArmResult::continuing((), (proof, Some(transfer))).finish());
+            }
+            let proof = check(proof, source, step)?;
+            source += crate::surface::proof::source_tactic_width(step);
+            Ok(ArmResult::continuing((), (proof, None)))
+        },
+    )?;
+    Ok(checked.evidence)
+}
+
 /// A partition visits the same lexical sequence as the operation checker.
 /// Defer premises until a fork needs them. The checker owns trailing steps.
 pub(in crate::surface::proof) enum PartitionStep {

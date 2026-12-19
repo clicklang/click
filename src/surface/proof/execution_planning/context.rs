@@ -55,7 +55,10 @@ pub(in crate::surface::proof) struct LoopProofCertificates {
     pub(in crate::surface::proof) returns: Vec<Arc<LoopReturnProof>>,
     pub(in crate::surface::proof) initialize: Option<ProofCertificate>,
     pub(in crate::surface::proof) preserve: Option<ProofCertificate>,
-    pub(in crate::surface::proof) otherwise: Option<ProofCertificate>,
+    pub(in crate::surface::proof) otherwise: Option<(
+        ProofCertificate,
+        Option<crate::surface::proof::driver::branching::GuardTransfer>,
+    )>,
     /// For each loop planned here, the points each path that left it
     /// recorded during its pass.
     pub(in crate::surface::proof) exit_points: BTreeMap<usize, Vec<RecordedRegionPoints>>,
