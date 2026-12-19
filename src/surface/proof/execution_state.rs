@@ -714,19 +714,11 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     if steps.last().is_some_and(ProofStep::ends_refuted_path) {
         return;
     }
-    if let Some(ProofStep::Dispatch {
-        arms,
-        finished,
-        continuation,
-        ..
-    }) = steps.last_mut()
+    if let Some(ProofStep::Dispatch { arms, finished, .. }) = steps.last_mut()
         && !finished.is_empty()
     {
         for &index in finished.iter() {
             append_surface_step_to_certificate(&mut arms[index], step);
-        }
-        if let Some(proof) = continuation {
-            append_surface_step_to_certificate(proof, step);
         }
         return;
     }
@@ -1057,19 +1049,11 @@ pub(super) fn append_execution_paths_in_scope(
         if steps.last().is_some_and(ProofStep::ends_refuted_path) {
             return;
         }
-        if let Some(ProofStep::Dispatch {
-            arms,
-            finished,
-            continuation,
-            ..
-        }) = steps.last_mut()
+        if let Some(ProofStep::Dispatch { arms, finished, .. }) = steps.last_mut()
             && !finished.is_empty()
         {
             for &index in finished.iter() {
                 append_certificate(&mut arms[index], path_steps, next_path, open_scope);
-            }
-            if let Some(proof) = continuation {
-                append_certificate(proof, path_steps, next_path, open_scope);
             }
             return;
         }
@@ -2966,14 +2950,9 @@ pub(super) fn append_loop_return_closers(
                     visit(else_proof.steps_mut(), by_loop)?;
                 }
                 ProofStep::Open { proof, .. } => visit(proof.steps_mut(), by_loop)?,
-                ProofStep::Dispatch {
-                    arms, continuation, ..
-                } => {
+                ProofStep::Dispatch { arms, .. } => {
                     for arm in arms {
                         visit(arm.steps_mut(), by_loop)?;
-                    }
-                    if let Some(proof) = continuation {
-                        visit(proof.steps_mut(), by_loop)?;
                     }
                 }
                 ProofStep::Match {
@@ -3072,12 +3051,9 @@ pub(super) fn checked_loop_step(
                     return Some(found);
                 }
             }
-            ProofStep::Dispatch {
-                arms, continuation, ..
-            } => {
+            ProofStep::Dispatch { arms, .. } => {
                 if let Some(found) = arms
                     .iter()
-                    .chain(continuation.iter().map(Box::as_ref))
                     .find_map(|arm| checked_loop_step(arm.steps(), index, source))
                 {
                     return Some(found);

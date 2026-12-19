@@ -13,13 +13,6 @@ impl<'s, B> RestorationStack<'s, B> {
         Self(parent)
     }
 
-    pub(in crate::surface::proof) fn including(
-        &'s self,
-        scope: Option<&'s B>,
-    ) -> Option<(&'s B, &'s Self)> {
-        scope.map(|scope| (scope, self)).or(self.0)
-    }
-
     #[cfg(test)]
     fn push(&'s self, boundary: &'s B) -> Self {
         Self(Some((boundary, self)))

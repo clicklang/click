@@ -228,7 +228,6 @@ impl IterationProof {
                                 labels: DispatchLabels::Switch(labels),
                                 ensuring,
                                 finished: Vec::new(),
-                                continuation: None,
                             },
                             IterationSplit::Branch(ensuring) => ProofStep::Branch {
                                 ensuring,

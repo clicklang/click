@@ -3941,7 +3941,6 @@ fn interpret_live_region<'a, 'n>(
         finish_evidence,
         skip_first,
     } = arm;
-    let outside = RestorationStack::from_boundary(inherited);
     let frame = LiveFrame {
         cursor: LiveArm::function(enclosing_arm, finish_evidence),
         skip_first,
@@ -4046,7 +4045,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::Match));
             }
@@ -4130,7 +4129,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::Branch));
             }
@@ -4165,7 +4164,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 let joined = arms.restore_execution_tactic_attribution(&at_branch)?;
                 if let (Some(marker), Some(site)) = (marker, proof_site) {
@@ -4196,7 +4195,7 @@ fn interpret_live_region<'a, 'n>(
                 let checked = driven!(advance_open_region(
                     child,
                     body,
-                    outside.including(state.scope()),
+                    inherited,
                     enclosing_arm,
                     expansion_capture.as_deref_mut(),
                     proof_site,
@@ -4258,7 +4257,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::Outcomes));
             }
@@ -4303,7 +4302,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::Cases));
             }
@@ -4402,7 +4401,7 @@ fn interpret_live_region<'a, 'n>(
                         proof_site,
                         owning_source_index,
                         depth,
-                        outside.including(state.scope()),
+                        inherited,
                     ));
                     let result = CheckedSplit::Joined(
                         arms.restore_execution_tactic_attribution(&branch_owner)?,
@@ -4484,7 +4483,7 @@ fn interpret_live_region<'a, 'n>(
                     proof_site,
                     owning_source_index,
                     depth,
-                    outside.including(state.scope()),
+                    inherited,
                 ));
                 return accept(state, result, Some(ExecutionExit::If));
             }
@@ -4513,7 +4512,7 @@ fn interpret_live_region<'a, 'n>(
                 survivor,
                 join.ensuring.as_deref(),
                 scoped,
-                outside.including(parent.scope()),
+                inherited,
             )?;
             let exit = ExecutionExit::logical(join.record.is_cases());
             publish_live_split(parent, joined, &owner, Some(exit), nested)
@@ -4592,14 +4591,7 @@ impl PartitionCertificate {
                     Arc::make_mut(&mut source).ensuring = None;
                 }
                 (
-                    joined.finish_execution_match_with_continuation(
-                        (&marker, parent),
-                        &source,
-                        arms,
-                        trace,
-                        None,
-                        &finished,
-                    )?,
+                    joined.finish_execution_match_at((&marker, parent), &source, arms, trace)?,
                     ExecutionExit::Match,
                 )
             }
@@ -4611,7 +4603,6 @@ impl PartitionCertificate {
                         ensuring,
                         arms,
                         finished,
-                        continuation: None,
                     },
                 )?,
                 exit,
@@ -5530,6 +5521,9 @@ fn advance_open_region<'a>(
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
         return decline_region_depth();
     }
+    let boundary = scope.clone();
+    let outside = RestorationStack::from_boundary(inherited);
+    let inherited = Some((&boundary, &outside));
     interpret_live_region(
         LiveBody::Open(scope),
         body,

@@ -4873,14 +4873,9 @@ fn append_departures(
                     visit(tail, suffixes, scope)?;
                 }
             }
-            ProofStep::Dispatch {
-                arms, continuation, ..
-            } => {
+            ProofStep::Dispatch { arms, .. } => {
                 for arm in arms {
                     visit(arm, suffixes, scope)?;
-                }
-                if let Some(tail) = continuation {
-                    visit(tail, suffixes, scope)?;
                 }
             }
             ProofStep::Open {

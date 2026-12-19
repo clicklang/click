@@ -30832,6 +30832,8 @@ int32 id(int32* p, int32* q, int32 x) {{
         };
         for split in [
             "if x == 0 ensuring { fact x != 0; } then { finish(); step(); } else {}",
+            "if x == 0 { finish(); step(); } else { if x == 1 { finish(); step(); } else {} have x != 1; }",
+            "cases { x == 0 => { finish(); step(); } x != 0 => { if x == 1 { finish(); step(); } else {} } }",
             "if x == 0 {} else {}",
         ] {
             let source = script(split);
