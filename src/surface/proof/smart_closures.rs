@@ -3099,8 +3099,8 @@ impl<'a> Proof<'a> {
         // spelling falls back to the kind of check it makes, and that kind is
         // what was asked for, never a value it was found to have.
         let goal = self
-            .surface_goal()
-            .map(crate::surface::printing::authored_click_proposition)
+            .written_goal()
+            .map(|written| written.authored_text())
             .filter(|source| !source.contains("__click_"))
             .map(|source| format!("`{source}`"))
             .or_else(|| {

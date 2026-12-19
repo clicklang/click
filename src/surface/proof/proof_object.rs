@@ -2445,7 +2445,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         }
     }
 
-    fn written_goal(&self) -> Option<&SyntaxProposition> {
+    fn written_goal_text(&self) -> Option<String> {
         let branch = self
             .0
             .state()
@@ -2457,6 +2457,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         (!goal.generated_surface)
             .then_some(goal.surface.as_deref())
             .flatten()
+            .map(|surface| WrittenGoal::new(surface).source_text())
     }
 
     fn premises(&self, limit: usize) -> Vec<&Proposition> {
@@ -2878,20 +2879,13 @@ impl Proof<'_> {
     ) -> Option<String> {
         let scope = crate::surface::proof::attempt::search_scope("diagnostic spelling");
         let text = crate::instrumentation::without_charging(|| {
-            let text = |surface: &SyntaxProposition| {
-                let text = crate::surface::printing::source_click_proposition(surface);
-                (!text.contains("__click_")
-                    && crate::surface::parser::has_valid_source_tokens(&text))
-                .then_some(text)
-            };
             let exact_source = |surface: &SyntaxProposition| {
-                let text = text(surface)?;
-                let lowered = self.lower_proposition_spelling(surface).ok()?;
-                crate::kernel::fact_stability::same_up_to_binders(&lowered, proposition)
-                    .then_some(text)
+                written_goal::checked_source_text(self, surface, proposition)
             };
             if self.goal() == Some(proposition)
-                && let Some(text) = self.surface_goal().and_then(exact_source)
+                && let Some(text) = self
+                    .written_goal()
+                    .and_then(|written| written.source_text_lowering_to(self, proposition))
             {
                 return Some(text);
             }
@@ -2907,7 +2901,7 @@ impl Proof<'_> {
                 return Some(text);
             }
             let surface = self.structural_goal_spelling(proposition)?;
-            text(&surface)
+            written_goal::valid_source_text(&surface)
         });
         drop(scope.finish());
         text
@@ -4223,9 +4217,20 @@ impl<'a> Proof<'a> {
         }
     }
 
-    pub(in crate::surface::proof) fn surface_goal(&self) -> Option<&SyntaxProposition> {
+    /// The retained written spelling itself, which only tests inspect.
+    #[cfg(test)]
+    pub(super) fn surface_goal_for_test(&self) -> Option<&SyntaxProposition> {
         match self.focused_obligation() {
             Some(Obligation::Proposition(goal)) => goal.surface.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The focused goal as its author wrote it, for messages only; see
+    /// [`WrittenGoal`].
+    pub(in crate::surface::proof) fn written_goal(&self) -> Option<WrittenGoal<'_>> {
+        match self.focused_obligation() {
+            Some(Obligation::Proposition(goal)) => goal.surface.as_deref().map(WrittenGoal::new),
             _ => None,
         }
     }
@@ -4904,6 +4909,8 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
 }
 
 mod construction;
+mod written_goal;
+pub(in crate::surface::proof) use written_goal::WrittenGoal;
 mod match_cases;
 pub(in crate::surface::proof) use match_cases::{OutcomeMatchCases, OutcomeMatchInput};
 mod termination;

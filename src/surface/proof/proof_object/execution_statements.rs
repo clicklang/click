@@ -310,8 +310,8 @@ impl<'a> Proof<'a> {
     /// else the lowered member spelled over the back-edge locals.
     pub(super) fn bundle_member_spelling(&self) -> Option<String> {
         let presented = self.with_synthesized_bundle_member_surface();
-        if let Some(surface) = presented.surface_goal() {
-            let spelled = crate::surface::printing::source_click_proposition(surface);
+        if let Some(written) = presented.written_goal() {
+            let spelled = written.source_text();
             if !spelled.contains("__click_") {
                 return Some(spelled);
             }
@@ -359,7 +359,7 @@ impl<'a> Proof<'a> {
     }
 
     fn with_synthesized_bundle_member_surface(&self) -> Self {
-        if self.surface_goal().is_some() {
+        if self.written_goal().is_some() {
             return self.clone();
         }
         let Some(goal) = self.goal() else {

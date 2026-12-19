@@ -1346,8 +1346,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             ));
                         }
                         let label = proof
-                            .surface_goal()
-                            .map(crate::surface::diagnostics::describe_click_proposition)
+                            .written_goal()
+                            .map(|written| written.diagnostic_text())
                             .map(|goal| format!("have {goal}"))
                             .unwrap_or_else(|| "have (goal unavailable)".to_string());
                         crate::surface::verification::record_sorry_admission(label, String::new());
