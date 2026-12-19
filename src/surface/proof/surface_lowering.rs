@@ -932,25 +932,17 @@ impl<'a> Proof<'a> {
     /// Lowers a Surface proposition a proof step cites as a fact of the
     /// focused goal.
     ///
-    /// Two things separate a citation from a newly stated goal. First, an
-    /// antecedent that one of this goal's own introductions added is
-    /// retained with the exact kernel fact the kernel added; re-lowering it
-    /// here would run under the fact context that introduction changed,
-    /// which produces no path at all for an antecedent no state satisfies.
-    /// Second, a citation may name a universal binder this goal introduced,
-    /// which resolves through the retained binding rather than through an
+    /// A citation is lowered like any proposition and then matched by its
+    /// kernel term, including one that names an antecedent this goal's own
+    /// introductions added. What separates it from a newly stated goal is
+    /// that it may name a universal binder this goal introduced, which
+    /// resolves through the retained binding rather than through an
     /// independently chosen value.
     pub(in crate::surface::proof) fn lower_cited_surface_proposition(
         &self,
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<Proposition, ClickError> {
-        if let Some(goal) = self.proposition_obligation()
-            && let Some(retained) =
-                retained_introduced_antecedent(&goal.introduced_antecedents, surface)
-        {
-            return Ok(retained.clone());
-        }
         // A pure proof has one immutable program state. Reuse a checked
         // local citation in that state, rather than capturing its native
         // expression again at every ordinary arithmetic step. Shadowed

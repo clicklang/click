@@ -3209,13 +3209,10 @@ pub(in crate::surface::proof) struct PropositionPresentation {
     /// An introduction reads it instead of inferring the Surface-to-kernel
     /// correspondence from a shape the written syntax happens to share.
     pub(in crate::surface::proof) introductions: GoalIntroductions,
-    /// The antecedents this goal's own introductions added to its fact
-    /// context, each retained as the checked Surface-to-kernel pair the
-    /// introduction consumed, plus the structural conjuncts of that pair.
-    /// A later citation of one of these facts reads the retained kernel
-    /// proposition instead of re-lowering the written antecedent under the
-    /// fact context the introduction changed.
-    pub(in crate::surface::proof) introduced_antecedents: IntroducedAntecedents,
+    /// How many antecedents this goal's own written-implication
+    /// introductions added to its fact context. `finish()` reads it to
+    /// refuse carrying an interface assumption into the enclosing goal.
+    pub(in crate::surface::proof) introduced_antecedents: usize,
     /// Checked per-child lowering records for a kernel conjunction assembled
     /// by the loop invariant body. The records retain the exact head chain
     /// that may wrap each child; they are consumed only by `both` when the
@@ -3275,57 +3272,6 @@ impl GoalIntroductions {
             recorded: self.recorded.clone(),
             consumed: self.consumed.saturating_add(1),
         }
-    }
-}
-
-/// Checked Surface-to-kernel antecedent pairs retained by introductions on
-/// one goal, bucketed by a deterministic rendering of the Surface form. The
-/// bucket keeps the written form so a citation is accepted only on exact
-/// Surface equality, never on a rendering collision.
-pub(in crate::surface::proof) type IntroducedAntecedents =
-    PersistentMap<String, Arc<Vec<(SyntaxProposition, Proposition)>>>;
-
-/// The retained kernel form of `surface`, when an introduction on this goal
-/// added it. Work is one indexed lookup plus exact comparison inside the
-/// selected bucket.
-pub(in crate::surface::proof) fn retained_introduced_antecedent<'a>(
-    retained: &'a IntroducedAntecedents,
-    surface: &SyntaxProposition,
-) -> Option<&'a Proposition> {
-    retained
-        .get(&format!("{surface:?}"))?
-        .iter()
-        .find_map(|(written, kernel)| (written == surface).then_some(kernel))
-}
-
-/// Records one checked Surface-to-kernel antecedent pair and every
-/// structural conjunct pair it refines to. Refinement descends only where
-/// the written conjunction and the kernel conjunction agree, so each
-/// recorded pair remains an exact account of the introduction.
-pub(in crate::surface::proof) fn retain_introduced_antecedent(
-    retained: &IntroducedAntecedents,
-    surface: &SyntaxProposition,
-    kernel: &Proposition,
-) -> IntroducedAntecedents {
-    let key = format!("{surface:?}");
-    let mut bucket = retained
-        .get(&key)
-        .map_or_else(Vec::new, |bucket| bucket.as_ref().clone());
-    let retained = if bucket
-        .iter()
-        .any(|(written, recorded)| written == surface && recorded == kernel)
-    {
-        retained.clone()
-    } else {
-        bucket.push((surface.clone(), kernel.clone()));
-        retained.with_inserted(key, Arc::new(bucket))
-    };
-    match (kernel, surface_logical_children(surface, true)) {
-        (Proposition::And(left, right), Some((surface_left, surface_right))) => {
-            let retained = retain_introduced_antecedent(&retained, &surface_left, left);
-            retain_introduced_antecedent(&retained, &surface_right, right)
-        }
-        _ => retained,
     }
 }
 
@@ -4139,7 +4085,7 @@ impl<'a> Proof<'a> {
                 surface_bindings: goal.surface_bindings.clone(),
                 generated_surface: goal.generated_surface,
                 introductions: GoalIntroductions::default(),
-                introduced_antecedents: goal.introduced_antecedents.clone(),
+                introduced_antecedents: goal.introduced_antecedents,
                 both_children: None,
                 witness_refinement_kernel,
             },

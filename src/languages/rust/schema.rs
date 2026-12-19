@@ -350,6 +350,7 @@ pub struct Function {
     pub name: String,
     pub return_type: Type,
     pub parameters: Vec<Place>,
+    /// Retained for export compatibility. Compiler definitions use MIR and leave this empty.
     pub body: Vec<Statement>,
     pub mir: Option<MirBody>,
     /// A `safe fn` declared in an `unsafe extern` block, with no body: its

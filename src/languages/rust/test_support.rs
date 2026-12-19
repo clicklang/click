@@ -26,13 +26,13 @@ pub fn return_call_fixture(parameter: &str) -> RustExport {
         "functions": [
             {"name": "identity", "return_type": ty,
              "parameters": [{"name": "value", "value_type": ty, "span": span}],
-             "body": [{"kind": "return", "value": {"kind": "local", "name": "value"}}],
-             "mir": null, "span": span},
+             "body": [], "mir": {"locals": [], "blocks": [{"statements": [],
+                "terminator": {"kind": "return_value", "value": {"kind": "local", "name": "value"}}}]}, "span": span},
             {"name": "caller", "return_type": ty,
              "parameters": [{"name": parameter, "value_type": ty, "span": span}],
-             "body": [{"kind": "return", "value": {"kind": "call", "function": "identity",
-                       "arguments": [{"kind": "local", "name": parameter}]}}],
-             "mir": null, "span": span}
+             "body": [], "mir": {"locals": [], "blocks": [{"statements": [],
+                "terminator": {"kind": "return_value", "value": {"kind": "call", "function": "identity",
+                       "arguments": [{"kind": "local", "name": parameter}]}}}]}, "span": span}
         ]
     }))
     .unwrap()
