@@ -102,7 +102,7 @@ impl<'a> Adapter<'a> {
 
 /// A variable a closure captures, as the closure's creation names it: by
 /// shared reference (`|y| y + k` borrows `k`) or by value (`move`).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Capture {
     pub(super) name: String,
     /// The captured variable's own type.
@@ -415,12 +415,16 @@ fn root_clause(trait_ref: &a::TraitRef) -> Option<a::TraitClauseId> {
     }
 }
 
-/// Whether a callable value may take or return `ty`.
-pub(super) fn callable_scalar(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Usize | Type::Bool
-    )
+fn callable_type(parameters: Vec<Type>, result: Type, refusal: &str) -> Result<Type, String> {
+    if !parameters.iter().all(restricted_scalar)
+        || !(restricted_scalar(&result) || result == Type::Unit)
+    {
+        return Err(unsupported(refusal));
+    }
+    Ok(Type::FnPointer {
+        parameters,
+        result: Box::new(result),
+    })
 }
 
 /// The local a place dereferences, `*l`.
@@ -441,8 +445,7 @@ impl Adapter<'_> {
         predicate: &a::DynPredicate,
     ) -> Result<(Vec<Type>, Type), String> {
         let params = &predicate.binder.params;
-        let clauses = params.trait_clauses.iter().collect::<Vec<_>>();
-        let [clause] = clauses.as_slice() else {
+        let Some(clause) = exactly_one(params.trait_clauses.iter()) else {
             return Err(unsupported("dyn trait other than one Fn"));
         };
         let trait_ref = &clause.trait_.skip_binder;
@@ -463,14 +466,8 @@ impl Adapter<'_> {
         if tuple.builtin != Some(a::BuiltinAdt::Tuple) {
             return Err(unsupported("dyn Fn arguments other than a tuple"));
         }
-        let parameters = tuple
-            .generics
-            .types
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
-        let constraints = params.trait_type_constraints.iter().collect::<Vec<_>>();
-        let [output] = constraints.as_slice() else {
+        let parameters = self.parameter_types(tuple.generics.types.iter())?;
+        let Some(output) = exactly_one(params.trait_type_constraints.iter()) else {
             return Err(unsupported("dyn Fn without one output type"));
         };
         let result = self.ty(&output.skip_binder.ty)?;
@@ -614,12 +611,7 @@ impl Adapter<'_> {
     pub(super) fn callee_signature_types(&self, callee: &a::FunDecl) -> Result<Vec<Type>, String> {
         let callable = self.callable_type_parameters(&callee.generics)?;
         self.with_callable_parameters(callable, || {
-            callee
-                .signature
-                .inputs
-                .iter()
-                .map(|ty| self.ty(ty))
-                .collect()
+            self.parameter_types(callee.signature.inputs.iter())
         })
     }
 
@@ -633,24 +625,13 @@ impl Adapter<'_> {
             .fun_decls
             .get(self.resolve(pointer)?)
             .ok_or_else(|| unsupported("missing function item"))?;
-        let parameters = item
-            .signature
-            .inputs
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
+        let parameters = self.parameter_types(item.signature.inputs.iter())?;
         let result = self.ty(&item.signature.output)?;
-        if !parameters.iter().all(callable_scalar)
-            || !(callable_scalar(&result) || result == Type::Unit)
-        {
-            return Err(unsupported(
-                "function item of non-scalar parameters or result",
-            ));
-        }
-        Ok(Type::FnPointer {
+        callable_type(
             parameters,
-            result: Box::new(result),
-        })
+            result,
+            "function item of non-scalar parameters or result",
+        )
     }
 
     /// Whether `id` is a closure's state type.
@@ -675,22 +656,13 @@ impl Adapter<'_> {
         let a::TyKind::Adt(tuple) = tuple.kind() else {
             return Err(unsupported("closure arguments other than a tuple"));
         };
-        let parameters = tuple
-            .generics
-            .types
-            .iter()
-            .map(|ty| self.ty(ty))
-            .collect::<Result<Vec<_>, _>>()?;
+        let parameters = self.parameter_types(tuple.generics.types.iter())?;
         let result = self.ty(&call.signature.output)?;
-        if !parameters.iter().all(callable_scalar)
-            || !(callable_scalar(&result) || result == Type::Unit)
-        {
-            return Err(unsupported("closure of non-scalar parameters or result"));
-        }
-        Ok(Type::FnPointer {
+        callable_type(
             parameters,
-            result: Box::new(result),
-        })
+            result,
+            "closure of non-scalar parameters or result",
+        )
     }
 
     /// The callable type of each type parameter of `generics`: one bound by
@@ -732,35 +704,21 @@ impl Adapter<'_> {
                     else {
                         return Err(unsupported("Fn bound arguments other than a tuple"));
                     };
-                    let parameters = tuple
-                        .generics
-                        .types
-                        .iter()
-                        .map(|ty| self.ty(ty))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let outputs = generics
-                        .trait_type_constraints
-                        .iter()
-                        .filter(|constraint| {
+                    let parameters = self.parameter_types(tuple.generics.types.iter())?;
+                    let Some(output) =
+                        exactly_one(generics.trait_type_constraints.iter().filter(|constraint| {
                             root_clause(&constraint.skip_binder.trait_ref) == Some(clause.clause_id)
-                        })
-                        .collect::<Vec<_>>();
-                    let [output] = outputs.as_slice() else {
+                        }))
+                    else {
                         return Err(unsupported("Fn bound without one output type"));
                     };
                     let result = self.ty(&output.skip_binder.ty)?;
-                    if !parameters.iter().all(callable_scalar)
-                        || !(callable_scalar(&result) || result == Type::Unit)
-                    {
-                        return Err(unsupported("Fn bound of non-scalar parameters or result"));
-                    }
-                    if callable[id.index()]
-                        .replace(Type::FnPointer {
-                            parameters,
-                            result: Box::new(result),
-                        })
-                        .is_some()
-                    {
+                    let ty = callable_type(
+                        parameters,
+                        result,
+                        "Fn bound of non-scalar parameters or result",
+                    )?;
+                    if callable[id.index()].replace(ty).is_some() {
                         return Err(unsupported("type parameter with two Fn bounds"));
                     }
                 }
@@ -982,14 +940,13 @@ impl Adapter<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                if let Some(previous) = found.insert(*state, captures.clone())
-                    && previous
-                        .iter()
-                        .map(|c| (&c.name, &c.ty, c.by_reference))
-                        .ne(captures.iter().map(|c| (&c.name, &c.ty, c.by_reference)))
+                if found
+                    .get(state)
+                    .is_some_and(|previous| previous != &captures)
                 {
                     return Err(unsupported("closure created with different captures"));
                 }
+                found.insert(*state, captures);
             }
         }
         self.closure_captures = found;

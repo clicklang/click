@@ -4,12 +4,7 @@ use super::*;
 
 fn rhs_name(ty: &Type) -> Result<String, String> {
     Ok(match ty {
-        Type::I32 => "i32".into(),
-        Type::U8 => "u8".into(),
-        Type::U16 => "u16".into(),
-        Type::U32 => "u32".into(),
-        Type::Usize => "usize".into(),
-        Type::Bool => "bool".into(),
+        ty if restricted_scalar(ty) => ty.scalar_name().expect("a scalar").into(),
         Type::Record { name } => format!("value_{}{name}", name.len()),
         Type::Reference { mutable, pointee } => {
             let name = match pointee.as_ref() {

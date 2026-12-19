@@ -255,163 +255,92 @@ fn enum_construct(
 
 /// Lower the Rust panic checks for already prepared binary operands.
 fn binary_checks(
-    mut prefix: ProgramStatement,
+    prefix: ProgramStatement,
     operator: &str,
     left_type: &Type,
     right_type: &Type,
-    left_operand: &ProgramExpression,
-    right_operand: &ProgramExpression,
-) -> Result<ProgramStatement, String> {
-    if matches!(left_type, Type::Usize | Type::U64) {
-        let l = left_operand.clone();
-        let r = right_operand.clone();
-        let max = crate::kernel::program_expression::uint64_literal(u64::MAX);
-        // Stay unsigned at the full target width. Widening to
-        // signed i64 would lose half of the usize value range.
-        let obligation = match operator {
-            "add" => Some(crate::kernel::program_expression::less_equal(
-                l,
-                crate::kernel::program_expression::subtract(max, r),
-            )),
-            "sub" => Some(crate::kernel::program_expression::greater_equal(l, r)),
-            "mul" => Some(crate::kernel::program_expression::or(
-                crate::kernel::program_expression::equal(
-                    r.clone(),
-                    crate::kernel::program_expression::uint64_literal(0),
-                ),
-                crate::kernel::program_expression::less_equal(
-                    l,
-                    crate::kernel::program_expression::divide(max, r),
-                ),
-            )),
-            "shl" | "shr" => Some(crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(r, ProgramType::UInt64),
-                crate::kernel::program_expression::uint64_literal(64),
-            )),
-            _ => None,
-        };
-        if let Some(obligation) = obligation {
-            prefix = program_seq(
-                prefix,
-                program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-            );
-        }
-    }
-    // A signed shift panics in Rust unless its count is below
-    // the operand's width. C checks only the promoted word's
-    // width, which for `i8` and `i16` is 32, so the check is
-    // explicit; a negative count is a large unsigned one.
-    if left_type.is_signed_integer() && matches!(operator, "shl" | "shr") {
-        let width = left_type
-            .integer_bits()
-            .ok_or("Rust signed shift operand has no width")?;
-        let count = right_operand.clone();
-        let obligation = if right_type.integer_bits() == Some(64) {
-            crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(count, ProgramType::UInt64),
-                crate::kernel::program_expression::uint64_literal(width.into()),
+    left: &ProgramExpression,
+    right: &ProgramExpression,
+) -> ProgramStatement {
+    use crate::kernel::program_expression as expr;
+
+    let Some(width) = left_type.integer_bits() else {
+        return prefix;
+    };
+    let wide_unsigned = matches!(left_type, Type::Usize | Type::U64);
+    // Compare the unsigned count with the original width, before promotion.
+    // A negative count becomes a large unsigned value.
+    let shift_check = || {
+        if wide_unsigned || right_type.integer_bits() == Some(64) {
+            expr::less_than(
+                expr::cast(right.clone(), ProgramType::UInt64),
+                expr::uint64_literal(width.into()),
             )
         } else {
-            crate::kernel::program_expression::less_than(
-                crate::kernel::program_expression::cast(count, ProgramType::UInt32),
-                crate::kernel::program_expression::uint32_literal(width),
+            expr::less_than(
+                expr::cast(right.clone(), ProgramType::UInt32),
+                expr::uint32_literal(width),
             )
-        };
-        prefix = program_seq(
-            prefix,
-            program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-        );
-    }
-    // Narrow signed arithmetic is computed in `int`, where it
-    // cannot overflow; Rust panics unless the result fits.
-    if matches!(left_type, Type::I8 | Type::I16) && matches!(operator, "add" | "sub" | "mul") {
-        let l = crate::kernel::program_expression::cast(left_operand.clone(), ProgramType::Int32);
-        let r = crate::kernel::program_expression::cast(right_operand.clone(), ProgramType::Int32);
-        let (minimum, maximum) = match left_type {
-            Type::I8 => (i8::MIN as i64, i8::MAX as i64),
-            _ => (i16::MIN as i64, i16::MAX as i64),
-        };
-        let wide = |value: ProgramExpression| {
-            crate::kernel::program_expression::cast(value, ProgramType::Int64)
-        };
-        let value = match operator {
-            "add" => crate::kernel::program_expression::add(wide(l), wide(r)),
-            "sub" => crate::kernel::program_expression::subtract(wide(l), wide(r)),
-            _ => crate::kernel::program_expression::multiply(wide(l), wide(r)),
-        };
-        prefix = program_seq(
-            prefix,
-            program_labeled_assert(
-                crate::kernel::program_expression::and(
-                    crate::kernel::program_expression::greater_equal(
-                        value.clone(),
-                        crate::kernel::program_expression::int64_literal(minimum),
-                    ),
-                    crate::kernel::program_expression::less_equal(
-                        value,
-                        crate::kernel::program_expression::int64_literal(maximum),
-                    ),
-                ),
-                format!("Rust {operator} panic check"),
-            ),
-        );
-    }
-    if matches!(left_type, Type::U8 | Type::U16 | Type::U32) {
-        let l = crate::kernel::program_expression::cast(left_operand.clone(), ProgramType::UInt32);
-        let r = crate::kernel::program_expression::cast(right_operand.clone(), ProgramType::UInt32);
-        let width = match left_type {
-            Type::U8 => 8,
-            Type::U16 => 16,
-            _ => 32,
-        };
-        let maximum = match left_type {
-            Type::U8 => 255,
-            Type::U16 => 65535,
-            _ => u32::MAX,
-        };
-        let max = crate::kernel::program_expression::uint32_literal(maximum);
-        // Stay unsigned, as `usize` does: `max - r` cannot wrap,
-        // and a guard such as `l < n` then bounds `l` directly.
-        let obligation = match operator {
-            "add" => Some(crate::kernel::program_expression::less_equal(
-                l,
-                crate::kernel::program_expression::subtract(max.clone(), r),
-            )),
-            "sub" => Some(crate::kernel::program_expression::greater_equal(l, r)),
-            "mul" => Some(crate::kernel::program_expression::or(
-                crate::kernel::program_expression::equal(
-                    r.clone(),
-                    crate::kernel::program_expression::uint32_literal(0),
-                ),
-                crate::kernel::program_expression::less_equal(
-                    l,
-                    crate::kernel::program_expression::divide(max, r),
-                ),
-            )),
-            "shl" | "shr" => Some(if right_type.integer_bits() == Some(64) {
-                crate::kernel::program_expression::less_than(
-                    crate::kernel::program_expression::cast(
-                        right_operand.clone(),
-                        ProgramType::UInt64,
-                    ),
-                    crate::kernel::program_expression::uint64_literal(width),
-                )
-            } else {
-                crate::kernel::program_expression::less_than(
-                    r,
-                    crate::kernel::program_expression::uint32_literal(width as u32),
-                )
-            }),
-            _ => None,
-        };
-        if let Some(obligation) = obligation {
-            prefix = program_seq(
-                prefix,
-                program_labeled_assert(obligation, format!("Rust {operator} panic check")),
-            );
         }
-    }
-    Ok(prefix)
+    };
+    let obligation = match (left_type.is_signed_integer(), operator) {
+        (true, "shl" | "shr") => shift_check(),
+        (true, "add" | "sub" | "mul") => {
+            // Narrow signed arithmetic must fit back into its original type.
+            let (minimum, maximum) = match left_type {
+                Type::I8 => (i8::MIN as i64, i8::MAX as i64),
+                Type::I16 => (i16::MIN as i64, i16::MAX as i64),
+                _ => return prefix,
+            };
+            let wide =
+                |value| expr::cast(expr::cast(value, ProgramType::Int32), ProgramType::Int64);
+            let (l, r) = (wide(left.clone()), wide(right.clone()));
+            let value = match operator {
+                "add" => expr::add(l, r),
+                "sub" => expr::subtract(l, r),
+                _ => expr::multiply(l, r),
+            };
+            expr::and(
+                expr::greater_equal(value.clone(), expr::int64_literal(minimum)),
+                expr::less_equal(value, expr::int64_literal(maximum)),
+            )
+        }
+        (true, _) => return prefix,
+        (false, _) => {
+            // Keep the original literal allocation order for stable kernel term IDs.
+            // Full-width operands stay unsigned. Smaller operands use unsigned words.
+            let (l, r, max) = if wide_unsigned {
+                (left.clone(), right.clone(), expr::uint64_literal(u64::MAX))
+            } else {
+                (
+                    expr::cast(left.clone(), ProgramType::UInt32),
+                    expr::cast(right.clone(), ProgramType::UInt32),
+                    expr::uint32_literal(u32::MAX >> (u32::BITS - width)),
+                )
+            };
+            match operator {
+                "add" => expr::less_equal(l, expr::subtract(max, r)),
+                "sub" => expr::greater_equal(l, r),
+                "mul" => {
+                    let zero = if wide_unsigned {
+                        expr::uint64_literal(0)
+                    } else {
+                        expr::uint32_literal(0)
+                    };
+                    expr::or(
+                        expr::equal(r.clone(), zero),
+                        expr::less_equal(l, expr::divide(max, r)),
+                    )
+                }
+                "shl" | "shr" => shift_check(),
+                _ => return prefix,
+            }
+        }
+    };
+    program_seq(
+        prefix,
+        program_labeled_assert(obligation, format!("Rust {operator} panic check")),
+    )
 }
 
 fn binary_value(
@@ -712,14 +641,10 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Reference { pointee, .. } => match pointee.as_ref() {
             // A reference to a value of unknown type is opaque as a struct
             // reference is: nothing is read through it without its fields.
-            Type::I32 | Type::Record { .. } | Type::TraitObject => Ok(InterfaceType::Int32Pointer),
-            Type::U8 => Ok(InterfaceType::UInt8Pointer),
-            Type::U16 => Ok(InterfaceType::UInt16Pointer),
-            Type::U32 => Ok(InterfaceType::UInt32Pointer),
-            Type::I8 => Ok(InterfaceType::Int8Pointer),
-            Type::I16 => Ok(InterfaceType::Int16Pointer),
-            Type::I64 | Type::Isize => Ok(InterfaceType::Int64Pointer(LongRank::Long)),
-            Type::U64 | Type::Usize => Ok(InterfaceType::UInt64Pointer(LongRank::Long)),
+            Type::Record { .. } | Type::TraitObject => Ok(InterfaceType::Int32Pointer),
+            integer if integer.is_integer() => scalar_type(integer)?
+                .pointer_type()
+                .ok_or_else(|| "an integer with no pointer type".into()),
             Type::Parameter { name } => Ok(InterfaceType::ParameterPointer(
                 crate::kernel::TypeParameterName::intern(name),
             )),
@@ -1602,7 +1527,7 @@ impl Context<'_> {
     fn load_with_source(
         &mut self,
         pointer: ProgramExpression,
-        value_type: ProgramType,
+        value_type: impl FnOnce(&mut Self) -> Result<ProgramType, String>,
         reference_access: Option<ReferenceAccessSourceId>,
     ) -> Result<ProgramExpression, String> {
         let occurrence = self.next_load;
@@ -1612,7 +1537,7 @@ impl Context<'_> {
             .ok_or("Rust load identity exhausted")?;
         Ok(crate::kernel::program_expression::typed_load_with_source(
             pointer,
-            value_type,
+            value_type(self)?,
             Some(LoadSourceId {
                 owner: LoadSourceOwnerId {
                     source_unit: self.source.into(),
@@ -1648,20 +1573,25 @@ impl Context<'_> {
             kind,
         })
     }
-    fn source_store(
-        &self,
-        target: &E,
-        pointer: ProgramExpression,
-        value: ProgramExpression,
-        value_type: ProgramType,
-    ) -> ProgramStatement {
-        let mut statement = program_typed_store(pointer, value, value_type);
+    fn assign_place(&mut self, target: &E, value: &E) -> Result<ProgramStatement, String> {
+        let (mut checks, mut value) = self.prepared_expr(value)?;
+        if matches!(target, E::Index { .. }) {
+            // Rust evaluates the RHS before the destination index,
+            // which may call a function that changes the RHS storage.
+            let value_type = indexed_element_type(self.place_type(target)?)
+                .ok_or("unsupported Rust indexed assignment type")?;
+            let (capture, result) = self.capture_operand(value, &value_type)?;
+            checks = program_seq(checks, capture);
+            value = result;
+        }
+        let (target_checks, address) = self.prepared_address(target)?;
+        let mut statement = program_typed_store(address, value, self.place_type(target)?);
         if let ProgramStatement::TypedStore { source, .. } = &mut statement
             && let Some(id) = self.reference_source(target, ReferenceAccessKind::Write)
         {
             *source = StatementStoreSource::new(id);
         }
-        statement
+        Ok(program_seq(program_seq(checks, target_checks), statement))
     }
     /// Declares the slice local `place`, one wide value of type
     /// `slice_type`.
@@ -1714,13 +1644,12 @@ impl Context<'_> {
                 if let Type::Reference { mutable, pointee } = &place.value_type
                     && let Type::Array { element, length } = pointee.as_ref()
                 {
-                    let (pointer, source_length, source_element) =
-                        self.indexed_parts(initializer)?;
-                    if source_length != crate::kernel::program_expression::uint64_literal(*length)
-                        || source_element != scalar_type(element)?.to_kernel_type()
-                    {
-                        return Err("fixed array local disagrees with initializer".into());
-                    }
+                    let (pointer, source_element) = self.array_source(
+                        initializer,
+                        *length,
+                        || Ok(scalar_type(element)?.to_kernel_type()),
+                        "fixed array local disagrees with initializer",
+                    )?;
                     let t = scalar_type(&place.value_type)?.to_kernel_type();
                     self.arrays
                         .insert(place.name.clone(), (*length, source_element, !mutable));
@@ -1776,21 +1705,7 @@ impl Context<'_> {
                         )?,
                     ));
                 }
-                let (mut checks, mut value) = self.prepared_expr(value)?;
-                if matches!(target, E::Index { .. }) {
-                    // Rust evaluates the RHS before the destination index,
-                    // which may call a function that changes the RHS storage.
-                    let value_type = indexed_element_type(self.place_type(target)?)
-                        .ok_or("unsupported Rust indexed assignment type")?;
-                    let (capture, result) = self.capture_operand(value, &value_type)?;
-                    checks = program_seq(checks, capture);
-                    value = result;
-                }
-                let (target_checks, address) = self.prepared_address(target)?;
-                Ok(program_seq(
-                    program_seq(checks, target_checks),
-                    program_typed_store(address, value, self.place_type(target)?),
-                ))
+                self.assign_place(target, value)
             }
             S::While { condition, body } => {
                 fn simple_guard(expression: &E) -> bool {
@@ -1943,12 +1858,12 @@ impl Context<'_> {
             ));
         }
         if let Some((length, element, constant)) = self.arrays.get(name).copied() {
-            let (pointer, source_length, source_element) = self.indexed_parts(e)?;
-            if source_length != crate::kernel::program_expression::uint64_literal(length)
-                || source_element != element
-            {
-                return Err("fixed array assignment disagrees with destination".into());
-            }
+            let (pointer, _) = self.array_source(
+                e,
+                length,
+                || Ok(element),
+                "fixed array assignment disagrees with destination",
+            )?;
             let pointer_type = arrays::pointer_type(element)?;
             return Ok(program_assign(
                 self.binding(name)?,
@@ -2311,25 +2226,10 @@ impl Context<'_> {
             }
             E::Index { .. } => {
                 let (checks, pointer) = self.prepared_address(e)?;
-                let occurrence = self.next_load;
-                self.next_load = self
-                    .next_load
-                    .checked_add(1)
-                    .ok_or("Rust load identity exhausted")?;
+                // Reserve the load identity before resolving the indexed place type.
                 Ok((
                     checks,
-                    crate::kernel::program_expression::typed_load_with_source(
-                        pointer,
-                        self.place_type(e)?,
-                        Some(LoadSourceId {
-                            owner: LoadSourceOwnerId {
-                                source_unit: self.source.into(),
-                                function: self.function.into(),
-                            },
-                            occurrence,
-                            reference_access: None,
-                        }),
-                    ),
+                    self.load_with_source(pointer, |cx| cx.place_type(e), None)?,
                 ))
             }
             E::Borrow { place, value_type } if matches!(place.as_ref(), E::Index { .. }) => {
@@ -2385,16 +2285,17 @@ impl Context<'_> {
                     ));
                 }
                 let (right_prefix, right_value) = self.prepared_expr(right)?;
+                let right_is_pure = no_effect(&right_prefix);
                 // The left operand is read before the right one's own work,
                 // so it is used where it is read only when that work has no
                 // effect that could change it.
                 let (left_capture, left_operand, left_read) = self.read_operand(
                     left_value,
                     left_type,
-                    no_effect(&left_prefix) && no_effect(&right_prefix),
+                    no_effect(&left_prefix) && right_is_pure,
                 )?;
                 let (right_capture, right_operand, right_read) =
-                    self.read_operand(right_value, right_type, no_effect(&right_prefix))?;
+                    self.read_operand(right_value, right_type, right_is_pure)?;
                 let prefix = program_seq(
                     program_seq(left_prefix, left_capture),
                     program_seq(right_prefix, right_capture),
@@ -2408,7 +2309,7 @@ impl Context<'_> {
                     right_type,
                     &left_operand,
                     &right_operand,
-                )?;
+                );
                 Ok((
                     prefix,
                     binary_value(operator, left_type, right_type, left_read, right_read)?,
@@ -2620,8 +2521,7 @@ impl Context<'_> {
             // A tuple's slice component of another integer element, a half
             // of `split_at` of a `&[u32]`, is read in place at its element,
             // as a byte slice component is.
-            E::TupleField { .. } if tuples::scalar_slice_component(e).is_some() => {
-                let element = tuples::scalar_slice_component(e).expect("a scalar slice");
+            E::TupleField { .. } if let Some(element) = tuples::scalar_slice_component(e) => {
                 let element = scalar_type(element)?.to_kernel_type();
                 let (pointer, length) = slice_components(self.expr(e)?);
                 Ok((pointer, length, element))
@@ -2734,10 +2634,7 @@ impl Context<'_> {
                 record,
                 field,
             } => {
-                let (offset, _) = *self
-                    .fields
-                    .get(&(record.as_str(), field.as_str()))
-                    .ok_or("unknown Rust field")?;
+                let offset = self.field_offset(record, field)?;
                 // Field bases are either record references or local stack objects.
                 let pointer = match base.as_ref() {
                     E::Deref { reference, .. } => self.expr(reference)?,
@@ -2982,13 +2879,13 @@ impl Context<'_> {
                 scalar_type(value_type)?.to_kernel_type(),
             )),
             E::Deref { .. } | E::Field { .. } => {
-                if array_field_parts(self.place_type(e)?).is_some() {
+                let value_type = self.place_type(e)?;
+                if array_field_parts(value_type).is_some() {
                     return Err("array fields must be borrowed or indexed; owned field copies are unsupported".into());
                 }
                 let pointer = self.address(e)?;
-                let value_type = self.place_type(e)?;
                 let access = self.reference_source(e, ReferenceAccessKind::Read);
-                self.load_with_source(pointer, value_type, access)
+                self.load_with_source(pointer, |_| Ok(value_type), access)
             }
             E::Binary {
                 operator,
@@ -3039,4 +2936,32 @@ impl Context<'_> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/languages/rust/lowering/tests.rs");
+}
+
+#[cfg(test)]
+fn check_iterator_field_collisions<const N: usize>(
+    mut export: RustExport,
+    function: &str,
+    is_iterator: impl Fn(&Type) -> bool,
+    fields: [&str; N],
+    value_type: Type,
+) {
+    let function = export
+        .functions
+        .iter_mut()
+        .find(|f| f.name == function)
+        .unwrap();
+    let mir = function.mir.as_mut().unwrap();
+    let iterator = mir
+        .locals
+        .iter()
+        .find(|local| is_iterator(&local.value_type))
+        .unwrap();
+    let colliding = fields.map(|field| super::schema::Place {
+        name: format!("{}_{field}", iterator.name).into(),
+        value_type: value_type.clone(),
+        span: iterator.span.clone(),
+    });
+    mir.locals.extend(colliding);
+    lower(&export).unwrap();
 }

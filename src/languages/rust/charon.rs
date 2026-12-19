@@ -326,6 +326,11 @@ pub(super) fn extract_crate(
     .map_err(|e| e.to_string())
 }
 
+fn exactly_one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
+}
+
 fn unsupported(what: &str) -> String {
     format!("Rust frontend does not support {what}")
 }
@@ -683,12 +688,7 @@ impl Adapter<'_> {
         types: &[Option<Type>],
     ) -> Result<(Vec<Type>, Type), String> {
         self.with_callable_parameters(types.to_vec(), || {
-            let inputs = callee
-                .signature
-                .inputs
-                .iter()
-                .map(|ty| self.ty(ty))
-                .collect::<Result<Vec<_>, _>>()?;
+            let inputs = self.parameter_types(callee.signature.inputs.iter())?;
             Ok((inputs, self.ty(&callee.signature.output)?))
         })
     }
@@ -912,6 +912,14 @@ struct EnumVariant {
     fields: Vec<Option<a::Ty>>,
 }
 
+/// The scalar subset supported by constants, callables and trait dispatch.
+fn restricted_scalar(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I32 | Type::U8 | Type::U16 | Type::U32 | Type::Usize | Type::Bool
+    )
+}
+
 /// How a generic struct's instance name spells type argument `ty`: a type
 /// parameter by its name, a scalar by its Rust name.
 fn record_argument_spelling(ty: &Type) -> Option<String> {
@@ -1042,6 +1050,13 @@ impl Adapter<'_> {
         } else {
             self.ty(ty)
         }
+    }
+
+    fn parameter_types<'a>(
+        &self,
+        inputs: impl Iterator<Item = &'a a::Ty>,
+    ) -> Result<Vec<Type>, String> {
+        inputs.map(|ty| self.ty(ty)).collect()
     }
 
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
@@ -1954,20 +1969,16 @@ impl BodyAdapter<'_, '_> {
                 }
             }));
         }
-        if let Some(statement) = self.enumerate_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.range_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.shared_array_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.chunk_call(t)? {
-            return Ok(Some(statement));
-        }
-        if let Some(statement) = self.user_iterator_into_iter(t)? {
-            return Ok(Some(statement));
+        for recognize in [
+            Self::enumerate_call,
+            Self::range_call,
+            Self::shared_array_call,
+            Self::chunk_call,
+            Self::user_iterator_into_iter,
+        ] {
+            if let Some(statement) = recognize(self, t)? {
+                return Ok(Some(statement));
+            }
         }
         let u::TerminatorKind::Call { call, .. } = &t.kind else {
             return Ok(None);
@@ -2580,16 +2591,26 @@ impl BodyAdapter<'_, '_> {
                     value_type: destination,
                 }
             }
-            a::Rvalue::UnaryOp(a::UnOp::Not, op) if self.adapter.ty(op.ty())? == Type::Bool => {
-                E::Not {
+            a::Rvalue::UnaryOp(a::UnOp::Not, op) => match self.adapter.ty(op.ty())? {
+                Type::Bool => E::Not {
                     value: Box::new(self.operand(op)?),
+                },
+                value_type
+                    if value_type.is_integer() && !matches!(value_type, Type::I8 | Type::I16) =>
+                {
+                    E::BitwiseNot {
+                        value: Box::new(self.operand(op)?),
+                        value_type,
+                    }
                 }
-            }
+                _ => return Err(unsupported("rvalue")),
+            },
             // `-x` is `0 - x`, whose panic check is the subtraction's.
-            a::Rvalue::UnaryOp(a::UnOp::Neg(a::OverflowMode::Panic), op)
-                if self.adapter.ty(op.ty())?.is_signed_integer() =>
-            {
+            a::Rvalue::UnaryOp(a::UnOp::Neg(a::OverflowMode::Panic), op) => {
                 let value_type = self.adapter.ty(op.ty())?;
+                if !value_type.is_signed_integer() {
+                    return Err(unsupported("rvalue"));
+                }
                 let zero = match value_type {
                     Type::I32 => E::Integer { value: 0 },
                     _ => E::SignedInteger {
@@ -2603,15 +2624,6 @@ impl BodyAdapter<'_, '_> {
                     right_type: value_type,
                     left: Box::new(zero),
                     right: Box::new(self.operand(op)?),
-                }
-            }
-            a::Rvalue::UnaryOp(a::UnOp::Not, op)
-                if self.adapter.ty(op.ty())?.is_integer()
-                    && !matches!(self.adapter.ty(op.ty())?, Type::I8 | Type::I16) =>
-            {
-                E::BitwiseNot {
-                    value: Box::new(self.operand(op)?),
-                    value_type: self.adapter.ty(op.ty())?,
                 }
             }
             a::Rvalue::UnaryOp(
@@ -2632,26 +2644,28 @@ impl BodyAdapter<'_, '_> {
                     return Err(unsupported("symbolic array unsize"));
                 };
                 let mutable = matches!(destination.kind(), a::TyKind::Ref(_, _, a::RefKind::Mut));
-                if self.adapter.ty(source)? != self.adapter.ty(op.ty())?
-                    || self.adapter.ty(destination)? != self.adapter.ty(ty)?
-                    || !matches!(self.adapter.ty(element)?, Type::I32 | Type::U8 | Type::U32)
-                    || !(self.adapter.ty(destination)? == (Type::ByteSlice { mutable })
-                        || (!mutable
-                            && self.adapter.ty(destination)?
-                                == (Type::ScalarSlice {
-                                    element: Box::new(self.adapter.ty(element)?),
-                                    mutable: false,
-                                })))
+                let mismatch = || unsupported("array unsize pointer/length/type mismatch");
+                if self.adapter.ty(source)? != self.adapter.ty(op.ty())? {
+                    return Err(mismatch());
+                }
+                let destination = self.adapter.ty(destination)?;
+                if destination != self.adapter.ty(ty)? {
+                    return Err(mismatch());
+                }
+                let element = self.adapter.ty(element)?;
+                let size = match element {
+                    Type::U8 => 1,
+                    Type::I32 | Type::U32 => 4,
+                    _ => return Err(mismatch()),
+                };
+                if !(destination == (Type::ByteSlice { mutable })
+                    || (!mutable
+                        && matches!(destination, Type::ScalarSlice { element: ref item, mutable: false } if **item == element)))
                     || (mutable && *source_kind != a::RefKind::Mut)
                     || length.as_usize_literal() != Some(array_length)
-                    || array_length
-                        > i32::MAX as u128
-                            / match self.adapter.ty(element)? {
-                                Type::U8 => 1,
-                                _ => 4,
-                            }
+                    || array_length > i32::MAX as u128 / size
                 {
-                    return Err(unsupported("array unsize pointer/length/type mismatch"));
+                    return Err(mismatch());
                 }
                 E::ArrayToSlice {
                     array: Box::new(self.operand(op)?),
@@ -3321,32 +3335,18 @@ impl BodyAdapter<'_, '_> {
                 }
                 // A Rust core method the library specifies calls its
                 // external function, whose contract is the library's.
-                let core_method = match self.adapter.core_method_call(callee, ptr, call)? {
-                    Some(function) => Some(function),
-                    None => match self.adapter.unwrap_method_call(callee, ptr, call)? {
-                        Some(function) => Some(function),
-                        None => match self.adapter.slice_method_call(callee, ptr, call)? {
-                            Some(function) => Some(function),
-                            None if let Some(function) =
-                                self.adapter.str_method_call(callee, ptr, call)? =>
-                            {
-                                Some(function)
-                            }
-                            None if let Some(function) =
-                                self.adapter.slice_split_at_call(callee, ptr, call)? =>
-                            {
-                                Some(function)
-                            }
-                            None => {
-                                match self.adapter.option_take_method_call(callee, ptr, call)? {
-                                    Some(function) => Some(function),
-                                    None => self.adapter.vec_method_call(callee, ptr, call)?,
-                                }
-                            }
-                        },
-                    },
-                };
-                if let Some(function) = core_method {
+                for recognize in [
+                    Adapter::core_method_call,
+                    Adapter::unwrap_method_call,
+                    Adapter::slice_method_call,
+                    Adapter::str_method_call,
+                    Adapter::slice_split_at_call,
+                    Adapter::option_take_method_call,
+                    Adapter::vec_method_call,
+                ] {
+                    let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
+                        continue;
+                    };
                     let a::PlaceKind::Local(destination) = call.dest.kind else {
                         return Err(unsupported("projected call destination"));
                     };

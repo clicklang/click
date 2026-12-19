@@ -3,18 +3,14 @@
 use super::*;
 
 /// Negate a total integer/boolean comparison without hiding its ordering fact.
-fn negate_condition(condition: E) -> E {
+fn negate_condition(mut condition: E) -> E {
     match condition {
         E::Not { value } => *value,
         E::Boolean { value } => E::Boolean { value: !value },
         E::Binary {
-            operator,
-            left_type,
-            right_type,
-            left,
-            right,
+            ref mut operator, ..
         } => {
-            let inverse = match operator.as_str() {
+            *operator = match operator.as_str() {
                 "eq" => "ne",
                 "ne" => "eq",
                 "lt" => "ge",
@@ -23,23 +19,12 @@ fn negate_condition(condition: E) -> E {
                 "ge" => "lt",
                 _ => {
                     return E::Not {
-                        value: Box::new(E::Binary {
-                            operator,
-                            left_type,
-                            right_type,
-                            left,
-                            right,
-                        }),
+                        value: Box::new(condition),
                     };
                 }
-            };
-            E::Binary {
-                operator: inverse.into(),
-                left_type,
-                right_type,
-                left,
-                right,
             }
+            .into();
+            condition
         }
         other => E::Not {
             value: Box::new(other),

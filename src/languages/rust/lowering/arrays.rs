@@ -47,6 +47,24 @@ fn array_layout(element: ProgramType, length: u64) -> Result<AggregateLayout, St
 }
 
 impl Context<'_> {
+    /// Check the length before resolving the expected element type, as in
+    /// a fixed-array reference initializer.
+    pub(super) fn array_source(
+        &mut self,
+        value: &E,
+        length: u64,
+        expected: impl FnOnce() -> Result<ProgramType, String>,
+        mismatch: &str,
+    ) -> Result<(ProgramExpression, ProgramType), String> {
+        let (pointer, count, element) = self.indexed_parts(value)?;
+        if count != crate::kernel::program_expression::uint64_literal(length)
+            || element != expected()?
+        {
+            return Err(mismatch.into());
+        }
+        Ok((pointer, element))
+    }
+
     pub(super) fn declare_array(
         &mut self,
         name: &MirLocalId,
@@ -75,23 +93,8 @@ impl Context<'_> {
         array_length(element, length)?;
         // Record field addresses retain the record pointer's pointee type.
         // Element addressing must instead use the array's scalar stride.
-        let target = reference_view(
-            target,
-            match element {
-                ProgramType::UInt8 => ProgramType::UInt8Pointer,
-                ProgramType::UInt32 => ProgramType::UInt32Pointer,
-                ProgramType::Int32 => ProgramType::Int32Pointer,
-                _ => unreachable!(),
-            },
-            false,
-            false,
-        );
-        let source_type = match element {
-            ProgramType::UInt8 => Type::U8,
-            ProgramType::UInt32 => Type::U32,
-            ProgramType::Int32 => Type::I32,
-            _ => return Err("unsupported fixed array element".into()),
-        };
+        let target = reference_view(target, pointer_type(element)?, false, false);
+        let source_type = indexed_element_type(element).expect("validated array element");
         let mut captures = program_skip();
         let mut values = Vec::new();
         match value {
@@ -128,12 +131,12 @@ impl Context<'_> {
                 captures = program_seq(prefix, capture);
             }
             _ => {
-                let (source, source_length, source_element) = self.indexed_parts(value)?;
-                if source_length != crate::kernel::program_expression::uint64_literal(length)
-                    || source_element != element
-                {
-                    return Err("whole-array copy disagrees with destination type".into());
-                }
+                let (source, _) = self.array_source(
+                    value,
+                    length,
+                    || Ok(element),
+                    "whole-array copy disagrees with destination type",
+                )?;
                 if length == 0 {
                     return Ok(program_skip());
                 }
@@ -180,12 +183,7 @@ impl Context<'_> {
                 if *source_length != length {
                     return Err("array repeat length disagrees with destination".into());
                 }
-                let value_type = match element {
-                    ProgramType::UInt8 => Type::U8,
-                    ProgramType::UInt32 => Type::U32,
-                    ProgramType::Int32 => Type::I32,
-                    _ => unreachable!(),
-                };
+                let value_type = indexed_element_type(element).expect("validated array element");
                 let (prefix, value) = self.prepared_expr(value)?;
                 let (capture, result) = self.capture_operand(value, &value_type)?;
                 Ok(program_seq(
@@ -194,12 +192,12 @@ impl Context<'_> {
                 ))
             }
             _ => {
-                let (source, source_length, source_element) = self.indexed_parts(value)?;
-                if source_length != crate::kernel::program_expression::uint64_literal(length)
-                    || source_element != element
-                {
-                    return Err("array region copy disagrees with destination type".into());
-                }
+                let (source, _) = self.array_source(
+                    value,
+                    length,
+                    || Ok(element),
+                    "array region copy disagrees with destination type",
+                )?;
                 Ok(program_write_scalar_array_region(
                     target, source, element, count, true,
                 ))

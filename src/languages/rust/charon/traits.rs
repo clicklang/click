@@ -126,12 +126,7 @@ impl Adapter<'_> {
             // A generic implementation's own type parameter, `T` of
             // `impl<T> Keep<T> for Echo`: the instance at every type.
             Type::Parameter { name } if matches!(argument.kind(), a::TyKind::TypeVar(_)) => name,
-            Type::I32 => "i32".into(),
-            Type::U8 => "u8".into(),
-            Type::U16 => "u16".into(),
-            Type::U32 => "u32".into(),
-            Type::Usize => "usize".into(),
-            Type::Bool => "bool".into(),
+            ty if restricted_scalar(&ty) => ty.scalar_name().expect("a scalar").into(),
             _ => return Err(refused()),
         })
     }
@@ -247,7 +242,7 @@ impl Adapter<'_> {
                 }];
                 for (index, ty) in inputs.iter().enumerate() {
                     let value_type = self.instance_ty(ty, &instance, &arguments)?;
-                    if !closures::callable_scalar(&value_type)
+                    if !restricted_scalar(&value_type)
                         && !matches!(value_type, Type::Parameter { .. })
                     {
                         return Err(unsupported("trait method parameter other than a scalar"));
@@ -261,7 +256,7 @@ impl Adapter<'_> {
                     });
                 }
                 let return_type = self.instance_ty(&signature.output, &instance, &arguments)?;
-                if !closures::callable_scalar(&return_type)
+                if !restricted_scalar(&return_type)
                     && return_type != Type::Unit
                     && !matches!(return_type, Type::Parameter { .. } | Type::Enum { .. })
                 {
@@ -295,13 +290,7 @@ impl Adapter<'_> {
         &self,
         predicate: &a::DynPredicate,
     ) -> Result<Option<a::TraitDeclId>, String> {
-        let clauses = predicate
-            .binder
-            .params
-            .trait_clauses
-            .iter()
-            .collect::<Vec<_>>();
-        let [clause] = clauses.as_slice() else {
+        let Some(clause) = exactly_one(predicate.binder.params.trait_clauses.iter()) else {
             return Ok(None);
         };
         let id = clause.trait_.skip_binder.id;

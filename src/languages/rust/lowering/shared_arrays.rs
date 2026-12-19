@@ -285,7 +285,7 @@ impl Context<'_> {
                 pointee,
             } if scalar_type(pointee)?.to_kernel_type() == element => Ok(pointer),
             ty if ty.is_integer() && scalar_type(ty)?.to_kernel_type() == element => {
-                self.load_with_source(pointer, element, None)
+                self.load_with_source(pointer, |_| Ok(element), None)
             }
             _ => Err("Rust slice iterator payload type mismatch".into()),
         }
@@ -348,11 +348,10 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::rust::schema::Place;
 
     #[test]
     fn slice_iterator_fields_are_distinct_from_source_locals() {
-        let mut export = crate::languages::rust::charon::decode(
+        let export = crate::languages::rust::charon::decode(
             include_bytes!(
                 "../../../../design/charon-trial/slice-iter/.click/captures/sum/sum.rs.ullbc"
             ),
@@ -360,23 +359,12 @@ mod tests {
             include_bytes!("../../../../design/charon-trial/slice-iter/sum.rs"),
         )
         .unwrap();
-        let function = export
-            .functions
-            .iter_mut()
-            .find(|f| f.name == "sum")
-            .unwrap();
-        let mir = function.mir.as_mut().unwrap();
-        let iterator = mir
-            .locals
-            .iter()
-            .find(|local| matches!(local.value_type, Type::SharedArrayIterator { .. }))
-            .unwrap();
-        let colliding = ["slice"].map(|field| Place {
-            name: format!("{}_{field}", iterator.name).into(),
-            value_type: Type::Usize,
-            span: iterator.span.clone(),
-        });
-        mir.locals.extend(colliding);
-        super::super::lower(&export).unwrap();
+        super::super::check_iterator_field_collisions(
+            export,
+            "sum",
+            |ty| matches!(ty, Type::SharedArrayIterator { .. }),
+            ["slice"],
+            Type::Usize,
+        );
     }
 }
