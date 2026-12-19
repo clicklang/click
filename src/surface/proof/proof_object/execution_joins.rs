@@ -1683,6 +1683,56 @@ impl<'a> Proof<'a> {
         Ok(self.with_kernel_state(state))
     }
 
+    pub(in crate::surface::proof) fn publish_arm_returns(self) -> Result<Self, ClickError> {
+        let Some(execution) = self
+            .execution()
+            .filter(|state| !state.presentation.departures.is_empty())
+        else {
+            return Ok(self);
+        };
+        let mut execution = execution.clone();
+        execution
+            .core
+            .publish_arm_returns()
+            .map_err(|error| self.step_error(error))?;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error("complete private arms", error))?;
+        Ok(self.with_kernel_state(state))
+    }
+
+    fn inherit_arm_returns(
+        &self,
+        execution: &mut ExecutionProofState,
+        parent: &ExecutionProofState,
+        child: &ExecutionProofState,
+        call_edge: Option<bool>,
+    ) -> Result<(), ClickError> {
+        for id in execution
+            .core
+            .inherit_arm_returns(&parent.core, &child.core)
+            .map_err(|error| self.step_error(error))?
+        {
+            let mut evidence = child
+                .presentation
+                .departures
+                .get(&id)
+                .ok_or_else(|| self.step_error("finished arm lost its outcome"))?
+                .clone();
+            if let Some(returned) = call_edge {
+                Arc::make_mut(&mut evidence).call_routes.insert(0, returned);
+            }
+            execution.presentation.departures.insert(id, evidence);
+        }
+        Ok(())
+    }
+
     fn retain_departing_paths(
         &self,
         execution: &mut ExecutionProofState,
@@ -1697,20 +1747,11 @@ impl<'a> Proof<'a> {
             terminal.core.frontier.execution().ok_or_else(|| {
                 self.step_error("an arm must reach its exit before leaving the join")
             })?;
+        self.inherit_arm_returns(execution, parent, terminal, call_edge)?;
         let mut departures = Vec::new();
         for index in 0..paths.path_count() {
-            if let Some(id) = terminal.departure_id(index)
-                && parent.presentation.departures.contains_key(&id)
-            {
-                continue;
-            }
-            let id = if let Some(id) = terminal.departure_id(index) {
-                id
-            } else {
-                let id = new_terminal_execution_route()?;
-                departures.push(id);
-                id
-            };
+            let id = new_terminal_execution_route()?;
+            departures.push(id);
             let mut outcome = terminal.evidence_for_outcome(index);
             if let Some(returned) = call_edge {
                 outcome.call_routes.insert(0, returned);
@@ -2220,11 +2261,9 @@ impl<'a> Proof<'a> {
         let trace_arm_paths = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| completed_arms.map(|completed| completed.path_count()));
         let can_share_publication = !call_outcomes
-            && parent_execution.presentation.departures.is_empty()
             && arms.iter().zip(completed_arms).all(|(arm, completed)| {
                 arm.execution.core.frontier_loop_rules.is_empty()
                     && arm.execution.presentation.loop_return_proofs.is_empty()
-                    && arm.execution.presentation.departures.is_empty()
                     && completed.path_count() == arm.execution.core.execution_evidence().len()
                     && arm.introduced_facts.iter().all(|fact| {
                         completed.common_facts_contain(&ExecutionPureFact::new(fact.clone()))
@@ -2293,20 +2332,6 @@ impl<'a> Proof<'a> {
                 arm_case_facts.ensure_indexed();
                 for (arm_path_index, path) in completed.paths().iter().enumerate() {
                     let mut path_evidence = arm.execution.evidence_for_outcome(arm_path_index);
-                    // A departure inherited by both arms predates this
-                    // choice. Publish it once, without either arm's facts.
-                    if let Some(id) = arm.execution.departure_id(arm_path_index)
-                        && parent_execution.presentation.departures.contains_key(&id)
-                    {
-                        if arm_index == 0 {
-                            paths.push(path.clone());
-                            execution_evidence.push(
-                                arm.execution.core.execution_evidence()[arm_path_index].clone(),
-                            );
-                            outcome_evidence.push(path_evidence);
-                        }
-                        continue;
-                    }
                     // A guard that finished before this split never takes
                     // either of these arms. Both copied its retained path.
                     if let Some(returned) = &path_evidence.loop_return
@@ -2457,6 +2482,14 @@ impl<'a> Proof<'a> {
             execution: outcomes,
         };
         execution.core.finish_terminal_join(execution_evidence);
+        for (index, arm) in arms.iter().enumerate() {
+            self.inherit_arm_returns(
+                &mut execution,
+                parent_execution,
+                arm.execution,
+                call_outcomes.then_some(index == 0),
+            )?;
+        }
         // Each arm's completed paths, the returned loop paths it retained
         // among them, are in the joined set above.
         execution.core.clear_pending_loop_returns();
@@ -2713,26 +2746,13 @@ impl<'a> Proof<'a> {
     ) -> Result<(), ClickError> {
         let mut plans = BTreeMap::<usize, PlannedLoopReturns>::new();
         for arm in arms {
+            self.inherit_arm_returns(execution, parent, arm.execution, None)?;
             let paths = arm
                 .execution
                 .core
                 .pending_loop_paths_since(&parent.core)
                 .ok_or_else(|| self.step_error("joining arm lost its inherited loop exits"))?;
             for mut path in paths {
-                if let crate::kernel::proof::ExitOwner::Arm(id) = path.owner {
-                    let evidence = arm
-                        .execution
-                        .presentation
-                        .departures
-                        .get(&id)
-                        .ok_or_else(|| self.step_error("finished arm lost its outcome"))?;
-                    execution
-                        .presentation
-                        .departures
-                        .insert(id, evidence.clone());
-                    execution.core.append_checked_pending_loop_path(path);
-                    continue;
-                }
                 let crate::kernel::proof::ExitOwner::Loop {
                     loop_index: Some(index),
                     ref mut return_index,

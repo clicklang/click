@@ -1661,7 +1661,7 @@ fn try_check_structural_function_proof_inner<'a>(
     if !saw_structure && !proof.ends_with_frontier_close() {
         return decline();
     }
-    Ok(Ok(proof))
+    Ok(Ok(proof.publish_arm_returns()?))
 }
 
 /// Defers one ordered outcome operation, written after the checked

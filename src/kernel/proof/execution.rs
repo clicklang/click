@@ -6110,6 +6110,11 @@ pub struct ExecutionProofCore {
     /// mutate a terminal sibling. Once appended, `pending_loop_return_start`
     /// says where they begin among this execution's paths.
     pending_loop_returns: PersistentSequence<PendingReturnPath>,
+    /// A finished proof arm is a sibling of the live sequence. Its checked
+    /// trace must not also become an outcome of every later arm that exits.
+    /// Materialize these once when the outer function block hands off to
+    /// contract checking.
+    pending_arm_returns: PersistentSequence<PendingReturnPath>,
     completed_pending_loop_returns: Option<Arc<Vec<PendingReturnPath>>>,
     pending_loop_return_start: Option<usize>,
     /// Stable-view call evidence retained along the focused execution path.
@@ -7574,6 +7579,7 @@ impl ExecutionProofCore {
             prepared_instance_fold: None,
             prepared_return_fold: None,
             pending_loop_returns: Default::default(),
+            pending_arm_returns: Default::default(),
             completed_pending_loop_returns: None,
             pending_loop_return_start: None,
             borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
@@ -8358,7 +8364,11 @@ impl ExecutionProofCore {
             .execution()
             .and_then(|outcomes| outcomes.candidate_at(path_index))
             .ok_or_else(|| EvidenceRefusal::from("finishing arm lost its checked outcome"))?;
-        self.pending_loop_returns.push(PendingReturnPath {
+        let exits = match owner {
+            ExitOwner::Arm(_) => &mut self.pending_arm_returns,
+            ExitOwner::Loop { .. } => &mut self.pending_loop_returns,
+        };
+        exits.push(PendingReturnPath {
             owner,
             trace: trace.clone(),
             outcome: candidate.outcome().clone(),
@@ -8373,6 +8383,63 @@ impl ExecutionProofCore {
                 .max(finished.kernel_variable_mark()),
         )
         .map_err(EvidenceRefusal::from)
+    }
+
+    /// A join inherits only exits created since the fork. Return their
+    /// identities in trace order for the corresponding proof certificates.
+    pub fn inherit_arm_returns(
+        &mut self,
+        parent: &Self,
+        child: &Self,
+    ) -> Result<Vec<usize>, &'static str> {
+        let added = child
+            .pending_arm_returns
+            .suffix_since(&parent.pending_arm_returns)
+            .ok_or("joining arm lost its inherited exits")?;
+        let mut ids = Vec::with_capacity(added.len());
+        for path in added {
+            let ExitOwner::Arm(id) = path.owner else {
+                return Err("expected an arm exit");
+            };
+            ids.push(id);
+            self.pending_arm_returns.push(path);
+        }
+        Ok(ids)
+    }
+
+    /// Each private arm retained a checked candidate and trace when it
+    /// left. Only the function boundary needs a flat list of all outcomes.
+    pub fn publish_arm_returns(&mut self) -> Result<(), &'static str> {
+        if self.pending_arm_returns.is_empty() {
+            return Ok(());
+        }
+        let FrontierPosition::FunctionExit { execution } = &mut self.frontier.position else {
+            return Err("private exits require a completed function");
+        };
+        let mut paths = execution.paths().to_vec();
+        let start = *self.pending_loop_return_start.get_or_insert(paths.len());
+        let completed = Arc::make_mut(
+            self.completed_pending_loop_returns
+                .get_or_insert_with(|| Arc::new(Vec::new())),
+        );
+        if start + completed.len() != paths.len() || paths.len() != self.execution_evidence.len() {
+            return Err("retained exit traces and function outcomes disagree");
+        }
+        for path in std::mem::take(&mut self.pending_arm_returns).to_vec() {
+            let CompletedExecutionFacts::Retained(candidate) = &path.publication else {
+                return Err("private exit lost its checked candidate");
+            };
+            paths.push(candidate.clone());
+            self.execution_evidence.push(path.trace.clone());
+            completed.push(path);
+        }
+        *execution = crate::kernel::program_function_execution_candidates_from_retained_paths(
+            execution.state().clone(),
+            execution.function().clone(),
+            execution.arguments().to_vec(),
+            paths,
+        );
+        Ok(())
     }
 
     /// A live join receives only the terminal exits introduced in this arm.
