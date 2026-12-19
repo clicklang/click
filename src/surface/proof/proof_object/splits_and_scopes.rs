@@ -386,23 +386,11 @@ impl<'a> Proof<'a> {
         &self,
         condition: SyntaxProposition,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
-        self.split_focused_execution_if_with_surface_condition(condition.clone(), condition)
-    }
-
-    /// The source-successor adapter has already checked that its written
-    /// condition names the current C branch. Keep that checked logical case
-    /// and its frozen C spelling separate, and retain the spelling before
-    /// either arm executes instead of changing it after history is recorded.
-    fn split_focused_execution_if_with_surface_condition(
-        &self,
-        condition: SyntaxProposition,
-        surface_condition: SyntaxProposition,
-    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let else_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         self.split_focused_execution_case_partition(
             [condition.clone(), else_surface],
             None,
-            ProofCaseCondition::If(surface_condition),
+            ProofCaseCondition::If(condition),
             "proof `if`",
             None,
         )

@@ -1,17 +1,8 @@
 # A six-allocation null-check chain expands
 
-`f` allocates six cells. Each failed allocation frees the earlier ones and
-returns `-1`; otherwise all six are freed and `f` returns `18`. The implicit
-tail splits at every null check, so `click expand` writes one proof `if` per check,
-each nested in the previous one's `else` arm: six nested regions, well inside
-the checked drivers' bound of eleven.
-
-The rest of an arm, including the next proof `if` it ends at, continues that
-arm's region. The structural driver used to charge that continuation a level
-of its own, so every proof `if` cost two levels and the expanded proof was
-declined at six allocations as a shape "not implemented in this execution
-context". The expansion regression in `src/surface/tests/expansion_tests.rs`
-expands this claim and re-verifies the rewrite.
+Each failed allocation frees the earlier cells and returns. Only the
+empty false arm reaches the next allocation. Expansion writes successive
+`branch` tactics at the same depth and checks the resulting proof again.
 
 ```c filename=nested_null_check_chain.c
 void *malloc(unsigned long size);

@@ -16,7 +16,7 @@ is ranked by the instance the binder holds rather than by a counter.
 `chain_countdown_decided` is the shape package A24 could not write. The body's
 `if` guard is already settled by the arm of `match r.model` the proof is in, so
 one arm of the C `if` is infeasible and the `branch` is *decided*: it certifies
-as a proof `if` with one empty arm. That certificate is the single path this
+as a `branch` with one empty arm. That certificate is the single path this
 leaf took, not a case the validation path split at, so the preservation leaf's
 case path charges it nothing. Before A26 the leaf was refused with `surface
 certificate branch condition does not match its validation path`, and the body's

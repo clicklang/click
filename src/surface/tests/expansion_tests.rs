@@ -592,14 +592,14 @@ fn expanded_branch_checks_the_nested_interface_before_its_continuation() {
         int32 nested(int32 x, int32 y) {
             ensures result == 1;
         } by {
-            if at(region(0).entry, x) == at(region(0).entry, 0) {
-                step();
-                if at(region(1).entry, y) == at(region(1).entry, 0)
-                    ensuring { fact x == 1; }
-                then { step(); step(); }
-                else { step(); step(); }
-            } else {
-                step(); step();
+            branch {
+                true => {
+                    branch ensuring { fact x == 1; } {
+                        true => { step(); }
+                        false => { step(); }
+                    }
+                }
+                false => { step(); }
             }
             step();
         }
@@ -618,6 +618,28 @@ fn expanded_branch_checks_the_nested_interface_before_its_continuation() {
         report.contains("did not establish fact `y == 0`"),
         "{report}"
     );
+}
+
+#[test]
+fn logical_if_keeps_its_condition_and_written_steps_at_a_c_fork() {
+    let sources = [("f.c", "int f(int x) { if (x) return 1; return 2; }")];
+    for condition in ["x != 0", "at(region(0).entry, x) != at(region(0).entry, 0)"] {
+        let source = format!(
+            r#"verifying "f.c";
+            int32 f(int32 x) {{
+                ensures result == 1 or result == 2;
+            }} by {{
+                if {condition} {{ step(); step(); }} else {{ step(); step(); }}
+            }}"#
+        );
+        let expanded =
+            checked_branch_expansion(&source, &sources, "ensures result == 1 or result == 2;");
+        assert!(
+            expanded.contains(&format!("if {condition} {{")),
+            "{expanded}"
+        );
+        assert!(!expanded.contains("branch {"), "{expanded}");
+    }
 }
 
 #[test]
@@ -4511,7 +4533,7 @@ fn exists_loadable_range_call_requirement_expands_and_deletion_rejects() {
     );
 }
 
-/// Six null-checked allocations expand to six proof `if`s. The structural
+/// Six null-checked allocations expand to six C branches. The structural
 /// driver used to nest every continuation and reach its region bound at six.
 /// Check the complete chain and its cold proof without requiring that old
 /// nesting shape: continuing branches can now share the enclosing scope.
@@ -4530,7 +4552,7 @@ fn nested_null_check_chain_expands_and_reverifies() {
         verify_c_sources(click_source, &c_sources).expect("the smart proof verifies");
     let expanded = expand_checked_grouped_claim(click_source, &verified_for_expansion, "f")
         .unwrap_or_else(|error| panic!("the null-check chain should expand: {}", error.message()));
-    assert_eq!(expanded.matches(" if at(").count(), 6, "{expanded}");
+    assert_eq!(expanded.matches("branch {").count(), 6, "{expanded}");
     assert!(!expanded.contains("execute()"), "{expanded}");
     if let Err(error) = verify_c_sources(&expanded, &c_sources) {
         panic!(
@@ -6063,7 +6085,7 @@ fn entry_alignment_premise_expands_in_source_spelling() {
     assert!(!expanded.contains("arena as uint64"), "{expanded}");
 }
 
-/// Written else nesting is not recursive driver depth: a failed allocation
+/// Each failed allocation frees the earlier cells and then
 /// returns, so twelve null checks can expand and re-verify just like eleven.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -6079,7 +6101,8 @@ fn expansion_reverifies_terminal_cases_past_the_old_nesting_bound() {
         (name, count, expanded)
     });
     for (name, count, expanded) in expansions {
-        assert_eq!(expanded.matches(" if at(").count(), count, "{expanded}");
+        assert_eq!(expanded.matches("branch {").count(), count, "{expanded}");
+        assert!(!expanded.contains("finish();"), "{expanded}");
         verify_c_sources(&expanded, &c_sources)
             .unwrap_or_else(|error| panic!("{name} rewrite should verify: {}", error.message()));
     }
@@ -16975,8 +16998,8 @@ fn open_scope_retains_a_decided_execution_branch_and_its_continuation() {
             Some(ProofTactic::Open(open))
                 if matches!(
                     open.tactics.as_slice(),
-                    [ProofTactic::If(proof_if), ProofTactic::Step]
-                        if proof_if.then_tactics.len() == 2
+                    [ProofTactic::Branch(proof_if), ProofTactic::Step]
+                        if proof_if.then_tactics.len() == 1
                             && proof_if.else_tactics.is_empty()
                             && matches!(
                                 proof_if.then_tactics.first(),
@@ -16993,25 +17016,17 @@ fn open_scope_retains_a_decided_execution_branch_and_its_continuation() {
         ContractProofClaim::Grouped,
     )
     .expect("the scoped decided branch should expand");
-    let (reverified, checked_ifs) = proof::count_checked_expanded_execution_ifs(|| {
-        verify_c_sources(&expanded, &[("selected_branch.c", c_source)])
-    });
-    reverified.expect("the scoped decided expansion should independently re-derive the proof");
-    assert_eq!(
-        checked_ifs, 1,
-        "the expanded C `if` should use its Proof operation"
-    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &[("selected_branch.c", c_source)]))
+        .expect("the scoped decided expansion should independently re-derive the proof");
 
     let mut corrupted_tactics = tactics.clone();
     let Some(ProofTactic::Open(open)) = corrupted_tactics.first_mut() else {
         unreachable!()
     };
-    let Some(ProofTactic::If(proof_if)) = open.tactics.first_mut() else {
+    let Some(ProofTactic::Branch(proof_if)) = open.tactics.first_mut() else {
         unreachable!()
     };
-    // A checked C-branch entry is a bare `step();` deciding the `if` from
-    // the case its proof `if` assumed; removing it leaves the arm outside the
-    // branch it claims to prove.
+    // The assignment inside the selected arm must still be checked.
     let Some(ProofTactic::Step) = proof_if.then_tactics.first() else {
         unreachable!()
     };
@@ -17029,8 +17044,7 @@ fn open_scope_retains_a_decided_execution_branch_and_its_continuation() {
     let mut corrupted = expanded.clone();
     corrupted.replace_range(proof_start..proof_end, &corrupted_proof);
     let corrupted_result = verify_c_sources(&corrupted, &[("selected_branch.c", c_source)]);
-    corrupted_result
-        .expect_err("tampering with the checked C-branch entry must invalidate the expansion");
+    corrupted_result.expect_err("removing the assignment must invalidate the expansion");
 }
 
 #[test]
@@ -17546,8 +17560,7 @@ fn successive_post_execution_ifs_stay_on_one_proof() {
         ContractProofClaim::Ensure(0),
     )
     .expect("successive outcome splits should expand");
-    assert!(expanded.contains("region(2).entry"), "{expanded}");
-    assert!(expanded.contains("region(5).entry"), "{expanded}");
+    assert!(expanded.matches("branch {").count() >= 2, "{expanded}");
     let (reverified, expanded_flat_units) =
         proof::count_flat_proof_units(|| verify_c_sources(&expanded, &sources));
     reverified.expect("the rewritten outcome splits should verify normally");
@@ -17556,24 +17569,9 @@ fn successive_post_execution_ifs_stay_on_one_proof() {
         "the rewritten outcome splits should retain one Proof"
     );
 
-    let corrupted = expanded.replace("region(2).entry", "region(5).entry");
-    assert_ne!(
-        corrupted, expanded,
-        "the expansion should expose the first C branch"
-    );
-    let corrupted_result = { verify_c_sources(&corrupted, &sources) };
-    let error = corrupted_result.expect_err("the corrupted branch anchor must be rejected");
-    // The corrupted anchor names a statement that has not been executed
-    // where the split is stated; the Proof rejects it at lowering.
-    assert!(
-        error
-            .message()
-            .contains("does not match the checked C branch")
-            || error
-                .message()
-                .contains("no symbolic state was recorded for `statement(2).entry`"),
-        "the Proof-owned C split should reject the corruption directly: {error:?}"
-    );
+    let corrupted = c_source.replace("result + 2", "result + 4");
+    verify_c_sources(&expanded, &[("two_decisions.c", &corrupted)])
+        .expect_err("replay must check the postcondition on both C splits");
 }
 
 #[test]
@@ -21666,10 +21664,8 @@ fn stored_break_test_expands_and_replays() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn a_decided_branch_in_a_loop_body_expands_and_reverifies() {
-    // The certificate records the decided C branch as a logical `if` with an
-    // empty infeasible arm. The preservation driver must read that expanded
-    // `if` as the checked execution split, or the continuation runs on the
-    // refuted arm and the expanded claim does not verify.
+    // A decided C branch keeps its unreachable sibling empty. The
+    // continuation runs once on the surviving arm.
     let path = crate::workspace_root().join("mdtests/loop_preserve_decided_branch_expands.md");
     let mdtest = read_fixture(&path);
     let click_source = mdtest
@@ -23510,7 +23506,7 @@ fn whole_claim_expansion_routes_return_closers_only_to_checked_branches() {
             let branch = tactics
                 .iter()
                 .find_map(|tactic| match tactic {
-                    ProofTactic::If(branch) => Some(branch),
+                    ProofTactic::Branch(branch) => Some(branch),
                     _ => None,
                 })
                 .unwrap();

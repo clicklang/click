@@ -477,14 +477,18 @@ if a logical split has changed the focused ID. The parent retains its
 proof cursor and diagnostic context. A step cannot take the enclosing
 proof script into a private C continuation.
 
-A C branch in expanded source is recognized by its checked condition
-at statement entry and its required leading `step()` operations. Entry
-into an empty C arm takes two steps. A shorter prefix can still introduce
-an ordinary logical case. Once the entry is accounted for, the ordinary
-interpreter checks the remaining written nodes, including nested
-interfaces. A replayed C step can cross a checked C boundary to complete
-the private execution. When paths rejoin, the [shared continuation](../../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
-is bounded by the enclosing C arm again.
+A C split expands to `branch`. Entering the chosen arm is part of
+`branch` itself, even for an empty arm. A written `step()` inside it
+executes an operation in the arm. An arm that needs to execute the
+successor privately uses `finish()`. When a direct return leaves an
+empty sibling, the sibling's continuation follows the branch once.
+The certificate keeps the checked C condition for routing outcome proofs.
+
+A proof `if` always splits on its proposition. Even when the proposition
+names the current C condition and both arms start with `step()`, each step
+runs where written. The checker never inspects those steps to select a
+different split. The [shared continuation](../../mdtests/outcomes_in_branch_arm_continuation_goes_after_the_if.md)
+of a nested split still belongs to its enclosing arm.
 
 A resource scope borrows its enclosing arm's goal and finish permission.
 On entry the frame registers the selected resource, its restoration

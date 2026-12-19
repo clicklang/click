@@ -77,7 +77,6 @@ try_signed_definedness_closure
 try_solve_closure
 try_solve_closure_after_logical_miss
 try_solve_closure_with_surfaces
-try_split_source_successor_if
 with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure
