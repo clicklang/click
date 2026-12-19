@@ -782,33 +782,20 @@ impl PureFactContext {
         let Proposition::Not(body) = proposition else {
             return None;
         };
-        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = body.as_ref()
+        let (variable, forbidden) = variable_constructor(body)?;
+        let AlgebraicTermNode::Constructor {
+            variant: forbidden_variant,
+            ..
+        } = &forbidden.node
         else {
             return None;
-        };
-        if left.old_form().algebraic_type != right.old_form().algebraic_type
-            || !left.old_form().is_well_formed()
-            || !right.old_form().is_well_formed()
-        {
-            return None;
-        }
-        let (variable, forbidden_variant) = match (&left.old_form().node, &right.old_form().node) {
-            (
-                AlgebraicTermNode::Variable(variable),
-                AlgebraicTermNode::Constructor { variant, .. },
-            ) => (*variable, variant),
-            (
-                AlgebraicTermNode::Constructor { variant, .. },
-                AlgebraicTermNode::Variable(variable),
-            ) => (*variable, variant),
-            _ => return None,
         };
         self.algebraic_variable_constructors
             .get(&variable)?
             .iter()
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .find_map(|(source, known_constructor)| {
-                if known_constructor.algebraic_type != left.old_form().algebraic_type {
+                if known_constructor.algebraic_type != forbidden.algebraic_type {
                     return None;
                 }
                 let AlgebraicTermNode::Constructor {

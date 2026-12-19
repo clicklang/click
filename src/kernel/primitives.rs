@@ -279,6 +279,7 @@ pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
 mod integer_node;
 pub use integer_node::{IntegerFoldNode, IntegerNode};
 mod kernel_term;
+pub(in crate::kernel) use kernel_term::structure;
 
 /// The first piece, length and net 32-bit offset of the trailing literals
 /// peeled by [`KernelTerm::checking_low_word`].
@@ -425,7 +426,7 @@ mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
-    ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
+    AlgebraicOperand, ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
 };
 pub use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
@@ -2471,13 +2472,6 @@ impl Pointer {
         self.with_rewritten_addresses(self.map_address_fields(map))
     }
 
-    pub(in crate::kernel) fn try_map_addresses_only(
-        &self,
-        map: impl FnMut(&Address) -> Option<Address>,
-    ) -> Option<Self> {
-        Some(self.with_rewritten_addresses(self.try_map_address_fields(map)?))
-    }
-
     fn with_rewritten_addresses(&self, mapped: Self) -> Self {
         let array = mapped
             .array_object()
@@ -4503,7 +4497,14 @@ impl std::ops::Deref for AlgebraicArgument {
 impl std::fmt::Debug for AlgebraicArgument {
     #[cfg_attr(feature = "omt-census", track_caller)]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        if let Some(written) = self.0.old_form.get() {
+            return written.fmt(f);
+        }
+        let root = self.root().expect("algebraic argument source");
+        match root.algebraic_native_term() {
+            Some(value) => value.fmt(f),
+            None => root.fmt(f),
+        }
     }
 }
 
@@ -4560,9 +4561,41 @@ pub struct AlgebraicResultMatchArm {
 
 /// One pending step of [`AlgebraicTerm::for_each_machine_operand`].
 enum OperandNode<'a> {
+    Root(&'a KernelTerm),
     Algebraic(&'a AlgebraicTerm),
     Value(&'a ProgramValue),
     Offset(&'a AddressOffset),
+}
+
+impl<'a> OperandNode<'a> {
+    fn argument(
+        argument: &'a PureFunctionArgument,
+        visit: &mut impl FnMut(&KernelTerm),
+    ) -> Option<Self> {
+        match argument {
+            crate::kernel::program_argument!(value)
+            | PureFunctionArgument::ArrayRef { pointer: value, .. } => Some(Self::Value(value)),
+            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(word)) => {
+                visit(word.producer());
+                None
+            }
+            PureFunctionArgument::Algebraic(value) => Some(value.operand_node()),
+            PureFunctionArgument::Integer(_) => None,
+        }
+    }
+}
+
+impl AlgebraicArgument {
+    fn operand_node(&self) -> OperandNode<'_> {
+        match self.root() {
+            Some(root) => OperandNode::Root(root),
+            None => OperandNode::Algebraic(self.old_form()),
+        }
+    }
+
+    pub(crate) fn for_each_machine_operand(&self, visit: impl FnMut(&KernelTerm)) {
+        AlgebraicTerm::visit_machine_operands(vec![self.operand_node()], visit);
+    }
 }
 
 impl AlgebraicTerm {
@@ -4572,31 +4605,22 @@ impl AlgebraicTerm {
         Self::visit_machine_operands(vec![OperandNode::Algebraic(self)], visit);
     }
 
-    /// [`Self::for_each_machine_operand`] of a stored call argument, read as
-    /// a pure application reads its arguments.
-    pub(crate) fn for_each_argument_machine_operand(
-        argument: &PureFunctionArgument,
-        mut visit: impl FnMut(&KernelTerm),
-    ) {
-        let start = match argument {
-            crate::kernel::program_argument!(v)
-            | PureFunctionArgument::ArrayRef { pointer: v, .. } => OperandNode::Value(v),
-            PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(v)) => {
-                return visit(v.producer());
-            }
-            PureFunctionArgument::Algebraic(v) => OperandNode::Algebraic(v),
-            PureFunctionArgument::Integer(_) => return,
-        };
-        Self::visit_machine_operands(vec![start], visit);
-    }
-
     fn visit_machine_operands<'a>(
         mut pending: Vec<OperandNode<'a>>,
         mut visit: impl FnMut(&KernelTerm),
     ) {
         use OperandNode as Node;
+        // A written field can contain a retained argument and vice versa.
+        // Keep a single worklist and a single seen set across that boundary.
+        let mut seen = std::collections::HashSet::new();
         while let Some(node) = pending.pop() {
             match node {
+                Node::Root(root) => {
+                    if seen.insert(root.id()) {
+                        crate::instrumentation::record_deterministic_work(1);
+                        root.schedule_algebraic_operands(&mut pending, &mut visit);
+                    }
+                }
                 Node::Algebraic(term) => match &term.node {
                     AlgebraicTermNode::Variable(_) => {}
                     AlgebraicTermNode::Constructor { fields, .. } => {
@@ -4625,20 +4649,7 @@ impl AlgebraicTerm {
                     }
                     AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
                         for argument in arguments {
-                            pending.push(match argument {
-                                crate::kernel::program_argument!(v)
-                                | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
-                                    Node::Value(v)
-                                }
-                                PureFunctionArgument::SharedMachine(
-                                    crate::kernel::MachineCallArgument(v),
-                                ) => {
-                                    visit(v.producer());
-                                    continue;
-                                }
-                                PureFunctionArgument::Algebraic(v) => Node::Algebraic(v),
-                                PureFunctionArgument::Integer(_) => continue,
-                            });
+                            pending.extend(Node::argument(argument, &mut visit));
                         }
                     }
                     AlgebraicTermNode::MemoryLoad {
@@ -5020,7 +5031,10 @@ impl PureFunctionArgument {
         match self {
             Self::Descriptor(_) | Self::Expression(_) | Self::SharedMachine(_) => true,
             Self::Integer(_) => true,
-            Self::Algebraic(term) => term.is_well_formed(),
+            Self::Algebraic(term) => match term.root() {
+                Some(root) => root.well_formed_pure_argument(),
+                None => term.old_form().is_well_formed(),
+            },
             Self::ArrayRef {
                 pointer,
                 element_type,

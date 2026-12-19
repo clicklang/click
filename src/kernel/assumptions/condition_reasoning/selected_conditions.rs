@@ -636,10 +636,10 @@ impl SelectedFacts<'_> {
         if let Some((format, CompareRelation::Equal, operands)) = view.comparison() {
             return self.decide_selected_machine_equality(field, format, operands);
         }
-        if let Some([left, right]) = view.written_algebraic_equality() {
+        if let Some(sides) = view.algebraic_equality_operands() {
             return self
                 .known_stored_condition_value(field)
-                .or_else(|| self.decide_algebraic_equality(left, right));
+                .or_else(|| self.decide_algebraic_equality(field, sides));
         }
         if view.float_predicate().is_some() {
             return self

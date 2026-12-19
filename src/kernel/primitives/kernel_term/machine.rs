@@ -1280,8 +1280,8 @@ impl KernelTermImport {
                     return KernelTerm::written_call_argument(application, index);
                 }
                 if self.exact_field_inputs {
-                    if let Some(producer) = application.written_machine_argument(index) {
-                        return producer.producer_root().expect("retained integer argument");
+                    if let Some(producer) = application.written_scalar_argument(index) {
+                        return producer.producer_root().expect("retained scalar argument");
                     }
                     let argument = application.argument(index);
                     if matches!(argument, PureFunctionArgument::SharedMachine(_)) {

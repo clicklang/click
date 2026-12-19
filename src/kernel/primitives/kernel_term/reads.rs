@@ -27,7 +27,13 @@ pub(crate) enum IntegerReadForm<'a> {
 impl KernelTerm {
     /// The integer read at this term's root, if it is one. One match on the node.
     pub(crate) fn integer_read_form(&self) -> Option<IntegerReadForm<'_>> {
-        match self.node() {
+        self.node().integer_read_form()
+    }
+}
+
+impl KernelTermNode {
+    pub(super) fn integer_read_form(&self) -> Option<IntegerReadForm<'_>> {
+        match self {
             KernelTermNode::MemoryLoad {
                 point,
                 address,

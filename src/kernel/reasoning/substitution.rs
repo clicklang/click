@@ -101,7 +101,32 @@ trait VariableSubstitution {
     }
 
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory;
-    fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm;
+    fn algebraic_read(
+        &self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: &crate::kernel::AlgebraicType,
+    ) -> (ProgramPoint, Address);
+    fn stored_algebraic_root(&self, root: &KernelTerm) -> KernelTerm;
+    fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm {
+        walk_native_algebraic_term(term, self)
+    }
+    fn algebraic_field(
+        &self,
+        term: &crate::kernel::StoredAlgebraicTerm,
+    ) -> crate::kernel::StoredAlgebraicTerm {
+        if let Some(root) = term.root() {
+            return crate::kernel::StoredAlgebraicTerm::from_root(self.stored_algebraic_root(root))
+                .expect("substitution preserves the datatype");
+        }
+        let input = term.old_form();
+        let rewritten = self.algebraic_term(input);
+        if rewritten == *input {
+            term.clone()
+        } else {
+            rewritten.into()
+        }
+    }
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression;
     fn spec_integer(&self, expression: &SpecIntegerExpression) -> SpecIntegerExpression;
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition;
@@ -388,8 +413,13 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
         if let Some(result) = result {
             return result;
         }
-        let value = self.integer(root.integer_native_compat().expect("Integer field"));
-        KernelTermImport::for_exact_field_inputs().integer(&value.into())
+        // A typed call or a scoped match may have no native Integer
+        // application. Its own slots still support this substitution.
+        let result = rewrite.rewrite_operand(&root);
+        if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+            return refused_substitution(error, root);
+        }
+        result.expect("substitution of a retained Integer")
     }
     fn pointer(&self, pointer: &Address) -> Address {
         substitute_bitvector_variable_in_pointer(pointer, self.from, self.operand())
@@ -405,7 +435,13 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 Term::ProgramValue(self.stored_program_value(value.value()).into())
             }
             // Machine and Integer binders are distinct, even with the same variable identity.
-            Term::Integer(integer) => Term::Integer(self.integer(integer.old_form()).into()),
+            Term::Integer(integer) => Term::Integer(match integer.root() {
+                Some(root) => crate::kernel::StoredIntegerTerm::from_root(
+                    self.stored_integer_root(root.clone()),
+                )
+                .expect("substituted Integer field"),
+                None => self.integer(integer.old_form()).into(),
+            }),
             Term::PointerOffset(offset) => Term::PointerOffset(
                 substitute_bitvector_variable_in_stored_offset(offset, self.from, self.operand()),
             ),
@@ -480,10 +516,54 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
         substitute_bitvector_variable_in_memory(memory, self.from, self.operand())
     }
-    fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm {
-        self.algebraic_field(&term.clone().into())
-            .into_native_compat()
+    fn algebraic_read(
+        &self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: &crate::kernel::AlgebraicType,
+    ) -> (ProgramPoint, Address) {
+        if point.is_entry_read() {
+            return (point.clone(), self.pointer(pointer));
+        }
+        let read = AlgebraicTermNode::written_memory_read(point, pointer, ty);
+        let parts @ (_, _, kind) = read.written_read_parts();
+        let rewritten = substitute_structural_read(parts, self.from, self.operand(), || {
+            crate::kernel::eval::read_observation_at(read.written_read_parts()).bytes
+        });
+        let read = rewritten.map_or(read, |cell| cell.written_read(kind));
+        let (point, pointer, _) = read.written_read_parts();
+        (point.clone(), pointer.clone())
     }
+    fn stored_algebraic_root(&self, root: &KernelTerm) -> KernelTerm {
+        use crate::kernel::primitives::structure::WalkError;
+        use crate::kernel::proof::term_rewrite::TermRewrite;
+        let source = rewrite_source(self.from);
+        let mut rewrite = TermRewrite::for_bits_checked(&source, self.operand());
+        let result = walk_algebraic_root(root, self, |term| {
+            if term.ty() == &KernelType::Integer {
+                return Some(self.stored_integer_root(term.clone()));
+            }
+            if let Some(word) = StoredMachineTerm::from_root(term.clone()) {
+                return Some(self.stored_word(&word).operand_root().clone());
+            }
+            rewrite.rewrite_operand(term)
+        });
+        if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+            return refused_substitution(error, root.clone());
+        }
+        match result {
+            Ok(value) => value,
+            Err(WalkError::Work) => refused_substitution(
+                IntegerPureSubstitutionError::WorkLimitExceeded,
+                root.clone(),
+            ),
+            Err(_) => refused_substitution(
+                IntegerPureSubstitutionError::UnsupportedCarrier,
+                root.clone(),
+            ),
+        }
+    }
+
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression {
         substitute_bitvector_variable_in_spec_expression(expression, self.from, self.operand())
     }
@@ -579,8 +659,34 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     fn memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
         substitute_pointer_variable_in_memory(memory, self.from, self.to)
     }
-    fn algebraic_term(&self, term: &AlgebraicTerm) -> AlgebraicTerm {
-        substitute_pointer_variable_in_algebraic_term(term, self.from, self.to)
+    fn algebraic_read(
+        &self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: &crate::kernel::AlgebraicType,
+    ) -> (ProgramPoint, Address) {
+        if point.is_entry_read() {
+            return (point.clone(), self.pointer(pointer));
+        }
+        let read = AlgebraicTermNode::written_memory_read(point, pointer, ty);
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+            self.from, self.to,
+        );
+        if let Some(read) = rewrite.rewrite_algebraic_read(&read)
+            && rewrite.refusal().is_none()
+            && let Some(AlgebraicTermNode::MemoryLoad { point, pointer }) =
+                AlgebraicTermNode::from_written_memory_read(&read, ty)
+        {
+            return (point, *pointer);
+        }
+        (point.clone(), pointer.clone())
+    }
+    fn stored_algebraic_root(&self, root: &KernelTerm) -> KernelTerm {
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+            self.from, self.to,
+        );
+        walk_algebraic_root(root, self, |term| rewrite.rewrite_operand(term))
+            .unwrap_or_else(|_| root.clone())
     }
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression {
         substitute_pointer_variable_in_spec_expression(expression, self.from, self.to)
@@ -724,22 +830,6 @@ pub fn substitute_pointer_value_in_proposition(
         None => Ok(result),
         Some(reason) => Err(format!("pointer witness substitution refused: {reason:?}")),
     }
-}
-
-fn substitute_pointer_variable_in_algebraic_value(
-    value: &AlgebraicValue,
-    from: Variable,
-    to: &Address,
-) -> AlgebraicValue {
-    walk_algebraic_value(value, &PointerSubstitution { from, to })
-}
-
-fn substitute_pointer_variable_in_pure_function_argument(
-    argument: &PureFunctionArgument,
-    from: Variable,
-    to: &Address,
-) -> PureFunctionArgument {
-    walk_pure_function_argument(argument, &PointerSubstitution { from, to })
 }
 
 fn substitute_pointer_variable_in_sequence(
@@ -1177,8 +1267,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
                 StoredResourceField::Integer(s.stored_integer_root(root))
             }
             StoredResourceField::Algebraic(root) => {
-                let value = root.algebraic_native_term().expect("algebraic field");
-                StoredResourceField::from_minted(AlgebraicValue::Algebraic(s.algebraic_term(value)))
+                StoredResourceField::Algebraic(s.stored_algebraic_root(&root))
             }
         }
     }))
@@ -1986,7 +2075,12 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
 ) -> PureFunctionArgument {
     match argument {
         PureFunctionArgument::Integer(value) => {
-            PureFunctionArgument::Integer(s.integer(value.as_ref()).into())
+            let stored = crate::kernel::StoredIntegerTerm::from_root(value.root().clone())
+                .expect("Integer argument");
+            let Term::Integer(next) = s.term(&Term::Integer(stored)) else {
+                unreachable!("substitution preserves the argument type")
+            };
+            PureFunctionArgument::Integer(next.into_shared())
         }
         PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(value)) => {
             let next = substitute_machine_operand(value, s);
@@ -2014,9 +2108,12 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             // of a registered word32 read, never its name.
             PureFunctionArgument::from(s.program_value(value))
         }
-        PureFunctionArgument::Algebraic(value) => {
-            PureFunctionArgument::algebraic(s.algebraic_term(value))
-        }
+        PureFunctionArgument::Algebraic(value) => match value.root() {
+            Some(root) => PureFunctionArgument::Algebraic(
+                crate::kernel::AlgebraicArgument::from_root(s.stored_algebraic_root(root)),
+            ),
+            None => PureFunctionArgument::algebraic(s.algebraic_term(value.old_form())),
+        },
         PureFunctionArgument::ArrayRef {
             point,
             pointer,
@@ -3344,18 +3441,10 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
             collect_stored_condition_bound_variables(condition, variables)
         }
         Term::Bitvector32(bits) => collect_machine_bound_variables(bits.operand_root(), variables),
-        Term::Integer(integer) => {
-            if integer
-                .root()
-                .is_some_and(|root| matches!(root.node(), KernelTermNode::Match(_)))
-            {
-                // Integer match freshness uses the same carrier-aware walk
-                // as the native match, including its scrutinee and arm scopes.
-                super::variable_collection::collect_term_bitvector_variables(term, variables);
-            } else {
-                collect_integer_bound_variables(integer.old_form(), variables);
-            }
-        }
+        Term::Integer(integer) => match integer.root() {
+            Some(root) => collect_integer_root_bound_variables(root, variables),
+            None => collect_integer_bound_variables(integer.old_form(), variables),
+        },
         Term::PointerOffset(offset) => {
             let root = offset.root();
             root.visit_root_in_order(false, |node| {
@@ -4124,7 +4213,7 @@ fn collect_call_argument_bound_variables(
         // never exported.
         PureFunctionArgument::Algebraic(term) => match term.root() {
             Some(root) => collect_shared_bound_variables(root, variables),
-            None => collect_algebraic_bound_variables(term, variables),
+            None => collect_algebraic_bound_variables(term.old_form(), variables),
         },
         PureFunctionArgument::Integer(_) => {}
         // The array's point binds nothing: it names a place.
@@ -4318,22 +4407,23 @@ fn collect_root_bound_variables(mut pending: Vec<&KernelTerm>, variables: &mut B
                     if ty.is_pointer() || ty.is_slice_pointer()
             ) =>
             {
-                // A pointer, or an array's pointer (its point binds nothing),
-                // is read through its handle's written view in place.
-                let pointer = match root.node() {
-                    KernelTermNode::ArrayReference { pointer, .. } => pointer,
-                    _ => root,
-                };
-                if let Some(pointer) = pointer
-                    .pointer_payload()
-                    .and_then(crate::kernel::SharedPointer::written_view)
-                {
-                    collect_written_pointer_bound_variables(pointer, variables);
+                // Only bound names in the address components and stored
+                // metadata matter. The point of an array binds no names.
+                if let KernelTermNode::ArrayReference { pointer, .. } = root.node() {
+                    pending.push(pointer);
+                } else if let Some(pointer) = root.pointer_payload() {
+                    if let Some(written) = pointer.written_view() {
+                        collect_written_pointer_bound_variables(written, variables);
+                    } else {
+                        for address in pointer.addresses() {
+                            push_offset_indices(address.offset(), &mut pending);
+                        }
+                        pending.extend(pointer.element_count_root());
+                    }
+                } else if let Some(field) = root.written_argument() {
+                    collect_call_argument_bound_variables(field, variables);
                 } else {
-                    let field = crate::kernel::KernelTermExport::default()
-                        .argument(root)
-                        .expect("written match field");
-                    collect_call_argument_bound_variables(&field, variables);
+                    pending.extend(root.children());
                 }
             }
             // Freshness also reserves identities inside states and declarations.
@@ -4418,24 +4508,7 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
         }
         AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
-                match argument {
-                    PureFunctionArgument::SharedMachine(crate::kernel::MachineCallArgument(
-                        value,
-                    )) => {
-                        collect_observation_bound_variables(value, variables);
-                    }
-                    crate::kernel::program_argument!(value) => {
-                        collect_program_value_bound_variables(value, variables)
-                    }
-                    PureFunctionArgument::Algebraic(term) => {
-                        collect_algebraic_bound_variables(term, variables)
-                    }
-                    PureFunctionArgument::Integer(_) => {}
-                    // The array's point binds nothing: it names a place.
-                    PureFunctionArgument::ArrayRef { pointer, .. } => {
-                        collect_program_value_bound_variables(pointer, variables);
-                    }
-                }
+                collect_call_argument_bound_variables(argument, variables);
             }
         }
         AlgebraicTermNode::If {
@@ -4469,8 +4542,10 @@ fn collect_condition_view_bound_variables(
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
         ConditionInput::FloatOperand(root) => collect_shared_bound_variables(root, variables),
-        ConditionInput::AlgebraicOperand(value) => {
-            value.for_each_machine_operand(|root| collect_shared_bound_variables(root, variables))
+        ConditionInput::Typed(value) => {
+            let mut roots = Vec::new();
+            push_call_argument_root(value, &mut roots, variables);
+            collect_root_bound_variables(roots, variables);
         }
         ConditionInput::Argument(argument) => {
             collect_call_argument_bound_variables(argument, variables)
@@ -4504,81 +4579,99 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_term(
     BitvectorSubstitution::from_operand(from, to).term(term)
 }
 
-impl BitvectorSubstitution<'_> {
-    fn algebraic_field(
-        &self,
-        term: &crate::kernel::StoredAlgebraicTerm,
-    ) -> crate::kernel::StoredAlgebraicTerm {
-        let rewritten = AlgebraicTerm {
-            algebraic_type: term.old_form().algebraic_type.clone(),
-            node: match &term.old_form().node {
-                AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
-                AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {
-                    AlgebraicTermNode::MemoryLoad {
-                        point: point.clone(),
-                        pointer: Box::new(self.pointer(pointer)),
-                    }
-                }
+/// Only the selected cell participates in execution substitution. The
+/// owner of the substitution supplies the rules for its program point,
+/// and the owner of a match handles the entire scope in one operation.
+fn walk_algebraic_root<S: VariableSubstitution + ?Sized>(
+    root: &KernelTerm,
+    s: &S,
+    mut operand: impl FnMut(&KernelTerm) -> Option<KernelTerm>,
+) -> crate::kernel::primitives::structure::WalkResult<KernelTerm> {
+    use crate::kernel::primitives::structure::{Head, Payload, Read, WalkError};
+    root.transform(|term, _| {
+        Ok(Some(match (term.ty(), term.node().layer().head) {
+            (KernelType::Algebraic(ty), Head::Input(Payload::Read(Read::Algebraic(read)))) => {
+                let (point, cell) = read.parts();
+                let address = cell.written().map_err(|_| WalkError::Opaque)?;
+                let (point, pointer) = s.algebraic_read(point, address, ty);
+                KernelTerm::algebraic_read(ty.clone(), point, pointer.shared().clone())
+            }
+            (KernelType::Algebraic(_), Head::Variable(_)) => term.clone(),
+            (
+                KernelType::Algebraic(_),
+                Head::If | Head::Constructor(_) | Head::AlgebraicCall(_),
+            )
+            | (_, Head::Parameter | Head::Array(_)) => return Ok(None),
+            (KernelType::Bool, _) => {
+                let condition =
+                    StoredConditionTerm::from_root(term.clone()).ok_or(WalkError::Invalid)?;
+                s.stored_condition(&condition).kernel_operand()
+            }
+            _ => operand(term).ok_or(WalkError::Opaque)?,
+        }))
+    })
+}
+
+/// Typed constructors which arrived as a native input still contain
+/// native fields. Retain that representation for the output. Both
+/// substitutions use the same rules for its ordered fields.
+fn walk_native_algebraic_term<S: VariableSubstitution + ?Sized>(
+    input: &AlgebraicTerm,
+    s: &S,
+) -> AlgebraicTerm {
+    AlgebraicTerm {
+        algebraic_type: input.algebraic_type.clone(),
+        node: match &input.node {
+            AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
+            AlgebraicTermNode::MemoryLoad { point, pointer } => {
+                let (point, pointer) = s.algebraic_read(point, pointer, &input.algebraic_type);
                 AlgebraicTermNode::MemoryLoad {
-                    point: memory,
-                    pointer,
-                } => self.algebraic_read(memory, pointer, &term.old_form().algebraic_type),
-                AlgebraicTermNode::Constructor { variant, fields } => {
-                    AlgebraicTermNode::Constructor {
-                        variant: variant.clone(),
-                        fields: fields
-                            .iter()
-                            .map(|field| walk_algebraic_value(field, self))
-                            .collect(),
-                    }
+                    point,
+                    pointer: Box::new(pointer),
                 }
-                AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
-                    scrutinee: Box::new(self.algebraic_term(scrutinee)),
-                    arms: arms
-                        .iter()
-                        .map(|arm| AlgebraicResultMatchArm {
-                            binding_names: arm.binding_names.clone(),
-                            variant: arm.variant.clone(),
-                            bindings: arm
-                                .bindings
-                                .iter()
-                                .map(|binding| walk_algebraic_value(binding, self))
-                                .collect(),
-                            body: self.algebraic_term(&arm.body),
-                        })
-                        .collect(),
-                },
-                AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
-                    AlgebraicTermNode::PureFunctionApplication {
-                        name: name.clone(),
-                        arguments: arguments
-                            .iter()
-                            .map(|argument| walk_pure_function_argument(argument, self))
-                            .collect(),
-                    }
-                }
-                AlgebraicTermNode::If {
-                    condition,
-                    then_term,
-                    else_term,
-                } => AlgebraicTermNode::If {
-                    condition: self.stored_condition(condition),
-                    then_term: Box::new(self.algebraic_term(then_term)),
-                    else_term: Box::new(self.algebraic_term(else_term)),
-                },
+            }
+            AlgebraicTermNode::Constructor { variant, fields } => AlgebraicTermNode::Constructor {
+                variant: variant.clone(),
+                fields: fields
+                    .iter()
+                    .map(|field| walk_algebraic_value(field, s))
+                    .collect(),
             },
-        };
-        // Keep the original term, with its shared root, when nothing in
-        // it named `from`.
-        if rewritten == *term.old_form() {
-            term.clone()
-        } else if term.root().is_some() {
-            // A shared term stays shared, as lowering it would make it.
-            let root = crate::kernel::KernelTermImport::default().algebraic(&rewritten);
-            crate::kernel::StoredAlgebraicTerm::from_root(root).unwrap_or_else(|| rewritten.into())
-        } else {
-            rewritten.into()
-        }
+            AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
+                scrutinee: Box::new(s.algebraic_term(scrutinee)),
+                arms: arms
+                    .iter()
+                    .map(|arm| AlgebraicResultMatchArm {
+                        binding_names: arm.binding_names.clone(),
+                        variant: arm.variant.clone(),
+                        bindings: arm
+                            .bindings
+                            .iter()
+                            .map(|binding| walk_algebraic_value(binding, s))
+                            .collect(),
+                        body: s.algebraic_term(&arm.body),
+                    })
+                    .collect(),
+            },
+            AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
+                AlgebraicTermNode::PureFunctionApplication {
+                    name: name.clone(),
+                    arguments: arguments
+                        .iter()
+                        .map(|argument| walk_pure_function_argument(argument, s))
+                        .collect(),
+                }
+            }
+            AlgebraicTermNode::If {
+                condition,
+                then_term,
+                else_term,
+            } => AlgebraicTermNode::If {
+                condition: s.stored_condition(condition),
+                then_term: Box::new(s.algebraic_term(then_term)),
+                else_term: Box::new(s.algebraic_term(else_term)),
+            },
+        },
     }
 }
 
@@ -4636,184 +4729,121 @@ pub(in crate::kernel) fn collect_integer_bound_variables(
     term: &IntegerTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let mut seen = BTreeSet::new();
-    collect_integer_bound_variables_seen(term, variables, &mut seen);
+    let root = crate::kernel::KernelTermImport::default().integer_input(term);
+    collect_integer_root_bound_variables(&root, variables);
 }
 
-fn collect_integer_bound_variables_seen(
-    term: &IntegerTerm,
-    variables: &mut BTreeSet<Variable>,
-    seen: &mut BTreeSet<u64>,
-) {
-    match term {
-        IntegerTerm::Constant(_) | IntegerTerm::Machine(_) => {}
-        IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                if let PureFunctionArgument::Integer(value) = argument
-                    && seen.insert(value.id())
-                {
-                    collect_shared_integer_bound_variables_seen(value, variables, seen);
-                }
-            }
-        }
-        IntegerTerm::Variable(variable) => {
-            variables.insert(*variable);
-        }
-        IntegerTerm::Negate(value) => {
-            if seen.insert(value.id()) {
-                collect_shared_integer_bound_variables_seen(value, variables, seen);
-            }
-        }
-        crate::kernel::binary_integer_term!(left, right) => {
-            if seen.insert(left.id()) {
-                collect_shared_integer_bound_variables_seen(left, variables, seen);
-            }
-            if seen.insert(right.id()) {
-                collect_shared_integer_bound_variables_seen(right, variables, seen);
-            }
-        }
-        IntegerTerm::AlgebraicMatch { .. } => {
-            // The algebraic scrutinee and arm declarations can carry C or
-            // Integer expressions; use the established carrier-aware walker
-            // for this shared namespace instead of dropping either side.
-            crate::kernel::prelude::collect_integer_variables(term, variables);
-        }
-        IntegerTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
-            if seen.insert(then_term.id()) {
-                collect_shared_integer_bound_variables_seen(then_term, variables, seen);
-            }
-            if seen.insert(else_term.id()) {
-                collect_shared_integer_bound_variables_seen(else_term, variables, seen);
-            }
-        }
-        IntegerTerm::RangeFold {
-            index,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            match index {
-                crate::kernel::IntegerRangeFoldIndex::Int32 { start, end }
-                | crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
-                    collect_machine_bitvector_variables(start.machine_operand(), variables);
-                    collect_machine_bitvector_variables(end.machine_operand(), variables);
-                }
-                crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
-                    collect_shared_integer_bound_variables_seen(start, variables, seen);
-                    collect_shared_integer_bound_variables_seen(end, variables, seen);
-                }
-            }
-            collect_shared_integer_bound_variables_seen(initial, variables, seen);
-            let mut body_variables = BTreeSet::new();
-            collect_shared_integer_bound_variables_seen(
-                body,
-                &mut body_variables,
-                &mut BTreeSet::new(),
-            );
-            body_variables.remove(accumulator);
-            body_variables.remove(item);
-            variables.extend(body_variables);
-        }
-    }
-}
-
-/// [`collect_integer_bound_variables`] of a shared Integer term, read from
-/// its root nodes ([`SharedIntegerTerm::node`]) without building the native
-/// term. Each node is visited once.
 fn collect_shared_integer_bound_variables(
     term: &SharedIntegerTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let mut seen = BTreeSet::from([term.id()]);
-    collect_shared_integer_bound_variables_seen(term, variables, &mut seen);
+    collect_integer_root_bound_variables(term.root(), variables);
 }
 
-fn collect_shared_integer_bound_variables_seen(
-    term: &SharedIntegerTerm,
-    variables: &mut BTreeSet<Variable>,
-    seen: &mut BTreeSet<u64>,
-) {
-    use crate::kernel::IntegerNode as N;
-    match term.node() {
-        N::Constant(_) | N::Machine(_) => {}
-        N::Variable(variable) => {
-            variables.insert(variable);
+/// Integer occurrences reserved by proposition substitution. Calls contribute
+/// only their Integer arguments. Conditions and matches use their existing
+/// carrier-specific readers. A fold filters its body after all children have
+/// been read, so a shared child outside the binder retains its free names.
+fn collect_integer_root_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Variable>) {
+    use super::variable_collection::{
+        checked_collection_checkpoint, collect_operand_bitvector_variables,
+        collect_shared_integer_term_variables, union_variables,
+    };
+    use crate::kernel::primitives::structure::{
+        BindingStack, Bindings, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+    };
+    type Names = crate::persistent::PersistentSet<Variable>;
+    fn names(values: BTreeSet<Variable>) -> Names {
+        values
+            .into_iter()
+            .fold(Names::default(), |result, name| result.with_value(name))
+    }
+
+    struct IntegerNames;
+    impl Operation for IntegerNames {
+        type Value = Names;
+        fn visits(&self) -> Visits {
+            Visits::Intrinsic
         }
-        N::Application { .. } => term.root().with_call_dependencies(|arguments| {
-            for argument in arguments {
-                if let PureFunctionArgument::Integer(value) = argument
-                    && seen.insert(value.id())
+        fn checkpoint(&mut self, _: usize) -> WalkResult<()> {
+            if checked_collection_checkpoint() {
+                Err(WalkError::Work)
+            } else {
+                Ok(())
+            }
+        }
+        fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<Names>> {
+            if slot.value.ty() == &crate::kernel::KernelType::Integer {
+                return Ok(None);
+            }
+            let mut values = BTreeSet::new();
+            match parent.node().layer().head {
+                Head::Call(_) => {}
+                Head::If => collect_condition_view_bound_variables(
+                    BooleanOperandView::Shared(slot.value),
+                    &mut values,
+                ),
+                Head::Fold(_) => collect_operand_bitvector_variables(
+                    MachineOperandView::Shared(slot.value),
+                    &mut values,
+                ),
+                _ => return Err(WalkError::Invalid),
+            }
+            Ok(Some(names(values)))
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<Names>> {
+            let layer = term.node().layer();
+            let result = match layer.head {
+                Head::Variable(name) => Names::default().with_value(name),
+                Head::Atom | Head::Observe(_) => Names::default(),
+                Head::If | Head::Fold(_) | Head::Call(_) | Head::Integer(_) => {
+                    return Ok(Step::Descend);
+                }
+                Head::Match(_) => {
+                    let mut values = BTreeSet::new();
+                    collect_shared_integer_term_variables(
+                        &SharedIntegerTerm::from_root(term.clone()),
+                        &mut values,
+                    );
+                    names(values)
+                }
+                Head::Input(_)
+                    if let Some(PureFunctionArgument::Integer(value)) = term.written_argument() =>
                 {
-                    collect_shared_integer_bound_variables_seen(value, variables, seen);
+                    value.root().fold_scoped(self)?
                 }
+                _ => return Err(WalkError::Invalid),
+            };
+            Ok(Step::Done(result))
+        }
+        fn finish(
+            &mut self,
+            term: &KernelTerm,
+            _: &BindingStack,
+            children: Vec<Names>,
+        ) -> WalkResult<Names> {
+            let mut result = Names::default();
+            for (slot, mut input) in term.node().layer().slots().zip(children) {
+                if let Some(Bindings::Fold(fold)) = slot.bindings {
+                    input = input.without_value(&fold.accumulator);
+                    if fold.index.ty() == crate::kernel::KernelType::Integer {
+                        input = input.without_value(&fold.item);
+                    }
+                }
+                result = union_variables(&result, &input);
             }
-        }),
-        N::Negate(value) => {
-            if seen.insert(value.id()) {
-                collect_shared_integer_bound_variables_seen(&value, variables, seen);
+            Ok(result)
+        }
+    }
+
+    match root.fold_scoped(&mut IntegerNames) {
+        Ok(names) => {
+            if !crate::instrumentation::checked_collection_exhausted() {
+                variables.extend(names.iter().copied());
             }
         }
-        N::Binary(_, left, right) => {
-            for child in [left, right] {
-                if seen.insert(child.id()) {
-                    collect_shared_integer_bound_variables_seen(&child, variables, seen);
-                }
-            }
-        }
-        N::If {
-            guard,
-            then_term,
-            else_term,
-        } => {
-            let condition = crate::kernel::StoredConditionTerm::from_root(guard.clone())
-                .expect("Integer conditional guard");
-            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
-            for child in [then_term, else_term] {
-                if seen.insert(child.id()) {
-                    collect_shared_integer_bound_variables_seen(&child, variables, seen);
-                }
-            }
-        }
-        N::Fold(fold) => {
-            let parts = fold.integer_parts().expect("Integer fold parts");
-            match &parts.index {
-                crate::kernel::IntegerRangeFoldIndex::Int32 { start, end }
-                | crate::kernel::IntegerRangeFoldIndex::UInt64 { start, end } => {
-                    collect_machine_bitvector_variables(start.machine_operand(), variables);
-                    collect_machine_bitvector_variables(end.machine_operand(), variables);
-                }
-                crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
-                    collect_shared_integer_bound_variables_seen(start, variables, seen);
-                    collect_shared_integer_bound_variables_seen(end, variables, seen);
-                }
-            }
-            collect_shared_integer_bound_variables_seen(&parts.initial, variables, seen);
-            let mut body_variables = BTreeSet::new();
-            collect_shared_integer_bound_variables_seen(
-                &parts.body,
-                &mut body_variables,
-                &mut BTreeSet::new(),
-            );
-            body_variables.remove(&parts.accumulator);
-            body_variables.remove(&parts.item);
-            variables.extend(body_variables);
-        }
-        N::Match(matched) => {
-            // The algebraic scrutinee and arm declarations can carry C or
-            // Integer expressions: the carrier-aware walker reads this one
-            // node's exported parts.
-            let (scrutinee, arms) = matched.integer_parts().expect("Integer match parts");
-            crate::kernel::prelude::collect_integer_variables(
-                &IntegerTerm::AlgebraicMatch { scrutinee, arms },
-                variables,
-            );
-        }
+        Err(WalkError::Work) if crate::instrumentation::checked_collection_exhausted() => {}
+        Err(error) => unreachable!("unsupported Integer substitution input: {error:?}"),
     }
 }
 
@@ -6511,15 +6541,31 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
     };
     condition
         .map_boolean_and_call_arguments::<()>(|leaf| {
-            if matches!(leaf.node(), crate::kernel::KernelTermNode::BoolLiteral(_)) { return Ok(leaf.clone()); }
-            if leaf.ty() != &crate::kernel::KernelType::Bool {
-                let argument = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
-                let mapped =
-                    walk_pure_function_argument(&argument, &substitution);
-                return Ok(KernelTermImport::default().boolean_call_operand(mapped));
+            if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
+                return Ok(leaf.clone());
+            }
+            if leaf.ty() != &KernelType::Bool {
+                let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                    &source,
+                    replacement,
+                );
+                rewrite.enable_registered_load_resolution();
+                let result = rewrite.rewrite_operand(leaf);
+                if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+                    return refused_substitution(error, Err(()));
+                }
+                return result.ok_or(());
             }
             if let Some(variable) = crate::kernel::BooleanOperandView::Shared(leaf).variable() {
-                return Ok(if *variable == from { replacement.bool_word_truth() } else { leaf.clone() });
+                return Ok(if *variable != from {
+                    leaf.clone()
+                } else if crate::kernel::proof::term_rewrite::renaming()
+                    && let KernelTermNode::Variable(v) = replacement.node()
+                {
+                    KernelTerm::variable(KernelType::Bool, *v)
+                } else {
+                    replacement.bool_word_truth()
+                });
             }
             if let crate::kernel::KernelTermNode::BoolCompare {
                 format,
@@ -6621,11 +6667,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     &source, replacement, predicate,
                 ).map(|field| field.kernel_operand()).ok_or(());
             }
-            if let Some([left, right]) = view.written_algebraic_equality() {
-                return Ok(StoredConditionTerm::algebraic_equal(
-                    &substitute_bitvector_variable_in_algebraic_term(left, from, replacement),
-                    &substitute_bitvector_variable_in_algebraic_term(right, from, replacement),
-                ).kernel_operand());
+            if let Some(sides) = view.algebraic_equality_operands() {
+                return Ok(KernelTerm::algebraic_equal_raw(
+                    sides.map(|root| substitution.stored_algebraic_root(root)),
+                ));
             }
             Err(())
 
@@ -6640,10 +6685,11 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     to: &Address,
 ) -> Option<KernelTerm> {
     let view = BooleanOperandView::Shared(condition);
-    if let Some([a, b]) = view.written_algebraic_equality() {
-        let [a, b] =
-            [a, b].map(|value| substitute_pointer_variable_in_algebraic_term(value, from, to));
-        return Some(StoredConditionTerm::algebraic_equal(&a, &b).kernel_operand());
+    if let Some(sides) = view.algebraic_equality_operands() {
+        let substitution = PointerSubstitution { from, to };
+        return Some(KernelTerm::algebraic_equal_raw(
+            sides.map(|root| substitution.stored_algebraic_root(root)),
+        ));
     }
     if view.float_predicate().is_some() {
         // Pointer substitution does not rewrite scalar carriers.
@@ -6724,8 +6770,26 @@ fn substitute_bitvector_in_integer_comparison(
 ) -> Option<StoredConditionTerm> {
     let (operator, operands) =
         crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
-    let [left, right] = operands.each_ref().map(|term| substitution.integer(term));
-    Some(operator.condition(left, right))
+    if operands.iter().any(|operand| {
+        matches!(operand.root().node(), KernelTermNode::Call { .. })
+            && operand.root().captured_machine_application().is_none()
+    }) {
+        let source = rewrite_source(substitution.from);
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source,
+            substitution.operand(),
+        );
+        rewrite.enable_registered_load_resolution();
+        let result = rewrite.rewrite_stored_integer_comparison(&condition.stored_field());
+        if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+            return refused_substitution(error, Some(condition.stored_field()));
+        }
+        return result;
+    }
+    let [left, right] = operands.map(|term| {
+        SharedIntegerTerm::from_root(substitution.stored_integer_root(term.into_root()))
+    });
+    Some(operator.shared_condition(left, right))
 }
 
 pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
@@ -6832,31 +6896,6 @@ fn substitute_structural_read(
     let bytes = observed_width();
     let point = memory.reread_at_site(&rewritten_pointer, Some(bytes));
     Some(exact(&point, &rewritten_pointer, kind, bytes))
-}
-
-impl BitvectorSubstitution<'_> {
-    fn algebraic_read(
-        &self,
-        point: &ProgramPoint,
-        pointer: &Address,
-        ty: &crate::kernel::AlgebraicType,
-    ) -> AlgebraicTermNode {
-        let read = AlgebraicTermNode::written_memory_read(point, pointer, ty);
-        let substitution = BitvectorSubstitution::from_operand(self.from, self.operand());
-        let parts @ (_, _, kind) = read.written_read_parts();
-        // The old algebraic-value and program-value arms only dispatched to
-        // this leaf. All observation and address work still runs here.
-        let rewritten =
-            substitute_structural_read(parts, substitution.from, substitution.operand(), || {
-                crate::kernel::eval::read_observation_at(read.written_read_parts()).bytes
-            });
-        let read = rewritten.map_or(read, |cell| cell.written_read(kind));
-        let (point, pointer, _) = read.written_read_parts();
-        AlgebraicTermNode::MemoryLoad {
-            point: point.clone(),
-            pointer: Box::new(pointer.clone()),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -7603,114 +7642,14 @@ fn substitute_pointer_variable_in_term(term: &Term, from: Variable, to: &Address
         Term::Sequence(sequence) => {
             Term::Sequence(substitute_pointer_variable_in_sequence(sequence, from, to))
         }
-        Term::Algebraic(term) => Term::Algebraic(
-            AlgebraicTerm {
-                algebraic_type: term.old_form().algebraic_type.clone(),
-                node: substitute_pointer_variable_in_algebraic_term_node(term.old_form(), from, to),
-            }
-            .into(),
-        ),
+        Term::Algebraic(term) => {
+            Term::Algebraic(PointerSubstitution { from, to }.algebraic_field(term))
+        }
         // A point names a place, not a term: substitution keeps it.
         Term::ArrayReadPoint(point) => Term::ArrayReadPoint(point.clone()),
         Term::ExecutionState(state) => Term::ExecutionState(Box::new(
             substitute_pointer_variable_in_execution_state(state, from, to),
         )),
-    }
-}
-
-fn substitute_pointer_variable_in_algebraic_term_node(
-    term: &AlgebraicTerm,
-    from: Variable,
-    to: &Address,
-) -> AlgebraicTermNode {
-    match &term.node {
-        AlgebraicTermNode::Variable(variable) => AlgebraicTermNode::Variable(*variable),
-        AlgebraicTermNode::MemoryLoad { point, pointer } if point.is_entry_read() => {
-            AlgebraicTermNode::MemoryLoad {
-                point: point.clone(),
-                pointer: Box::new(substitute_pointer_variable_in_pointer(pointer, from, to)),
-            }
-        }
-        AlgebraicTermNode::MemoryLoad {
-            point: memory,
-            pointer,
-        } => {
-            let read =
-                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
-            let mut rewrite =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to);
-            let rewritten = rewrite.rewrite_algebraic_read(&read);
-            if rewrite.refusal().is_some() {
-                return term.node.clone();
-            }
-            rewritten
-                .and_then(|read| {
-                    AlgebraicTermNode::from_written_memory_read(&read, &term.algebraic_type)
-                })
-                .unwrap_or_else(|| term.node.clone())
-        }
-        AlgebraicTermNode::Constructor { variant, fields } => AlgebraicTermNode::Constructor {
-            variant: variant.clone(),
-            fields: fields
-                .iter()
-                .map(|field| substitute_pointer_variable_in_algebraic_value(field, from, to))
-                .collect(),
-        },
-        AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
-            scrutinee: Box::new(substitute_pointer_variable_in_algebraic_term(
-                scrutinee, from, to,
-            )),
-            arms: arms
-                .iter()
-                .map(|arm| AlgebraicResultMatchArm {
-                    binding_names: arm.binding_names.clone(),
-                    variant: arm.variant.clone(),
-                    bindings: arm
-                        .bindings
-                        .iter()
-                        .map(|binding| {
-                            substitute_pointer_variable_in_algebraic_value(binding, from, to)
-                        })
-                        .collect(),
-                    body: substitute_pointer_variable_in_algebraic_term(&arm.body, from, to),
-                })
-                .collect(),
-        },
-        AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
-            AlgebraicTermNode::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        substitute_pointer_variable_in_pure_function_argument(argument, from, to)
-                    })
-                    .collect(),
-            }
-        }
-        AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        } => AlgebraicTermNode::If {
-            condition: PointerSubstitution { from, to }.stored_condition(condition),
-            then_term: Box::new(substitute_pointer_variable_in_algebraic_term(
-                then_term, from, to,
-            )),
-            else_term: Box::new(substitute_pointer_variable_in_algebraic_term(
-                else_term, from, to,
-            )),
-        },
-    }
-}
-
-fn substitute_pointer_variable_in_algebraic_term(
-    term: &AlgebraicTerm,
-    from: Variable,
-    to: &Address,
-) -> AlgebraicTerm {
-    AlgebraicTerm {
-        algebraic_type: term.algebraic_type.clone(),
-        node: substitute_pointer_variable_in_algebraic_term_node(term, from, to),
     }
 }
 

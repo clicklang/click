@@ -1416,3 +1416,137 @@ fn term_fingerprints_cost_one_node_at_any_depth() {
     }
     assert!(costs.windows(2).all(|pair| pair[0] == pair[1]), "{costs:?}");
 }
+
+#[test]
+fn a_shared_fold_input_and_shadowed_use_scale_with_scopes_and_edges() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::primitives::structure::BindingCarrier;
+    let mut samples = Vec::new();
+    for depth in [16usize, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = Variable(100);
+        let x = KernelTerm::variable(KernelType::Integer, name);
+        let y = KernelTerm::variable(KernelType::Integer, Variable(102));
+        let mut term = x.clone();
+        for _ in 0..depth {
+            term = KernelFold::new(
+                KernelFoldIndex::Integer,
+                name,
+                Variable(101),
+                [x.clone(), x.clone(), x.clone(), term],
+            )
+            .unwrap()
+            .into_term();
+        }
+        let (mut bound, mut free) = (0, 0);
+        let (changed, work) = measure_deterministic_work(|| {
+            term.transform(|node, scope| {
+                if node == &x {
+                    if let Some(position) = scope.position(name, BindingCarrier::Integer) {
+                        assert_eq!(position + 2, scope.stack.len());
+                        bound += 1;
+                    } else {
+                        free += 1;
+                        return Ok(Some(y.clone()));
+                    }
+                }
+                Ok(None)
+            })
+            .unwrap()
+        });
+        assert_eq!((free, bound), (1, depth));
+        assert_eq!(&changed.children()[..3], &[y.clone(), y.clone(), y]);
+        assert_eq!(changed.children()[3], term.children()[3]);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[0] > 0 && pair[1] <= 4 * pair[0] + 32, "{samples:?}");
+    }
+}
+
+#[test]
+fn an_intrinsic_walk_keeps_one_completed_summary_per_shared_node() {
+    use crate::id_hash::U64Map;
+    use crate::kernel::primitives::structure::{
+        BindingStack, Operation, Step, Visits, WalkError, WalkResult,
+    };
+    use std::cell::Cell;
+
+    struct Height<'a>(usize, &'a Cell<usize>);
+    impl Clone for Height<'_> {
+        fn clone(&self) -> Self {
+            self.1.set(self.1.get() + 1);
+            Self(self.0, self.1)
+        }
+    }
+    struct Heights<'a> {
+        copies: &'a Cell<usize>,
+        completed: U64Map<Height<'a>>,
+        entered: usize,
+        stop: Option<u64>,
+    }
+    impl<'a> Operation for Heights<'a> {
+        type Value = Height<'a>;
+        fn visits(&self) -> Visits {
+            Visits::Intrinsic
+        }
+        fn intrinsic_cache(&mut self) -> Option<&mut U64Map<Self::Value>> {
+            Some(&mut self.completed)
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<Self::Value>> {
+            self.entered += 1;
+            if matches!(term.node(), KernelTermNode::Variable(_)) {
+                Ok(Step::Done(Height(0, self.copies)))
+            } else {
+                Ok(Step::Descend)
+            }
+        }
+        fn finish(
+            &mut self,
+            term: &KernelTerm,
+            _: &BindingStack,
+            inputs: Vec<Self::Value>,
+        ) -> WalkResult<Self::Value> {
+            if self.stop == Some(term.id()) {
+                return Err(WalkError::Work);
+            }
+            assert_eq!(inputs.len(), 2);
+            assert_eq!(inputs[0].0, inputs[1].0);
+            Ok(Height(inputs[0].0 + 1, self.copies))
+        }
+    }
+    let _session = crate::kernel::VerificationSession::enter();
+    for depth in [16usize, 64, 256] {
+        let copies = Cell::new(0);
+        let mut root = KernelTerm::variable(KernelType::Integer, Variable(192));
+        for _ in 0..depth {
+            root =
+                KernelTerm::integer_operation(KernelIntegerOperator::Add, vec![root.clone(), root])
+                    .unwrap();
+        }
+        let mut reader = Heights {
+            copies: &copies,
+            completed: Default::default(),
+            entered: 0,
+            stop: Some(root.id()),
+        };
+        assert!(matches!(
+            root.fold_scoped(&mut reader),
+            Err(WalkError::Work)
+        ));
+        assert_eq!(reader.entered, depth + 1);
+        assert!(!reader.completed.contains_key(&root.id()));
+        assert_eq!(reader.completed.len(), depth);
+        // One copy per completed producer and one per repeated child.
+        // A redundant walk-local table would copy every producer again.
+        assert_eq!(copies.get(), 2 * depth);
+        reader.stop = None;
+        assert_eq!(root.fold_scoped(&mut reader).unwrap().0, depth);
+        assert_eq!(reader.entered, depth + 2);
+        assert_eq!(reader.completed.len(), depth + 1);
+        assert_eq!(copies.get(), 2 * depth + 3);
+        assert_eq!(root.fold_scoped(&mut reader).unwrap().0, depth);
+        assert_eq!(reader.entered, depth + 2);
+        assert_eq!(copies.get(), 2 * depth + 4);
+    }
+}

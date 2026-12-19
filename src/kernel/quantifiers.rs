@@ -427,8 +427,11 @@ pub(crate) fn close_foralls(
     body: &Proposition,
 ) -> Option<Proposition> {
     let base = quantifier_height_over(body);
-    let machine = |sort: &Sort| matches!(sort, Sort::Bitvector32 | Sort::ProgramInteger(_));
-    if binders.len() < 2 || !binders.iter().all(|(_, _, sort)| machine(sort)) {
+    if binders.len() < 2
+        || binders
+            .iter()
+            .any(|(_, _, sort)| matches!(sort, Sort::Pointer(_)))
+    {
         let mut proposition = body.clone();
         for (name, var, sort) in binders.iter().rev() {
             proposition = close_forall(name.clone(), *var, sort.clone(), &proposition)?;
@@ -436,27 +439,15 @@ pub(crate) fn close_foralls(
         return Some(proposition);
     }
     let count = binders.len() as u64;
-    let heights = binders
-        .iter()
-        .enumerate()
-        .map(|(position, (_, var, _))| (*var, base + count - 1 - position as u64))
-        .collect::<Vec<_>>();
-    let program = heights
-        .iter()
-        .map(|(var, height)| {
-            (
-                *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Variable(Variable::bound(
-                    *height,
-                )),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let renamed = proof::term_rewrite::without_match_reduction(|| {
-        typed_rename(body, &program, &Default::default(), &Default::default())
-    })?;
-    let mut proposition = renamed;
-    for ((name, _, sort), (_, height)) in binders.iter().zip(&heights).rev() {
+    let mut names = proof::term_rewrite::ClosingNames::default();
+    let mut heights = Vec::with_capacity(binders.len());
+    for (position, (_, var, sort)) in binders.iter().enumerate() {
+        let height = base + count - 1 - position as u64;
+        heights.push(height);
+        names.insert(sort, *var, QuantifierBinder::of_height(height));
+    }
+    let mut proposition = names.apply(body)?;
+    for ((name, _, sort), height) in binders.iter().zip(&heights).rev() {
         proposition = Proposition::ForAll {
             var: QuantifierBinder::of_height(*height),
             sort: sort.clone(),
@@ -468,22 +459,17 @@ pub(crate) fn close_foralls(
 }
 
 /// `forall w1. g1 implies ... forall wn. gn implies body`, each binder
-/// closing over its guard and everything after it. Integer, `Bool` and
-/// machine binders are renamed in one pass over the guards and `body`, as
-/// [`close_foralls`] renames a prefix of machine binders, so closing `n`
-/// binders walks the body once rather than once per binder. A guarded
-/// chain with any other binder sort closes one binder at a time.
+/// closing over its guard and everything after it. As for [`close_foralls`],
+/// the outer syntax owns the heights and a single substitution walks the
+/// guards and body. Pointer declarations keep their count and address policy.
 pub(crate) fn close_guarded_foralls(
     binders: &[(BinderName, Variable, Sort, Proposition)],
     body: &Proposition,
 ) -> Option<Proposition> {
-    let one_pass = |sort: &Sort| {
-        matches!(
-            sort,
-            Sort::Integer | Sort::Condition | Sort::Bitvector32 | Sort::ProgramInteger(_)
-        )
-    };
-    if !binders.iter().all(|(_, _, sort, _)| one_pass(sort)) {
+    if binders
+        .iter()
+        .any(|(_, _, sort, _)| matches!(sort, Sort::Pointer(_)))
+    {
         let mut proposition = body.clone();
         for (name, var, sort, guard) in binders.iter().rev() {
             proposition = close_forall(
@@ -495,44 +481,26 @@ pub(crate) fn close_guarded_foralls(
         }
         return Some(proposition);
     }
-    let chain = binders
-        .iter()
-        .rev()
-        .fold(body.clone(), |chain, (_, _, _, guard)| {
-            Proposition::Implies(Box::new(guard.clone()), Box::new(chain))
-        });
-    let base = quantifier_height_over(&chain);
-    let count = binders.len() as u64;
-    let mut program = std::collections::BTreeMap::new();
-    let mut integer = std::collections::BTreeMap::new();
+    // Only a guard's suffix determines the height of its binder. An outer
+    // guard can contain a taller quantifier than the entire inner chain.
     let mut heights = Vec::with_capacity(binders.len());
-    for (position, (_, var, sort, _)) in binders.iter().enumerate() {
-        let height = base + count - 1 - position as u64;
+    let mut next = quantifier_height_over(body);
+    for (_, _, _, guard) in binders.iter().rev() {
+        let height = next.max(quantifier_height_over(guard));
         heights.push(height);
-        let bound = Variable::bound(height);
-        if *sort == Sort::Integer {
-            integer.insert(*var, IntegerTerm::var(bound));
-        } else {
-            program.insert(
-                *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Variable(bound),
-            );
-        }
+        next = height + 1;
     }
-    let renamed = proof::term_rewrite::without_match_reduction(|| {
-        typed_rename(&chain, &program, &integer, &Default::default())
-    })?;
-    // The rename keeps the chain's implications; peel them back off.
+    heights.reverse();
+
+    // Install each declaration before its guard. Earlier guards cannot
+    // see later declarations, including later uses of the same name.
+    let mut names = proof::term_rewrite::ClosingNames::default();
     let mut guards = Vec::with_capacity(binders.len());
-    let mut rest = renamed;
-    for _ in binders {
-        let Proposition::Implies(guard, after) = rest else {
-            return None;
-        };
-        guards.push(*guard);
-        rest = *after;
+    for ((_, var, sort, guard), &height) in binders.iter().zip(&heights) {
+        names.insert(sort, *var, QuantifierBinder::of_height(height));
+        guards.push(names.apply(guard)?);
     }
-    let mut proposition = rest;
+    let mut proposition = names.apply(body)?;
     for (((name, _, sort, _), guard), height) in binders.iter().zip(guards).zip(heights).rev() {
         proposition = Proposition::ForAll {
             var: QuantifierBinder::of_height(height),

@@ -280,7 +280,7 @@ pub struct PureFactStore {
     /// constructor disequality rewrites need the variable-to-constructor
     /// premise without scanning unrelated proposition facts.
     algebraic_equalities_by_term:
-        PersistentMap<AlgebraicTerm, PersistentSequence<Arc<Proposition>>>,
+        PersistentMap<StoredAlgebraicTerm, PersistentSequence<Arc<Proposition>>>,
     by_quantified_equivalence:
         PersistentMap<QuantifiedEquivalenceKey, PersistentSequence<Arc<Proposition>>>,
     /// Full snapshot-aware alpha identities for explicit quantified inputs.
@@ -640,11 +640,9 @@ impl PropositionSource for PureFactStore {
 pub(super) fn is_constructor_clash(proposition: &Proposition) -> bool {
     matches!(proposition,
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))
-            if left.old_form().algebraic_type == right.old_form().algebraic_type
-                && matches!((&left.old_form().node, &right.old_form().node), (
-                    AlgebraicTermNode::Constructor { variant: left, .. },
-                    AlgebraicTermNode::Constructor { variant: right, .. },
-                ) if left != right))
+            if left.algebraic_type() == right.algebraic_type()
+                && matches!((left.constructor_variant(), right.constructor_variant()),
+                    (Some(left), Some(right)) if left != right))
 }
 
 /// What an implication chain `a implies .. z implies c` whose consequent `c`
@@ -1634,16 +1632,17 @@ impl PureFactStore {
             if matches!(fact, Proposition::Equal(..) | Proposition::ConditionIs(..)) {
                 let mut terms = BTreeSet::new();
                 collect_proposition_algebraic_terms(fact, &mut terms);
-                for term in terms
-                    .iter()
-                    .filter(|term| matches!(term.node, AlgebraicTermNode::MemoryLoad { .. }))
-                {
-                    if let Some(constructor) = self.assumptions().known_algebraic_constructor(term)
+                for term in terms.iter().filter(|term| term.is_memory_read()) {
+                    if let Some(constructor) =
+                        self.assumptions().known_stored_algebraic_constructor(
+                            crate::kernel::primitives::AlgebraicOperand::stored(term),
+                        )
                     {
-                        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::new(
-                            term,
-                            &constructor,
-                        );
+                        let mut rewrite =
+                            crate::kernel::proof::term_rewrite::TermRewrite::for_stored_algebraic(
+                                term,
+                                &constructor,
+                            );
                         instance = match &instance {
                             Proposition::Equal(left, right) => {
                                 Proposition::Equal(rewrite.term(left), rewrite.term(right))
@@ -2873,20 +2872,20 @@ fn index_finite_classification_fact(
 }
 
 fn index_algebraic_equality_fact(
-    mut index: PersistentMap<AlgebraicTerm, PersistentSequence<Arc<Proposition>>>,
+    mut index: PersistentMap<StoredAlgebraicTerm, PersistentSequence<Arc<Proposition>>>,
     fact: &Arc<Proposition>,
-) -> PersistentMap<AlgebraicTerm, PersistentSequence<Arc<Proposition>>> {
+) -> PersistentMap<StoredAlgebraicTerm, PersistentSequence<Arc<Proposition>>> {
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = fact.as_ref() else {
         return index;
     };
     for term in [left, right]
         .into_iter()
-        .filter(|term| !matches!(term.old_form().node, AlgebraicTermNode::Constructor { .. }))
+        .filter(|term| term.constructor_variant().is_none())
     {
-        let mut bucket = index.get(term.old_form()).cloned().unwrap_or_default();
+        let mut bucket = index.get(term).cloned().unwrap_or_default();
         if !bucket.iter().any(|candidate| candidate == fact) {
             bucket.push(fact.clone());
-            index = index.with_inserted(term.old_form().clone(), bucket);
+            index = index.with_inserted(term.clone(), bucket);
         }
     }
     index
@@ -2894,15 +2893,15 @@ fn index_algebraic_equality_fact(
 
 fn collect_proposition_algebraic_terms(
     proposition: &Proposition,
-    terms: &mut BTreeSet<AlgebraicTerm>,
+    terms: &mut BTreeSet<StoredAlgebraicTerm>,
 ) {
     match proposition {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            collect_algebraic_term_roots(left.old_form(), terms);
-            collect_algebraic_term_roots(right.old_form(), terms);
+            collect_algebraic_term_roots(&left.kernel_operand(), terms);
+            collect_algebraic_term_roots(&right.kernel_operand(), terms);
         }
         Proposition::ConditionIs(stored, _)
-            if let Some((left, right)) = stored.written_algebraic_sides() =>
+            if let Some([left, right]) = stored.producer_view().algebraic_equality_operands() =>
         {
             collect_algebraic_term_roots(left, terms);
             collect_algebraic_term_roots(right, terms);
@@ -2917,7 +2916,8 @@ fn collect_proposition_algebraic_terms(
             )) = stored.producer_view().root().machine_predicate_roots() =>
         {
             for operand in operands {
-                if let Some(scrutinee) = MachineOperandView::Shared(operand).match_scrutinee() {
+                if let Some(scrutinee) = MachineOperandView::Shared(operand).match_scrutinee_root()
+                {
                     collect_algebraic_term_roots(scrutinee, terms);
                 }
             }
@@ -2931,15 +2931,13 @@ fn collect_proposition_algebraic_terms(
             for value in [&left, &right] {
                 let node = value.node();
                 if let crate::kernel::IntegerNode::Match(matched) = node {
-                    if let Ok(scrutinee) = matched.integer_scrutinee() {
-                        collect_algebraic_term_roots(&scrutinee, terms);
-                    }
+                    collect_algebraic_term_roots(&matched.arguments[0], terms);
                 } else if let crate::kernel::IntegerNode::Machine(machine) = node
                     && matches!(
                         machine.ty(),
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32
                     )
-                    && let Some(scrutinee) = machine.match_scrutinee()
+                    && let Some(scrutinee) = machine.match_scrutinee_root()
                 {
                     // Shared word comparisons use Integer observations. Keep
                     // the native equality's existing scrutinee selection.
@@ -2960,43 +2958,33 @@ fn collect_proposition_algebraic_terms(
     }
 }
 
-fn collect_algebraic_term_roots(term: &AlgebraicTerm, terms: &mut BTreeSet<AlgebraicTerm>) {
-    terms.insert(term.clone());
-    match &term.node {
-        AlgebraicTermNode::Variable(_) | AlgebraicTermNode::MemoryLoad { .. } => {}
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
-                if let AlgebraicValue::Algebraic(value) = field {
-                    collect_algebraic_term_roots(value, terms);
-                }
+/// Only datatype operands select constructor facts. Preserve the old
+/// index's inclusion of algebraic pattern variables, without treating an
+/// expression inside a guard, program parameter or Integer as a selector.
+fn collect_algebraic_term_roots(root: &KernelTerm, terms: &mut BTreeSet<StoredAlgebraicTerm>) {
+    use crate::kernel::primitives::structure::{Head, Step, Visits};
+    let result = root.visit_slots(Visits::Intrinsic, |term, _| {
+        let Some(value) = StoredAlgebraicTerm::from_root(term.clone()) else {
+            return Ok(Step::Done(()));
+        };
+        terms.insert(value);
+        if let Head::Match(matched) = term.node().layer().head {
+            for arm in &matched.arms {
+                crate::instrumentation::record_deterministic_work(arm.bindings.len());
+                terms.extend(
+                    arm.bindings
+                        .iter()
+                        .cloned()
+                        .filter_map(StoredAlgebraicTerm::from_root),
+                );
             }
         }
-        AlgebraicTermNode::Match { scrutinee, arms } => {
-            collect_algebraic_term_roots(scrutinee, terms);
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if let AlgebraicValue::Algebraic(value) = binding {
-                        collect_algebraic_term_roots(value, terms);
-                    }
-                }
-                collect_algebraic_term_roots(&arm.body, terms);
-            }
-        }
-        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if let PureFunctionArgument::Algebraic(value) = argument {
-                    collect_algebraic_term_roots(value, terms);
-                }
-            }
-        }
-        AlgebraicTermNode::If {
-            then_term,
-            else_term,
-            ..
-        } => {
-            collect_algebraic_term_roots(then_term, terms);
-            collect_algebraic_term_roots(else_term, terms);
-        }
+        Ok(Step::Descend)
+    });
+    if result.is_err() {
+        // A checked collection has latched exhaustion. Do not expose a
+        // prefix of the query as if the selected walk had completed.
+        terms.clear();
     }
 }
 

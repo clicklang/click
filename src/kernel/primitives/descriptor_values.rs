@@ -2085,6 +2085,7 @@ impl StoredProgramValue {
     pub fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn old_form(&self) -> &ProgramValue {
         self.0.old_form()
     }
@@ -2130,6 +2131,7 @@ impl StoredIntegerTerm {
             .unwrap_or_else(|| self.old_form().shallow_key())
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn old_form(&self) -> &IntegerTerm {
         match &self.0 {
             StoredInteger::Input(value) => value,
@@ -2147,6 +2149,66 @@ impl StoredIntegerTerm {
                 .integer_native_compat()
                 .expect("Integer field output")
                 .clone(),
+        }
+    }
+}
+
+/// One borrowed datatype operand, shared by graph registration and
+/// checked equality rewriting. A stored root need not have a native spelling.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum AlgebraicOperand<'a> {
+    Written(&'a AlgebraicTerm),
+    Root(&'a KernelTerm),
+}
+
+impl<'a> From<&'a AlgebraicTerm> for AlgebraicOperand<'a> {
+    fn from(term: &'a AlgebraicTerm) -> Self {
+        Self::Written(term)
+    }
+}
+
+impl<'a> AlgebraicOperand<'a> {
+    /// The operand's root when it has one, else its written term.
+    pub(in crate::kernel) fn stored(term: &'a StoredAlgebraicTerm) -> Self {
+        match term.root() {
+            Some(root) => Self::Root(root),
+            // A rootless algebraic term carries its written form.
+            None => Self::Written(term.old_form()),
+        }
+    }
+
+    pub(in crate::kernel) fn algebraic_type(self) -> &'a AlgebraicType {
+        match self {
+            Self::Written(term) => &term.algebraic_type,
+            Self::Root(root) => match root.ty() {
+                KernelType::Algebraic(ty) => ty,
+                _ => unreachable!("algebraic root"),
+            },
+        }
+    }
+
+    pub(in crate::kernel) fn variable(self) -> Option<Variable> {
+        match self {
+            Self::Written(AlgebraicTerm {
+                node: AlgebraicTermNode::Variable(name),
+                ..
+            }) => Some(*name),
+            Self::Root(term) if let KernelTermNode::Variable(name) = term.node() => Some(*name),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn into_stored(self) -> StoredAlgebraicTerm {
+        match self {
+            Self::Written(term) => term.clone().into(),
+            Self::Root(root) => StoredAlgebraicTerm::from_root(root.clone()).expect("datatype"),
+        }
+    }
+
+    pub(in crate::kernel) fn kernel_operand(self) -> KernelTerm {
+        match self {
+            Self::Written(term) => KernelTermImport::default().algebraic(term),
+            Self::Root(root) => root.clone(),
         }
     }
 }
@@ -2189,6 +2251,7 @@ impl StoredAlgebraicTerm {
             StoredAlgebraic::Shared(root) => Some(root),
         }
     }
+    #[cfg(test)]
     pub(crate) fn into_native_compat(self) -> AlgebraicTerm {
         match self.0 {
             StoredAlgebraic::Input(value) => match Arc::try_unwrap(value) {
@@ -2248,6 +2311,17 @@ impl StoredAlgebraicTerm {
         }
     }
 
+    pub(in crate::kernel) fn is_memory_read(&self) -> bool {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => {
+                matches!(value.term.node, AlgebraicTermNode::MemoryLoad { .. })
+            }
+            StoredAlgebraic::Shared(root) => {
+                matches!(root.node(), KernelTermNode::AlgebraicRead(_))
+            }
+        }
+    }
+
     /// The variant this term constructs, read from its top node.
     pub(in crate::kernel) fn constructor_variant(&self) -> Option<&str> {
         match &self.0 {
@@ -2260,6 +2334,14 @@ impl StoredAlgebraicTerm {
                 _ => None,
             },
         }
+    }
+
+    /// The native constructor rules require the declared variant and
+    /// well-formed fields. Check the head before requesting that format.
+    /// Consumers that only need the variant use `constructor_variant`.
+    pub(in crate::kernel) fn native_constructor(&self) -> Option<&AlgebraicTerm> {
+        self.constructor_variant()?;
+        self.native_output()
     }
 
     /// The guard and arms of a conditional term, read from its top node.
@@ -2295,14 +2377,18 @@ impl StoredAlgebraicTerm {
             },
         }
     }
+    /// A native rule can decline a value outside its grammar.
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub(in crate::kernel) fn native_output(&self) -> Option<&AlgebraicTerm> {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => Some(&value.term),
+            StoredAlgebraic::Shared(root) => root.algebraic_native_term(),
+        }
+    }
+
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn old_form(&self) -> &AlgebraicTerm {
-        match &self.0 {
-            StoredAlgebraic::Input(value) => &value.term,
-            StoredAlgebraic::Shared(root) => root
-                .algebraic_native_term()
-                .expect("algebraic field output"),
-        }
+        self.native_output().expect("algebraic field output")
     }
 }
 
@@ -3008,6 +3094,11 @@ impl StoredPointerOffset {
 
 impl std::fmt::Debug for StoredProgramValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(root) = self.root()
+            && root.pointer_choice_type().is_some()
+        {
+            return root.fmt(f);
+        }
         self.old_form().fmt(f)
     }
 }
@@ -3039,12 +3130,28 @@ impl Ord for StoredProgramValue {
 }
 impl std::hash::Hash for StoredProgramValue {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.old_form().hash(state);
+        // Preserve the native protocol hash wherever it exists. A pointer
+        // choice has no selected native address. Its storage key keeps both
+        // complete arms and the guard, just as equality does.
+        if self
+            .root()
+            .is_some_and(|root| root.pointer_choice_type().is_some())
+        {
+            self.0.storage_key().hash(state);
+        } else {
+            self.old_form().hash(state);
+        }
     }
 }
 impl std::fmt::Debug for StoredIntegerTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        match &self.0 {
+            StoredInteger::Input(value) => value.fmt(f),
+            StoredInteger::Shared(root) => match root.integer_native_compat() {
+                Some(value) => value.fmt(f),
+                None => root.fmt(f),
+            },
+        }
     }
 }
 impl PartialEq for StoredIntegerTerm {
@@ -3085,7 +3192,10 @@ impl std::hash::Hash for StoredIntegerTerm {
 }
 impl std::fmt::Debug for StoredAlgebraicTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        match self.native_output() {
+            Some(value) => value.fmt(f),
+            None => self.root().expect("typed datatype field").fmt(f),
+        }
     }
 }
 impl PartialEq for StoredAlgebraicTerm {

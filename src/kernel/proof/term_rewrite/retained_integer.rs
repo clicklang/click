@@ -1,38 +1,12 @@
-//! Retained Integer arithmetic, observations and conditionals preserve the
-//! native walker's substitution, selection and accounting rules. Scoped folds, matches and other families are integrated
-//! separately; this entry point does not export an unsupported prefix.
+//! Integer rewrites use one iterative walk. The operand projection can
+//! decline an unsupported guard without committing a result. Fields and
+//! general rewrites also enter scopes and retain the original producer
+//! of a machine observation.
+use super::operands::ArmChoice;
 use super::*;
-
-enum IntegerExactSource<'a> {
-    Mathematical(KernelTerm),
-    Observation {
-        written: SharedMachineIntegerTerm,
-        reading: &'a SharedIntegerTerm,
-    },
-}
-
-impl IntegerExactSource<'_> {
-    fn matches(&self, term: &KernelTerm, observation: Option<&SharedMachineIntegerTerm>) -> bool {
-        match self {
-            Self::Mathematical(source) => term == source,
-            Self::Observation { written, reading } => {
-                if let Some(observation) = observation {
-                    if observation == written {
-                        return true;
-                    }
-                    return match observation.value_reading() {
-                        Some(value) => value == reading.as_ref(),
-                        None => {
-                            reading.root().exact_shared_integer_observation().as_ref()
-                                == Some(observation)
-                        }
-                    };
-                }
-                reading.mathematical_root() == Some(term)
-            }
-        }
-    }
-}
+use crate::kernel::primitives::structure::{
+    BindingStack, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+};
 
 impl TermRewrite<'_> {
     pub(super) fn reserve_shared_rewrite_variables_once(
@@ -41,76 +15,67 @@ impl TermRewrite<'_> {
     ) -> Option<()> {
         if !self.source_variables_reserved {
             let mut variables = self.new_carrier_variables();
-            let mut pending = vec![root];
+            let mut supported = true;
             let mut seen = BTreeSet::new();
-            while let Some(term) = pending.pop() {
-                if !seen.insert(term.id()) {
-                    continue;
-                }
-                if !variables.visit() {
-                    self.reserve_source_variables(variables);
-                    return None;
-                }
-                match term.node() {
-                    KernelTermNode::Variable(variable) => {
+            visit_carriers(root, &mut variables, |term, variables| {
+                variables.note_node();
+                let layer = term.node().layer();
+                match layer.head {
+                    _ if term.ty().machine_integer_type().is_some() => {
+                        collect_machine_operand_carriers(term, variables);
+                    }
+                    Head::Variable(variable) => {
                         if term.ty() == &KernelType::Integer {
-                            variables.integer.insert(*variable);
+                            variables.integer.insert(variable);
                         }
                     }
-                    KernelTermNode::IntegerLiteral(_) | KernelTermNode::BoolLiteral(_) => {}
-                    KernelTermNode::If { arguments } if term.ty() == &KernelType::Integer => {
-                        if self.collected_conditions.is_some() {
-                            // Native IntegerIf also emits its written guard as
-                            // a candidate; common candidate output is separate.
-                            return None;
-                        }
-                        pending.extend(arguments);
+                    Head::Atom => {}
+                    Head::If
+                        if term.ty() == &KernelType::Integer
+                            && self.collected_conditions.is_some() =>
+                    {
+                        // Producing written guard candidates still belongs to
+                        // the condition collector.
+                        supported = false;
+                        return Ok(Step::Break(()));
                     }
-                    KernelTermNode::If { arguments } => pending.extend(arguments),
-                    KernelTermNode::BoolEqual { arguments } => pending.extend(arguments),
-                    KernelTermNode::IntegerOperation { arguments, .. } => pending.extend(arguments),
-                    KernelTermNode::IntegerCompare { arguments, .. } => pending.extend(arguments),
-                    KernelTermNode::BoolCompare { arguments, .. }
-                    | KernelTermNode::BoolOverflow { arguments, .. } => {
-                        for operand in arguments {
-                            collect_machine_operand_carriers(operand, &mut variables);
+                    Head::If | Head::BoolEqual | Head::Integer(_) | Head::IntegerCompare(_) => {
+                        return Ok(Step::Descend);
+                    }
+                    Head::BoolCompare(..) | Head::BoolOverflow(..) | Head::Observe(_) => {
+                        for child in layer.children {
+                            collect_machine_operand_carriers(child, variables);
                             if variables.exhausted() {
-                                self.reserve_source_variables(variables);
-                                return None;
+                                break;
                             }
                         }
                     }
-                    KernelTermNode::Fold(fold) if term.ty() == &KernelType::Integer => {
+                    Head::Fold(fold) if term.ty() == &KernelType::Integer => {
                         variables.integer.insert(fold.accumulator);
                         if fold.index == KernelFoldIndex::Integer {
                             variables.integer.insert(fold.item);
-                            pending.extend(&fold.arguments);
                         } else {
                             variables.program_values.insert(fold.item);
-                            for endpoint in &fold.arguments[..2] {
-                                collect_machine_operand_carriers(endpoint, &mut variables);
-                            }
-                            pending.extend(&fold.arguments[2..]);
                         }
+                        return Ok(Step::Descend);
                     }
-                    KernelTermNode::Call { arguments, .. }
-                        if arguments
-                            .iter()
-                            .all(|argument| argument.ty() == &KernelType::Integer) =>
-                    {
-                        pending.extend(arguments);
+                    Head::Call(_) if term.ty() == &KernelType::Integer => {
+                        collect_typed_operand_carriers_seen(layer.children, variables, &mut seen);
                     }
-                    KernelTermNode::MachineObservation { operand, .. } => {
-                        collect_machine_operand_carriers(operand, &mut variables);
-                        if variables.exhausted() {
-                            self.reserve_source_variables(variables);
-                            return None;
-                        }
+                    _ => {
+                        supported = false;
+                        return Ok(Step::Break(()));
                     }
-                    _ => return None,
                 }
+                Ok(Step::Done(()))
+            });
+            if !supported && !variables.exhausted() {
+                return None;
             }
             self.reserve_source_variables(variables);
+            if self.checked_work_exhausted() {
+                return None;
+            }
         }
         Some(())
     }
@@ -119,7 +84,7 @@ impl TermRewrite<'_> {
         &mut self,
         root: &KernelTerm,
     ) -> Option<KernelTerm> {
-        self.shared_integer_operand_in(root, false)
+        self.shared_integer_operand_in(root, RewritePolicy::IntegerOperand)
     }
 
     pub(in crate::kernel) fn retained_integer_field(
@@ -130,10 +95,10 @@ impl TermRewrite<'_> {
         self.shared_fold_integer_child(root)
     }
 
-    /// Fold scope already performs capture checks. Rewrite the supported
-    /// Integer children here, bridging the remaining node families.
+    /// The enclosing scope has already reserved its carriers.
     pub(super) fn shared_fold_integer_child(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
-        self.shared_integer_operand_in(root, true)
+        let retain = MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get);
+        self.shared_integer_operand_in(root, RewritePolicy::for_match(retain))
     }
 
     pub(super) fn can_rewrite_exact_observation(&self, root: &KernelTerm) -> bool {
@@ -152,334 +117,247 @@ impl TermRewrite<'_> {
             })
     }
 
-    fn shared_integer_operand_in(
+    /// Rule W matches an occurrence up to its observation's value
+    /// reading. The replacement is terminal, even beneath a binder.
+    pub(super) fn integer_replacement_at(&mut self, term: &KernelTerm) -> Option<KernelTerm> {
+        let (source, replacement) = self.integer_exact?;
+        if self.source_disabled || self.integer_shadowed {
+            return None;
+        }
+        let input = SharedIntegerTerm::from_operand(term)?;
+        if &input != source && input.read_through_ref() != source.read_through_ref() {
+            return None;
+        }
+        self.charge_rewrite_work(
+            replacement
+                .as_constant()
+                .map_or(1, |v| v.bits() as usize + 1),
+        );
+        self.changed = true;
+        Some(replacement.root().clone())
+    }
+
+    pub(super) fn shared_integer_operand_in(
         &mut self,
         root: &KernelTerm,
-        fold_child: bool,
+        policy: RewritePolicy,
     ) -> Option<KernelTerm> {
         if root.ty() != &KernelType::Integer {
             return None;
         }
-        let exact = match self.integer_exact {
-            Some((source, replacement))
-                if fold_child
-                    && root.is_mathematical_integer()
-                    && source.read_through_ref().mathematical_root().is_some()
-                    && replacement.mathematical_root().is_some() =>
-            {
-                Some((
-                    IntegerExactSource::Mathematical(
-                        source.read_through_ref().mathematical_root()?.clone(),
-                    ),
-                    replacement.mathematical_root()?.clone(),
-                ))
+        let partial = policy == RewritePolicy::IntegerOperand;
+        if partial {
+            if self.integer_exact.is_some() {
+                return None;
             }
-            Some((source, replacement))
-                if fold_child && self.can_rewrite_exact_observation(root) =>
-            {
-                let observation = source.root().exact_shared_integer_observation()?;
-                Some((
-                    IntegerExactSource::Observation {
-                        written: observation,
-                        reading: source.read_through_ref(),
-                    },
-                    KernelTermImport::default().integer(replacement),
-                ))
-            }
-            Some(_) => return None,
-            None => None,
-        };
-        if !fold_child {
             self.reserve_shared_rewrite_variables_once(root)?;
-            self.visit(); // The native integer entry charges before its shared walk.
+            self.visit();
         }
         if self.checked_work_exhausted() {
             return None;
         }
-        let memo = self
-            .shared_machine_cache
-            .get_or_insert_with(Default::default)
-            .clone();
-        let scope_id = self.scope_id;
-        let disabled = self.source_disabled;
-        let shadowed = self.integer_shadowed;
-        let reads = self.resolve_registered_loads;
-        let key = |term: &KernelTerm| (term.id(), scope_id, disabled, shadowed, reads, fold_child);
-        let mut import = KernelTermImport::default();
-        let mut pending = vec![(root.clone(), false)];
-        let mut guards = HashMap::new();
-        while let Some((term, finish)) = pending.pop() {
-            if self.checked_work_exhausted() {
-                return None;
-            }
-            if memo.borrow().contains_key(&key(&term)) {
-                continue;
-            }
-            let retained_fold_if = match term.node() {
-                KernelTermNode::If { arguments } if self.condition_exact.is_none() => {
-                    match arguments[0].node() {
-                        KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => true,
-                        // These guards have a fixed-width native representation.
-                        KernelTermNode::BoolCompare { arguments, .. }
-                        | KernelTermNode::BoolOverflow { arguments, .. } => {
-                            arguments.iter().all(|operand| {
-                                matches!(operand.node(), KernelTermNode::MachineLiteral(_))
-                            })
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            };
-            let retained_integer_call = fold_child
-                && exact.is_none()
-                && matches!(
-                    term.node(),
-                    KernelTermNode::Call { arguments, .. }
-                        if arguments.iter().all(|argument| argument.ty() == &KernelType::Integer)
-                );
-            if fold_child
-                && exact.is_none()
-                && !retained_fold_if
-                && !retained_integer_call
-                && !matches!(
-                    term.node(),
-                    KernelTermNode::IntegerLiteral(_)
-                        | KernelTermNode::Variable(_)
-                        | KernelTermNode::IntegerOperation { .. }
-                        | KernelTermNode::Fold(_)
-                        | KernelTermNode::MachineObservation { .. }
-                )
-            {
-                let native = self.fold_integer_bridge.integer(&term).ok()?;
-                let rewritten = self.integer_shared(&native);
-                if self.refusal_status().is_some() {
-                    return None;
-                }
-                memo.borrow_mut()
-                    .insert(key(&term), import.integer(&rewritten.into()));
-                continue;
-            }
-            if !finish {
-                self.visit();
-                if self.checked_work_exhausted() {
-                    return None;
-                }
-            }
-            let exact_observation = if exact.is_some() {
-                term.exact_shared_integer_observation()
-            } else {
-                None
-            };
-            if let Some((source, replacement)) = &exact
-                && source.matches(&term, exact_observation.as_ref())
-            {
-                let work = match replacement.node() {
-                    KernelTermNode::IntegerLiteral(value) => value.bits() as usize + 1,
-                    _ => 1,
-                };
-                self.charge_rewrite_work(work);
-                if self.checked_work_exhausted() {
-                    return None;
-                }
-                self.changed = true;
-                memo.borrow_mut().insert(key(&term), replacement.clone());
-                continue;
-            }
-            let value = match term.node() {
-                KernelTermNode::IntegerLiteral(value) => {
-                    if self.integer_variables.is_some()
-                        || self.typed_variables.is_some()
-                        || self.enforce_integer_work_limit
-                    {
-                        self.charge_rewrite_work(value.bits() as usize + 1);
-                        if self.checked_work_exhausted() {
-                            return None;
-                        }
-                    }
-                    term.clone()
-                }
-                KernelTermNode::Variable(variable) => {
-                    let rewritten = self.rewrite_integer_variable(*variable);
+        let (memo, frame) = self.rewrite_memo();
+        root.fold_scoped(&mut IntegerRewrite {
+            rewrite: self,
+            root: root.id(),
+            policy,
+            memo,
+            frame,
+            choices: Vec::new(),
+        })
+        .ok()
+    }
+
+    /// Arithmetic and conditionals use the ordinary scheduler. Other
+    /// inputs have their own rules for scopes, observations or replay.
+    fn integer_input(
+        &mut self,
+        term: &KernelTerm,
+        partial: bool,
+        retain: bool,
+    ) -> Option<KernelTerm> {
+        Some(match term.node() {
+            KernelTermNode::IntegerLiteral(value) => {
+                if self.integer_variables.is_some()
+                    || self.typed_variables.is_some()
+                    || self.enforce_integer_work_limit
+                {
+                    self.charge_rewrite_work(value.bits() as usize + 1);
                     if self.checked_work_exhausted() {
                         return None;
                     }
-                    if matches!(rewritten, IntegerTerm::Variable(result) if result == *variable) {
+                }
+                term.clone()
+            }
+            KernelTermNode::Variable(variable) => {
+                let rewritten = self.rewrite_integer_variable(*variable);
+                if self.checked_work_exhausted() {
+                    return None;
+                }
+                if matches!(rewritten, IntegerTerm::Variable(result) if result == *variable) {
+                    term.clone()
+                } else {
+                    SharedIntegerTerm::from(rewritten).into_root()
+                }
+            }
+            KernelTermNode::Fold(fold) if !partial => self.retained_fold_in(fold).ok()?.into_term(),
+            KernelTermNode::Match(matched) if !partial => {
+                self.rewrite_retained_match_value_in(matched, retain)?
+            }
+            KernelTermNode::MachineObservation { .. } if !partial => {
+                let original = term.exact_shared_integer_observation()?;
+                let observed = self.integer_observation(&original).ok()?;
+                if matches!(&observed, IntegerTerm::Machine(machine) if machine.producer() == original.producer())
+                {
+                    term.clone()
+                } else {
+                    SharedIntegerTerm::from(observed).into_root()
+                }
+            }
+            KernelTermNode::MachineObservation { format, operand } => {
+                let rewritten = self.shared_machine_operand(operand)?;
+                let changed = rewritten != *operand;
+                let observed = self.rewritten_observation(*format, &rewritten, changed);
+                if !changed && matches!(observed, IntegerTerm::Machine(_)) {
+                    // A no-op keeps the producer's exact observation handle.
+                    term.clone()
+                } else {
+                    SharedIntegerTerm::from(observed).into_root()
+                }
+            }
+            KernelTermNode::Call { .. } if !partial => {
+                // A written producer owns any exact slot envelopes.
+                // A typed call can also take a conditional pointer,
+                // which has no single descriptor to put in a native call.
+                if let Some(application) = term.captured_machine_application() {
+                    let output = self.rewrite_application(application)?;
+                    if output.payload_id() == application.payload_id() {
                         term.clone()
                     } else {
-                        import.integer(&rewritten.into())
+                        SharedIntegerTerm::from(IntegerTerm::PureFunctionApplication(output))
+                            .into_root()
                     }
+                } else {
+                    self.rewrite_operand(term)?
                 }
-                KernelTermNode::Fold(fold) if fold_child => {
-                    self.retained_fold_in(fold).ok()?.into_term()
-                }
-                KernelTermNode::MachineObservation { format, operand } => {
-                    let exact = exact.is_some();
-                    let rewritten = if exact
-                        && exact_observation
-                            .as_ref()
-                            .and_then(SharedMachineIntegerTerm::shared_operand)
-                            != Some(operand)
-                    {
-                        None
-                    } else {
-                        self.shared_machine_operand(operand)
-                    };
-                    let Some(rewritten) = rewritten else {
-                        if (!exact && !fold_child) || self.refusal_status().is_some() {
-                            return None;
-                        }
-                        // Native-only payloads can themselves contain Integer
-                        // expressions. Preserve their existing rewrite rules at
-                        // this leaf without exporting the surrounding DAG.
-                        let native = self.fold_integer_bridge.integer(&term).ok()?;
-                        let rewritten = self.integer_shared(&native);
-                        if self.refusal_status().is_some() {
-                            return None;
-                        }
-                        memo.borrow_mut()
-                            .insert(key(&term), import.integer(&rewritten.into()));
-                        continue;
-                    };
-                    let changed = rewritten != *operand;
-                    let view = MachineOperandView::Shared(&rewritten);
-                    let observed = if exact {
-                        IntegerTerm::Machine(view.retain(*format))
-                    } else {
-                        view.observe(*format)
-                            .unwrap_or_else(|| IntegerTerm::Machine(view.retain(*format)))
-                    };
-                    let observed = match observed {
-                        IntegerTerm::Machine(machine) if changed => {
-                            if let Some(root) = machine.shared_operand() {
-                                IntegerTerm::Machine(
-                                    SharedMachineIntegerTerm::observe_shared(
-                                        machine.ty(),
-                                        root.clone(),
-                                    )
-                                    .expect("rewritten machine observation"),
-                                )
-                            } else {
-                                IntegerTerm::Machine(machine)
-                            }
-                        }
-                        observed => observed,
-                    };
-                    if !changed && matches!(observed, IntegerTerm::Machine(_)) {
-                        // A no-op keeps the producer's exact observation handle.
-                        term.clone()
-                    } else {
-                        import.integer(&observed.into())
-                    }
-                }
-                KernelTermNode::If { arguments } => {
-                    if self.collected_conditions.is_some() && !fold_child {
-                        return None;
-                    }
-                    if !finish {
-                        let (guard, preserve) = if fold_child {
-                            // Keep the native guard check and its collection
-                            // rules while the Integer arms stay in the DAG.
-                            let original = crate::kernel::StoredConditionTerm::from_root(
-                                arguments[0].clone(),
-                            )?;
-                            let preserve =
-                                self.preserves_closed_value_conditional(original.producer_view());
-                            let guard = self.rewrite_conditional_guard(&original, preserve);
-                            if self.checked_work_exhausted() {
-                                return None;
-                            }
-                            (import.stored_condition(&guard), preserve)
-                        } else {
-                            let preserve = self.integer_variables.is_some()
-                                && crate::kernel::proof::fact_reasoning::is_literal_value_if_guard_root(
-                                    &arguments[0],
-                                );
-                            let guard = self.shared_boolean_operand(&arguments[0])?;
-                            let guard = if preserve {
-                                guard
-                            } else {
-                                common_boolean::folded_shared_machine_condition(guard)
-                            };
-                            (guard, preserve)
-                        };
-                        guards.insert(term.id(), (guard.clone(), preserve));
-                        pending.push((term.clone(), true));
-                        if !preserve
-                            && let Some(value) = BooleanOperandView::Shared(&guard).constant()
-                        {
-                            pending.push((arguments[if value { 1 } else { 2 }].clone(), false));
-                        } else {
-                            pending.push((arguments[2].clone(), false));
-                            pending.push((arguments[1].clone(), false));
-                        }
-                        continue;
-                    }
-                    let (guard, preserve) =
-                        guards.remove(&term.id()).expect("rewritten Integer guard");
-                    if !preserve && let Some(value) = BooleanOperandView::Shared(&guard).constant()
-                    {
-                        memo.borrow()[&key(&arguments[if value { 1 } else { 2 }])].clone()
-                    } else {
-                        let yes = memo.borrow()[&key(&arguments[1])].clone();
-                        let no = memo.borrow()[&key(&arguments[2])].clone();
-                        crate::instrumentation::record_deterministic_work(1);
-                        let equal = !preserve
-                            && if fold_child {
-                                // Native Integer `if` collapses equal arms by
-                                // interned identity. Reuse the fold's bridge
-                                // for differing handles rather than comparing
-                                // those two DAGs afresh at each conditional.
-                                yes == no
-                                    || self.fold_integer_bridge.integer(&yes).ok()?
-                                        == self.fold_integer_bridge.integer(&no).ok()?
-                            } else {
-                                yes.integer_native_syntax_equal(&no)
-                            };
-                        if equal {
-                            yes
-                        } else {
-                            KernelTerm::integer_if_raw([guard, yes, no])
-                        }
-                    }
-                }
-                KernelTermNode::Call { arguments, .. } if retained_integer_call => {
-                    if !finish && !arguments.is_empty() {
-                        pending.push((term.clone(), true));
-                        pending.extend(arguments.iter().rev().cloned().map(|child| (child, false)));
-                        continue;
-                    }
-                    let rewritten: Vec<_> = arguments
-                        .iter()
-                        .map(|child| memo.borrow()[&key(child)].clone())
-                        .collect();
-                    if rewritten == *arguments {
-                        term.clone()
-                    } else {
-                        term.with_call_arguments(rewritten)
-                            .expect("type-preserving Integer substitution")
-                    }
-                }
-                KernelTermNode::IntegerOperation {
-                    operator,
-                    arguments,
-                } => {
-                    if !finish {
-                        pending.push((term.clone(), true));
-                        pending.extend(arguments.iter().rev().cloned().map(|child| (child, false)));
-                        continue;
-                    }
-                    let rewritten = arguments
-                        .iter()
-                        .map(|child| memo.borrow()[&key(child)].clone())
-                        .collect();
-                    KernelTerm::integer_operation(*operator, rewritten).ok()?
-                }
-                _ => return None,
-            };
-            memo.borrow_mut().insert(key(&term), value);
+            }
+            _ => return None,
+        })
+    }
+}
+
+struct IntegerRewrite<'r, 'a> {
+    rewrite: &'r mut TermRewrite<'a>,
+    root: u64,
+    policy: RewritePolicy,
+    frame: RewriteFrame,
+    memo: RewriteMemo,
+    choices: Vec<ArmChoice>,
+}
+
+impl IntegerRewrite<'_, '_> {
+    fn partial(&self) -> bool {
+        self.policy == RewritePolicy::IntegerOperand
+    }
+
+    fn policy_at(&self, term: &KernelTerm) -> RewritePolicy {
+        if self.partial() {
+            return self.policy;
         }
-        memo.borrow().get(&key(root)).cloned()
+        let retain = matches!(term.node(), KernelTermNode::Match(_))
+            && if term.id() == self.root {
+                self.policy == RewritePolicy::RetainMatch
+            } else {
+                self.frame.suspend_reduction
+            };
+        RewritePolicy::for_match(retain)
+    }
+
+    fn remember(&self, term: &KernelTerm, value: KernelTerm) -> WalkResult<KernelTerm> {
+        if self.rewrite.refusal_status().is_some() {
+            return Err(WalkError::Opaque);
+        }
+        let key = (term.id(), self.frame, self.policy_at(term));
+        self.memo.borrow_mut().insert(key, value.clone());
+        Ok(value)
+    }
+}
+
+impl Operation for IntegerRewrite<'_, '_> {
+    type Value = KernelTerm;
+
+    fn visits(&self) -> Visits {
+        // The rewrite owns a scope-aware memo across multiple roots,
+        // so it can also reuse work across operands of a comparison.
+        Visits::Occurrences
+    }
+
+    fn checkpoint(&mut self, units: usize) -> WalkResult<()> {
+        self.rewrite.charge_rewrite_work(units);
+        if self.rewrite.checked_work_exhausted() {
+            Err(WalkError::Work)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<KernelTerm>> {
+        let policy = self.policy_at(term);
+        let key = (term.id(), self.frame, policy);
+        if let Some(value) = self.memo.borrow().get(&key).cloned() {
+            return Ok(Step::Done(value));
+        }
+        self.rewrite.visit();
+        if self.rewrite.checked_work_exhausted() {
+            return Err(WalkError::Work);
+        }
+        let value = if let Some(value) = self.rewrite.integer_replacement_at(term) {
+            value
+        } else if matches!(term.node().layer().head, Head::Integer(_) | Head::If) {
+            return Ok(Step::Descend);
+        } else {
+            self.rewrite
+                .integer_input(term, self.partial(), policy == RewritePolicy::RetainMatch)
+                .ok_or(WalkError::Opaque)?
+        };
+        self.remember(term, value).map(Step::Done)
+    }
+
+    fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<KernelTerm>> {
+        if !matches!(parent.node().layer().head, Head::If) {
+            return Ok(None);
+        }
+        let partial = self.partial();
+        self.rewrite
+            .conditional_input(slot, &mut self.choices, partial)
+    }
+
+    fn finish(
+        &mut self,
+        term: &KernelTerm,
+        _: &BindingStack,
+        mut inputs: Vec<KernelTerm>,
+    ) -> WalkResult<KernelTerm> {
+        if matches!(term.node().layer().head, Head::If) {
+            let choice = self.choices.pop().ok_or(WalkError::Invalid)?;
+            if let Some(selected) = choice.selected {
+                return self.remember(term, inputs.swap_remove(selected));
+            }
+            if !choice.keep_equal {
+                let (yes, no) = (&inputs[1], &inputs[2]);
+                let same = if self.partial() {
+                    yes.integer_native_syntax_equal(no)
+                } else {
+                    yes == no
+                        || SharedIntegerTerm::from_operand(yes).ok_or(WalkError::Invalid)?
+                            == SharedIntegerTerm::from_operand(no).ok_or(WalkError::Invalid)?
+                };
+                if same {
+                    return self.remember(term, inputs.swap_remove(1));
+                }
+            }
+        }
+        self.remember(term, term.rebuild(inputs).ok_or(WalkError::Invalid)?)
     }
 }
 
@@ -692,6 +570,12 @@ mod tests {
         assert!(variables.shared_integer_operand(&conditional).is_none());
         assert!(variables.refusal_status().is_none());
         assert!(!conditional.has_cached_native_argument());
+        // A more permissive read of the same root must not widen
+        // admission in the partial reader through a memo hit.
+        let resolved = variables.shared_fold_integer_child(&conditional).unwrap();
+        assert_eq!(resolved, KernelTerm::integer_literal(7.into()));
+        assert!(variables.shared_integer_operand(&conditional).is_none());
+        assert!(variables.refusal().is_none());
     }
     #[test]
     fn retained_machine_observations_match_native_widths_literals_reads_and_changes() {

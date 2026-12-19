@@ -5,125 +5,6 @@ use crate::kernel::{
     KernelAddressOffset as O, MachineOperandView as V, SharedAddress, SharedAddressOffset,
     SharedPointer,
 };
-use std::sync::{Mutex, OnceLock};
-
-type Table<N> = Mutex<HashMap<u64, Vec<Weak<Record<N>>>>>;
-pub(crate) trait KeyNode: Eq + Hash + Sized + 'static {
-    fn table() -> &'static Table<Self>;
-    fn checked_match(&self) -> bool {
-        false
-    }
-}
-pub(crate) struct Record<N: KeyNode> {
-    id: u64,
-    fingerprint: u64,
-    node: N,
-    checked: bool,
-}
-pub(crate) struct Canonical<N: KeyNode>(Arc<Record<N>>);
-impl<N: KeyNode> Clone for Canonical<N> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-impl<N: KeyNode> fmt::Debug for Canonical<N> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("PointerKey").field(&self.0.id).finish()
-    }
-}
-impl<N: KeyNode> PartialEq for Canonical<N> {
-    fn eq(&self, b: &Self) -> bool {
-        self.0.id == b.0.id
-    }
-}
-impl<N: KeyNode> Eq for Canonical<N> {}
-impl<N: KeyNode> PartialOrd for Canonical<N> {
-    fn partial_cmp(&self, b: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(b))
-    }
-}
-impl<N: KeyNode> Ord for Canonical<N> {
-    fn cmp(&self, b: &Self) -> std::cmp::Ordering {
-        self.0.id.cmp(&b.0.id)
-    }
-}
-impl<N: KeyNode> Hash for Canonical<N> {
-    fn hash<H: Hasher>(&self, h: &mut H) {
-        // Some selectors retain only a fingerprint, not this key handle.
-        // Keep that fingerprint stable after the last live key is dropped.
-        self.0.fingerprint.hash(h)
-    }
-}
-impl<N: KeyNode> Drop for Record<N> {
-    fn drop(&mut self) {
-        let Ok(mut table) = N::table().try_lock() else {
-            return;
-        };
-        if let Some(bucket) = table.get_mut(&self.fingerprint) {
-            bucket.retain(|entry| entry.strong_count() != 0);
-            if bucket.is_empty() {
-                table.remove(&self.fingerprint);
-            }
-        }
-    }
-}
-impl<N: KeyNode> Canonical<N> {
-    pub(super) fn new(node: N) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        crate::instrumentation::record_deterministic_work(1);
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        node.hash(&mut hash);
-        let fingerprint = hash.finish();
-        let mut table = N::table().lock().expect("pointer key interner");
-        let bucket = table.entry(fingerprint).or_default();
-        if let Some(record) = bucket
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|record| record.node == node)
-        {
-            return Self(record);
-        }
-        bucket.retain(|entry| entry.strong_count() != 0);
-        let checked = node.checked_match();
-        let record = Arc::new(Record {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
-            fingerprint,
-            node,
-            checked,
-        });
-        bucket.push(Arc::downgrade(&record));
-        Self(record)
-    }
-    #[cfg(test)]
-    pub(super) fn node(&self) -> &N {
-        &self.0.node
-    }
-    pub(super) fn requires_checked_match(&self) -> bool {
-        self.0.checked
-    }
-}
-impl KeyNode for MemoryErasedAddressOffsetNode {
-    fn table() -> &'static Table<Self> {
-        static TABLE: OnceLock<Table<MemoryErasedAddressOffsetNode>> = OnceLock::new();
-        TABLE.get_or_init(Default::default)
-    }
-    fn checked_match(&self) -> bool {
-        self.requires_checked_match()
-    }
-}
-impl KeyNode for AlphaPointerOffsetNode {
-    fn table() -> &'static Table<Self> {
-        static TABLE: OnceLock<Table<AlphaPointerOffsetNode>> = OnceLock::new();
-        TABLE.get_or_init(Default::default)
-    }
-}
-impl KeyNode for AlphaMachineKey {
-    fn table() -> &'static Table<Self> {
-        static TABLE: OnceLock<Table<AlphaMachineKey>> = OnceLock::new();
-        TABLE.get_or_init(Default::default)
-    }
-}
 
 /// The memo belongs to this one lexical scope, never to an ambient fact set.
 fn offsets<K: Clone>(
@@ -155,7 +36,6 @@ fn offsets<K: Clone>(
     memo.remove(root)
 }
 
-#[allow(dead_code)] // Prepared before the pointer-producing boundaries switch.
 pub(super) fn state_offset(root: &SharedAddressOffset) -> MemoryErasedAddressOffsetKey {
     offsets(root, |node, children| {
         Some(Canonical::new(match node {
@@ -187,7 +67,6 @@ pub(super) fn state_offset(root: &SharedAddressOffset) -> MemoryErasedAddressOff
     .expect("state key is total")
 }
 
-#[allow(dead_code)]
 pub(super) fn alpha_offset<const ALLOW_LOADS: bool>(
     root: &SharedAddressOffset,
     bindings: &mut AlphaBindings,
@@ -280,7 +159,6 @@ pub(super) fn alpha_offset<const ALLOW_LOADS: bool>(
     values.pop()
 }
 
-#[allow(dead_code)]
 pub(super) fn state_address(pointer: &SharedAddress) -> MemoryErasedAddressKey {
     let depth = POINTER_READ_KEY_DEPTH.with(|depth| depth.replace(depth.get() + 1));
     let _restore = PointerReadKeyDepth(depth);
@@ -306,7 +184,6 @@ pub(super) fn state_address(pointer: &SharedAddress) -> MemoryErasedAddressKey {
         offset: Box::new(state_offset(pointer.offset())),
     }
 }
-#[allow(dead_code)]
 pub(super) fn alpha_address<const ALLOW_LOADS: bool>(
     pointer: &SharedAddress,
     bindings: &mut AlphaBindings,
@@ -318,7 +195,6 @@ pub(super) fn alpha_address<const ALLOW_LOADS: bool>(
         offset: alpha_offset::<ALLOW_LOADS>(pointer.offset(), bindings, next)?,
     })
 }
-#[allow(dead_code)]
 pub(super) fn recorded_value(pointer: &SharedPointer) -> MemoryErasedPointerKey {
     let p = pointer.node();
     let known = p.array.is_known();
@@ -341,7 +217,6 @@ pub(super) fn recorded_value(pointer: &SharedPointer) -> MemoryErasedPointerKey 
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn alpha_value<const ALLOW_LOADS: bool>(
     pointer: &SharedPointer,
     bindings: &mut AlphaBindings,
@@ -518,9 +393,9 @@ mod tests {
         let a = make(1010101);
         let b = make(1010102);
         let mut left = fold_keys::bindings();
-        left.bitvector.insert(Variable(1010101), 0);
+        left.names.program_values.insert(Variable(1010101), 0);
         let mut right = fold_keys::bindings();
-        right.bitvector.insert(Variable(1010102), 0);
+        right.names.program_values.insert(Variable(1010102), 0);
         assert_eq!(
             alpha_offset::<true>(&a, &mut left, &mut 1),
             alpha_offset::<true>(&b, &mut right, &mut 1)

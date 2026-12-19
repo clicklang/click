@@ -24,17 +24,29 @@ pub(crate) struct Conversion {
 #[inline(always)]
 #[cfg_attr(feature = "omt-census", track_caller)]
 pub(crate) fn enter(kind: &'static str) -> Conversion {
-    #[cfg(test)]
-    TEST_CONVERSIONS.with(|count| count.set(count.get() + 1));
+    deferred(kind)()
+}
+
+/// Capture the caller before crossing a cache initializer. Count only the
+/// thread that actually builds the output, including under contention.
+#[inline(always)]
+#[cfg_attr(feature = "omt-census", track_caller)]
+pub(crate) fn deferred(kind: &'static str) -> impl FnOnce() -> Conversion {
     #[cfg(feature = "omt-census")]
-    {
-        enabled::enter(kind, std::panic::Location::caller());
-        Conversion { _private: () }
-    }
-    #[cfg(not(feature = "omt-census"))]
-    {
-        let _ = kind;
-        Conversion {}
+    let caller = std::panic::Location::caller();
+    move || {
+        #[cfg(test)]
+        TEST_CONVERSIONS.with(|count| count.set(count.get() + 1));
+        #[cfg(feature = "omt-census")]
+        {
+            enabled::enter(kind, caller);
+            Conversion { _private: () }
+        }
+        #[cfg(not(feature = "omt-census"))]
+        {
+            let _ = kind;
+            Conversion {}
+        }
     }
 }
 

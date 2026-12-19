@@ -71,6 +71,15 @@ Kernel files:
 
 - `primitives.rs`: core terms, program values/state, propositions, path structs, and
   basic data-type impls.
+- [Term structure](../../src/kernel/primitives/kernel_term/structure.rs)
+  describes one layer of every `KernelTermNode`. Use `layer().slots()` for
+  typed inputs in order, `visit_slots` for queries, `transform` for checked
+  replacement and `fold_scoped` for results that depend on binders. A fold
+  binds only its body. Each match arm has a separate scope. A payload with
+  no child roots can still contain variables or reads. Select its
+  [owner](../../design/kernel-term-operations.md#implementation-and-ownership)
+  or refuse the operation. Use the typed argument itself to select the
+  reconstruction rule, even inside a call returning another type.
 - `assumptions.rs`: `PureFactContext`, proof obligations, execution-derived pure
   facts (`ExecutionPureFact`), and symbolic execution accessors.
 - `api.rs`: public statement constructors and theorem-producing entry points.

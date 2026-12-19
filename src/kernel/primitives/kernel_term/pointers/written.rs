@@ -884,6 +884,16 @@ impl SharedPointer {
         })
     }
 
+    /// Read a whole pointer for an operation on its written identity. Only an
+    /// observed block can require rebuilding an address. A read of ordinary
+    /// pointer syntax never fills a native argument cache on the term.
+    pub(in crate::kernel) fn written(&self) -> Result<std::borrow::Cow<'_, Pointer>, &'static str> {
+        match self.written_view() {
+            Some(value) => Ok(std::borrow::Cow::Borrowed(value)),
+            None => self.export().map(std::borrow::Cow::Owned),
+        }
+    }
+
     /// The written view of this handle, or why one of its parts has no
     /// written form. A handle whose parts are written is shared, not copied;
     /// otherwise an address whose block has an observation key's identity

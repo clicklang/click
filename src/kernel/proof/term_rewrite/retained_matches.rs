@@ -1,4 +1,4 @@
-//! Scoped rewrites of prepared match payloads. Constructor selection is a
+//! Scoped rewrites of retained match payloads. Constructor selection is a
 //! separate checking step; this walk preserves arm order and body scopes.
 use super::*;
 
@@ -6,64 +6,13 @@ use super::*;
 /// Walk retained algebraic match children directly; exporting each nested
 /// prefix would both lose sharing and duplicate the source scan.
 pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut CarrierVariables) {
-    let mut pending: Vec<_> = matched
-        .arguments
-        .iter()
-        .chain(matched.arms.iter().flat_map(|arm| &arm.bindings))
-        .collect();
-    let mut export = KernelTermExport::default();
     let mut seen = BTreeSet::new();
-    let mut common_seen = BTreeSet::new();
-    while let Some(child) = pending.pop() {
-        if !common_seen.insert(child.id()) {
-            continue;
-        }
-        if let KernelTermNode::Match(nested) = child.node() {
-            if !variables.visit() {
-                return;
-            }
-            if variables.shared_machine_operands.insert(child.id()) {
-                pending.extend(
-                    nested
-                        .arguments
-                        .iter()
-                        .chain(nested.arms.iter().flat_map(|arm| &arm.bindings)),
-                );
-            }
-        } else if variables.pointer_terms.is_none()
-            && let KernelTermNode::Constructor(constructor) = child.node()
-        {
-            if !variables.visit() {
-                return;
-            }
-            pending.extend(constructor.fields.iter().rev());
-        } else if let KernelType::Program(ty) = child.ty()
-            && MachineIntegerType::from_program_type(*ty).is_some()
-        {
-            collect_machine_operand_carriers(child, variables);
-        } else if let (KernelType::Algebraic(_), KernelTermNode::Variable(variable)) =
-            (child.ty(), child.node())
-        {
-            // Read in place, charged as the argument and algebraic walks of
-            // its exported descriptor were.
-            if variables.visit() && variables.visit() {
-                variables.algebraic.insert(*variable);
-            }
-        } else if let Some(pointer) = child
-            .pointer_payload()
-            .and_then(crate::kernel::SharedPointer::written_view)
-        {
-            // The handle's written view, charged as the argument and value
-            // walks of its exported descriptor were.
-            if variables.visit() && variables.visit() {
-                collect_pointer_value_components(pointer, variables);
-            }
-        } else if let Ok(argument) = export.argument(child) {
-            collect_argument_carriers(&argument, variables, &mut seen);
-        }
+    collect_typed_operand_carriers_seen(&matched.arguments, variables, &mut seen);
+    for arm in &matched.arms {
         if variables.exhausted() {
             return;
         }
+        collect_typed_operand_carriers_seen(&arm.bindings, variables, &mut seen);
     }
 }
 
@@ -147,18 +96,13 @@ impl TermRewrite<'_> {
     pub(crate) fn reduce_known_integer_match(
         term: &SharedIntegerTerm,
     ) -> Option<SharedIntegerTerm> {
-        let IntegerTerm::AlgebraicMatch { scrutinee, .. } = term.as_ref() else {
+        let KernelTermNode::Match(matched) = term.root().node() else {
             return None;
         };
-        if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. }) {
+        if !matches!(matched.arguments[0].node(), KernelTermNode::Constructor(_)) {
             return None;
         }
-        let root = KernelTermImport::default().integer(term);
-        let KernelTermNode::Match(matched) = root.node() else {
-            return None;
-        };
-        let value = Self::reduce_constructor_match(matched)?;
-        KernelTermExport::default().integer(&value).ok()
+        SharedIntegerTerm::from_operand(&Self::reduce_constructor_match(matched)?)
     }
 
     pub(crate) fn retained_match(
@@ -213,9 +157,7 @@ impl TermRewrite<'_> {
         let body = &matched.arguments[index + 1];
         let replacements =
             retained_match_replacements(arm, constructor, schema, &mut self.fold_integer_bridge)?;
-        self.substitute_match_replacements(replacements, |rewrite| {
-            rewrite.rewrite_retained_argument(body)
-        })
+        self.substitute_match_replacements(replacements, |rewrite| rewrite.rewrite_operand(body))
     }
 
     /// The selected arm sees all constructor fields simultaneously. Propagate
@@ -266,6 +208,7 @@ impl TermRewrite<'_> {
         matched: &KernelMatch,
         retain_integer_match: bool,
     ) -> Option<KernelTerm> {
+        let was_symbolic = !matches!(matched.arguments[0].node(), KernelTermNode::Constructor(_));
         let matched = match self.retained_match_in(matched) {
             Ok(matched) => matched,
             Err(_) => {
@@ -275,9 +218,11 @@ impl TermRewrite<'_> {
                 return None;
             }
         };
+        let keep_algebraic = self.preserves_algebraic_matches()
+            && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.is_rigid())
+            && !self.selects_array_application_arm(&matched, was_symbolic)?;
         if (renaming() && matches!(matched.result_type, KernelType::Program(_)))
-            || (self.preserves_algebraic_matches()
-                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.is_rigid()))
+            || keep_algebraic
             || (retain_integer_match && matched.retains_known_integer_comparison())
         {
             return Some(matched.into_term());
@@ -287,6 +232,41 @@ impl TermRewrite<'_> {
             return None;
         }
         Some(reduced.unwrap_or_else(|| matched.into_term()))
+    }
+
+    // An array argument denotes a read. When rewriting turns a symbolic
+    // scrutinee into a constructor, lowering this application evaluates
+    // the selected arm. Preserve that rule for retained matches as well.
+    fn selects_array_application_arm(
+        &mut self,
+        matched: &KernelMatch,
+        was_symbolic: bool,
+    ) -> Option<bool> {
+        if !was_symbolic
+            || self.algebraic.is_none()
+            || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get)
+            || !matches!(matched.arguments[0].node(), KernelTermNode::Constructor(_))
+        {
+            return Some(false);
+        }
+        for (_, body) in matched.scoped_arms() {
+            self.visit();
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            if let KernelTermNode::AlgebraicCall(call) = body.node() {
+                for arg in &call.arguments {
+                    self.visit();
+                    if self.checked_work_exhausted() {
+                        return None;
+                    }
+                    if matches!(arg.ty(), KernelType::ArrayRef(_)) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
     }
 
     pub(super) fn reserve_retained_match_variables(&mut self, matched: &KernelMatch) -> Option<()> {
@@ -302,241 +282,39 @@ impl TermRewrite<'_> {
         (!self.checked_work_exhausted()).then_some(())
     }
 
-    /// A typed argument in the current scope, including match arms and
-    /// non-floating arguments of a floating call.
-    pub(super) fn rewrite_retained_argument(&mut self, child: &KernelTerm) -> Option<KernelTerm> {
-        // An exact machine source can replace the whole scalar match before
-        // its arms are visited. That mode still compares the written word.
-        if let KernelTermNode::Match(matched) = child.node()
-            && (matches!(child.ty(), KernelType::Algebraic(_))
-                || (self.bitvector.is_none() || renaming())
-                    && matches!(
-                        child.ty(),
-                        KernelType::Program(
-                            ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
-                        )
-                    ))
-        {
-            self.visit();
-            if self.checked_work_exhausted() {
-                return None;
-            }
-            let key = (
-                child.id(),
-                self.scope_id,
-                self.source_disabled,
-                self.integer_shadowed,
-                self.resolve_registered_loads,
-                false,
-            );
-            let memo = self
-                .shared_machine_cache
-                .get_or_insert_with(Default::default)
-                .clone();
-            if let Some(value) = memo.borrow().get(&key).cloned() {
-                return Some(value);
-            }
-            let value = if let Some((from, to)) = self.algebraic
-                && matches!(child.ty(), KernelType::Algebraic(_))
-                && !self.source_disabled
-                && self.retained_algebraic_source_matches(child, from)?
-            {
-                self.changed = true;
-                let replacement = self.rewrite_algebraic_replacement(to);
-                KernelTermImport::default().argument(&PureFunctionArgument::algebraic(replacement))
-            } else {
-                self.rewrite_retained_match_value_in(matched, false)?
-            };
-            if self.refusal_status().is_some() {
-                return None;
-            }
-            memo.borrow_mut().insert(key, value.clone());
+    /// Match arms may share bodies across sibling requests. Reuse a result
+    /// only within the same rewrite mode and lexical scope.
+    pub(super) fn rewrite_match_root(
+        &mut self,
+        child: &KernelTerm,
+        matched: &KernelMatch,
+    ) -> Option<KernelTerm> {
+        self.visit();
+        if self.checked_work_exhausted() {
+            return None;
+        }
+        // A typed operand may reach the same nested match through
+        // both arms. Reuse it across those requests only when the
+        // effective substitution and reduction policy are unchanged.
+        let retain = child.ty() == &KernelType::Integer
+            && MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get);
+        let (memo, frame) = self.rewrite_memo();
+        let key = (child.id(), frame, RewritePolicy::for_match(retain));
+        if let Some(value) = memo.borrow().get(&key).cloned() {
             return Some(value);
         }
-        if let KernelType::Program(ty) = child.ty()
-            && MachineIntegerType::from_program_type(*ty).is_some()
-        {
-            return self.shared_machine_operand(child);
-        }
-        if let Some(value) = self.rewrite_retained_algebraic_child(child) {
-            return value;
-        }
-        // A mathematical integer is already the root used by the integer
-        // rewriter. Keep captured arguments on their supplied descriptors.
-        if child.ty() == &KernelType::Integer && child.written_argument().is_none() {
-            let value = SharedIntegerTerm::from_root(child.clone());
-            let rewritten = self.integer_shared(&value);
-            return self
-                .refusal_status()
-                .is_none()
-                .then(|| SharedIntegerTerm::from(rewritten).root().clone());
-        }
-        let argument = self.fold_integer_bridge.argument(child).ok()?;
-        let rewritten = self.argument(&argument);
+        let value = self.rewrite_retained_match_value_in(matched, retain)?;
         if self.refusal_status().is_some() {
             return None;
         }
-        // Variable descriptors have no field payload to transport. Other
-        // algebraic values may carry pointer evidence that value equality
-        // deliberately ignores, so retain the rewritten payload in that case.
-        if let (PureFunctionArgument::Algebraic(before), PureFunctionArgument::Algebraic(after)) =
-            (&argument, &rewritten)
-            && matches!((&before.node, &after.node), (AlgebraicTermNode::Variable(a), AlgebraicTermNode::Variable(b)) if a == b)
-            && before.algebraic_type == after.algebraic_type
-        {
-            return Some(child.clone());
-        }
-        Some(KernelTermImport::default().argument(&rewritten))
-    }
-
-    /// An algebraic variable or constructor whose rewrite substitutes only
-    /// typed variables stays interned: a replaced variable is its field's
-    /// handle, and a constructor keeps its shared children. None leaves the
-    /// child to the native walk, which also covers every other source.
-    fn rewrite_retained_algebraic_child(
-        &mut self,
-        child: &KernelTerm,
-    ) -> Option<Option<KernelTerm>> {
-        if !matches!(child.ty(), KernelType::Algebraic(_))
-            || self.typed_variables.is_none()
-            || self.algebraic.is_some()
-            || self.comparison_algebraic_reads.is_some()
-        {
-            return None;
-        }
-        match child.node() {
-            KernelTermNode::Variable(variable) => {
-                self.visit();
-                if self.checked_work_exhausted() {
-                    return Some(None);
-                }
-                if let Some(mapped) = self.scope.algebraic.get(variable) {
-                    return Some(Some(KernelTerm::variable(child.ty().clone(), *mapped)));
-                }
-                let replacement = self
-                    .typed_variables
-                    .as_ref()
-                    .and_then(|replacements| replacements.algebraic.get(variable))
-                    .cloned();
-                if replacement.is_some() {
-                    self.changed = true;
-                }
-                Some(Some(replacement.unwrap_or_else(|| child.clone())))
-            }
-            KernelTermNode::Constructor(constructor)
-                if constructor.fields.iter().all(|field| match field.ty() {
-                    KernelType::Algebraic(_) | KernelType::Integer => true,
-                    KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty).is_some(),
-                    _ => false,
-                }) =>
-            {
-                self.visit();
-                if self.checked_work_exhausted() {
-                    return Some(None);
-                }
-                let key = (
-                    child.id(),
-                    self.scope_id,
-                    self.source_disabled,
-                    self.integer_shadowed,
-                    self.resolve_registered_loads,
-                    false,
-                );
-                let memo = self
-                    .shared_machine_cache
-                    .get_or_insert_with(Default::default)
-                    .clone();
-                if let Some(value) = memo.borrow().get(&key).cloned() {
-                    return Some(Some(value));
-                }
-                let mut fields = Vec::with_capacity(constructor.fields.len());
-                for field in &constructor.fields {
-                    let Some(field) = self.rewrite_retained_argument(field) else {
-                        return Some(None);
-                    };
-                    fields.push(field);
-                }
-                if self.refusal_status().is_some() {
-                    return Some(None);
-                }
-                let value = if fields == constructor.fields {
-                    child.clone()
-                } else {
-                    let Some(rebuilt) = constructor.with_fields(fields) else {
-                        return Some(None);
-                    };
-                    rebuilt.into_term()
-                };
-                memo.borrow_mut().insert(key, value.clone());
-                Some(Some(value))
-            }
-            _ => None,
-        }
-    }
-
-    /// Exact native source equality over common constructor and match children.
-    /// Native leaves retain AlgebraicTerm's pointer-evidence-insensitive value
-    /// equality; arm declarations and order retain the same exact semantics.
-    fn retained_algebraic_source_matches(
-        &mut self,
-        root: &KernelTerm,
-        source: &AlgebraicTerm,
-    ) -> Option<bool> {
-        let mut pending = vec![(root, source)];
-        while let Some((root, source)) = pending.pop() {
-            self.visit();
-            if self.checked_work_exhausted() {
-                return None;
-            }
-            if root.ty() != &KernelType::Algebraic(source.algebraic_type.clone()) {
-                return Some(false);
-            }
-            match (root.node(), &source.node) {
-                (KernelTermNode::Variable(left), AlgebraicTermNode::Variable(right)) => {
-                    if left != right {
-                        return Some(false);
-                    }
-                }
-                (KernelTermNode::Constructor(_), AlgebraicTermNode::Constructor { .. }) => {
-                    let source = KernelTermImport::default().algebraic(source);
-                    if !root.algebraic_syntax_equal_while(&source, || {
-                        self.visit();
-                        !self.checked_work_exhausted()
-                    })? {
-                        return Some(false);
-                    }
-                }
-                (KernelTermNode::Match(matched), AlgebraicTermNode::Match { scrutinee, arms }) => {
-                    if matched.arms.len() != arms.len() {
-                        return Some(false);
-                    }
-                    pending.push((&matched.arguments[0], scrutinee));
-                    for ((arm, body), source) in matched.scoped_arms().zip(arms) {
-                        self.visit();
-                        if self.checked_work_exhausted() {
-                            return None;
-                        }
-                        if arm.variant != source.variant
-                            || arm.bindings.len() != source.bindings.len()
-                            || arm.export_bindings(&mut self.fold_integer_bridge).ok()?
-                                != source.bindings
-                        {
-                            return Some(false);
-                        }
-                        pending.push((body, &source.body));
-                    }
-                }
-                _ => return Some(false),
-            }
-        }
-        Some(true)
+        memo.borrow_mut().insert(key, value.clone());
+        Some(value)
     }
 
     fn rewrite_retained_match_scopes(&mut self, matched: &KernelMatch) -> Option<KernelMatch> {
         self.reserve_retained_match_variables(matched)?;
-        let scrutinee = self.rewrite_retained_argument(&matched.arguments[0])?;
+        let scrutinee = self.rewrite_operand(&matched.arguments[0])?;
         let mut arms = Vec::with_capacity(matched.arms.len());
-        let mut import = KernelTermImport::default();
         for (arm, body) in matched.scoped_arms() {
             let (retained, body) = self.in_match_scope(|rewrite, changes| {
                 if !rewrite.prepare_match_bindings(arm.bindings.len()) {
@@ -544,35 +322,24 @@ impl TermRewrite<'_> {
                 }
                 let mut retained = arm.clone();
                 for binding in &mut retained.bindings {
-                    if let KernelTermNode::Variable(variable) = binding.node()
-                        && let KernelType::Program(ty) = binding.ty()
-                        && MachineIntegerType::from_program_type(*ty).is_some()
-                    {
-                        let mapped = rewrite.rewrite_match_binding(
-                            BindingCarrier::Program,
-                            *variable,
-                            changes,
-                        )?;
-                        if mapped != *variable {
-                            *binding = KernelTerm::variable(binding.ty().clone(), mapped);
-                        }
+                    use crate::kernel::primitives::structure::{
+                        carrier, declaration, renamed_declaration,
+                    };
+                    let Some((variable, ty)) = declaration(binding) else {
+                        // A malformed arm is preserved as written. It binds
+                        // no such variable and cannot select a constructor
+                        // field in retained_match_replacements.
                         continue;
-                    }
-                    let mut source =
-                        KernelMatchArm::export_binding(binding, &mut rewrite.fold_integer_bridge)
-                            .ok()?;
-                    if let Some((carrier, variable)) = binding_variable(&source) {
-                        let mapped = rewrite.rewrite_match_binding(carrier, variable, changes)?;
-                        if mapped != variable {
-                            replace_binding_variable(&mut source, carrier, mapped);
-                            *binding = import.match_field(&source);
-                        }
+                    };
+                    let mapped = rewrite.rewrite_match_binding(carrier(&ty), variable, changes)?;
+                    if mapped != variable {
+                        *binding = renamed_declaration(binding, mapped)?;
                     }
                 }
                 let body = if rewrite.conditions.is_some() {
                     body.clone()
                 } else {
-                    rewrite.rewrite_retained_argument(body)?
+                    rewrite.rewrite_operand(body)?
                 };
                 Some((retained, body))
             })?;
@@ -615,6 +382,44 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn nested_projections_distinguish_a_local_field_from_a_free_input() {
+        let _session = VerificationSession::enter();
+        let record =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let field = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(63901));
+        let wrap = |word: KernelTerm| constructor(&record, vec![word]);
+        let project = |value, body| {
+            single_arm(value, vec![field.clone()], BindingNames::default(), body).into_term()
+        };
+        // Two unrelated projection arms may use the same generated name.
+        // The first arm's local use cannot make it a free input of the source.
+        let origin = KernelTermImport::default().algebraic(&record);
+        let source = project(origin, wrap(field.clone()));
+        let replacement = wrap(KernelTerm::int32_literal(9));
+        let from = StoredAlgebraicTerm::from_root(source.clone()).unwrap();
+        let to = StoredAlgebraicTerm::from_root(replacement.clone()).unwrap();
+        let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
+        let before = crate::omt_census::conversion_count();
+        let value = rewrite.shared_machine_operand(&project(source, field.clone()));
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(value.unwrap(), KernelTerm::int32_literal(9));
+        assert_eq!(crate::omt_census::conversion_count(), before);
+
+        // In the scrutinee the very same handle is free. A binder in the
+        // destination must not let the outside equation rewrite a bound use.
+        let free = project(wrap(field.clone()), wrap(field.clone()));
+        let from = StoredAlgebraicTerm::from_root(free.clone()).unwrap();
+        let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
+        let scoped = project(replacement, free);
+        assert!(rewrite.rewrite_operand(&scoped).is_none());
+        assert!(rewrite.refusal().is_some());
+        assert_eq!(
+            rewrite.exact_binder_mention(),
+            Some("a match arm's binding")
+        );
+    }
+
     #[test]
     fn known_machine_match_substitutes_the_exact_retained_wide_field() {
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {

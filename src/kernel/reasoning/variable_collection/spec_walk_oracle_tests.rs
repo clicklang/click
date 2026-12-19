@@ -434,7 +434,7 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_integer_bound_expression(&address.base, variables, integer_seen)
         }
         SpecExpression::Value(value) => {
-            collect_stored_expression_bound_identities(value, variables, integer_seen);
+            collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
         }
         SpecExpression::IntegerToMachine { value, .. } => {
             old_collect_spec_integer_bound_variables_inner(value, variables, integer_seen);

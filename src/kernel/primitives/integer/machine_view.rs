@@ -971,17 +971,17 @@ impl<'a> MachineOperandView<'a> {
         matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
     }
 
-    pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
+    pub(crate) fn match_scrutinee_root(self) -> Option<&'a KernelTerm> {
         match self {
             Self::Shared(root)
                 if let KernelTermNode::MachineObservationInput { observation, .. } =
                     root.node() =>
             {
-                observation.match_scrutinee()
+                observation.match_scrutinee_root()
             }
             Self::Shared(root) => match root.node() {
-                KernelTermNode::Match(matched) => matched.arguments[0].algebraic_native_term(),
-                _ => Self::Shared(root.written_machine_slot()?.root()?).match_scrutinee(),
+                KernelTermNode::Match(matched) => Some(&matched.arguments[0]),
+                _ => Self::Shared(root.written_machine_slot()?.root()?).match_scrutinee_root(),
             },
         }
     }
@@ -994,7 +994,7 @@ impl<'a> MachineOperandView<'a> {
             return None;
         };
         Some(MachineMatchView {
-            scrutinee: self.match_scrutinee()?,
+            scrutinee: self.match_scrutinee_root()?.algebraic_native_term()?,
             matched,
         })
     }
@@ -1950,7 +1950,7 @@ mod tests {
             assert!(operand.literal_root().is_none());
             assert!(operand.variable().is_none());
             assert!(operand.counted_application().is_none());
-            assert!(operand.match_scrutinee().is_none());
+            assert!(operand.match_scrutinee_root().is_none());
             assert!(operand.word_call().is_none());
             assert!(root.machine_literal().is_none());
             assert!(operand.fold().is_none());

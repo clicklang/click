@@ -60,22 +60,16 @@ pub(super) fn substitute(
     let mut changed = false;
     for operand in &mut operands {
         let result = operand
-            .map_children_cached(
-                |term| same_pointer(term, &from).then(|| to.clone()),
-                |term| match term.node() {
-                    KernelTermNode::If { arguments } if term.ty() == from.ty() => {
-                        Some(&arguments[..])
-                    }
-                    _ => None,
-                },
-                |term| Ok::<_, ()>(term.clone()),
-                |_, children| {
-                    KernelTerm::written_conditional(
-                        children.try_into().expect("three conditional children"),
-                    )
-                    .map_err(|_| ())
-                },
-            )
+            .transform(|term, _| {
+                Ok(if same_pointer(term, &from) {
+                    Some(to.clone())
+                } else if term.ty() == from.ty() && matches!(term.node(), KernelTermNode::If { .. })
+                {
+                    None
+                } else {
+                    Some(term.clone())
+                })
+            })
             .ok()?;
         changed |= result != *operand;
         *operand = result;

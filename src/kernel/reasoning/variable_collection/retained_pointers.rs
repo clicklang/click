@@ -1,6 +1,6 @@
-//! Prepared readers for shared pointer components. Each mode retains the
+//! Readers for shared pointer components. Each mode retains the
 //! native distinction between syntax, connections, capture and bound variables.
-use super::retained_folds::{FoldVariableRead, collect_argument, common_variables};
+use super::retained_folds::{FoldVariableRead, collect_argument_view, common_variables};
 use super::*;
 use crate::kernel::{KernelAddressOffset, SharedAddress, SharedAddressOffset, SharedPointer};
 
@@ -166,7 +166,7 @@ pub(super) fn collect_offset_variables_with_summaries(
     offsets: &[SharedAddressOffset; 2],
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     visit_offsets(offsets, |node| match node {
         KernelAddressOffset::Variable(variable)
@@ -184,6 +184,7 @@ pub(super) fn collect_offset_variables_with_summaries(
     });
 }
 
+#[cfg(test)]
 pub(crate) fn collect_address_variables(
     address: &SharedAddress,
     mode: FoldVariableRead,
@@ -192,6 +193,7 @@ pub(crate) fn collect_address_variables(
     collect_addresses(std::iter::once(address), mode, variables);
 }
 
+#[cfg(test)]
 pub(crate) fn collect_pointer_variables(
     pointer: &SharedPointer,
     mode: FoldVariableRead,
@@ -218,7 +220,7 @@ pub(super) fn collect_address_variables_with_summaries(
     address: &SharedAddress,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     collect_addresses_with_summaries(std::iter::once(address), mode, variables, summaries);
 }
@@ -227,7 +229,7 @@ pub(super) fn collect_addresses_with_summaries<'a>(
     addresses: impl IntoIterator<Item = &'a SharedAddress>,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-    summaries: &mut std::collections::HashMap<u64, crate::persistent::PersistentSet<Variable>>,
+    summaries: &mut crate::id_hash::U64Map<crate::persistent::PersistentSet<Variable>>,
 ) {
     let mut native_seen = SeenTerms::default();
     visit_components(addresses, |component| match component {
@@ -236,8 +238,8 @@ pub(super) fn collect_addresses_with_summaries<'a>(
         }
         Component::Block(AddressBase::PureFunctionApplication(application)) => {
             if native_seen.pointers.insert(application.id()) {
-                for argument in application.arguments() {
-                    collect_argument(argument, mode, variables, &mut native_seen);
+                for argument in application.argument_views() {
+                    collect_argument_view(argument, mode, variables, &mut native_seen);
                 }
             }
         }
@@ -268,6 +270,7 @@ pub(crate) fn address_scope_summary(
 ) -> IntegerScopeSummary {
     addresses_scope_summary(std::iter::once(address), summaries)
 }
+#[cfg(test)]
 pub(crate) fn pointer_scope_summary(
     pointer: &SharedPointer,
     summaries: &mut ScopeSummaries,
@@ -295,7 +298,9 @@ pub(super) fn collect_pointer_bound_identities(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    // This distinct native query visits only opaque pointer-call arguments.
+    use crate::kernel::primitives::ApplicationArgumentView as Argument;
+    // Freshness reserves calls on each address and the element count.
+    // The address coordinates and bounds width have their own policy.
     for address in pointer.addresses() {
         if checked_collection_checkpoint() {
             return;
@@ -303,10 +308,20 @@ pub(super) fn collect_pointer_bound_identities(
         if let AddressBase::PureFunctionApplication(application) = address.atom()
             && seen.pointers.insert(application.id())
         {
-            for argument in application.arguments() {
-                collect_pure_argument_bound_identities(argument, variables, seen);
+            for argument in application.argument_views() {
+                match argument {
+                    Argument::Descriptor(value) => {
+                        collect_pure_argument_bound_identities(value, variables, seen)
+                    }
+                    Argument::Scalar(value) => {
+                        collect_retained_bound_identities(value, variables, seen)
+                    }
+                }
             }
         }
+    }
+    if let Some(count) = pointer.element_count_root() {
+        collect_bitvector_integer_variables(MachineOperandView::Shared(count), variables);
     }
 }
 

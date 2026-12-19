@@ -95,7 +95,7 @@ enum ConditionShape {
     Atom(AtomicConditionKey),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
-    Pointer(Pointer),
+    Pointer(PointerStorageKey),
 }
 impl ConditionStorageKey {
     fn new(shape: ConditionShape) -> Self {
@@ -114,12 +114,10 @@ impl ConditionStorageKey {
                     arguments.each_ref().map(KernelTerm::condition_storage_key),
                 ),
             )),
-            // A pointer choice reuses the iterative condition key walk for its
-            // guard and both arms. Each leaf keeps the full written pointer.
-            _ if root.pointer_payload().is_some()
-                && let Some(ProgramValue::Pointer(value)) = root.old_pointer_value() =>
-            {
-                Self::new(ConditionShape::Pointer(value.clone()))
+            // Both branches retain the full pointer domain, including
+            // provenance, bounds and any element count.
+            _ if root.pointer_payload().is_some() => {
+                Self::new(ConditionShape::Pointer(pointer_for_root(root)))
             }
             KernelTermNode::If { arguments } => Self::new(ConditionShape::If(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
@@ -127,19 +125,13 @@ impl ConditionStorageKey {
             KernelTermNode::BoolEqual { arguments } => Self::new(ConditionShape::Equal(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
-            KernelTermNode::Call { name, arguments } => {
-                let identity = if let Some(identity) = root.cached_boolean_call_identity() {
-                    identity
-                } else if let Some(application) = root.written_boolean_application() {
-                    application.identity()
-                } else {
-                    let identity =
-                        SharedPureApplication::identity_for_boolean_call(name, arguments, |arg| {
-                            uses_nested_call_key(arg)
-                                .then(|| arg.condition_storage_key().call_identity())
-                        });
-                    root.retain_boolean_call_identity(identity)
-                };
+            KernelTermNode::Call { .. } => {
+                // The logical arguments are keyed in postorder. The call
+                // owns one identity, including for a written application.
+                let identity = root
+                    .call_application_identity()
+                    .expect("Boolean call")
+                    .clone();
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
             KernelTermNode::BoolLiteral(value) => {
@@ -341,7 +333,7 @@ impl ProgramStorageKey {
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
-        if let Some(producer) = root.written_machine_slot() {
+        if let Some(producer) = root.written_scalar_slot() {
             return producer.storage_key().clone();
         }
         if let Some(value) = root.written_program_argument() {
@@ -516,52 +508,45 @@ pub(in crate::kernel) fn clear_session_key_memos() {
     algebraic::clear_session_key_memos();
     pointer::clear_session_key_memos();
 }
-// A previously supplied Boolean word can carry the producer's exact spelling.
-// Only a call that would produce its own word takes the direct identity path.
-fn uses_nested_call_key(root: &KernelTerm) -> bool {
-    root.ty() == &KernelType::Bool && matches!(root.node(), KernelTermNode::Call { .. })
-}
 
+/// Intern the Boolean and pointer-choice part of a condition in postorder.
+/// Numeric arguments and exact descriptors supply their own storage keys.
+/// A logical call can itself take a choice or equality as an argument.
 pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionStorageKey {
+    use crate::kernel::primitives::structure::Head;
     CONDITION_KEYS.with(|keys| {
-        let mut pending = vec![(source, false)];
-        while let Some((root, finish)) = pending.pop() {
-            if keys.borrow().contains_key(&root.id()) {
-                continue;
-            }
-            if !finish {
-                match root.node() {
-                    KernelTermNode::If { arguments } => {
-                        pending.push((root, true));
-                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
-                        continue;
-                    }
-                    KernelTermNode::PointerTermEqual { arguments }
-                    | KernelTermNode::BoolEqual { arguments } => {
-                        pending.push((root, true));
-                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
-                        continue;
-                    }
-                    KernelTermNode::Call { arguments, .. }
-                        if root.cached_boolean_call_identity().is_none()
-                            && root.written_boolean_application().is_none() =>
-                    {
-                        pending.push((root, true));
-                        pending.extend(
-                            arguments
-                                .iter()
-                                .rev()
-                                .filter(|arg| uses_nested_call_key(arg))
-                                .map(|child| (child, false)),
-                        );
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            let key = ConditionStorageKey::shared(root);
-            keys.borrow_mut().insert(root.id(), key);
+        if let Some(key) = keys.borrow().get(&source.id()) {
+            return key.clone();
         }
+        let store = |term: &KernelTerm| {
+            let key = ConditionStorageKey::shared(term);
+            keys.borrow_mut().insert(term.id(), key);
+            Ok::<(), std::convert::Infallible>(())
+        };
+        source
+            .fold_selected(
+                |term| {
+                    // Only logical inputs and the full arms of a pointer
+                    // choice have a condition key. Other arguments retain
+                    // their own representation, even inside a Boolean call.
+                    (keys.borrow().contains_key(&term.id())
+                        || (term.ty() != &KernelType::Bool
+                            && term.pointer_choice_type().is_none()
+                            && term.pointer_payload().is_none()))
+                    .then_some(())
+                },
+                |term| match term.node().layer().head {
+                    Head::If | Head::PointerTermEqual | Head::BoolEqual => true,
+                    Head::Call(_) => {
+                        term.cached_call_identity().is_none()
+                            && term.written_boolean_application().is_none()
+                    }
+                    _ => false,
+                },
+                store,
+                |term, _| store(term),
+            )
+            .expect("infallible condition storage");
         keys.borrow()
             .get(&source.id())
             .expect("condition storage key")

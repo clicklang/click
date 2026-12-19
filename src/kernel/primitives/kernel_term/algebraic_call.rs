@@ -20,6 +20,43 @@ impl KernelAlgebraicCall {
     }
 }
 impl KernelTerm {
+    /// Admission of an exact pure argument, as for
+    /// `PureFunctionArgument::is_well_formed`. A call can take another call
+    /// whose pointer arm has no native spelling. Visit those inputs once per
+    /// producer. A constructor or match still needs its checked schema.
+    pub(in crate::kernel) fn well_formed_pure_argument(&self) -> bool {
+        use KernelTermNode as Node;
+        let admit = |root: &KernelTerm| {
+            let valid = match root.ty() {
+                KernelType::Algebraic(ty) => match root.node() {
+                    Node::Variable(_) | Node::AlgebraicCall(_) => ty.has_consistent_root_schema(),
+                    _ => root
+                        .algebraic_native_term()
+                        .is_some_and(AlgebraicTerm::is_well_formed),
+                },
+                KernelType::ArrayRef(element) => match root.node() {
+                    Node::ArrayReference { pointer, .. } => {
+                        *element != ProgramType::Void
+                            && matches!(pointer.ty(), KernelType::Program(ty) if ty.is_pointer())
+                    }
+                    _ => root
+                        .written_argument()
+                        .is_some_and(PureFunctionArgument::is_well_formed),
+                },
+                KernelType::Program(_) | KernelType::Integer | KernelType::Bool => true,
+                KernelType::Sequence(_) => false,
+            };
+            valid.then_some(()).ok_or(())
+        };
+        self.fold_selected(
+            |_| None,
+            |root| matches!(root.node(), Node::AlgebraicCall(_)),
+            admit,
+            |root, _| admit(root),
+        )
+        .is_ok()
+    }
+
     pub fn algebraic_call(
         ty: AlgebraicType,
         name: String,

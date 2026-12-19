@@ -29,14 +29,15 @@ impl KernelTerm {
         mut visit: impl FnMut() -> bool,
     ) -> Option<bool> {
         fn expand(root: KernelTerm) -> KernelTerm {
-            let Some(PureFunctionArgument::Algebraic(value)) = root.written_argument() else {
+            let Some(argument @ PureFunctionArgument::Algebraic(_)) = root.written_argument()
+            else {
                 return root;
             };
-            KernelTermImport::default().algebraic(value)
+            KernelTermImport::default().argument(argument)
         }
         let mut pending = vec![(self.clone(), other.clone())];
         let mut seen = std::collections::HashSet::new();
-        let mut export = KernelTermExport::default();
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
         while let Some((left, right)) = pending.pop() {
             if !visit() {
                 return None;
@@ -165,19 +166,17 @@ impl KernelTerm {
                 {
                     pending.extend(a.arguments.iter().cloned().zip(b.arguments.iter().cloned()))
                 }
-                // Unmigrated field carriers retain their existing native value
-                // identity, including pointer annotations ignored by equality.
-                _ if left.requires_native_argument_input()
+                // An array argument includes the selected read domain, the
+                // complete pointer and its element type. Distinct pointer
+                // allocations may carry precisely the same argument.
+                _ if matches!(left.ty(), KernelType::ArrayRef(_))
+                    || (left.pointer_payload().is_some() && right.pointer_payload().is_some())
+                    || left.requires_native_argument_input()
                     || right.requires_native_argument_input()
                     || left.written_argument().is_some()
                     || right.written_argument().is_some() =>
                 {
-                    if export.argument(&left).ok()? != export.argument(&right).ok()? {
-                        return Some(false);
-                    }
-                }
-                _ if left.old_pointer_value().is_some() && right.old_pointer_value().is_some() => {
-                    if left.old_pointer_value() != right.old_pointer_value() {
+                    if ArgumentKey::shared(&left) != ArgumentKey::shared(&right) {
                         return Some(false);
                     }
                 }

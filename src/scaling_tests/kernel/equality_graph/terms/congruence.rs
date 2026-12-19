@@ -118,3 +118,81 @@ fn shared_algebraic_roots_are_walked_once() {
         "{per_use:?}"
     );
 }
+
+/// Each pair differs in its first input. The choice and the final literal
+/// keep their identity when the graph updates the indexed parent uses.
+#[test]
+fn mixed_parent_registration_merge_and_queries_have_separate_costs() {
+    use crate::instrumentation::measure_deterministic_work as measure;
+
+    let mut costs = Vec::new();
+    for parents in [16, 64, 256] {
+        let mut fixed = None;
+        for unrelated in [16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut graph = TermClasses::default();
+            let [x, y] = [930_000, 930_001].map(int32_variable);
+            let [a, b] = graph.machine_classes(W::Bits32, [Shared(&x), Shared(&y)]);
+            let guard = KernelTerm::variable(KernelType::Bool, Variable(930_002));
+            let pointer = |id| {
+                KernelTerm::shared_pointer_value(
+                    Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
+                        .shared()
+                        .clone(),
+                )
+            };
+            let choice =
+                KernelTerm::written_conditional([guard, pointer(930_003), pointer(930_004)])
+                    .unwrap();
+            let call = |arg: &KernelTerm, i| {
+                KernelTerm::fixture_call(
+                    KernelType::Bool,
+                    "consumer".into(),
+                    vec![arg.clone(), choice.clone(), int32_literal(i)],
+                )
+            };
+            for i in 0..unrelated {
+                let other = call(&int32_variable(940_000 + u64::from(i)), i + 4096);
+                graph
+                    .bool_atom_node(BooleanOperandView::Shared(&other))
+                    .unwrap();
+            }
+            let calls: Vec<_> = (0..parents).map(|i| [call(&x, i), call(&y, i)]).collect();
+            let before = crate::omt_census::conversion_count();
+            let (pairs, register) = measure(|| {
+                calls
+                    .iter()
+                    .map(|pair| {
+                        pair.each_ref().map(|root| {
+                            graph
+                                .bool_atom_node(BooleanOperandView::Shared(root))
+                                .unwrap()
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert!(pairs.iter().all(|[l, r]| graph.root(*l) != graph.root(*r)));
+            let (changed, merge) = measure(|| graph.join(MergeRule::MachineEquality, (a, b)));
+            assert!(changed);
+            let query = || pairs.iter().all(|[l, r]| graph.root(*l) == graph.root(*r));
+            let (equal, first) = measure(query);
+            assert!(equal);
+            let (equal, repeated) = measure(query);
+            assert!(equal);
+            assert_eq!(repeated, 0, "the current epoch has already been queried");
+            assert_eq!(crate::omt_census::conversion_count(), before);
+            let work = [register, merge, first];
+            assert_eq!(
+                *fixed.get_or_insert(work),
+                work,
+                "parents={parents} unrelated={unrelated}"
+            );
+        }
+        costs.push(fixed.unwrap());
+    }
+    for pair in costs.windows(2) {
+        for (small, large) in pair[0].iter().zip(pair[1]) {
+            assert!(*small > 0 && large <= 5 * small + 32, "{costs:?}");
+        }
+    }
+}

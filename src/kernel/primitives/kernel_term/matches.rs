@@ -86,12 +86,9 @@ impl KernelTerm {
         }
         let byte = MachineIntegerType::UInt8;
         let word = self
-            .map_children_cached(
-                |_| None,
-                |term| match term.node() {
-                    KernelTermNode::Match(matched) => Some(&matched.arguments[1..]),
-                    _ => None,
-                },
+            .fold_selected(
+                |term| matches!(term.ty(), KernelType::Algebraic(_)).then(|| term.clone()),
+                |term| matches!(term.node(), KernelTermNode::Match(_)),
                 |body| {
                     if let Some(crate::kernel::program_argument!(ProgramValue::Bool(word))) =
                         body.written_argument()
@@ -109,7 +106,12 @@ impl KernelTerm {
                     };
                     Ok(KernelMatch::from_selected_arms(
                         matched.arguments[0].clone(),
-                        matched.arms.iter().cloned().zip(bodies).collect(),
+                        matched
+                            .arms
+                            .iter()
+                            .cloned()
+                            .zip(bodies.into_iter().skip(1))
+                            .collect(),
                     )?
                     .into_term())
                 },
@@ -1220,6 +1222,12 @@ mod tests {
             }],
         };
         let common = KernelMatch::import_integer(&mut import, &integer).unwrap();
+        let root = common.clone().into_term();
+        let before = crate::omt_census::conversion_count();
+        let key = root.integer_exact_key().unwrap();
+        assert_eq!(crate::omt_census::conversion_count(), before);
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(key, integer.shallow_key());
         assert_eq!(common.arms[0].bindings[0].ty(), &KernelType::Integer);
         assert_eq!(common.arms[0].binding_names.get(0), Some("field"));
         assert_eq!(common.export_integer(&mut export).unwrap(), integer);

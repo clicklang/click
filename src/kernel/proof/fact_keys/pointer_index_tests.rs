@@ -50,12 +50,11 @@ fn quantified(variable: Variable, offset: crate::kernel::AddressOffset) -> Propo
 }
 fn bindings() -> AlphaBindings {
     AlphaBindings {
-        integer: BTreeMap::new(),
-        bitvector: BTreeMap::new(),
-        algebraic: BTreeMap::new(),
+        names: ScopedNames::default(),
         integer_scope: 0,
         bitvector_scope: 0,
         next_scope_id: 1,
+        roots: Default::default(),
         state_aware: false,
         checked_state_binder: None,
         raw_state_load_seen: false,

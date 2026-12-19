@@ -35,18 +35,21 @@ fn algebraic_read_substitution_preserves_the_site_and_ignores_unrelated_cells() 
         let replacement = KernelTerm::int32_literal(3);
         let from = if replace { binder } else { Variable(45) };
         let substitution = BitvectorSubstitution::from_operand(from, &replacement);
-        let (node, work) =
+        let ((selected, pointer), work) =
             measure_deterministic_work(|| substitution.algebraic_read(&point, &source, &ty));
-        assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
-        let AlgebraicTermNode::MemoryLoad {
-            point: selected,
-            pointer,
-        } = node
-        else {
-            panic!("an algebraic read");
+        let node = AlgebraicTermNode::MemoryLoad {
+            point: selected.clone(),
+            pointer: Box::new(pointer.clone()),
         };
+        assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
+        let root = KernelTerm::algebraic_read(ty.clone(), point.clone(), source.shared().clone());
+        let retained = crate::kernel::StoredAlgebraicTerm::from_root(root).unwrap();
+        let changed = substitution.algebraic_field(&retained);
         let expected = if replace { &target } else { &source };
-        assert_eq!(&*pointer, expected);
+        assert_eq!(&pointer, expected);
+        let expected_root =
+            KernelTerm::algebraic_read(ty.clone(), selected.clone(), expected.shared().clone());
+        assert_eq!(changed.root(), Some(&expected_root));
         assert!(selected.written_read_key() == point.written_read_key());
         assert!(selected.is_exact_read());
         let result = AlgebraicTermNode::written_memory_read(&selected, &pointer, &ty);

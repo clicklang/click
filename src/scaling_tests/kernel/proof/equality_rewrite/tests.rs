@@ -363,7 +363,7 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
                 .unwrap()
                 .into();
         for _ in 0..depth {
-            term = IntegerTerm::add(term.as_ref().clone(), term.as_ref().clone()).into();
+            term = IntegerTerm::Add(term.clone(), term).into();
         }
         term
     };
@@ -387,9 +387,11 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
                     roots::int32_literal(i as u32),
                 ));
             }
+            let before = crate::omt_census::conversion_count();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 facts.check_equality_rewrite(&goal, &cited)
             });
+            assert_eq!(crate::omt_census::conversion_count(), before);
             assert_eq!(result.unwrap().proposition(), &expected);
             ambient_costs.push(work);
         }
