@@ -51,11 +51,11 @@ fn component_type(component: &Type) -> Result<ProgramType, String> {
 
 /// The type a value of the tuple of `components` has.
 pub(super) fn tuple_type(components: &[Type]) -> Result<TypeParameterName, String> {
-    let components = components
-        .iter()
-        .map(component_type)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(program_tuple_type(&components))
+    Ok(program_tuple_type(&component_types(components)?))
+}
+
+fn component_types(components: &[Type]) -> Result<Vec<ProgramType>, String> {
+    components.iter().map(component_type).collect()
 }
 
 /// The type of the tuple of values of the kernel types `components`.
@@ -76,10 +76,11 @@ impl Context<'_> {
         if components.len() != fields.len() {
             return Err("Rust tuple arity disagrees with its type".into());
         }
-        let tuple_type = tuple_type(components)?;
+        let types = component_types(components)?;
+        let tuple_type = program_tuple_type(&types);
         let mut checks = program_skip();
         let mut values = Vec::with_capacity(fields.len());
-        for (component, field) in components.iter().zip(fields) {
+        for ((component, field), ty) in components.iter().zip(fields).zip(types) {
             let (field_checks, value) = if slice_program_type(component)?.is_some() {
                 self.slice_operand(field, component)?
             } else if matches!(component, Type::Reference { .. }) {
@@ -89,7 +90,7 @@ impl Context<'_> {
                 let (field_checks, value) = self.prepared_expr(field)?;
                 (
                     field_checks,
-                    crate::kernel::program_expression::cast(value, component_type(component)?),
+                    crate::kernel::program_expression::cast(value, ty),
                 )
             };
             checks = program_seq(checks, field_checks);

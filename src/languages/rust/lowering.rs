@@ -227,15 +227,14 @@ fn enum_construct(
     fields: impl IntoIterator<Item = Result<ProgramExpression, String>>,
 ) -> Result<ProgramExpression, String> {
     let enum_type = EnumTypes::get(name)?;
-    let declared = enum_type
-        .algebraic_type()
+    let schema = enum_type.algebraic_type();
+    let declared = schema
         .variant(variant)
-        .map(|declared| declared.fields.clone())
         .ok_or_else(|| format!("unknown variant `{variant}` of a Rust enum"))?;
     // A field is converted to its declared type as an assignment is.
     let fields = fields
         .into_iter()
-        .zip(&declared)
+        .zip(&declared.fields)
         .map(|(field, declared)| {
             let value = field?;
             Ok(match declared {
@@ -1477,7 +1476,7 @@ struct Context<'a> {
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
 }
-impl Context<'_> {
+impl<'ctx> Context<'ctx> {
     /// The kernel binding of the local `name`.
     fn binding(&self, name: &MirLocalId) -> Result<BindingName, String> {
         self.bindings
@@ -1762,7 +1761,8 @@ impl Context<'_> {
                         arguments,
                     }),
             } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
+                let (checks, arguments) =
+                    self.prepared_arguments(self.callee(function)?, arguments)?;
                 let (call, value) = self.call_value(function, arguments);
                 Ok(program_seq(
                     checks,
@@ -1781,7 +1781,8 @@ impl Context<'_> {
                 function,
                 arguments,
             } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
+                let (checks, arguments) =
+                    self.prepared_arguments(self.callee(function)?, arguments)?;
                 Ok(program_seq(checks, program_call(function, arguments)))
             }
         }
@@ -1871,7 +1872,8 @@ impl Context<'_> {
                 function,
                 arguments,
             } => {
-                let (checks, arguments) = self.prepared_arguments(function, arguments)?;
+                let (checks, arguments) =
+                    self.prepared_arguments(self.callee(function)?, arguments)?;
                 Ok(program_seq(
                     checks,
                     self.call_then_assign(name, function, arguments)?,
@@ -1914,19 +1916,20 @@ impl Context<'_> {
             }
         }
     }
+
+    fn callee(&self, name: &str) -> Result<&'ctx Function, String> {
+        self.functions
+            .get(name)
+            .copied()
+            .ok_or_else(|| "missing Rust call definition".into())
+    }
+
     fn prepared_arguments(
         &mut self,
-        function: &str,
+        callee: &Function,
         args: &[E],
     ) -> Result<(ProgramStatement, Vec<ProgramExpression>), String> {
-        let types = self
-            .functions
-            .get(function)
-            .ok_or("missing Rust call definition")?
-            .parameters
-            .iter()
-            .map(|p| &p.value_type);
-        self.typed_arguments(types, args)
+        self.typed_arguments(callee.parameters.iter().map(|p| &p.value_type), args)
     }
 
     /// Arguments checked against the parameter types they are passed for.
@@ -2173,15 +2176,10 @@ impl Context<'_> {
                 function,
                 arguments,
             } => {
-                let return_type = self
-                    .functions
-                    .get(function.as_str())
-                    .ok_or("missing Rust call definition")?
-                    .return_type
-                    .clone();
-                let (prefix, arguments) = self.prepared_arguments(function, arguments)?;
+                let callee = self.callee(function)?;
+                let (prefix, arguments) = self.prepared_arguments(callee, arguments)?;
                 let (mut call, result) = self.call_value(function, arguments);
-                let value_type = value_program_type(&return_type)?;
+                let value_type = value_program_type(&callee.return_type)?;
                 let ProgramStatement::CallResult {
                     result_type,
                     result_pointee_constant,
@@ -2192,7 +2190,7 @@ impl Context<'_> {
                 };
                 *result_type = Some(value_type);
                 *result_pointee_constant =
-                    matches!(return_type, Type::Reference { mutable: false, .. });
+                    matches!(callee.return_type, Type::Reference { mutable: false, .. });
                 Ok((program_seq(prefix, call), result))
             }
             E::Index { .. } => {

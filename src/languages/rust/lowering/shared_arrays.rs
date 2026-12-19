@@ -7,17 +7,6 @@
 //! as `core`'s does.
 use super::*;
 use crate::languages::interface::SliceIteratorFields;
-/// The cursor's pointer type, as a Rust reference to the element lowers.
-fn pointer_type(element: &Type) -> Result<ProgramType, String> {
-    if !element.is_integer() {
-        return Err("shared array iterator requires an integer element".into());
-    }
-    Ok(scalar_type(&Type::Reference {
-        mutable: false,
-        pointee: Box::new(element.clone()),
-    })?
-    .to_kernel_type())
-}
 
 /// The data pointer of the slice the iterator `fields` still covers.
 pub(super) fn cursor(fields: &SliceIteratorFields) -> ProgramExpression {
@@ -107,8 +96,15 @@ impl Context<'_> {
         owner: &LocalFunctionId,
         ordinal: u32,
     ) -> Result<ProgramStatement, String> {
-        let pointer_type = pointer_type(element)?;
-        let element = scalar_type(element)?.to_kernel_type();
+        if !element.is_integer() {
+            return Err("shared array iterator requires an integer element".into());
+        }
+        let element = scalar_type(element)?;
+        let pointer_type = element
+            .pointer_type()
+            .ok_or("an integer with no pointer type")?
+            .to_kernel_type();
+        let element = element.to_kernel_type();
         if !self.locals.insert(name.clone()) {
             return Err("shared iterator state identity collision".into());
         }
