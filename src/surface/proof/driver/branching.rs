@@ -1,6 +1,7 @@
 //! A split retains evidence from every arm, including arms which left the
 //! enclosing proof. Only continuing states are arguments to the join.
 use crate::surface::ClickError;
+use crate::surface::proof::proof_object::ReturnEdge;
 use crate::surface::proof::{
     DeferredPostExecutionTactic, IndexedTactic, InternalProofNode, PersistentSequence,
     PostExecutionTactic, Proof, ProofTactic,
@@ -1107,10 +1108,149 @@ pub(in crate::surface::proof) fn interpret_return_schedule<'a, X: From<ClickErro
     Ok(proof)
 }
 
+/// An immutable route through a checked partition and the expansion
+/// evidence produced along it. Consuming an edge never searches the route.
+pub(in crate::surface::proof) struct ReturnPath<'a, E> {
+    edges: &'a [ReturnEdge],
+    continues: bool,
+    pub(in crate::surface::proof) evidence: E,
+}
+
+impl<'a, E> ReturnPath<'a, E> {
+    pub(in crate::surface::proof) fn new(
+        continues: bool,
+        edges: &'a [ReturnEdge],
+        evidence: E,
+    ) -> Self {
+        Self {
+            edges,
+            continues,
+            evidence,
+        }
+    }
+
+    pub(in crate::surface::proof) fn take_arm(
+        &mut self,
+        site: usize,
+    ) -> Result<Option<(usize, bool)>, &'static str> {
+        match self.edges.split_first() {
+            Some((&ReturnEdge::Arm(at, arm), rest)) if at == site => {
+                self.edges = rest;
+                Ok(Some((arm, self.continues)))
+            }
+            _ if !self.continues => Ok(None),
+            _ => Err("missing outcome join edge"),
+        }
+    }
+
+    pub(in crate::surface::proof) fn take_join(
+        &mut self,
+        site: usize,
+    ) -> Result<bool, &'static str> {
+        match self.edges.split_first() {
+            Some((&ReturnEdge::Join(at), rest)) if at == site => {
+                self.edges = rest;
+                Ok(true)
+            }
+            Some((&ReturnEdge::Arm(at, _), _)) if !self.continues && at == site => {
+                // The nested partition has consumed this whole private path.
+                self.edges = &[];
+                Ok(false)
+            }
+            None if !self.continues => Ok(false),
+            _ => Err("missing continuation of nested return split"),
+        }
+    }
+
+    pub(in crate::surface::proof) fn complete(self) -> Result<Option<E>, &'static str> {
+        if self.continues && !self.edges.is_empty() {
+            return Err("unused outcome join edge");
+        }
+        Ok(self.continues.then_some(self.evidence))
+    }
+}
+
+/// A private path hands its last suffix to the contract checker. Up to
+/// that edge it can own nested joins, even after a written transfer.
+pub(in crate::surface::proof) struct ReturnBlock<'p, 'r, 'a, E> {
+    paths: &'p mut [&'r mut ReturnPath<'a, E>],
+    joining: bool,
+}
+
+impl<'p, 'r, 'a, E> ReturnBlock<'p, 'r, 'a, E> {
+    pub(in crate::surface::proof) fn new(paths: &'p mut [&'r mut ReturnPath<'a, E>]) -> Self {
+        let joining = paths.iter().any(|path| path.continues);
+        Self { paths, joining }
+    }
+
+    pub(in crate::surface::proof) fn joining(&self) -> bool {
+        self.joining
+    }
+
+    pub(in crate::surface::proof) fn interpret<S, G>(
+        self,
+        state: S,
+        steps: &[DeferredPostExecutionTactic],
+        check: impl FnMut(
+            &mut S,
+            &mut Option<G>,
+            &DeferredPostExecutionTactic,
+        ) -> Result<bool, ClickError>,
+        mut advance: impl FnMut(
+            S,
+            Option<G>,
+            Option<&DeferredPostExecutionTactic>,
+            &mut [&mut ReturnPath<'a, E>],
+        ) -> Result<ArmResult<S, ()>, ClickError>,
+        refuted: impl FnOnce(&S) -> bool,
+    ) -> Result<ArmResult<S, ()>, ClickError> {
+        let Self { paths, joining } = self;
+        if !joining && paths.iter().all(|path| path.edges.is_empty()) {
+            return Ok(ArmResult::continuing(state, ()).finish());
+        }
+        let checked = interpret_block(
+            state,
+            steps,
+            DeferredPostExecutionTactic::scope_body,
+            check,
+            |state, goal, step| {
+                if !joining
+                    && matches!(
+                        step.map(|step| &step.tactic),
+                        Some(PostExecutionTactic::Leaf(ProofTactic::Finish))
+                    )
+                {
+                    return Ok(ArmResult::continuing(state, ()));
+                }
+                let result = advance(state, goal, step, paths)?;
+                // Only a split can consume a route edge. Linear steps and
+                // restorations never need to inspect the list of paths.
+                if !joining
+                    && matches!(
+                        step.map(|step| &step.tactic),
+                        Some(PostExecutionTactic::If { .. } | PostExecutionTactic::Match { .. })
+                    )
+                    && paths.iter().all(|path| path.edges.is_empty())
+                {
+                    return Ok(result.finish());
+                }
+                Ok(result)
+            },
+        )?;
+        Ok(if !joining {
+            checked.finish()
+        } else if checked.continuation.as_ref().is_some_and(refuted) {
+            checked.refute()
+        } else {
+            checked
+        })
+    }
+}
+
 /// Drive a single arm with the same interface dispatch as a suspended
 /// sequence. Hand the checked goal back at the next outcome operation or
 /// at the join. A terminal child prevents even opening the next goal.
-pub(in crate::surface::proof) fn interpret_block<'a, T, S, G>(
+fn interpret_block<'a, T, S, G>(
     state: S,
     steps: &'a [T],
     scope_body: impl Fn(&'a T) -> Option<(&'a [T], &'a T)>,
@@ -1194,10 +1334,15 @@ impl<'a> ReturnSequence<'a> {
         checked: impl FnOnce(&T, usize) -> bool,
     ) -> Option<Self> {
         let sole = incoming.next().filter(|_| incoming.next().is_none());
-        let join_root = (sole.is_some() && matches!(
-            split.tactic,
-            PostExecutionTactic::If { execution_route: None, .. } | PostExecutionTactic::Match { .. }
-        )).then_some(split.source_index);
+        let join_root = (sole.is_some()
+            && matches!(
+                split.tactic,
+                PostExecutionTactic::If {
+                    execution_route: None,
+                    ..
+                } | PostExecutionTactic::Match { .. }
+            ))
+        .then_some(split.source_index);
         let shared = match (sole, pending.split_first()) {
             (Some(sole), Some((join, rest))) if checked(&sole, join.source_index) => Some(rest),
             _ if first && join_root.is_some() => Some(pending),

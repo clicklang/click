@@ -1,6 +1,6 @@
 use super::driver::branching::{
-    ArmResult, Continuations, ExecutionContinuation, ScopeExit, Selected, SelectedGoal,
-    SelectedOperations, Selection, SequenceStack, interpret_arms, interpret_block,
+    ArmResult, Continuations, ExecutionContinuation, ReturnBlock, ReturnPath, ScopeExit, Selected,
+    SelectedGoal, SelectedOperations, Selection, SequenceStack, interpret_arms,
 };
 use super::proof_object::{ProofCheckpoint, ReturnEdge};
 use super::smart_closures::{ReturnInterface, ReturnJoinFacts};
@@ -466,11 +466,10 @@ fn return_arm_source_step(step: &DeferredPostExecutionTactic) -> Option<ProofTac
     }
 }
 
-/// One cursor per piece of expansion evidence. All cursors at the same
-/// lexical position share a single proof state until the next fork.
-struct ReturnCursor<'r> {
-    edges: std::slice::Iter<'r, ReturnEdge>,
-    continues: bool,
+type ReturnCursor<'r> = ReturnPath<'r, ReturnEvidence>;
+
+#[derive(Default)]
+struct ReturnEvidence {
     body: Vec<ProofStep>,
     choices: Vec<SurfacePathChoice>,
 }
@@ -564,12 +563,12 @@ fn interpret_return_arm<'a>(
         coverage,
         prefixes,
     } = routing;
-    let private = !paths.iter().any(|cursor| cursor.continues);
+    let block = ReturnBlock::new(paths);
     let mut binds_locals = false;
-    // A private contract cursor takes over at the last fork on
-    // its route. Everything up to that point belongs to this block.
     let interface = assertions
-        .filter(|items| !private && items.iter().any(|a| matches!(a, ProofAssertion::Fact(_))))
+        .filter(|items| {
+            block.joining() && items.iter().any(|a| matches!(a, ProofAssertion::Fact(_)))
+        })
         .map(super::checked_drivers::return_interface_facts);
     let interface_error = |error: ClickError| match &interface {
         Some(goal) => error.with_context(format!(
@@ -579,10 +578,9 @@ fn interpret_return_arm<'a>(
         None => error,
     };
     let mut scopes = Vec::new();
-    let mut sequence = interpret_block(
+    let sequence = block.interpret(
         (arm, inherited.clone()),
         steps,
-        DeferredPostExecutionTactic::scope_body,
         |(state, prefix), active: &mut Option<ReturnInterface<'a>>, child| {
             if let PostExecutionTactic::Leaf(tactic) = &child.tactic {
                 binds_locals |= deferred_value_binders(tactic).next().is_some();
@@ -601,7 +599,7 @@ fn interpret_return_arm<'a>(
             check_return_interface_step(state, active, || goal.clone(), child, Some(prefix))
                 .map_err(interface_error)
         },
-        |(mut state, mut prefix), active, child| {
+        |(mut state, mut prefix), active, child, paths| {
             let joining = child.is_none();
             let active = match (active, &interface) {
                 (None, Some(goal)) if joining && !state.facts().holds_false() => {
@@ -613,23 +611,12 @@ fn interpret_return_arm<'a>(
                 let (next, certificate) = active.resume(joining).map_err(interface_error)?;
                 state = next;
                 for path in paths.iter_mut() {
-                    path.body.extend_from_slice(certificate.steps());
+                    path.evidence.body.extend_from_slice(certificate.steps());
                 }
             }
             let Some(child) = child else {
                 return Ok(ArmResult::continuing((state, prefix), ()));
             };
-            if private {
-                if paths.iter().all(|cursor| cursor.edges.len() == 0) {
-                    // The contract cursor owns the rest of this private path.
-                    return Ok(ArmResult::continuing((state, prefix), ()).finish());
-                }
-                if matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Finish)) {
-                    // We have left the outer join, but still own the prefix
-                    // shared by the children of a subsequent split.
-                    return Ok(ArmResult::continuing((state, prefix), ()));
-                }
-            }
             let state = state.at_source_tactic(child.source_index);
             if let PostExecutionTactic::Open {
                 resource,
@@ -646,12 +633,12 @@ fn interpret_return_arm<'a>(
                 };
                 let mut slots = Vec::with_capacity(paths.len());
                 for path in paths.iter_mut() {
-                    slots.push(path.choices.len());
-                    path.choices.push(SurfacePathChoice {
+                    slots.push(path.evidence.choices.len());
+                    path.evidence.choices.push(SurfacePathChoice {
                         occurrence: child.source_index,
                         selector: SurfacePathSelector::Open(Arc::clone(resource)),
                         value: true,
-                        tactic_offset: path.body.len(),
+                        tactic_offset: path.evidence.body.len(),
                         scope_end: None,
                     });
                 }
@@ -690,11 +677,11 @@ fn interpret_return_arm<'a>(
                 );
                 for (path, slot) in paths.iter_mut().zip(slots) {
                     if let Some(tail) = &tail {
-                        path.body.extend_from_slice(tail.steps());
+                        path.evidence.body.extend_from_slice(tail.steps());
                     }
-                    path.choices[slot].scope_end = Some(SurfaceScopeEnd {
-                        step_offset: path.body.len(),
-                        nested_choices: path.choices.len() - slot - 1,
+                    path.evidence.choices[slot].scope_end = Some(SurfaceScopeEnd {
+                        step_offset: path.evidence.body.len(),
+                        nested_choices: path.evidence.choices.len() - slot - 1,
                         keep_scope: false,
                         finishes: false,
                     });
@@ -717,29 +704,17 @@ fn interpret_return_arm<'a>(
                     let joined = ReturnEdge::Join(child.source_index);
                     prefixes.insert(joined, prefix.clone());
                     for path in paths.iter_mut() {
-                        match path.edges.as_slice().first() {
-                            Some(edge) if *edge == joined => {
-                                path.edges.next();
-                            }
-                            Some(ReturnEdge::Arm(site, _))
-                                if !path.continues && *site == child.source_index =>
-                            {
-                                // The nested partition owned this departing route.
-                                path.edges = [].iter();
-                                continue;
-                            }
-                            None if !path.continues => continue,
-                            _ => {
-                                return Err(
-                                    state.step_error("missing continuation of nested return split")
-                                );
-                            }
+                        if !path
+                            .take_join(child.source_index)
+                            .map_err(|reason| state.step_error(reason))?
+                        {
+                            continue;
                         }
-                        path.choices.push(SurfacePathChoice {
+                        path.evidence.choices.push(SurfacePathChoice {
                             occurrence: child.source_index,
                             selector: selector.clone(),
                             value: true,
-                            tactic_offset: path.body.len(),
+                            tactic_offset: path.evidence.body.len(),
                             scope_end: None,
                         });
                     }
@@ -759,23 +734,15 @@ fn interpret_return_arm<'a>(
                 super::proof_object::ReturnStepEvidence::new(&next, certificate.clone()),
             );
             for path in paths.iter_mut() {
-                path.body.extend_from_slice(certificate.steps());
+                path.evidence.body.extend_from_slice(certificate.steps());
             }
             let closed = matches!(child.tactic, PostExecutionTactic::Leaf(ProofTactic::Close))
                 && next.facts().holds_false();
             let result = ArmResult::continuing((next, prefix), ());
             Ok(if closed { result.refute() } else { result })
         },
+        |(end, _)| end.facts().holds_false(),
     )?;
-    if private {
-        sequence = sequence.finish();
-    } else if sequence
-        .continuation
-        .as_ref()
-        .is_some_and(|(end, _)| end.facts().holds_false())
-    {
-        sequence = sequence.refute();
-    }
     sequence
         .map(|()| binds_locals)
         .try_map_state(|(mut end, _)| {
@@ -843,7 +810,7 @@ fn interpret_return_split<'a>(
             // conclusion and emit its evidence before the fork, with no second search.
             let root = if let Some(receipt) = coverage.disjunctions.get(&step.source_index) {
                 for cursor in cursors.iter_mut() {
-                    cursor.body.extend_from_slice(receipt.1.steps());
+                    cursor.evidence.body.extend_from_slice(receipt.1.steps());
                 }
                 root.publish_restored_return_facts([(receipt.0.clone(), condition.clone())])?
             } else {
@@ -882,28 +849,24 @@ fn interpret_return_split<'a>(
     for cursor in cursors {
         let mut node = step;
         let mut index = width - 1;
-        let slot = cursor.choices.len();
+        let slot = cursor.evidence.choices.len();
         loop {
-            let Some(&entered @ ReturnEdge::Arm(site, edge)) =
-                cursor.edges.as_slice().first().filter(
-                    |edge| matches!(edge, ReturnEdge::Arm(site, _) if *site == node.source_index),
-                )
+            let site = node.source_index;
+            let Some((edge, continues)) = cursor
+                .take_arm(site)
+                .map_err(|reason| root.step_error(reason))?
             else {
-                if !cursor.continues {
-                    break;
-                }
-                return Err(root.step_error("missing outcome join edge"));
+                break;
             };
-            cursor.edges.next();
-            if inherited.end.is_some() && !cursor.continues {
-                prefixes.insert(entered, inherited.clone());
+            if inherited.end.is_some() && !continues {
+                prefixes.insert(ReturnEdge::Arm(site, edge), inherited.clone());
             }
             if let PostExecutionTactic::Match { source, .. } = &node.tactic {
-                cursor.choices.push(SurfacePathChoice {
+                cursor.evidence.choices.push(SurfacePathChoice {
                     occurrence: site,
                     selector: SurfacePathSelector::MatchArm(Arc::clone(source), edge),
                     value: true,
-                    tactic_offset: cursor.body.len(),
+                    tactic_offset: cursor.evidence.body.len(),
                     scope_end: None,
                 });
                 groups[edge].push((&mut **cursor, slot));
@@ -926,11 +889,11 @@ fn interpret_return_split<'a>(
             } else {
                 SurfacePathSelector::Proposition(condition.clone())
             };
-            cursor.choices.push(SurfacePathChoice {
+            cursor.evidence.choices.push(SurfacePathChoice {
                 occurrence: site,
                 selector,
                 value,
-                tactic_offset: cursor.body.len(),
+                tactic_offset: cursor.evidence.body.len(),
                 scope_end: None,
             });
             if !value || index == 1 {
@@ -973,9 +936,9 @@ fn interpret_return_split<'a>(
                     width - index.max(1)
                 };
                 for slot in slot..slot + count {
-                    path.choices[slot].scope_end = Some(SurfaceScopeEnd {
-                        step_offset: path.body.len(),
-                        nested_choices: path.choices.len() - slot - 1,
+                    path.evidence.choices[slot].scope_end = Some(SurfaceScopeEnd {
+                        step_offset: path.evidence.body.len(),
+                        nested_choices: path.evidence.choices.len() - slot - 1,
                         keep_scope: binds_locals || shared,
                         finishes: false,
                     });
@@ -1109,12 +1072,7 @@ fn check_return_routes<'a>(
 ) -> Result<(Proof<'a>, SurfacePathSelector), ClickError> {
     let mut cursors = routes
         .iter()
-        .map(|(continues, route)| ReturnCursor {
-            continues: *continues,
-            edges: route.iter(),
-            body: Vec::new(),
-            choices: Vec::new(),
-        })
+        .map(|(continues, route)| ReturnPath::new(*continues, route, ReturnEvidence::default()))
         .collect::<Vec<_>>();
     let joined = interpret_return_split(
         root.clone(),
@@ -1125,11 +1083,13 @@ fn check_return_routes<'a>(
         prefixes,
     )?;
     let mut evidence = Vec::with_capacity(cursors.len());
-    for mut cursor in cursors.into_iter().filter(|cursor| cursor.continues) {
-        if cursor.edges.next().is_some() {
-            return Err(root.step_error("unused outcome join edge"));
+    for cursor in cursors {
+        if let Some(path) = cursor
+            .complete()
+            .map_err(|reason| root.step_error(reason))?
+        {
+            evidence.push((path.body, path.choices));
         }
-        evidence.push((cursor.body, cursor.choices));
     }
     Ok((
         joined.continuation.unwrap_or_else(|| root.clone()),
