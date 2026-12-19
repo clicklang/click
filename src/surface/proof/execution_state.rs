@@ -334,19 +334,6 @@ pub(super) fn capture_selects_source(
     capture.is_some_and(|capture| capture.selects(site, source_index))
 }
 
-pub(super) fn selected_tactic_indices_for_site(
-    capture: Option<&ExpansionCapture>,
-    site: &ProofSite,
-) -> Vec<usize> {
-    let Some(capture) = capture.filter(|capture| capture.site == *site) else {
-        return Vec::new();
-    };
-    match &capture.batch {
-        Some(batch) => batch.targets.keys().copied().collect(),
-        None => capture.source_index.into_iter().collect(),
-    }
-}
-
 pub(super) fn selected_tactic_index_for_site(
     capture: Option<&ExpansionCapture>,
     site: &ProofSite,

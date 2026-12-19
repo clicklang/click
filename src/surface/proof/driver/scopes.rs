@@ -25,7 +25,6 @@ impl<'a> ProofScope<'a> {
             structure: self.structure.clone(),
             body,
             introduced_facts: self.introduced_facts.clone(),
-            loop_entry_goal: self.loop_entry_goal.clone(),
         }
     }
 
@@ -397,7 +396,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         if body.node.depth == 1
             && matches!(body.node.step.as_deref(), Some(ProofStep::CloseByFact))
             && !mid_execution
-            && driver_proof.loop_entry_goal.is_none()
             && !driver_proof
                 .body
                 .goal()
@@ -510,23 +508,6 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
             .body
             .driver()
             .try_authoritative_linear_script(tactics)?
-            .map(|body| self.proof.replacing_body(body)))
-    }
-
-    /// [`Self::try_authoritative_linear_script`] for a body whose driver
-    /// knows where each tactic was written: `sites[index]` addresses
-    /// `tactics[index]`.
-    pub(in crate::surface::proof) fn try_addressed_linear_script(
-        &self,
-        tactics: &[ProofTactic],
-        sites: &[ProofStepSite],
-        implicit_tail: bool,
-    ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        let driver_proof = self.proof;
-        Ok(driver_proof
-            .body
-            .driver()
-            .try_addressed_linear_script(tactics, sites, &mut None, None, implicit_tail)?
             .map(|body| self.proof.replacing_body(body)))
     }
 

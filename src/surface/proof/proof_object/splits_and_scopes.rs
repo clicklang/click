@@ -176,6 +176,7 @@ impl<'a> Proof<'a> {
                     .clone()
                     .map_or_else(GoalIntroductions::default, GoalIntroductions::recorded);
                 child.both_children = None;
+                child.loop_entry = None;
                 child
             })
             .map_err(|message| self.step_error(message))?
@@ -850,56 +851,6 @@ impl<'a> Proof<'a> {
         Ok(successor)
     }
 
-    /// Consume only guards introduced by the loop rule. A written
-    /// implication remains part of the proposition even if its antecedent
-    /// is already known. Each side condition names its own exact judgment.
-    pub(in crate::surface::proof) fn begin_loop_entry_goal(
-        &self,
-        declaration: &SyntaxProposition,
-        obligation: &crate::kernel::ProofObligation,
-        declaration_guards: Option<usize>,
-    ) -> Result<ProofScope<'a>, ClickError> {
-        let mut kernel = obligation.proposition();
-        let mut stripped = 0;
-        while stripped < declaration_guards.unwrap_or(0)
-            && let Proposition::Implies(antecedent, body) = kernel
-        {
-            if !self.facts().contains(antecedent) {
-                break;
-            }
-            kernel = body;
-            stripped += 1;
-        }
-        let introductions = obligation
-            .introductions()
-            .map(|record| record.get(stripped..).unwrap_or_default().to_vec());
-        let proposition = if declaration_guards == Some(stripped) {
-            declaration.clone()
-        } else {
-            self.structural_proposition_candidate(kernel)
-                .ok_or_else(|| {
-                    self.step_error(format!(
-                        "could not express loop entry obligation for `{}`",
-                        crate::surface::printing::source_click_proposition(declaration)
-                    ))
-                })?
-        };
-        let body =
-            self.focus_fixed_state_goal_with_surface(kernel.clone(), Some(proposition.clone()))?;
-        let scope = ProofScope {
-            root: self.clone(),
-            structure: Box::new(ProofScopeStructure::Have {
-                name: None,
-                proposition,
-                kernel: kernel.clone(),
-            }),
-            body,
-            introduced_facts: Vec::new(),
-            loop_entry_goal: Some((Arc::new(obligation.clone()), stripped)),
-        };
-        scope.with_reported_goal_introductions(kernel, introductions)
-    }
-
     /// Open a nested proposition scope, reporting unmet lowering requirements
     /// through the ordinary obligation channel. This operation never schedules
     /// their proofs; the driver handles them at the original frontier.
@@ -994,7 +945,9 @@ impl<'a> Proof<'a> {
         Ok(scope)
     }
 
-    fn begin_have_of(
+    /// Open a member using the proposition and head chain already produced
+    /// by its lowering. The same operation serves written and generated facts.
+    pub(in crate::surface::proof) fn begin_have_of(
         &self,
         proposition: SyntaxProposition,
         kernel: Proposition,
@@ -1107,7 +1060,6 @@ impl<'a> Proof<'a> {
             }),
             body,
             introduced_facts: Vec::new(),
-            loop_entry_goal: None,
         };
         // The lowering result is also the checked report used by the
         // presentation adapter. Validate it against the fresh body's actual
@@ -1215,7 +1167,6 @@ impl<'a> Proof<'a> {
             }),
             body,
             introduced_facts,
-            loop_entry_goal: None,
         })
     }
 }

@@ -241,24 +241,6 @@ impl<'a> ProofScope<'a> {
         self.body.is_complete()
     }
 
-    /// Retains the source body's completion, weakened only by the implication
-    /// prefix consumed when this exact entry obligation was selected.
-    pub(in crate::surface::proof) fn completed_loop_entry_goal(
-        &self,
-    ) -> Result<crate::kernel::proof::CheckedProposition, ClickError> {
-        let (goal, prefix_len) = self
-            .loop_entry_goal
-            .as_ref()
-            .ok_or_else(|| self.root.step_error("scope is not a loop entry judgment"))?;
-        self.body
-            .completed_proposition()?
-            .with_implication_prefix(goal.proposition(), *prefix_len)
-            .ok_or_else(|| {
-                self.root
-                    .step_error("completed body does not match its loop entry judgment")
-            })
-    }
-
     pub(in crate::surface::proof) fn goal(&self) -> Option<&Proposition> {
         self.body.goal()
     }
@@ -680,12 +662,6 @@ impl<'a> ProofScope<'a> {
     }
 
     fn join_inner(self, returned: Option<JoinFacts>) -> Result<Proof<'a>, ClickError> {
-        // A loop entry goal joins only the body its scope proved. The guards
-        // `begin_loop_entry_goal` removed were already facts, and the entry
-        // judgment for declaration i lists every earlier declaration as a
-        // guard, so adding that whole judgment would cost each join work in
-        // proportion to the number of earlier declarations. The planner keeps
-        // the guarded judgment through `completed_loop_entry_goal`.
         match *self.structure {
             ProofScopeStructure::Have {
                 name,

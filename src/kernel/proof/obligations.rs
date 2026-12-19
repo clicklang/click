@@ -286,31 +286,6 @@ impl CheckedProposition {
         &self.proposition
     }
 
-    /// From a checked P, derive A1 implies ... implies P under the same
-    /// root assumptions and outcome. The caller supplies the prefix length,
-    /// so checking visits that prefix and compares the terminal body once.
-    /// This does not discharge or replace any assumption of the original proof.
-    pub fn with_implication_prefix(&self, goal: &Proposition, prefix_len: usize) -> Option<Self> {
-        let mut body = goal;
-        for _ in 0..prefix_len {
-            let Proposition::Implies(_, consequent) = body else {
-                return None;
-            };
-            body = consequent;
-        }
-        if body != self.proposition() {
-            return None;
-        }
-        Some(Self {
-            proposition: Arc::new(goal.clone()),
-            root_assumptions: self.root_assumptions.clone(),
-            outcome: self.outcome.clone(),
-            // The derived implication is not the claim's own goal.
-            claim: None,
-            source_claim: None,
-        })
-    }
-
     /// Discharge the definitions of a theorem proof's contract `let`s.
     ///
     /// The proof named each `let` by a witness and assumed its defining fact

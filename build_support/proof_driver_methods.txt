@@ -80,6 +80,7 @@ try_solve_closure_with_surfaces
 with_proved_lowering_requirements
 split_outcome_paths
 plan_invariant_bundle_closure
+close_loop_entry
 close_bundle_member_by_solve
 observe_step
 apply_ordinary_transport_steps

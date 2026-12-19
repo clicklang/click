@@ -201,9 +201,9 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     initialization_path_certificates.push(PathCertificate {
                         case_path: context.case_path.clone(),
                         case_offsets: None,
-                        certificate: initialization.certificate.clone(),
+                        certificate: initialization.certificate,
                     });
-                    checked_initializations.push(initialization);
+                    checked_initializations.push(initialization.completion);
                 } else {
                     loop_invariants_hold_at_entry(&context.state, invariant_checks, &assumptions)
                         .map_err(|message| {
@@ -413,29 +413,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 environment
                     .frontier_loop_certificates
                     .borrow_mut()
-                    .initialize = Some(initialization_certificate.clone());
-                let selected = match (&source.proof_site, source.initialize_source_index) {
-                    (Some(site), Some(_)) => {
-                        selected_tactic_indices_for_site(expansion_capture.as_deref(), site)
-                    }
-                    _ => Vec::new(),
-                };
-                if let Some(initialization) = checked_initializations.first()
-                    && let Some(site) = source.proof_site.as_ref()
-                {
-                    for index in selected {
-                        if let Some(expansion) = initialization
-                            .phase_closer_expansion(index, &initialization_certificate)
-                        {
-                            record_proof_site_tactic_expansion(
-                                expansion_capture.as_deref_mut(),
-                                site,
-                                index,
-                                &expansion,
-                            );
-                        }
-                    }
-                }
+                    .initialize = Some(initialization_certificate);
             }
             if !preservation_path_certificates.is_empty() {
                 let preservation_certificate = merge_path_aligned_certificates(
@@ -637,7 +615,7 @@ fn advance_execution_proof_statement(
     environment: &ExecutionProofEnvironment<'_>,
     verified_loop_rules: &mut Vec<VerifiedLoopRule>,
     loop_preservation_source: LoopPreservationSource,
-    initializations: Option<&[CheckedLoopInitialization]>,
+    initializations: Option<&[crate::kernel::proof::CheckedProposition]>,
     loop_final_exit_candidates: Option<&[Vec<LoopFinalExitCandidate>]>,
     loop_early_exits: Option<&[Vec<LoopEarlyExit>]>,
     loop_return_exits: Option<&[Vec<LoopReturnExit>]>,
@@ -680,10 +658,7 @@ fn advance_execution_proof_statement(
             .unwrap_or(&[]);
         let initialization_proven = match initializations {
             Some(initializations) => {
-                if !initializations
-                    .get(context_index)
-                    .is_some_and(CheckedLoopInitialization::is_complete)
-                {
+                if initializations.get(context_index).is_none() {
                     return Err(ClickError::new(
                         "missing checked loop initialization completion",
                     ));

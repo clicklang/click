@@ -1554,6 +1554,7 @@ impl<'a> Proof<'a> {
                     introductions: current.introductions.advanced(),
                     introduced_antecedents,
                     both_children: None,
+                    loop_entry: None,
                     witness_refinement_kernel: current.witness_refinement_kernel.clone(),
                     generated_surface: current.generated_surface,
                 }
