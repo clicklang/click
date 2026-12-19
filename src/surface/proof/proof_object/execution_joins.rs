@@ -1813,6 +1813,11 @@ impl<'a> Proof<'a> {
             .ok_or_else(|| self.step_error("lost continuing execution"))?;
         let departures =
             self.retain_departing_paths(&mut execution, parent, finished, call_edge)?;
+        // The guard is now a checked fact of the sole continuing state.
+        // Only still-open enclosing hypotheses need to travel to a later
+        // statement or outcome. Keeping the closed arm's routing entry
+        // here makes every sibling list all previous case assumptions.
+        execution.presentation.case_assumptions = parent.presentation.case_assumptions.clone();
         let mut certificates = [
             ProofCertificate::from_steps(left)?,
             ProofCertificate::from_steps(right)?,
