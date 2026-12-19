@@ -5669,10 +5669,6 @@ fn advance_linear_open_scope<'a>(
             )?;
             continue;
         }
-        if let Some(step) = SourceContext::ExecutionFrontier.leaf_step(&indexed.tactic) {
-            scope = scope.driver().apply_step(step)?;
-            continue;
-        }
         if matches!(indexed.tactic, ProofTactic::StepProved { .. }) {
             let body = scope.body().with_execution_tactic_index(indexed.index)?;
             let stepped = driven!(apply_frontier_source_tactic(
@@ -5684,6 +5680,21 @@ fn advance_linear_open_scope<'a>(
                 Some(scope.body().claim_label().as_str()),
             ));
             scope = scope.join_nested_result(stepped)?;
+            continue;
+        }
+        // Deferred tactics and proved steps are timed by their own drivers.
+        // Charge each operation checked here to its written source site,
+        // including the siblings reached after a private departure.
+        let _timing = TacticTiming::new(
+            scope.body().claim_label().as_str(),
+            indexed.index,
+            indexed.source_index,
+            &indexed.tactic,
+            scope.body().execution_frontier_index().unwrap_or_default(),
+        );
+        let _origin = crate::surface::proof::timing::trace_origin(&indexed.tactic);
+        if let Some(step) = SourceContext::ExecutionFrontier.leaf_step(&indexed.tactic) {
+            scope = scope.driver().apply_step(step)?;
             continue;
         }
         let checkpoint = scope.checkpoint();
