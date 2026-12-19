@@ -924,44 +924,6 @@ pub(in crate::surface::proof) fn try_check_function_proof<'a>(
     result
 }
 
-/// A terminal closer after a proof-only prefix can refute its case at the
-/// split's program point. Check the arm on its own frontier before running
-/// the surviving sibling.
-#[allow(clippy::too_many_arguments)]
-fn check_refuted_case<'a>(
-    scoped: Proof<'a>,
-    bridge: &[IndexedTactic],
-    last: &IndexedTactic,
-    mut expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
-) -> Driven<(Proof<'a>, Proof<'a>)> {
-    let refuted = driven!(advance_refuting_bridge(
-        scoped,
-        bridge,
-        expansion_capture.as_deref_mut(),
-        proof_site,
-        owning_source_index,
-    ));
-    let source_index = last.source_index;
-    if !refuted.facts().holds_false() {
-        return Err(live_closer_error(refuted, last));
-    }
-    let closed = close_refuted_arm(&refuted, source_index)?;
-    if source_index != owning_source_index
-        && let Some(site) = proof_site
-        && capture_selects_source(expansion_capture.as_deref(), site, source_index)
-    {
-        record_proof_site_tactic_expansion(
-            expansion_capture,
-            site,
-            source_index,
-            &[ProofTactic::CloseUnreachable],
-        );
-    }
-    Ok(Ok((closed, refuted)))
-}
-
 /// A terminal logical arm has its own implicit execution tail.
 fn finish_terminal_if_arm(proof: Proof<'_>) -> Driven<Proof<'_>> {
     if proof.is_at_function_exit() {
@@ -1022,10 +984,8 @@ fn same_live_execution_point(left: &Proof<'_>, right: &Proof<'_>) -> bool {
             })
 }
 
-/// Prepare the checked coverage. If a refutation supplies a premise to
-/// its sibling, focus that sibling with the premise already established.
-/// Otherwise give both written bodies to the same sequence interpreter.
-#[allow(clippy::too_many_arguments)]
+/// Each covered arm receives just its written body. A closer that refutes
+/// its case contributes a checked terminal path at the point where it runs.
 fn prepare_execution_cases<'a, 'n>(
     split: Proof<'a>,
     record: ExecutionProofCaseSplit<'a>,
@@ -1033,46 +993,12 @@ fn prepare_execution_cases<'a, 'n>(
     then_branch: &'n InternalProofNode,
     else_branch: &'n InternalProofNode,
     consumed_leading_steps: bool,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    proof_site: Option<&ProofSite>,
-    owning_source_index: usize,
 ) -> Driven<LiveSplit<'n, 'a>> {
-    let branches = [then_branch, else_branch];
-    // A checked contradiction supplies evidence to the sibling. Check that
-    // prefix once, before focusing the sibling, in either orientation.
-    let refutation = if consumed_leading_steps || split.is_at_function_exit() {
-        None
-    } else {
-        branches
-            .iter()
-            .enumerate()
-            .find_map(|(i, arm)| refuting_arm_prefix(arm, false).map(|prefix| (i, prefix)))
-    };
-    let (state, body, sibling) = if let Some((index, (bridge, last))) = refutation {
-        let focused = split.focus_execution_if_arm(&record, index == 0)?;
-        let (closed, evidence) = driven!(check_refuted_case(
-            focused,
-            bridge,
-            last,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        ));
-        let next = closed
-            .focus_execution_if_arm(&record, index != 0)?
-            .retain_case_after_sibling_refutation(&record, &evidence)?;
-        (next, branches[1 - index], None)
-    } else {
-        (
-            split.focus_execution_if_arm(&record, true)?,
-            then_branch,
-            Some(else_branch),
-        )
-    };
+    let state = split.focus_execution_if_arm(&record, true)?;
     Ok(Ok(CheckedSplit::Arms {
         state,
-        body,
-        sibling,
+        body: then_branch,
+        sibling: Some(else_branch),
         consumed_entry: consumed_leading_steps,
         join: CaseJoin {
             record,
@@ -1082,8 +1008,8 @@ fn prepare_execution_cases<'a, 'n>(
     }))
 }
 
-/// A checked refutation has its own coverage evidence. For two checked
-/// arms validate the interpreter's surviving pair against the interface.
+/// Both arms are checked on independent cursors, even when one ends
+/// with a refutation before executing any C.
 fn complete_case_join<'a>(
     first: Option<LiveBody<'a>>,
     mut advanced: Proof<'a>,
@@ -1096,15 +1022,7 @@ fn complete_case_join<'a>(
         ensuring,
     } = join;
     let exit = ExecutionExit::logical(record.is_cases());
-    let Some(first) = first else {
-        let continuing = !advanced.ends_with_frontier_close() && !advanced.is_at_function_exit();
-        let joined = advanced.join_after_case_refutation(record, ensuring.clone())?;
-        return if continuing || split.is_at_function_exit() {
-            Ok(joined)
-        } else {
-            joined.finish_execution_split(exit)
-        };
-    };
+    let first = first.expect("a case split checks both arms");
     let first = first.proof();
     let ensuring = ensuring.as_deref();
     let survivor = match checked_pair_route(first, &advanced) {
@@ -2894,14 +2812,10 @@ fn advance_prepared_execution_match<'a, 'n>(
     let starts_at_exit = proof.is_at_function_exit();
     let marker = proof.checkpoint();
     let mut plan = proof.plan_execution_match(source)?;
-    // A terminal closer can exclude a constructor before executing C.
-    // Run the arm's proof prefix so it can establish the refutation in
-    // the arm's own state. A live return arm is left to its outcome driver.
-    for (index, arm) in arms.iter().enumerate() {
-        if plan.excluded_certificate(index).is_some() {
-            continue;
-        }
-        let Some((bridge, last)) = refuting_arm_prefix(arm, !starts_at_exit) else {
+    // Only a returned match can need constructor exclusion at a fixed
+    // outcome. A live arm records its own refutation at the closing step.
+    for (index, arm) in (if starts_at_exit { arms } else { &[] }).iter().enumerate() {
+        let Some((bridge, last)) = refuting_arm_prefix(arm, false) else {
             continue;
         };
         // An arm can establish its own contradiction by opening a resource.
@@ -3826,9 +3740,6 @@ fn interpret_live_region<'a, 'n>(
                     then_branch,
                     else_branch,
                     consumed_leading_steps,
-                    expansion_capture.as_deref_mut(),
-                    proof_site,
-                    owning_source_index,
                 ));
                 return accept(state, result, Some(ExecutionExit::If));
             }
@@ -4335,17 +4246,7 @@ fn advance_execution_cases<'a, 'n>(
     }
     if bodies.len() == 1 {
         let (split, record) = proof.split_focused_execution_disjunction(disjunction.clone())?;
-        return prepare_execution_cases(
-            split,
-            record,
-            ensuring,
-            earlier,
-            last,
-            false,
-            expansion_capture,
-            proof_site,
-            owning_source_index,
-        );
+        return prepare_execution_cases(split, record, ensuring, earlier, last, false);
     }
     bodies.push(earlier);
     bodies.reverse();

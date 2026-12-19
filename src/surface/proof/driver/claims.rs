@@ -7292,7 +7292,9 @@ pub(super) fn finish_ordered_proof<'a>(
                             path_grouped_surface_closers,
                             per_claim,
                         ));
-                    } else {
+                    } else if !refuted_path {
+                        // The checked refutation already ends this path. Only actual
+                        // outcomes can supply a contract suffix for the certificate.
                         // Expansion prints what verification holds: the tactics come out
                         // of the closure that accepted the claim, not from a parallel
                         // record that could disagree with it.

@@ -1560,7 +1560,12 @@ impl<'a> Proof<'a> {
             },
         )?;
         if let Some(assertions) = ensuring {
-            joined.check_sole_arm_interface(assertions)
+            let name = if record.is_cases() {
+                "cases ensuring"
+            } else {
+                "branch ensuring"
+            };
+            joined.check_named_sole_arm_interface(name, assertions)
         } else {
             Ok(joined)
         }
@@ -1709,7 +1714,11 @@ impl<'a> Proof<'a> {
         let mut departures = Vec::new();
         for index in 0..paths.path_count() {
             let id = new_terminal_execution_route()?;
-            departures.push(id);
+            // Keep the trace even for a refutation. Its certificate
+            // already ends in close() and owns no contract suffix.
+            if !terminal.core.path_is_refuted(index) {
+                departures.push(id);
+            }
             let mut outcome = terminal.evidence_for_outcome(index);
             if let Some(returned) = call_edge {
                 outcome.call_routes.insert(0, returned);
@@ -1852,71 +1861,6 @@ impl<'a> Proof<'a> {
             node,
             ..self.clone()
         })
-    }
-
-    pub(in crate::surface::proof) fn retain_case_after_sibling_refutation(
-        &self,
-        record: &ExecutionProofCaseSplit<'a>,
-        refuted: &Self,
-    ) -> Result<Self, ClickError> {
-        let state = self
-            .state
-            .retain_frontier_after_case_refutation(&record.parent_execution.core, &refuted.state)
-            .map_err(|message| self.step_error(message))?;
-        Ok(self.with_kernel_state(state))
-    }
-
-    pub(in crate::surface::proof) fn join_after_case_refutation(
-        &self,
-        record: &ExecutionProofCaseSplit<'a>,
-        ensuring: Option<Vec<ProofAssertion>>,
-    ) -> Result<Self, ClickError> {
-        let [then_steps, else_steps] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("the surviving case lost its execution state"))?;
-        if !self.is_at_function_exit() {
-            execution.presentation.case_assumptions = record
-                .parent_execution
-                .presentation
-                .case_assumptions
-                .clone();
-        }
-        let parts = CheckedExecutionJoinParts {
-            execution,
-            facts: self.facts().clone(),
-            common_added_facts: Vec::new(),
-            step: record.case_condition.step(
-                ensuring.clone(),
-                ProofCertificate::from_steps(then_steps)?,
-                ProofCertificate::from_steps(else_steps)?,
-            ),
-            trace_arm_paths: None,
-        };
-        // Restore the split's lexical scope before continuing on the parent.
-        let mut locals = record.parent_locals.clone();
-        locals.next_choice_variable = locals
-            .next_choice_variable
-            .max(self.state.locals().next_choice_variable);
-        let joined = self
-            .with_kernel_state(self.state.with_locals(locals))
-            .resume_parent_after_sibling_join_from_marker(
-                &record.marker,
-                record.split,
-                record.arm_branches,
-                parts,
-            )?;
-        if let Some(assertions) = ensuring {
-            let name = if record.is_cases() {
-                "cases ensuring"
-            } else {
-                "branch ensuring"
-            };
-            return joined.check_named_sole_arm_interface(name, &assertions);
-        }
-        Ok(joined)
     }
 
     /// Rejoins the two arms of a logical execution split through an

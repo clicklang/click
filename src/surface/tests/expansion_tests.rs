@@ -30861,6 +30861,21 @@ fn finish_in_a_match_cannot_discard_a_fold_before_the_first_loop() {
             .unwrap_or_else(|error| panic!("{after}: {}", error.report()));
     }
 }
+/// Check the source once, render its actual certificate and check the
+/// written proof again with search disabled for the selected claim.
+#[track_caller]
+fn checked_branch_expansion(source: &str, program: &[(&str, &str)], claim: &str) -> String {
+    let verified = verify_c_sources(source, program)
+        .unwrap_or_else(|error| panic!("{source}\n{}", error.report()));
+    let selected = crate::surface::claim_labels::claim(source, program, claim);
+    let expanded = expand_verified_function_claim_source_by_label(source, &verified, &selected)
+        .unwrap_or_else(|error| panic!("{source}\n{}", error.report()))
+        .expect("the checked contract has a written proof");
+    replay_expanded_claim(source, &expanded, program, &selected)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    expanded
+}
+
 /// An enclosing resource changes the ledger, never the owner of the next
 /// source operation. Exercise each live frontier count at the same site.
 #[test]
@@ -30897,13 +30912,7 @@ int32 id(int32* p, int32* q, int32 x) {{
             "if x == 0 {} else {}",
         ] {
             let source = script(split);
-            verify_c_sources(&source, &program)
-                .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
-            let selected = crate::surface::claim_labels::claim(&source, &program, claim);
-            let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
-                .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
-            replay_expanded_claim(&source, &expanded, &program, &selected)
-                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+            checked_branch_expansion(&source, &program, claim);
         }
         let different = script("if x == 0 { step(); } else {}");
         let err = verify_c_sources(
@@ -30979,13 +30988,7 @@ int32 id(int32* p, int32 x) {{
     close();
 }}"#
         );
-        verify_c_sources(&source, &program).unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
-        let selected =
-            crate::surface::claim_labels::claim(&source, &program, "ensures result == x;");
-        let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
-            .unwrap_or_else(|e| panic!("{source}\n{}", e.report()));
-        replay_expanded_claim(&source, &expanded, &program, &selected)
-            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        checked_branch_expansion(&source, &program, "ensures result == x;");
     }
 }
 
@@ -31015,10 +31018,7 @@ fn sequential_surviving_cases_expand_at_their_written_depth() {
         }}"#
     );
     let program = [("f.c", c.as_str())];
-    verify_c_sources(&source, &program).unwrap_or_else(|e| panic!("{}", e.report()));
-    let selected = crate::surface::claim_labels::claim(&source, &program, "ensures result == x;");
-    let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
-        .unwrap_or_else(|e| panic!("{}", e.report()));
+    let expanded = checked_branch_expansion(&source, &program, "ensures result == x;");
     let mut sites = expanded
         .lines()
         .filter(|line| line.trim_start().starts_with("cases"))
@@ -31027,8 +31027,6 @@ fn sequential_surviving_cases_expand_at_their_written_depth() {
     assert_eq!(sites.len(), 14, "{expanded}");
     sites.dedup();
     assert_eq!(sites.len(), 1, "{expanded}");
-    replay_expanded_claim(&source, &expanded, &program, &selected)
-        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 /// A bounded outer branch still owns its continuation when a nested split
@@ -31056,12 +31054,7 @@ fn mixed_inner_branch_hands_control_back_to_the_outer_join() {
                 close();
             }}"#
         );
-        verify_c_sources(&source, &c).unwrap_or_else(|e| panic!("{inner}: {}", e.report()));
-        let selected = crate::surface::claim_labels::claim(&source, &c, "ensures result == x;");
-        let expanded = expand_c_claim_source_by_label(&source, &c, &selected)
-            .unwrap_or_else(|e| panic!("{}", e.report()));
-        replay_expanded_claim(&source, &expanded, &c, &selected)
-            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+        checked_branch_expansion(&source, &c, "ensures result == x;");
     }
 }
 
@@ -31099,12 +31092,7 @@ fn mixed_dispatch_inside_a_bounded_arm_restores_lexical_resources() {
                     close();
                 }}"#
             );
-            verify_c_sources(&source, &c).unwrap_or_else(|e| panic!("{body}: {}", e.report()));
-            let claim = crate::surface::claim_labels::claim(&source, &c, "ensures result == x;");
-            let expanded = expand_c_claim_source_by_label(&source, &c, &claim)
-                .unwrap_or_else(|e| panic!("{body}: {}", e.report()));
-            replay_expanded_claim(&source, &expanded, &c, &claim)
-                .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+            checked_branch_expansion(&source, &c, "ensures result == x;");
         }
     }
 }
