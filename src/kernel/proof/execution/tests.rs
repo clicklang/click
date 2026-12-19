@@ -2159,7 +2159,7 @@ fn a_single_statement_try_resumes_only_its_normal_edge() {
             .expect("enters try");
         (source, core.evidence_try_stack.len())
     };
-    assert_eq!(run(call.clone(), true), (Some(Arc::new(tail)), 0));
+    assert_eq!(run(call.clone(), true), (Some(Arc::new(tail.clone())), 0));
     assert_eq!(run(call.clone(), false), (None, 1));
     let rest = crate::kernel::program_call("more", vec![]);
     assert_eq!(

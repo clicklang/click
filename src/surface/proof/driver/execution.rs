@@ -1616,34 +1616,16 @@ fn interpret_execution_cases<'a, 'n>(
         let Some(index) = index else {
             return Ok(Ok(CheckedSplit::Joined(live)));
         };
-        if allow_tail && index == 1 {
-            return Ok(Ok(CheckedSplit::Survivor(
-                live,
-                (PendingSplit::Logical(record), owner),
-            )));
-        }
         let first = index == 0;
         if let Some((scope, outside)) = scope_exit {
             let leaving = advanced.focus_execution_if_arm(&record, !first)?;
             advanced = restore_departing_arm(scope, outside, leaving)?;
-        } else if depth > 0 {
-            return Ok(Ok(CheckedSplit::Joined(
-                advanced.resume_after_departure(&record, first, ensuring)?,
-            )));
         }
-        if function_continuation.is_none() {
-            return decline();
-        }
-        let mut continuing = advanced
-            .focus_execution_if_arm(&record, first)?
+        let joined = advanced
+            .restore_execution_tactic_attribution(&split)?
+            .resume_after_departure(&record, first, ensuring)?
             .restore_branch_local_scope_from(&split);
-        if let Some(assertions) = ensuring {
-            continuing = continuing.check_sole_arm_interface(assertions)?;
-        }
-        return Ok(Ok(CheckedSplit::Survivor(
-            continuing,
-            (PendingSplit::Case(record, index, scoped), owner),
-        )));
+        return Ok(Ok(CheckedSplit::Joined(joined)));
     }
     let joined = advanced
         .join_focused_execution_if_terminal(&record)?
@@ -3738,15 +3720,8 @@ fn advance_execution_pair<'a>(
     }
 }
 
-enum OutcomeProgress<'a> {
-    Joined(Proof<'a>),
-    Completed(Proof<'a>),
-    Resume(Proof<'a>, bool),
-    Apart,
-}
-
 #[allow(clippy::too_many_arguments)]
-fn advance_call_outcome_arms<'a>(
+fn advance_call_outcome_arms<'a, 'n>(
     owner: &Proof<'a>,
     split: Proof<'a>,
     record: &ExecutionSplit<'a>,
@@ -3756,7 +3731,8 @@ fn advance_call_outcome_arms<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-) -> Driven<OutcomeProgress<'a>> {
+    scope_exit: Option<ScopeExit<'_, 'a>>,
+) -> Driven<LiveSplit<'n, 'a>> {
     let mut together = false;
     let (advanced, route) = driven!(advance_execution_pair(
         split,
@@ -3781,39 +3757,39 @@ fn advance_call_outcome_arms<'a>(
             Ok(Ok(Some(next)))
         }
     ));
-    Ok(Ok(match route {
-        PairRoute::Join if together => {
-            OutcomeProgress::Joined(advanced.join_focused_call_outcomes_interface(
-                record,
-                ensuring.unwrap_or_default().to_vec(),
-            )?)
+    let joined = match route {
+        PairRoute::Join if together => advanced
+            .join_focused_call_outcomes_interface(record, ensuring.unwrap_or_default().to_vec())?,
+        PairRoute::Join => {
+            return Err(owner.step_error(
+                "the arms of `outcomes` must reach a shared program point or both finish the function"
+            ));
         }
-        PairRoute::Join => OutcomeProgress::Apart,
-        PairRoute::Complete => OutcomeProgress::Completed(
-            advanced
-                .join_focused_call_outcomes_terminal(record)?
-                .finish_execution_split(ExecutionExit::Outcomes)?,
-        ),
-        PairRoute::Resume(first) => OutcomeProgress::Resume(advanced, first),
-    }))
-}
-
-fn continuing_outcome<'a>(
-    advanced: &Proof<'a>,
-    record: &ExecutionSplit<'a>,
-    first: bool,
-    owner: &Proof<'a>,
-    ensuring: Option<&[ProofAssertion]>,
-) -> Result<Proof<'a>, ClickError> {
-    let continuing = advanced
-        .focus_split_arm(record, first)?
-        .restore_branch_local_scope_from(owner);
-    match ensuring {
-        Some(assertions) => {
-            continuing.check_named_sole_arm_interface("outcomes ensuring", assertions)
+        PairRoute::Complete => advanced
+            .join_focused_call_outcomes_terminal(record)?
+            .finish_execution_split(ExecutionExit::Outcomes)?,
+        PairRoute::Resume(first) => {
+            let advanced = if let Some((scope, outside)) = scope_exit {
+                let leaving = advanced
+                    .focus_split_arm(record, !first)?
+                    .restore_branch_local_scope_from(owner);
+                restore_departing_arm(scope, outside, leaving)?
+            } else {
+                advanced
+            };
+            let mut continuing = advanced
+                .focus_split_arm(record, first)?
+                .restore_branch_local_scope_from(owner);
+            if let Some(assertions) = ensuring {
+                continuing =
+                    continuing.check_named_sole_arm_interface("outcomes ensuring", assertions)?;
+            }
+            continuing.resume_call_after_departure(record, first, ensuring)?
         }
-        None => Ok(continuing),
-    }
+    };
+    Ok(Ok(CheckedSplit::Joined(
+        joined.restore_execution_tactic_attribution(owner)?,
+    )))
 }
 
 /// A continuing arm owns the remaining siblings in source order. Retain
@@ -3822,8 +3798,6 @@ enum PendingSplit<'a> {
     Open(Box<ProofScope<'a>>),
     Logical(ExecutionProofCaseSplit<'a>),
     Branch(ExecutionSplit<'a>, usize, Option<usize>),
-    Outcomes(ExecutionSplit<'a>, Decline),
-    Case(ExecutionProofCaseSplit<'a>, usize, bool),
     Partition(Box<PartitionJoin<'a>>),
 }
 
@@ -3839,17 +3813,6 @@ fn complete_split<'a>(
 ) -> Driven<Proof<'a>> {
     let proof = match split {
         PendingSplit::Open(scope) => scope.finish_restored_partition(proof)?,
-        PendingSplit::Case(record, index, scoped) => {
-            if !proof.is_at_function_exit() {
-                return decline_short_of_exit();
-            }
-            let exit = ExecutionExit::logical(record.is_cases());
-            let joined = proof
-                .join_focused_execution_if_terminal(&record)?
-                .with_execution_continuation(ExecutionContinuation::after_split(exit, scoped))?;
-            joined.note_trace_join_continuation_arm(Some(index));
-            joined
-        }
         PendingSplit::Partition(join) => {
             let proof = driven!(finish_terminal_if_arm(proof));
             join.complete(&owner, proof)?
@@ -3858,14 +3821,6 @@ fn complete_split<'a>(
             proof.join_focused_execution_if_terminal(&record)?
         }
         PendingSplit::Logical(record) => proof.resume_after_departure(&record, false, None)?,
-        PendingSplit::Outcomes(record, unplaced) => {
-            if !proof.is_at_function_exit() {
-                return Ok(Err(unplaced));
-            }
-            proof
-                .join_focused_call_outcomes_terminal(&record)?
-                .finish_execution_split(ExecutionExit::Outcomes)?
-        }
         PendingSplit::Branch(record, index, capture_index) => {
             if !proof.is_at_function_exit() {
                 return decline_short_of_exit();
@@ -4456,35 +4411,9 @@ fn interpret_live_region<'a, 'n>(
                         expansion_capture.as_deref_mut(),
                         proof_site,
                         owning_source_index,
-                        depth
+                        depth,
+                        state.scope().zip(outside),
                     ));
-                    let result = match result {
-                    OutcomeProgress::Joined(joined) | OutcomeProgress::Completed(joined) =>
-                        CheckedSplit::Joined(joined.restore_execution_tactic_attribution(start)?),
-                    OutcomeProgress::Apart | OutcomeProgress::Resume(..) if scoped && (outside.is_none() || matches!(result, OutcomeProgress::Apart)) =>
-                        return Err(start.step_error("the arms of `outcomes` inside `with` must reach a shared program point or both finish the function")),
-                    OutcomeProgress::Apart => return Ok(Err(unplaced)),
-                    OutcomeProgress::Resume(mut advanced, first) => {
-                        if let Some((scope, outside)) = state.scope().zip(outside) {
-                            let leaving = advanced.focus_split_arm(&record, !first)?.restore_branch_local_scope_from(start);
-                            advanced = restore_departing_arm(scope, outside, leaving)?;
-                        }
-                        let continuing = continuing_outcome(
-                            &advanced,
-                            &record,
-                            first,
-                            start,
-                            ensuring.as_deref(),
-                        )?;
-                        if enclosing_arm.is_some() {
-                            CheckedSplit::Joined(continuing.resume_call_after_departure(
-                                &record, first, ensuring.as_deref()
-                            )?)
-                        } else {
-                            CheckedSplit::Survivor(continuing, (PendingSplit::Outcomes(record, unplaced), start.clone()))
-                        }
-                    }
-                };
                     return accept(state, siblings, result, Some(ExecutionExit::Outcomes));
                 }
                 InternalProofNode::Cases {

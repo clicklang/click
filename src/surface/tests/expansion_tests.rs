@@ -30889,3 +30889,45 @@ fn a_call_departure_inside_a_c_branch_replays_before_the_shared_suffix() {
     replay_expanded_claim(&source, &expanded, &program, &selected)
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
+
+/// Consecutive mixed splits are siblings in checked output as well.
+#[test]
+fn sequential_surviving_cases_expand_at_their_written_depth() {
+    let mut c = String::from("int f(int *p, int x) {");
+    let mut body = String::new();
+    for i in 0..14 {
+        c.push_str(&format!("if (x == {i}) return {i}; "));
+        body.push_str(&format!(
+            "cases {{ x == {i} => {{ step(); step(); }} x != {i} => {{ step(); step(); }} }}\n"
+        ));
+    }
+    c.push_str("return x; }");
+    let source = format!(
+        r#"verifying "f.c";
+        resource slot(p: int32*) {{ field model: int32; owns p[0..1]; }}
+        int32 f(int32* p, int32 x) {{
+            owns r: slot(p);
+            ensures result == x;
+        }} by {{
+            with(r) {{ {body} }}
+            with(r) {{ have x == x; }}
+            step();
+            close();
+        }}"#
+    );
+    let program = [("f.c", c.as_str())];
+    verify_c_sources(&source, &program).unwrap_or_else(|e| panic!("{}", e.report()));
+    let selected = crate::surface::claim_labels::claim(&source, &program, "ensures result == x;");
+    let expanded = expand_c_claim_source_by_label(&source, &program, &selected)
+        .unwrap_or_else(|e| panic!("{}", e.report()));
+    let mut sites = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("cases"))
+        .map(|line| line.len() - line.trim_start().len())
+        .collect::<Vec<_>>();
+    assert_eq!(sites.len(), 14, "{expanded}");
+    sites.dedup();
+    assert_eq!(sites.len(), 1, "{expanded}");
+    replay_expanded_claim(&source, &expanded, &program, &selected)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
