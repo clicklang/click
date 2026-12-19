@@ -10,6 +10,28 @@ impl TermRewrite<'_> {
         if !self.begin_stored_condition_visit(&field) {
             return StoredConditionTerm::constant(false);
         }
+        if renaming() && !self.source_disabled && !self.scope.program_values.contains_key(&variable)
+        {
+            let target = match self.bitvector {
+                Some((source, to)) if matches!(source.node(), KernelTermNode::Variable(v) if *v == variable) => {
+                    if let KernelTermNode::Variable(v) = to.node() {
+                        Some(*v)
+                    } else {
+                        None
+                    }
+                }
+                _ => self.typed_variables.as_ref().and_then(|m| {
+                    match m.program_values.get(&variable)? {
+                        TypedProgramValueReplacement::Variable(v) => Some(*v),
+                        _ => None,
+                    }
+                }),
+            };
+            if let Some(v) = target {
+                self.changed = true;
+                return StoredConditionTerm::variable(v);
+            }
+        }
         let replacement = self
             .typed_variables
             .as_ref()
@@ -241,7 +263,6 @@ impl TermRewrite<'_> {
         }
     }
 
-    #[allow(dead_code)] // Activated after the remaining Term node families.
     pub(in crate::kernel) fn shared_boolean_operand(
         &mut self,
         root: &KernelTerm,
@@ -267,17 +288,8 @@ impl TermRewrite<'_> {
         }
         // Both callbacks share this exact active scope. The traversal's local
         // node memo retains common connectives and avoids unfolding DAGs.
-        let memo = self
-            .shared_machine_cache
-            .get_or_insert_with(Default::default)
-            .clone();
-        let scope = (
-            self.scope_id,
-            self.source_disabled,
-            self.integer_shadowed,
-            self.resolve_registered_loads,
-        );
-        let key = |term: &KernelTerm| (term.id(), scope.0, scope.1, scope.2, scope.3, false);
+        let (memo, frame) = self.rewrite_memo();
+        let key = |term: &KernelTerm| (term.id(), frame, RewritePolicy::Ordinary);
         let reuse = self.integer_exact.is_none()
             && self.condition_exact.is_none()
             && self.conditions.is_none()

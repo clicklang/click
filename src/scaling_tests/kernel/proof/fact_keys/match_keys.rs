@@ -64,3 +64,38 @@ fn an_algebraic_match_key_is_linear_in_arms_and_nesting() {
         }
     }
 }
+
+#[test]
+fn shared_match_bodies_use_one_result_per_lexical_environment() {
+    use crate::kernel::primitives::structure::{Step, Visits};
+    let mut samples = Vec::new();
+    for depth in [16usize, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [left, right] = [200, 300].map(|bound| {
+            let mut body = machine_variable(format, Variable(bound));
+            for _ in 0..depth {
+                body = match_with_bodies(format, bound, vec![body.clone(), body]).into_term();
+            }
+            body
+        });
+        let mut visits = 0;
+        left.visit_slots(Visits::Scoped, |_, _| {
+            visits += 1;
+            Ok(Step::Descend)
+        })
+        .unwrap();
+        assert_eq!(visits, 2 * depth + 1);
+        let key =
+            |root| typed::machine_match::<false>(root, &mut fold_keys::bindings(), &mut 0).unwrap();
+        let before = crate::omt_census::conversion_count();
+        let (equal, work) =
+            crate::instrumentation::measure_deterministic_work(|| key(&left) == key(&right));
+        assert!(equal);
+        assert_eq!(crate::omt_census::conversion_count(), before);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[0] > 0 && pair[1] <= 5 * pair[0] + 32, "{samples:?}");
+    }
+}

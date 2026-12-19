@@ -1,6 +1,10 @@
 //! Scoped readers for common fold operands. Native leaves retain their
 //! existing registry, state, call-connection and capture rules.
 use super::*;
+use crate::kernel::primitives::structure::{
+    BindingStack, Bindings, Head, Operation, Payload as P, PointerSource, Read, Slot, Step, Visits,
+    WalkError, WalkResult,
+};
 use crate::kernel::{KernelFold, KernelTerm, KernelTermNode, KernelType};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +25,18 @@ impl FoldVariableRead {
         }
     }
 
+    fn under_fold(self, fold: &KernelFold, mut body: Variables) -> Variables {
+        for (variable, ty) in fold.body_binders() {
+            if self.binder_sort(&ty) {
+                body = if self.binders() {
+                    body.with_value(variable)
+                } else {
+                    body.without_value(&variable)
+                };
+            }
+        }
+        body
+    }
     fn binders(self) -> bool {
         matches!(self, Self::IntegerBinders | Self::MachineBinders)
     }
@@ -28,7 +44,7 @@ impl FoldVariableRead {
 
 type Variables = crate::persistent::PersistentSet<Variable>;
 
-pub(super) fn union(left: &Variables, right: &Variables) -> Variables {
+pub(in crate::kernel::reasoning) fn union(left: &Variables, right: &Variables) -> Variables {
     let (large, small) = if left.len() >= right.len() {
         (left, right)
     } else {
@@ -69,22 +85,16 @@ pub(crate) fn collect_fold_variables(
     // Summaries contain intrinsic free variables, before the enclosing fold
     // binds them. The same child can therefore occur outside and inside the
     // body without a context-dependent cache key or a second DAG traversal.
-    let mut summaries = std::collections::HashMap::new();
+    let mut summaries = Default::default();
     let mut outside = Variables::default();
     for child in &fold.arguments[..3] {
         let summary = common_variables(child, mode, &mut summaries);
         outside = union(&outside, &summary);
     }
-    let mut body = common_variables(&fold.arguments[3], mode, &mut summaries);
-    for (variable, ty) in fold.body_binders() {
-        if mode.binder_sort(&ty) {
-            body = if mode.binders() {
-                body.with_value(variable)
-            } else {
-                body.without_value(&variable)
-            };
-        }
-    }
+    let body = mode.under_fold(
+        fold,
+        common_variables(&fold.arguments[3], mode, &mut summaries),
+    );
     let result = union(&outside, &body);
     variables.extend(result.iter().copied());
 }
@@ -114,94 +124,78 @@ pub(crate) fn collect_boolean_variables(
     );
 }
 
-/// Algebraic argument readers count Integer carriers, including declarations;
-/// an Integer match scrutinee instead asks for free Integer variables.
-pub(super) fn algebraic_integer_variables(root: &KernelTerm, free: bool) -> Variables {
-    let mut result = BTreeSet::new();
-    let mut pending = vec![root];
-    let mut seen = std::collections::HashSet::new();
-    let mut summaries = std::collections::HashMap::new();
-    while let Some(term) = pending.pop() {
-        if checked_collection_checkpoint() {
-            break;
-        }
-        if !seen.insert(term.id()) {
-            continue;
-        }
-        crate::instrumentation::record_deterministic_work(1);
-        match term.node() {
-            KernelTermNode::If { arguments } => pending.extend(arguments.iter().rev()),
-            KernelTermNode::AlgebraicCall(call) => {
-                for argument in call.arguments.iter().rev() {
-                    if matches!(argument.ty(), KernelType::Algebraic(_)) {
-                        pending.push(argument);
-                    } else {
-                        result.extend(
-                            common_variables(
-                                argument,
-                                FoldVariableRead::IntegerFree,
-                                &mut summaries,
-                            )
-                            .iter()
-                            .copied(),
-                        );
-                    }
-                }
-            }
-            KernelTermNode::Constructor(constructor) => {
-                pending.extend(constructor.fields.iter().rev())
-            }
-            KernelTermNode::Variable(_) if matches!(term.ty(), KernelType::Algebraic(_)) => {}
-            _ if !free && term.ty() == &KernelType::Integer => match term.node() {
-                KernelTermNode::Variable(variable) => {
-                    result.insert(*variable);
-                }
-                KernelTermNode::Call { arguments, .. } => pending.extend(
-                    arguments
-                        .iter()
-                        .rev()
-                        .filter(|child| child.ty() == &KernelType::Integer),
-                ),
-                KernelTermNode::Fold(fold) => {
-                    result.insert(fold.accumulator);
-                    if fold.index.ty() == KernelType::Integer {
-                        result.insert(fold.item);
-                    }
-                    pending.extend(fold.arguments.iter().rev());
-                }
-                KernelTermNode::Match(matched) => {
-                    pending.extend(matched.arguments.iter().rev());
-                    pending.extend(matched.arms.iter().flat_map(|arm| &arm.bindings));
-                }
-                _ => pending.extend(term.children().iter().rev()),
-            },
-            _ => result.extend(
-                common_variables(term, FoldVariableRead::IntegerFree, &mut summaries)
-                    .iter()
-                    .copied(),
-            ),
-        }
-    }
-    let mut variables = Variables::default();
-    for variable in result {
-        variables = variables.with_value(variable);
-    }
-    variables
-}
+pub(super) use super::algebraic_inputs::algebraic_integer_variables;
 
 pub(super) fn common_variables(
     root: &KernelTerm,
     mode: FoldVariableRead,
-    summaries: &mut std::collections::HashMap<u64, Variables>,
+    summaries: &mut crate::id_hash::U64Map<Variables>,
 ) -> Variables {
-    let mut pending = vec![(root, false)];
-    while let Some((term, finish)) = pending.pop() {
+    // Payload adapters and adjacent roots also share completed summaries.
+    // A checked caller inspects the latched exhaustion flag before using
+    // its output. An interrupted walk never installs a partial summary.
+    match root.fold_scoped(&mut VariableSummary { mode, summaries }) {
+        Ok(result) => result,
+        Err(WalkError::Work) if crate::instrumentation::checked_collection_exhausted() => {
+            Variables::default()
+        }
+        Err(err) => unreachable!("missing variable reader for {:?}: {err:?}", root.node()),
+    }
+}
+
+fn collect_pointer_inputs(
+    value: &crate::kernel::SharedPointer,
+    mode: FoldVariableRead,
+    variables: &mut BTreeSet<Variable>,
+    summaries: &mut crate::id_hash::U64Map<Variables>,
+) {
+    if let Some(count) = value.len() {
+        variables.extend(common_variables(count, mode, summaries).iter().copied());
+    }
+    for address in value.addresses() {
+        super::retained_pointers::collect_address_variables_with_summaries(
+            address, mode, variables, summaries,
+        );
+    }
+}
+
+struct VariableSummary<'a> {
+    mode: FoldVariableRead,
+    summaries: &'a mut crate::id_hash::U64Map<Variables>,
+}
+
+impl Operation for VariableSummary<'_> {
+    type Value = Variables;
+
+    fn visits(&self) -> Visits {
+        // The enclosing binder filters the intrinsic answer at its own
+        // slot. A shared body need only be read once across different arms.
+        Visits::Intrinsic
+    }
+    fn intrinsic_cache(&mut self) -> Option<&mut crate::id_hash::U64Map<Variables>> {
+        Some(self.summaries)
+    }
+
+    fn checkpoint(&mut self, _: usize) -> WalkResult<()> {
         if checked_collection_checkpoint() {
-            return Variables::default();
+            Err(WalkError::Work)
+        } else {
+            Ok(())
         }
-        if summaries.contains_key(&term.id()) {
-            continue;
+    }
+
+    fn input(&mut self, term: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<Variables>> {
+        if slot.index == 0
+            && let KernelTermNode::Match(matched) = term.node()
+        {
+            return Ok(super::retained_matches::scrutinee(matched, self.mode));
         }
+        Ok(None)
+    }
+
+    fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<Variables>> {
+        let mode = self.mode;
+        let summaries = &mut *self.summaries;
         // The native Integer-free collector admits only direct Integer
         // comparisons and algebraic equality at a condition boundary. Do not
         // broaden it by descending through Boolean calls or connectives.
@@ -212,14 +206,12 @@ pub(super) fn common_variables(
                 KernelTermNode::IntegerCompare { .. } | KernelTermNode::AlgebraicEqual { .. }
             )
         {
-            summaries.insert(term.id(), Variables::default());
-            continue;
+            return Ok(Step::Done(Variables::default()));
         }
         if mode == FoldVariableRead::IntegerFree
             && matches!(term.node(), KernelTermNode::ProgramParameter { .. })
         {
-            summaries.insert(term.id(), Variables::default());
-            continue;
+            return Ok(Step::Done(Variables::default()));
         }
         if mode == FoldVariableRead::IntegerFree
             && matches!(
@@ -229,13 +221,15 @@ pub(super) fn common_variables(
                     | KernelTermNode::If { .. }
             )
         {
-            summaries.insert(term.id(), algebraic_integer_variables(term, false));
-            continue;
+            let variables = algebraic_integer_variables(term, false);
+            return Self::completed(variables).map(Step::Done);
         }
         let mut leaf_variables = BTreeSet::new();
-        match term.node() {
-            KernelTermNode::MachineObservation { operand, .. }
-                if mode == FoldVariableRead::ExpressionFree
+        let layer = term.node().layer();
+        match layer.head {
+            Head::Observe(_)
+                if let [operand] = layer.children
+                    && mode == FoldVariableRead::ExpressionFree
                     && operand.is_shared_machine_operand()
                     && !operand.has_machine_reads()
                     && !operand.has_machine_conversions() =>
@@ -248,56 +242,42 @@ pub(super) fn common_variables(
                     &mut leaf_variables,
                 );
             }
-            KernelTermNode::ApplicationCount(count) => {
-                let arguments = count.application.arguments();
-                let seen = &mut SeenTerms::default();
-                match mode {
-                    FoldVariableRead::IntegerFree => {
-                        collect_application_integer_variables(arguments, &mut leaf_variables, seen)
-                    }
-                    FoldVariableRead::ExpressionFree => {
-                        collect_application_connection_variables(arguments, &mut leaf_variables)
-                    }
-                    FoldVariableRead::MachineCapture => {
-                        collect_application_capture_variables(arguments, &mut leaf_variables, seen)
-                    }
-                    FoldVariableRead::IntegerBinders => BinderVariables {
-                        integers: &mut leaf_variables,
-                        machines: &mut BTreeSet::new(),
-                        seen,
-                    }
-                    .application(arguments),
-                    FoldVariableRead::MachineBinders => BinderVariables {
-                        integers: &mut BTreeSet::new(),
-                        machines: &mut leaf_variables,
-                        seen,
-                    }
-                    .application(arguments),
-                }
-            }
-            KernelTermNode::ImportedScalar(_)
-            | KernelTermNode::MachineObservationInput { .. }
-            | KernelTermNode::WrittenMachine(_) => {
-                collect_word_input(term, mode, &mut leaf_variables, &mut SeenTerms::default());
-            }
-            KernelTermNode::NativeDescriptor(_)
-            | KernelTermNode::ObservedArgument(_)
-            | KernelTermNode::CallArgument(_) => {
-                // Each opaque leaf gets its complete intrinsic answer. A seen
-                // set belonging to another leaf would discard shared payload
-                // variables before the enclosing body can filter its binders.
-                collect_argument(
-                    term.written_argument().unwrap(),
+            Head::Input(P::ApplicationCount(application)) => {
+                with_word_reader(
                     mode,
                     &mut leaf_variables,
                     &mut SeenTerms::default(),
+                    |mut reader| reader.shared_application(application),
                 );
             }
-            _ if let Some(value) = term.pointer_payload() => {
-                if let Some(count) = value.len() {
-                    leaf_variables.extend(common_variables(count, mode, summaries).iter().copied());
-                }
-                for address in value.addresses() {
+            Head::Input(
+                P::ImportedScalar
+                | P::Observation
+                | P::WrittenWord
+                | P::Read(Read::Integer(crate::kernel::IntegerReadForm::Slot(..))),
+            ) => {
+                with_word_reader(
+                    mode,
+                    &mut leaf_variables,
+                    &mut SeenTerms::default(),
+                    |mut reader| reader.input(term),
+                );
+            }
+            Head::Input(P::Descriptor) => {
+                // Each opaque leaf gets its complete intrinsic answer. A seen
+                // set belonging to another leaf would discard shared payload
+                // variables before the enclosing body can filter its binders.
+                let input = match term.written_scalar_slot() {
+                    Some(value) => ApplicationArgumentView::Scalar(value),
+                    None => ApplicationArgumentView::Descriptor(
+                        term.written_argument().ok_or(WalkError::Opaque)?,
+                    ),
+                };
+                collect_argument_view(input, mode, &mut leaf_variables, &mut SeenTerms::default());
+            }
+            Head::Input(P::Pointer(value, source)) => {
+                collect_pointer_inputs(value, mode, &mut leaf_variables, summaries);
+                if let PointerSource::Read { address, .. } = source {
                     super::retained_pointers::collect_address_variables_with_summaries(
                         address,
                         mode,
@@ -306,23 +286,15 @@ pub(super) fn common_variables(
                     );
                 }
             }
-            KernelTermNode::PointerEqual(pair) => {
-                for value in pair.arguments() {
-                    if let Some(count) = value.len() {
-                        leaf_variables
-                            .extend(common_variables(count, mode, summaries).iter().copied());
-                    }
-                    for address in value.addresses() {
-                        super::retained_pointers::collect_address_variables_with_summaries(
-                            address,
-                            mode,
-                            &mut leaf_variables,
-                            summaries,
-                        );
-                    }
+            Head::Input(P::PointerEquality(pair)) => {
+                for value in pair {
+                    collect_pointer_inputs(value, mode, &mut leaf_variables, summaries);
                 }
             }
-            KernelTermNode::AddressEqual { arguments, .. } => {
+            Head::Variable(_) if let Some(value) = term.pointer_payload() => {
+                collect_pointer_inputs(value, mode, &mut leaf_variables, summaries);
+            }
+            Head::Input(P::AddressEquality(arguments)) => {
                 super::retained_pointers::collect_addresses_with_summaries(
                     arguments,
                     mode,
@@ -330,7 +302,7 @@ pub(super) fn common_variables(
                     summaries,
                 );
             }
-            KernelTermNode::AddressOffsetEqual { arguments } => {
+            Head::Input(P::OffsetEquality(arguments)) => {
                 super::retained_pointers::collect_offset_variables_with_summaries(
                     arguments,
                     mode,
@@ -338,25 +310,7 @@ pub(super) fn common_variables(
                     summaries,
                 );
             }
-            KernelTermNode::ArrayReference { .. } => {
-                collect_argument(
-                    term.old_pointer_argument().expect("array descriptor"),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                );
-            }
-            KernelTermNode::PointerRead { value, .. }
-            | KernelTermNode::PointerArithmetic { value, .. }
-            | KernelTermNode::PointerCall { value, .. }
-            | KernelTermNode::Pointer(value) => {
-                super::retained_pointers::collect_pointer_variables(
-                    value,
-                    mode,
-                    &mut leaf_variables,
-                );
-            }
-            KernelTermNode::IntegerAddress { address, .. } => {
+            Head::Input(P::Address(address)) => {
                 if !matches!(
                     mode,
                     FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders
@@ -369,170 +323,124 @@ pub(super) fn common_variables(
                     );
                 }
             }
-            KernelTermNode::FloatRead(read) => match mode {
-                FoldVariableRead::IntegerFree | FoldVariableRead::MachineCapture => {
-                    super::retained_pointers::collect_address_variables_with_summaries(
-                        read.parts().1,
-                        mode,
-                        &mut leaf_variables,
-                        summaries,
-                    );
-                }
-                FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {}
-                FoldVariableRead::ExpressionFree => {
-                    let (point, address) = read.parts();
-                    let kind = crate::kernel::FloatOperandView::from_shared(term)
-                        .expect("float read")
-                        .format()
-                        .load_kind();
-                    collect_machine_read_variables(
+            Head::Input(P::Read(read)) => {
+                let (point, address, kind) = read.parts(term.ty());
+                match mode {
+                    FoldVariableRead::IntegerFree | FoldVariableRead::MachineCapture => {
+                        super::retained_pointers::collect_address_variables_with_summaries(
+                            address,
+                            mode,
+                            &mut leaf_variables,
+                            summaries,
+                        );
+                    }
+                    FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {}
+                    FoldVariableRead::ExpressionFree => collect_machine_read_variables(
                         point,
                         address.written().expect("retained read address"),
                         kind,
                         &mut leaf_variables,
-                    );
-                }
-            },
-            KernelTermNode::AlgebraicRead(read) => match mode {
-                FoldVariableRead::IntegerFree | FoldVariableRead::MachineCapture => {
-                    super::retained_pointers::collect_address_variables_with_summaries(
-                        read.parts().1,
-                        mode,
-                        &mut leaf_variables,
-                        summaries,
-                    );
-                }
-                FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {}
-                FoldVariableRead::ExpressionFree => {
-                    let (point, address) = read.parts();
-                    let KernelType::Algebraic(algebraic_type) = term.ty() else {
-                        unreachable!("an algebraic read has an algebraic type");
-                    };
-                    // The native algebraic collector follows registered
-                    // origins for havoc framing at the read's own decoding.
-                    collect_machine_read_variables(
-                        point,
-                        address.written().expect("retained read address"),
-                        LoadKind::of_algebraic(algebraic_type),
-                        &mut leaf_variables,
-                    );
-                }
-            },
-            KernelTermNode::MemoryLoad { address, .. } => match mode {
-                FoldVariableRead::IntegerFree | FoldVariableRead::MachineCapture => {
-                    super::retained_pointers::collect_address_variables_with_summaries(
-                        address,
-                        mode,
-                        &mut leaf_variables,
-                        summaries,
-                    );
-                }
-                // Native binder readers treat reads as opaque, including their
-                // addresses. The expression reader also follows memory history
-                // and stored-load connections through its existing adapter.
-                FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {}
-                FoldVariableRead::ExpressionFree => {
-                    let (point, pointer, kind) = MachineOperandView::Shared(term)
-                        .written_read_parts()
-                        .expect("read node");
-                    super::collect_machine_read_variables(
-                        point,
-                        pointer,
-                        kind,
-                        &mut leaf_variables,
-                    );
-                }
-            },
-            KernelTermNode::Variable(variable) => match term.ty() {
-                KernelType::Integer => {
-                    if matches!(
-                        mode,
-                        FoldVariableRead::IntegerFree | FoldVariableRead::ExpressionFree
-                    ) {
-                        leaf_variables.insert(*variable);
-                    }
-                }
-                KernelType::Program(_) => match mode {
-                    FoldVariableRead::ExpressionFree => {
-                        collect_machine_variable(variable, &mut leaf_variables);
-                    }
-                    FoldVariableRead::MachineCapture => collect_machine_capture_variable(
-                        variable,
-                        &mut leaf_variables,
-                        &mut SeenTerms::default(),
                     ),
-                    FoldVariableRead::IntegerFree
-                    | FoldVariableRead::IntegerBinders
-                    | FoldVariableRead::MachineBinders => {}
-                },
-                KernelType::Algebraic(_) => {
-                    if mode == FoldVariableRead::ExpressionFree && collecting_connection_variables()
+                }
+            }
+            Head::Variable(name) => {
+                let variable = &name;
+                match term.ty() {
+                    KernelType::Integer => {
+                        if matches!(
+                            mode,
+                            FoldVariableRead::IntegerFree | FoldVariableRead::ExpressionFree
+                        ) {
+                            leaf_variables.insert(*variable);
+                        }
+                    }
+                    KernelType::Program(_) => match mode {
+                        FoldVariableRead::ExpressionFree => {
+                            collect_machine_variable(variable, &mut leaf_variables);
+                        }
+                        FoldVariableRead::MachineCapture => collect_machine_capture_variable(
+                            variable,
+                            &mut leaf_variables,
+                            &mut SeenTerms::default(),
+                        ),
+                        FoldVariableRead::IntegerFree
+                        | FoldVariableRead::IntegerBinders
+                        | FoldVariableRead::MachineBinders => {}
+                    },
+                    KernelType::Algebraic(_) => {
+                        if mode == FoldVariableRead::ExpressionFree
+                            && collecting_connection_variables()
+                        {
+                            leaf_variables.insert(*variable);
+                        }
+                    }
+                    KernelType::Bool
+                        if (mode == FoldVariableRead::MachineCapture
+                            || (mode == FoldVariableRead::ExpressionFree
+                                && collecting_connection_variables())) =>
                     {
                         leaf_variables.insert(*variable);
                     }
+                    _ => {}
                 }
-                KernelType::Bool
-                    if (mode == FoldVariableRead::MachineCapture
-                        || (mode == FoldVariableRead::ExpressionFree
-                            && collecting_connection_variables())) =>
-                {
-                    leaf_variables.insert(*variable);
-                }
-                _ => {}
-            },
-            KernelTermNode::Call { .. } | KernelTermNode::FloatCall(_)
+            }
+            Head::Call(_) | Head::FloatCall(_)
                 if term.ty() != &KernelType::Integer
                     && mode == FoldVariableRead::ExpressionFree
                     && !collecting_connection_variables() => {}
-            _ => {
-                if !finish {
-                    pending.push((term, true));
-                    pending.extend(term.children().iter().rev().map(|child| (child, false)));
-                    if let KernelTermNode::Match(matched) = term.node() {
-                        pending.extend(
-                            matched
-                                .arms
-                                .iter()
-                                .flat_map(|arm| &arm.bindings)
-                                .map(|child| (child, false)),
-                        );
-                    }
-                    continue;
-                }
-                let mut result = Variables::default();
-                if let KernelTermNode::Match(matched) = term.node() {
-                    result = super::retained_matches::match_variables(matched, mode, summaries);
-                } else if let KernelTermNode::Fold(fold) = term.node() {
-                    for child in &fold.arguments[..3] {
-                        result = union(&result, &summaries[&child.id()]);
-                    }
-                    let mut body = summaries[&fold.arguments[3].id()].clone();
-                    for (variable, ty) in fold.body_binders() {
-                        if mode.binder_sort(&ty) {
-                            body = if mode.binders() {
-                                body.with_value(variable)
-                            } else {
-                                body.without_value(&variable)
-                            };
-                        }
-                    }
-                    result = union(&result, &body);
-                } else {
-                    for child in term.children() {
-                        result = union(&result, &summaries[&child.id()]);
-                    }
-                }
-                summaries.insert(term.id(), result);
-                continue;
-            }
+            _ => return Ok(Step::Descend),
         }
         let mut result = Variables::default();
         for variable in leaf_variables {
             result = result.with_value(variable);
         }
-        summaries.insert(term.id(), result);
+        Self::completed(result).map(Step::Done)
     }
-    summaries[&root.id()].clone()
+
+    fn finish(
+        &mut self,
+        term: &KernelTerm,
+        _: &BindingStack,
+        inputs: Vec<Variables>,
+    ) -> WalkResult<Variables> {
+        let mut result = Variables::default();
+        let layer = term.node().layer();
+        if let Head::Array(Some(point)) = layer.head
+            && self.mode == FoldVariableRead::ExpressionFree
+        {
+            // State-variable policy belongs to the execution reader. The
+            // structural edge below is just the selected pointer.
+            let mut variables = BTreeSet::new();
+            collect_memory_bitvector_variables(point.seen_memory().memory(), &mut variables);
+            for variable in variables {
+                result = result.with_value(variable);
+            }
+        }
+        for (slot, input) in layer.slots().zip(inputs) {
+            let input = match slot.bindings {
+                Some(Bindings::Fold(fold)) => self.mode.under_fold(fold, input),
+                Some(Bindings::Arm(arm)) => super::retained_matches::under_arm(
+                    arm,
+                    term.ty(),
+                    input,
+                    self.mode,
+                    self.summaries,
+                ),
+                None => input,
+            };
+            result = union(&result, &input);
+        }
+        Self::completed(result)
+    }
+}
+
+impl VariableSummary<'_> {
+    fn completed(result: Variables) -> WalkResult<Variables> {
+        if crate::instrumentation::checked_collection_exhausted() {
+            return Err(WalkError::Work);
+        }
+        Ok(result)
+    }
 }
 
 /// Collect one retained machine operand under the requested fold scope.
@@ -561,30 +469,49 @@ fn collect_machine_operand_leaf(
     }
 }
 
-fn collect_word_input(
-    term: &KernelTerm,
+fn with_word_reader(
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
+    read: impl FnOnce(WordVariables<'_, '_>),
 ) {
     match mode {
-        FoldVariableRead::IntegerFree => WordVariables::Integer(variables, seen).input(term),
-        FoldVariableRead::ExpressionFree => WordVariables::Expression(variables).input(term),
-        FoldVariableRead::MachineCapture => WordVariables::Capture(variables, seen).input(term),
+        FoldVariableRead::IntegerFree => read(WordVariables::Integer(variables, seen)),
+        FoldVariableRead::ExpressionFree => read(WordVariables::Expression(variables)),
+        FoldVariableRead::MachineCapture => read(WordVariables::Capture(variables, seen)),
         FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            WordVariables::Binders(&mut BinderVariables {
+            read(WordVariables::Binders(&mut BinderVariables {
                 integers: &mut integers,
                 machines: &mut machines,
                 seen,
-            })
-            .input(term);
+            }));
             variables.extend(if mode == FoldVariableRead::IntegerBinders {
                 integers
             } else {
                 machines
             });
+        }
+    }
+}
+
+pub(super) fn collect_argument_view(
+    argument: ApplicationArgumentView<'_>,
+    mode: FoldVariableRead,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    match argument {
+        ApplicationArgumentView::Descriptor(value) => {
+            collect_argument(value, mode, variables, seen)
+        }
+        // Direct expression inputs contribute even outside a connection query.
+        ApplicationArgumentView::Scalar(value) if mode == FoldVariableRead::ExpressionFree => {
+            collect_retained_expression_bitvector_variables(value, variables);
+        }
+        ApplicationArgumentView::Scalar(value) => {
+            with_word_reader(mode, variables, seen, |mut reader| reader.scalar(value));
         }
     }
 }
@@ -627,8 +554,8 @@ pub(super) fn collect_argument(
             crate::kernel::program_argument!(value) => {
                 collect_program_value_bitvector_variables(value, variables)
             }
-            PureFunctionArgument::Algebraic(value) => {
-                collect_algebraic_term_bitvector_variables(value, variables)
+            PureFunctionArgument::Algebraic(_) => {
+                collect_argument_bitvector_variables(argument, variables)
             }
             PureFunctionArgument::ArrayRef {
                 point: memory,
@@ -1836,35 +1763,18 @@ mod scaling_tests {
 
 /// The native result carrier is a shallow compatibility reading; select its
 /// common fold once before walking the scoped children.
-pub(super) fn collect_native_fold_variables(
-    term: &IntegerTerm,
-    mode: FoldVariableRead,
-    variables: &mut BTreeSet<Variable>,
-) -> bool {
-    if !matches!(
-        term,
-        IntegerTerm::RangeFold { .. } | IntegerTerm::AlgebraicMatch { .. }
-    ) {
-        return false;
-    }
-    let root = crate::kernel::KernelTermImport::default().integer(&term.clone().into());
-    assert!(collect_integer_scope_variables(&root, mode, variables));
-    true
-}
-
 pub(super) fn collect_integer_scope_variables(
     root: &KernelTerm,
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
-) -> bool {
+) {
     match root.node() {
         KernelTermNode::Fold(fold) => collect_fold_variables(fold, mode, variables),
         KernelTermNode::Match(matched) => {
             super::retained_matches::collect_match_variables(matched, mode, variables)
         }
-        _ => return false,
+        _ => unreachable!("expected an Integer fold or match"),
     }
-    true
 }
 
 #[cfg(test)]

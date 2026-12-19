@@ -74,6 +74,12 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
     let integer = import.integer(&IntegerTerm::PureFunctionApplication(application.clone()).into());
     let machine = import.machine_call(MachineIntegerType::Int32, &application);
     let boolean = import.boolean_call(&application);
+    let exports = crate::omt_census::conversion_count();
+    assert_eq!(
+        boolean.condition_storage_key().call_identity(),
+        application.identity()
+    );
+    assert_eq!(crate::omt_census::conversion_count(), exports);
     for call in [&integer, &machine, &boolean] {
         assert!(
             call.children()

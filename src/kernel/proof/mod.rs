@@ -34,6 +34,8 @@ mod object;
 mod obligations;
 pub mod signed_arithmetic;
 mod storage;
+#[cfg(test)]
+mod term_operations_tests;
 pub mod term_rewrite;
 mod termination;
 

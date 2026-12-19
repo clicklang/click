@@ -4,9 +4,9 @@
 //! builds or reads the native `IntegerTerm` compatibility output
 //! (`KernelTerm::integer_native_compat`), so the `omt-census` rows for that
 //! compatibility output stay attributed to the consumers still using it.
-//! Fold and match payloads are read through their explicit export
-//! boundaries ([`KernelFold::integer_parts`], [`KernelMatch::integer_parts`]),
-//! which build only that one node's parts, never the term's cached output.
+//! A fold exposes retained operands through [`KernelFold::integer_parts`].
+//! [`KernelMatch::integer_parts`] additionally requests the native scrutinee
+//! and declarations for callers that need their written form.
 //! Children are shared handles: each is the child root wrapped in place,
 //! one reference-count increment per child.
 use super::kernel_term::KernelTermExport;
@@ -146,29 +146,6 @@ pub struct IntegerFoldNode {
     pub body: SharedIntegerTerm,
 }
 
-impl KernelFold {
-    /// This Integer fold's parts. Machine endpoints keep their common roots.
-    pub fn integer_parts(&self) -> Result<IntegerFoldNode, &'static str> {
-        let IntegerTerm::RangeFold {
-            index,
-            initial,
-            accumulator,
-            item,
-            body,
-        } = self.integer_compatibility(&mut KernelTermExport::default())?
-        else {
-            unreachable!("an Integer fold exports a range fold");
-        };
-        Ok(IntegerFoldNode {
-            index,
-            initial,
-            accumulator,
-            item,
-            body,
-        })
-    }
-}
-
 impl KernelMatch {
     /// This Integer match's scrutinee and arms.
     pub fn integer_parts(
@@ -180,14 +157,6 @@ impl KernelMatch {
             unreachable!("an Integer match exports an algebraic match");
         };
         Ok((scrutinee, arms))
-    }
-
-    /// This Integer match's scrutinee, without exporting its arms.
-    pub(crate) fn integer_scrutinee(&self) -> Result<Box<AlgebraicTerm>, &'static str> {
-        if self.result_type != KernelType::Integer {
-            return Err("expected Integer match");
-        }
-        self.export_scrutinee(&mut KernelTermExport::default())
     }
 }
 

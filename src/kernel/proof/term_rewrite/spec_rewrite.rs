@@ -171,7 +171,7 @@ fn collect_spec_integer_carriers(
         // A projection's instance identity is not a value a binder can capture.
         SpecIntegerExpression::ResourceField(_) => {}
         SpecIntegerExpression::Term(term) => {
-            collect_integer_carriers(term, variables, integer_seen)
+            collect_integer_shared_carriers(term.shared(), variables, integer_seen)
         }
         SpecIntegerExpression::PureFunctionApplication { call, .. } => {
             let arguments = call.arguments();
@@ -303,7 +303,9 @@ fn collect_spec_expression_carriers(
         SpecExpression::ObjectAddress(address) => {
             collect_spec_expression_carriers(&address.base, variables, integer_seen)
         }
-        SpecExpression::Value(value) => collect_stored_program_carriers(value, variables),
+        SpecExpression::Value(value) => {
+            collect_retained_program_carriers(value.retained(), variables)
+        }
         SpecExpression::IntegerToMachine { value, .. } => {
             collect_spec_integer_carriers(value, variables, integer_seen)
         }
@@ -448,7 +450,9 @@ fn collect_spec_program_expression_carriers(
         return;
     }
     match expression {
-        ProgramExpression::Value(value) => collect_stored_program_carriers(value, variables),
+        ProgramExpression::Value(value) => {
+            collect_retained_program_carriers(value.retained(), variables)
+        }
         _ => {
             crate::kernel::program_expression::any_child(expression, |child| {
                 collect_spec_program_expression_carriers(child, variables);
@@ -1095,16 +1099,6 @@ impl<'a> TermRewrite<'a> {
         Ok(result)
     }
 
-    fn rewrite_value_expression(&mut self, value: &StoredProgramValue) -> StoredProgramValue {
-        if let Some(root) = value.root()
-            && let Some(rewritten) = self.shared_machine_operand(root)
-        {
-            ExecutionValue::Shared(rewritten).into()
-        } else {
-            self.value(value.old_form()).into()
-        }
-    }
-
     fn rewrite_spec_expression(
         &mut self,
         expression: &SpecExpression,
@@ -1337,7 +1331,10 @@ impl<'a> TermRewrite<'a> {
                 SpecIntegerExpression::ResourceField(projection.clone())
             }
             SpecIntegerExpression::Term(term) => {
-                SpecIntegerExpression::Term(self.integer(term).into())
+                // Spec terms already own shared Integer handles. Only the
+                // outer syntax belongs to this walker.
+                let value = self.integer_value(term.shared());
+                SpecIntegerExpression::Term(value.into())
             }
             SpecIntegerExpression::PureFunctionApplication { call } => {
                 SpecIntegerExpression::PureFunctionApplication {

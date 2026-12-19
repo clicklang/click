@@ -190,12 +190,14 @@ impl PureFactContext {
         condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        let Some([left, right]) = condition.producer_view().written_algebraic_equality() else {
+        let Some(sides) = condition.producer_view().algebraic_equality_operands() else {
             return false;
         };
         let mut variables = BTreeSet::new();
-        for term in [left, right] {
-            if let AlgebraicTermNode::MemoryLoad { pointer, .. } = &term.node {
+        for term in sides {
+            if let crate::kernel::KernelTermNode::AlgebraicRead(read) = term.node()
+                && let Ok(pointer) = read.parts().1.written()
+            {
                 crate::kernel::reasoning::variable_collection::collect_pointer_bitvector_variables(
                     pointer,
                     &mut variables,

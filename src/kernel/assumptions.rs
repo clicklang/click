@@ -3443,27 +3443,13 @@ pub(crate) fn algebraic_constructor_field_equalities(
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
         return None;
     };
-    if left.old_form().algebraic_type != right.old_form().algebraic_type {
+    if left.algebraic_type() != right.algebraic_type()
+        || left.constructor_variant()? != right.constructor_variant()?
+    {
         return None;
     }
-    let (
-        AlgebraicTermNode::Constructor {
-            variant: left_variant,
-            ..
-        },
-        AlgebraicTermNode::Constructor {
-            variant: right_variant,
-            ..
-        },
-    ) = (&left.old_form().node, &right.old_form().node)
-    else {
-        return None;
-    };
-    if left_variant != right_variant {
-        return None;
-    }
-    let left_fields = left.old_form().checked_constructor_fields()?;
-    let right_fields = right.old_form().checked_constructor_fields()?;
+    let left_fields = left.native_constructor()?.checked_constructor_fields()?;
+    let right_fields = right.native_constructor()?.checked_constructor_fields()?;
     left_fields
         .iter()
         .zip(right_fields)
@@ -3486,19 +3472,35 @@ fn is_algebraic_constructor_conflict(proposition: &Proposition) -> bool {
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
         return false;
     };
-    if left.old_form().algebraic_type != right.old_form().algebraic_type
-        || left.old_form().checked_constructor_fields().is_none()
-        || right.old_form().checked_constructor_fields().is_none()
-    {
-        return false;
+    left.algebraic_type() == right.algebraic_type()
+        && matches!((left.constructor_variant(), right.constructor_variant()),
+            (Some(a), Some(b)) if a != b)
+        && [left, right].iter().all(|side| {
+            side.native_constructor()
+                .and_then(AlgebraicTerm::checked_constructor_fields)
+                .is_some()
+        })
+}
+
+/// Select a variable and its constructor in either direction. Their type
+/// is the same, so checking the constructor's root schema also checks the
+/// variable's schema. Calls and other values never need a native output.
+fn variable_constructor(proposition: &Proposition) -> Option<(Variable, &AlgebraicTerm)> {
+    use crate::kernel::primitives::AlgebraicOperand;
+    let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
+        return None;
+    };
+    if left.algebraic_type() != right.algebraic_type() {
+        return None;
     }
-    matches!(
-        (&left.old_form().node, &right.old_form().node),
-        (
-            AlgebraicTermNode::Constructor { variant: left, .. },
-            AlgebraicTermNode::Constructor { variant: right, .. }
-        ) if left != right
-    )
+    let (name, value) = if let Some(name) = AlgebraicOperand::stored(left).variable() {
+        (name, right)
+    } else {
+        (AlgebraicOperand::stored(right).variable()?, left)
+    };
+    let constructor = value.native_constructor()?;
+    constructor.checked_constructor_fields()?;
+    Some((name, constructor))
 }
 
 impl PureFactContext {
@@ -5632,30 +5634,15 @@ impl PureFactContext {
     }
 
     fn adjust_algebraic_variable_constructor(&mut self, proposition: &Proposition) {
-        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
+        let Some((variable, constructor)) = variable_constructor(proposition) else {
             return;
         };
-        let (variable, constructor) = match (&left.old_form().node, &right.old_form().node) {
-            (AlgebraicTermNode::Variable(variable), AlgebraicTermNode::Constructor { .. }) => {
-                (*variable, right)
-            }
-            (AlgebraicTermNode::Constructor { .. }, AlgebraicTermNode::Variable(variable)) => {
-                (*variable, left)
-            }
-            _ => return,
-        };
-        if left.old_form().algebraic_type != right.old_form().algebraic_type
-            || !left.old_form().is_well_formed()
-            || !right.old_form().is_well_formed()
-        {
-            return;
-        }
         let entries = self
             .algebraic_variable_constructors
             .get(&variable)
             .cloned()
             .unwrap_or_default();
-        let entries = entries.with_inserted(proposition.clone(), constructor.old_form().clone());
+        let entries = entries.with_inserted(proposition.clone(), constructor.clone());
         self.algebraic_variable_constructors = if entries.is_empty() {
             self.algebraic_variable_constructors.without_key(&variable)
         } else {
@@ -5678,30 +5665,11 @@ impl PureFactContext {
             proposition: &Proposition,
             bound: &BTreeSet<Variable>,
         ) -> Option<(Variable, String, usize)> {
-            let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition
-            else {
-                return None;
-            };
-            if left.old_form().algebraic_type != right.old_form().algebraic_type
-                || !left.old_form().is_well_formed()
-                || !right.old_form().is_well_formed()
-            {
-                return None;
-            }
-            let (variable, constructor) = match (&left.old_form().node, &right.old_form().node) {
-                (AlgebraicTermNode::Variable(variable), AlgebraicTermNode::Constructor { .. }) => {
-                    (*variable, right)
-                }
-                (AlgebraicTermNode::Constructor { .. }, AlgebraicTermNode::Variable(variable)) => {
-                    (*variable, left)
-                }
-                _ => return None,
-            };
+            let (variable, constructor) = variable_constructor(proposition)?;
             if bound.contains(&variable) {
                 return None;
             }
-            let AlgebraicTermNode::Constructor { variant, fields } = &constructor.old_form().node
-            else {
+            let AlgebraicTermNode::Constructor { variant, fields } = &constructor.node else {
                 return None;
             };
             Some((variable, variant.clone(), fields.len()))
@@ -5802,41 +5770,60 @@ impl PureFactContext {
     }
 
     pub fn known_algebraic_constructor(&self, value: &AlgebraicTerm) -> Option<AlgebraicTerm> {
-        match &value.node {
-            AlgebraicTermNode::Constructor { .. } => value.is_well_formed().then(|| value.clone()),
-            // A constructor stated for the variable itself comes first. On an
-            // infeasible path the variable's class can join two constructors
-            // (a matched `Left` arm and a derived `Top`), and the class keeps
-            // only the first witness it saw; the stated one is what the proof
-            // is reasoning about.
-            AlgebraicTermNode::Variable(variable)
-                if let Some((premise, constructor)) = self
-                    .algebraic_variable_constructors
-                    .get(variable)
-                    .and_then(|constructors| {
-                        constructors
-                            .iter()
-                            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                            .find(|(_, constructor)| {
-                                constructor.algebraic_type == value.algebraic_type
-                            })
-                    }) =>
-            {
-                record_consulted_premises(self, premise);
-                Some(constructor.clone())
+        self.known_stored_algebraic_constructor(value.into())?
+            .native_constructor()
+            .cloned()
+    }
+
+    pub(in crate::kernel) fn known_stored_algebraic_constructor(
+        &self,
+        value: crate::kernel::primitives::AlgebraicOperand<'_>,
+    ) -> Option<crate::kernel::StoredAlgebraicTerm> {
+        use crate::kernel::primitives::AlgebraicOperand;
+        let direct = match value {
+            AlgebraicOperand::Written(written) => {
+                matches!(written.node, AlgebraicTermNode::Constructor { .. })
             }
-            _ => {
-                let constructor = self.equality_graph.known_algebraic_constructor(value)?;
-                record_consulted_premises(
-                    self,
-                    &Proposition::Equal(
-                        Term::Algebraic(value.clone().into()),
-                        Term::Algebraic(constructor.clone().into()),
-                    ),
-                );
-                Some(constructor)
+            AlgebraicOperand::Root(root) => {
+                matches!(root.node(), crate::kernel::KernelTermNode::Constructor(_))
             }
+        };
+        if direct {
+            let stored = value.into_stored();
+            stored.native_constructor()?.checked_constructor_fields()?;
+            return Some(stored);
         }
+        // A constructor stated for the variable itself comes first. On an
+        // infeasible path the variable's class can join two constructors
+        // (a matched `Left` arm and a derived `Top`), and the class keeps
+        // only the first witness it saw.
+        if let Some(variable) = value.variable()
+            && let Some((premise, constructor)) = self
+                .algebraic_variable_constructors
+                .get(&variable)
+                .and_then(|constructors| {
+                    constructors
+                        .iter()
+                        .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                        .find(|(_, constructor)| {
+                            &constructor.algebraic_type == value.algebraic_type()
+                        })
+                })
+        {
+            record_consulted_premises(self, premise);
+            return Some(constructor.clone().into());
+        }
+        let constructor = self
+            .equality_graph
+            .known_stored_algebraic_constructor(value)?;
+        record_consulted_premises(
+            self,
+            &Proposition::Equal(
+                Term::Algebraic(value.into_stored()),
+                Term::Algebraic(constructor.clone()),
+            ),
+        );
+        Some(constructor)
     }
 
     pub(crate) fn algebraic_constructor_field_sources(
@@ -16213,18 +16200,12 @@ fn algebraic_equation_condition(proposition: &Proposition) -> Option<(StoredCond
     Some((StoredConditionTerm::algebraic_equation(left, right), truth))
 }
 
-/// The `Equal` statement of an algebraic equality condition, over the
-/// written algebraic terms its operands retain: the form a written
-/// comparison states, compared by those terms rather than by re-exporting
-/// the operand roots at each comparison.
+/// State the condition as an equation over the same ordered operands.
+/// Stored sides retain both the written identity and the original handles.
 fn stated_algebraic_equation(condition: &StoredConditionTerm, truth: bool) -> Option<Proposition> {
     let [left, right] = condition.operand_view().algebraic_equality()?;
-    let side = |root: KernelTerm| {
-        let written = crate::kernel::StoredAlgebraicTerm::from_root(root)
-            .expect("an algebraic equality's operands are algebraic")
-            .old_form()
-            .clone();
-        Term::Algebraic(written.into())
+    let side = |root| {
+        Term::Algebraic(crate::kernel::StoredAlgebraicTerm::from_root(root).expect("datatype side"))
     };
     let equation = Proposition::Equal(side(left), side(right));
     Some(if truth {

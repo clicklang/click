@@ -9862,12 +9862,10 @@ impl ExecutionProofCore {
                 // Only the scrutinee's own index bucket is read.
                 if let Proposition::Equal(_, constructor) = case {
                     let scrutinee = Term::Algebraic(value.clone().into());
-                    for equality in
-                        facts.algebraic_equalities_mentioning(&Proposition::Equal(
-                            scrutinee.clone(),
-                            scrutinee.clone(),
-                        ))
-                    {
+                    for equality in facts.algebraic_equalities_mentioning(&Proposition::Equal(
+                        scrutinee.clone(),
+                        scrutinee.clone(),
+                    )) {
                         let Proposition::Equal(left, right) = &equality else {
                             continue;
                         };
@@ -9880,7 +9878,7 @@ impl ExecutionProofCore {
                         };
                         if *other != scrutinee
                             && !matches!(other, Term::Algebraic(term)
-                                if matches!(term.old_form().node, crate::kernel::AlgebraicTermNode::Constructor { .. }))
+                                if term.constructor_variant().is_some())
                         {
                             arm_facts = arm_facts
                                 .with_fact(Proposition::Equal(other.clone(), constructor.clone()));
@@ -9953,8 +9951,10 @@ impl ExecutionProofCore {
                                 fields: spelled_fields,
                             },
                         };
-                        arm_facts = arm_facts
-                            .with_fact(Proposition::Equal(left.clone(), Term::Algebraic(spelled.into())));
+                        arm_facts = arm_facts.with_fact(Proposition::Equal(
+                            left.clone(),
+                            Term::Algebraic(spelled.into()),
+                        ));
                     }
                 }
                 // A premise that reads the matched value holds of this arm's
@@ -9963,7 +9963,9 @@ impl ExecutionProofCore {
                 if let crate::kernel::AlgebraicTermNode::Variable(variable) = value.node
                     && let Proposition::Equal(_, Term::Algebraic(constructor)) = case
                 {
-                    for instance in matched_value_premise_instances(facts, variable, constructor.old_form()) {
+                    for instance in
+                        matched_value_premise_instances(facts, variable, constructor.old_form())
+                    {
                         arm_facts = arm_facts.with_fact(instance);
                     }
                 }

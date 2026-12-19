@@ -237,6 +237,32 @@ thread_local! {
 }
 
 impl Pointer {
+    /// Rename the symbolic block throughout a declaration while retaining
+    /// its type and access evidence. Only a slice's paired count follows
+    /// the block. A separately bound length keeps its own name.
+    pub(in crate::kernel) fn renamed_binding(&self, variable: Variable) -> Self {
+        let (old, replacement) = match &self.address().base {
+            AddressBase::Symbolic(name) => (*name, AddressBase::Symbolic(variable)),
+            AddressBase::FunctionSymbolic(name) => (*name, AddressBase::FunctionSymbolic(variable)),
+            _ => unreachable!("symbolic pointer declaration"),
+        };
+        self.map_pointers(
+            |address| {
+                let mut renamed = address.clone();
+                if renamed.base == self.address().base {
+                    renamed.set_base(replacement.clone());
+                }
+                renamed
+            },
+            |count| match count.node() {
+                KernelTermNode::Variable(v) if v.counted_slice() == Some(old) => {
+                    KernelTerm::variable(count.ty().clone(), variable.element_count())
+                }
+                _ => count.clone(),
+            },
+        )
+    }
+
     /// The pointer value of a theorem parameter, built once per session for
     /// each `(type, element width, pointer variable, object class, generic)`,
     /// the whole input of `build`.
@@ -521,7 +547,8 @@ impl KernelTerm {
         }
     }
 
-    /// Explicit native compatibility view; common handoffs retain only the root.
+    /// Explicit native output. Ordinary handoffs retain the root.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn old_pointer_value(&self) -> Option<&ProgramValue> {
         let crate::kernel::program_argument!(value) = self.old_pointer_argument()? else {
             return None;
@@ -529,13 +556,15 @@ impl KernelTerm {
         Some(value)
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_pointer_argument(&self) -> Option<&PureFunctionArgument> {
         if let KernelTermNode::ObservedPointer(value) = self.node() {
             return value.source().old_pointer_argument();
         }
         if let KernelTermNode::ArrayReference { point, pointer } = self.node() {
+            let convert = crate::omt_census::deferred("old_array_reference");
             return Some(self.0.argument_leaf.get_or_init(|| {
-                let _conversion = crate::omt_census::enter("old_array_reference");
+                let _conversion = convert();
                 Box::new(PureFunctionArgument::ArrayRef {
                     point: point.clone(),
                     pointer: pointer.old_pointer_value().expect("array pointer").clone(),
@@ -544,8 +573,9 @@ impl KernelTerm {
             }));
         }
         let value = self.pointer_payload()?;
+        let convert = crate::omt_census::deferred("old_pointer_value");
         Some(self.0.argument_leaf.get_or_init(|| {
-            let _conversion = crate::omt_census::enter("old_pointer_value");
+            let _conversion = convert();
             Box::new(PureFunctionArgument::from(ProgramValue::Pointer(
                 value.export().expect("retained pointer result"),
             )))
@@ -617,20 +647,21 @@ impl KernelTerm {
                 return Self::shared_pointer_value(value);
             }
         }
-        match self.node() {
-            KernelTermNode::PointerCall { call, .. } => {
-                Self::shared_pointer_call(call.clone(), value)
-            }
-            KernelTermNode::PointerRead { point, address, .. } => {
+        use super::structure::{Head, Payload, PointerSource as Source};
+        let Head::Input(Payload::Pointer(_, source)) = self.node().layer().head else {
+            return Self::shared_pointer_value(value);
+        };
+        match source {
+            Source::Value => Self::shared_pointer_value(value),
+            Source::Call(call) => Self::shared_pointer_call(call.clone(), value),
+            Source::Read { point, address } => {
                 Self::shared_pointer_read(value, point.clone(), address.clone())
             }
-            KernelTermNode::PointerArithmetic {
+            Source::Arithmetic {
                 operation,
                 byte_width,
                 operands,
-                ..
-            } => Self::shared_pointer_arithmetic(*operation, *byte_width, operands.clone(), value),
-            _ => Self::shared_pointer_value(value),
+            } => Self::shared_pointer_arithmetic(operation, byte_width, operands.clone(), value),
         }
     }
 }
@@ -778,6 +809,14 @@ mod tests {
         let source = complete_source();
         let shared = source.shared().clone();
         let output = shared.export().unwrap();
+        let root = KernelTerm::shared_pointer_value(shared.clone());
+        let before = crate::omt_census::conversion_count();
+        let first = root.old_pointer_value().unwrap();
+        let filled = crate::omt_census::conversion_count();
+        assert!(filled > before);
+        assert!(std::ptr::eq(first, root.old_pointer_value().unwrap()));
+        assert_eq!(crate::omt_census::conversion_count(), filled);
+        assert_eq!(first, &ProgramValue::Pointer(source.clone()));
         assert_eq!(output.shared(), source.shared());
         assert_eq!(source, output);
         assert!(shared.node().array.owner().is_some());

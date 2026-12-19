@@ -85,10 +85,8 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
             assert_eq!(key, root.condition_storage_key());
             let mut prefix = &root;
             while let KernelTermNode::Call { arguments, .. } = prefix.node() {
-                assert!(matches!(
-                    prefix.0.machine_leaf.0.get(),
-                    Some(MachineLeaf::BooleanApplication(_))
-                ));
+                assert!(prefix.cached_call_identity().is_some());
+                assert!(prefix.0.machine_leaf.0.get().is_none());
                 prefix = &arguments[0];
             }
             let mapped =

@@ -128,12 +128,12 @@ impl<'a> BooleanOperandView<'a> {
         mut equal: impl FnMut([T; 2]) -> T,
     ) -> T {
         let Self::Shared(root) = self;
-        if root.boolean_connective_children().is_none() {
+        if !root.is_boolean_connective() {
             return leaf(self);
         }
-        root.map_children_cached(
+        root.fold_selected(
             |_| None,
-            KernelTerm::boolean_connective_children,
+            KernelTerm::is_boolean_connective,
             |child| Ok::<_, std::convert::Infallible>(leaf(BooleanOperandView::Shared(child))),
             |_, children| {
                 Ok(match children.len() {
@@ -568,6 +568,28 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
+    /// The operand of C's conversion to bool, written as the negation
+    /// of a comparison to zero. Match declarations and constructor fields
+    /// must recognize the same widths and the same comparison spelling.
+    pub(in crate::kernel) fn converted_integer(
+        self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'a>)> {
+        let [guard, yes, no] = self.conditional()?;
+        if yes.constant() != Some(false) || no.constant() != Some(true) {
+            return None;
+        }
+        let (
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            CompareRelation::Equal,
+            [operand, zero],
+        ) = guard.comparison()?
+        else {
+            return None;
+        };
+        (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0)))
+            .then_some((format, operand))
+    }
+
     pub fn conditional(self) -> Option<[Self; 3]> {
         match self {
             Self::Shared(root) => match root.node() {
@@ -758,36 +780,26 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<Self, E>,
     ) -> Result<Self, E> {
         self.map_boolean_call_tree(leaf, |original, children| {
-            Ok(match original.node() {
-                KernelTermNode::Call { .. } => original
-                    .with_call_arguments(children)
-                    .expect("type-preserving Boolean substitution"),
-                KernelTermNode::If { .. } => Self::boolean_if_raw([
-                    children[0].clone(),
-                    children[1].clone(),
-                    children[2].clone(),
-                ]),
-                KernelTermNode::BoolEqual { .. } => {
-                    Self::boolean_equal_raw([children[0].clone(), children[1].clone()])
-                }
-                _ => unreachable!(),
-            })
+            Ok(original
+                .rebuild(children)
+                .expect("type-preserving Boolean substitution"))
         })
     }
 
-    pub(crate) fn boolean_children_and_call_arguments(&self) -> Option<&[Self]> {
-        match (self.ty(), self.node()) {
-            (KernelType::Bool, KernelTermNode::Call { arguments, .. }) => Some(arguments),
-            _ => self.boolean_connective_children(),
-        }
+    pub(crate) fn is_boolean_connective_or_call(&self) -> bool {
+        self.ty() == &KernelType::Bool
+            && matches!(
+                self.node().layer().head,
+                structure::Head::Call(_) | structure::Head::If | structure::Head::BoolEqual
+            )
     }
 
-    fn boolean_connective_children(&self) -> Option<&[Self]> {
-        match self.node() {
-            KernelTermNode::If { arguments } => Some(arguments),
-            KernelTermNode::BoolEqual { arguments } => Some(arguments),
-            _ => None,
-        }
+    fn is_boolean_connective(&self) -> bool {
+        self.ty() == &KernelType::Bool
+            && matches!(
+                self.node().layer().head,
+                structure::Head::If | structure::Head::BoolEqual
+            )
     }
 
     pub(crate) fn map_boolean_call_tree<E>(
@@ -795,12 +807,7 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<Self, E>,
         rebuild: impl FnMut(&Self, Vec<Self>) -> Result<Self, E>,
     ) -> Result<Self, E> {
-        self.map_children_cached(
-            |_| None,
-            Self::boolean_children_and_call_arguments,
-            leaf,
-            rebuild,
-        )
+        self.fold_selected(|_| None, Self::is_boolean_connective_or_call, leaf, rebuild)
     }
 
     /// The caller's active-scope memo can stop at an already rewritten common
@@ -811,49 +818,12 @@ impl KernelTerm {
         leaf: impl FnMut(&Self) -> Result<T, E>,
         mut connective: impl FnMut(&Self, &[T]) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.map_children_cached(
+        self.fold_selected(
             cached,
-            Self::boolean_connective_children,
+            Self::is_boolean_connective,
             leaf,
             |root, children| connective(root, &children),
         )
-    }
-
-    pub(in crate::kernel) fn map_children_cached<T: Clone, E>(
-        &self,
-        mut cached: impl FnMut(&Self) -> Option<T>,
-        children_of: impl Fn(&Self) -> Option<&[Self]>,
-        mut leaf: impl FnMut(&Self) -> Result<T, E>,
-        mut connective: impl FnMut(&Self, Vec<T>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut rewritten = HashMap::<u64, T>::new();
-        let mut pending = vec![(self, false)];
-        while let Some((term, finish)) = pending.pop() {
-            if rewritten.contains_key(&term.id()) {
-                continue;
-            }
-            if let Some(result) = cached(term) {
-                rewritten.insert(term.id(), result);
-                continue;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(children) = children_of(term) else {
-                rewritten.insert(term.id(), leaf(term)?);
-                continue;
-            };
-            if !finish {
-                pending.push((term, true));
-                pending.extend(children.iter().rev().map(|child| (child, false)));
-                continue;
-            }
-            let children: Vec<_> = children
-                .iter()
-                .map(|child| rewritten[&child.id()].clone())
-                .collect();
-            let result = connective(term, children)?;
-            rewritten.insert(term.id(), result);
-        }
-        Ok(rewritten.remove(&self.id()).expect("rewritten root"))
     }
 }
 

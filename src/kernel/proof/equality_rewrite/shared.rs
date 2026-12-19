@@ -381,15 +381,62 @@ fn format(term: &KernelTerm) -> T {
     };
     T::from_program_type(*ty).expect("machine format")
 }
-fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
-    match term.node() {
-        KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
-        KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineUnary { operand, .. }
-        | KernelTermNode::MachineCast { operand, .. } => vec![operand],
-        _ => vec![],
+use crate::kernel::primitives::structure::{
+    BindingStack, Head, Operation, Slot, Step, Visits, WalkError, WalkResult,
+};
+
+/// Only word operators share the arithmetic policy. In particular, an
+/// `if` guard is a separate Boolean operation and a mixed application must
+/// replay its producer. All other steps use the ordinary DAG scheduler.
+fn word_inputs(term: &KernelTerm) -> &[KernelTerm] {
+    let layer = term.node().layer();
+    match layer.head {
+        Head::Words(_)
+        | Head::MachineBinary(..)
+        | Head::MachineUnary(..)
+        | Head::MachineCast(..) => layer.children,
+        Head::If => &layer.children[1..],
+        _ => &[],
     }
+}
+
+enum WordStep<'a> {
+    Select,
+    Ready(&'a [KernelTerm]),
+}
+
+fn walk_words(
+    root: &KernelTerm,
+    mut visit: impl FnMut(&KernelTerm, WordStep<'_>) -> Option<Step<()>>,
+) -> Option<()> {
+    struct Words<'a>(&'a mut dyn FnMut(&KernelTerm, WordStep<'_>) -> Option<Step<()>>);
+    impl Operation for Words<'_> {
+        type Value = ();
+        fn visits(&self) -> Visits {
+            // Each owner already indexes completed nodes by handle.
+            Visits::Occurrences
+        }
+        fn enter(&mut self, term: &KernelTerm, _: &BindingStack) -> WalkResult<Step<()>> {
+            let inputs = word_inputs(term);
+            let event = if inputs.is_empty() {
+                WordStep::Ready(inputs)
+            } else {
+                WordStep::Select
+            };
+            (self.0)(term, event).ok_or(WalkError::Opaque)
+        }
+        fn input(&mut self, parent: &KernelTerm, slot: Slot<'_>) -> WalkResult<Option<()>> {
+            Ok((slot.index == 0 && matches!(parent.node().layer().head, Head::If)).then_some(()))
+        }
+        fn finish(&mut self, term: &KernelTerm, _: &BindingStack, _: Vec<()>) -> WalkResult<()> {
+            self.checkpoint(1)?;
+            match (self.0)(term, WordStep::Ready(word_inputs(term))) {
+                Some(Step::Done(())) => Ok(()),
+                _ => Err(WalkError::Opaque),
+            }
+        }
+    }
+    root.fold_scoped(&mut Words(&mut visit)).ok()
 }
 
 fn legacy_cast_literal(
@@ -682,20 +729,13 @@ fn rebuilt_call(
 fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64, bool>)> {
     let mut values = HashMap::<u64, KernelTerm>::new();
     let mut loads = HashMap::<u64, bool>::new();
-    let mut pending = vec![(root, false)];
-    while let Some((term, finish)) = pending.pop() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return None;
-        }
+    walk_words(root, |term, event| {
         if values.contains_key(&term.id()) {
-            continue;
+            return Some(Step::Done(()));
         }
-        let nodes = children(term);
-        if !finish && !nodes.is_empty() {
-            pending.push((term, true));
-            pending.extend(nodes.into_iter().map(|child| (child, false)));
-            continue;
-        }
+        let WordStep::Ready(nodes) = event else {
+            return Some(Step::Descend);
+        };
         // The native canonicalizer leaves mixed calls and their exact
         // argument descriptors intact, just as it does scoped matches.
         let opaque = matches!(
@@ -796,7 +836,8 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         }
         .with_machine_observation_type(format(term));
         values.insert(term.id(), value);
-    }
+        Some(Step::Done(()))
+    })?;
     Some((values, loads))
 }
 
@@ -853,10 +894,7 @@ fn rewrite_guard(
     } else if matches!(root.node(), KernelTermNode::Call { .. }) {
         // A guard keeps its producer when none of its arguments changes.
         // A stored Boolean field instead rebuilds the exact argument descriptors.
-        let call = root.boolean_call_application()?;
-        return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
-            root, &call, from, to,
-        ));
+        return super::super::term_rewrite::TermRewrite::rewrite_call_guard(root, from, to);
     } else if matches!(
         root.node(),
         KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. }
@@ -1064,13 +1102,9 @@ pub(super) fn rewrite_at(
     let mut canonical_sources = HashMap::<T, KernelTerm>::new();
     let mut replacements = HashMap::<T, KernelTerm>::new();
     let mut values = HashMap::<u64, KernelTerm>::new();
-    let mut pending = vec![(root, false)];
-    while let Some((term, finish)) = pending.pop() {
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return Some(root.clone());
-        }
+    walk_words(root, |term, event| {
         if values.contains_key(&term.id()) {
-            continue;
+            return Some(Step::Done(()));
         }
         let ty = format(term);
         let source = sources
@@ -1094,7 +1128,7 @@ pub(super) fn rewrite_at(
             .and_then(|key| REWRITTEN.with(|cache| cache.borrow().get(key).cloned()))
         {
             values.insert(term.id(), found);
-            continue;
+            return Some(Step::Done(()));
         }
         let canonical_match = if let Some(from) = canonical_from {
             let (values, loads) = canonical_values.as_ref().expect("canonical source");
@@ -1120,13 +1154,10 @@ pub(super) fn rewrite_at(
                 .or_insert_with(|| to_root.with_machine_observation_type(ty))
                 .clone();
             values.insert(term.id(), replacement);
-            continue;
+            return Some(Step::Done(()));
         }
-        let nodes = children(term);
-        if !finish && !nodes.is_empty() {
-            pending.push((term, true));
-            pending.extend(nodes.into_iter().map(|child| (child, false)));
-            continue;
+        if matches!(event, WordStep::Select) {
+            return Some(Step::Descend);
         }
         let value = match term.node() {
             KernelTermNode::MachineWordCall { name, arguments } => {
@@ -1235,7 +1266,8 @@ pub(super) fn rewrite_at(
             REWRITTEN.with(|cache| cache.borrow_mut().insert(key, value.clone()));
         }
         values.insert(term.id(), value);
-    }
+        Some(Step::Done(()))
+    })?;
     values.remove(&root.id())
 }
 
@@ -1245,37 +1277,27 @@ pub(super) fn rewrite_at(
 fn static_syntax(root: &KernelTerm) -> Option<bool> {
     STATIC.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let mut pending = vec![(root, false)];
-        while let Some((term, finish)) = pending.pop() {
-            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                return None;
-            }
+        walk_words(root, |term, event| {
             if cache.contains_key(&term.id()) {
-                continue;
+                return Some(Step::Done(()));
             }
-            let nodes = children(term);
-            if !finish && !nodes.is_empty() {
-                pending.push((term, true));
-                pending.extend(nodes.into_iter().map(|child| (child, false)));
-                continue;
-            }
-            let value = match term.node() {
-                KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
-                KernelTermNode::MachineLiteral(_) => true,
-                KernelTermNode::If { .. }
-                | KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MemoryLoad { .. }
-                | KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::ApplicationCount(_)
-                | KernelTermNode::WrittenMachine(_)
-                | KernelTermNode::IntegerAddress { .. }
-                | KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_) => false,
-                _ => nodes.iter().all(|node| cache[&node.id()]),
+            let WordStep::Ready(nodes) = event else {
+                return Some(Step::Descend);
+            };
+            let value = match term.node().layer().head {
+                Head::Variable(variable) => !crate::kernel::is_load_variable(&variable),
+                Head::Atom => true,
+                Head::Words(_)
+                | Head::MachineBinary(..)
+                | Head::MachineUnary(..)
+                | Head::MachineCast(..) => nodes.iter().all(|node| cache[&node.id()]),
+                // Hidden inputs and scoped bodies have their own load and
+                // binder context. An empty word projection proves nothing.
+                _ => false,
             };
             cache.insert(term.id(), value);
-        }
+            Some(Step::Done(()))
+        })?;
         Some(cache[&root.id()])
     })
 }
@@ -1306,6 +1328,27 @@ mod tests {
             address.shared(),
             crate::kernel::LoadKind::Int32,
         )
+    }
+
+    #[test]
+    fn an_empty_word_projection_does_not_make_hidden_reads_static() {
+        let _session = VerificationSession::enter();
+        let word = variable_sum(996_305, 3);
+        let read = read_root_at(
+            996_315,
+            crate::kernel::test_terms::scaled_int32_root(word.clone(), 4),
+        );
+        let call = KernelTerm::fixture_call(
+            KernelType::Program(ProgramType::Int32),
+            "read_input".into(),
+            vec![read, KernelTerm::integer_literal(1.into())],
+        );
+        let parent =
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [word.clone(), call.clone()]);
+        assert!(word_inputs(&call).is_empty());
+        assert_eq!(static_syntax(&word), Some(true));
+        assert_eq!(static_syntax(&call), Some(false));
+        assert_eq!(static_syntax(&parent), Some(false));
     }
 
     /// A leaf whose roots do not mention the source is unchanged without
@@ -2217,7 +2260,7 @@ mod tests {
                     operand.clone(),
                 );
                 let (nodes, _) = canonical(&unary).expect("canonical unary");
-                assert_eq!(children(&nodes[&unary.id()]), [&expected]);
+                assert_eq!(word_inputs(&nodes[&unary.id()]), [expected]);
             }
             for encoding in [
                 MachineCastSpelling::Int64From32,
@@ -2230,7 +2273,7 @@ mod tests {
                 let cast =
                     KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
                 let (nodes, _) = canonical(&cast).expect("canonical widening");
-                assert_eq!(children(&nodes[&cast.id()]), [&expected]);
+                assert_eq!(word_inputs(&nodes[&cast.id()]), [expected]);
             }
         }
     }

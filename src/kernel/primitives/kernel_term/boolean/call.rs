@@ -103,28 +103,7 @@ impl KernelTerm {
         .then_some(application)
     }
 
-    pub(crate) fn cached_boolean_call_identity(&self) -> Option<Arc<PureApplicationIdentity>> {
-        match self.0.machine_leaf.0.get()? {
-            MachineLeaf::BooleanApplication(identity) => Some(identity.clone()),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn retain_boolean_call_identity(
-        &self,
-        identity: Arc<PureApplicationIdentity>,
-    ) -> Arc<PureApplicationIdentity> {
-        let leaf = self
-            .0
-            .machine_leaf
-            .0
-            .get_or_init(|| MachineLeaf::BooleanApplication(identity));
-        let MachineLeaf::BooleanApplication(identity) = leaf else {
-            unreachable!("logical Boolean call");
-        };
-        identity.clone()
-    }
-
+    #[cfg(test)]
     pub(crate) fn boolean_call_application(&self) -> Option<SharedPureApplication> {
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
@@ -185,10 +164,8 @@ mod tests {
                 .syntax_equal(StoredConditionTerm::from_written_call(&written).producer_view())
         );
         for root in [&inner, &outer] {
-            assert!(matches!(
-                root.0.machine_leaf.0.get(),
-                Some(MachineLeaf::BooleanApplication(_))
-            ));
+            assert!(root.cached_call_identity().is_some());
+            assert!(root.0.machine_leaf.0.get().is_none());
         }
         assert_eq!(outer.boolean_call_application().unwrap(), written);
     }
@@ -525,10 +502,8 @@ mod tests {
         assert!(renamed.written_boolean_application().is_none());
         assert_eq!(facts.stored_value(&query), None);
 
-        assert!(matches!(
-            renamed.0.machine_leaf.0.get(),
-            Some(MachineLeaf::BooleanApplication(_))
-        ));
+        assert!(renamed.cached_call_identity().is_some());
+        assert!(renamed.0.machine_leaf.0.get().is_none());
 
         // Fresh producers keep this check independent of the explicit reads above.
         let applications = applications.map(|application| {

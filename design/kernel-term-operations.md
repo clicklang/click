@@ -1,5 +1,11 @@
 # Canonical kernel term operations
 
+The kernel shares a borrowed description of typed operands and lexical
+scopes across traversal, rewriting, fact keys and graph registration. The
+[implementation table](#implementation-and-ownership) records the remaining
+payload owners. The [migration plan](#migration-in-seven-stages) describes
+the obligations each family had to meet.
+
 ## Design check
 
 - **Part** — Fact store, simple tactics and proof construction (fast).
@@ -40,11 +46,11 @@ second parameter is `int32`. Replacing `x` must preserve the conditional
 exactly. Replacing `c` must rebuild an integer conditional. The result type
 of `f` tells us neither the types of its operands nor how to rebuild them.
 
-Today the [Boolean walker](../src/kernel/primitives/kernel_term/boolean.rs)
-can descend through call arguments and rebuild an encountered `If` as a
-Boolean. Meanwhile [term children](../src/kernel/primitives/kernel_term.rs)
-omit inputs stored in several pointer and read payloads. A flat list of
-children also leaves every caller to recover the scopes of folds and matches.
+Before the migration, the [Boolean walker](../src/kernel/primitives/kernel_term/boolean.rs)
+could descend through call arguments and rebuild an encountered `If` as a
+Boolean. A [flat list of children](../src/kernel/primitives/kernel_term.rs)
+also omitted inputs stored in pointer and read payloads and left each
+caller to recover the scopes of folds and matches.
 
 ## One structural contract
 
@@ -140,6 +146,214 @@ descriptor can share a [read view](../src/kernel/primitives/kernel_term/reads.rs
 The adapter retains enough information to reconstruct each form. An
 unchanged sibling can be reused without exporting it. When an operation
 must inspect that sibling, it needs a complete view or a sound refusal.
+
+## Implementation and ownership
+
+[One layer](../src/kernel/primitives/kernel_term/structure.rs) borrows a
+`KernelTermNode`. The exhaustive match is the inventory. A slot's index is
+its position in the operator below. Its original type witnesses the type
+accepted at formation. A rebuild checks arity and all slot types, and returns
+the original handle when the slots are unchanged. The result type, declaration
+and other fixed parameters come from the original term. In particular,
+reconstruction of an `If` never chooses a branch.
+
+| Family | Ordered inputs and scope | Owner of retained information |
+| --- | --- | --- |
+| Variables, literals, thread handles | None | The original atom retains the typed name, literal or handle. |
+| Pure, machine-word, algebraic and floating calls | Arguments in declaration order, including repeated arguments | [Calls](../src/kernel/primitives/kernel_term/call.rs) retain declared results separately from machine observations. The supplied application owns its selected machine slots and exact descriptors. Algebraic and float calls keep their per-position carriers. |
+| Choice, comparisons and logical equality | Guard, true arm, false arm for choice. Ordered operands for relations | The head retains the relation, width, signedness or float format. Logical truth, a stored byte, float identity and IEEE comparison retain separate readings. |
+| Integer, word and floating arithmetic, casts, observations | Source operand or ordered operands | The operation retains its operator, cast spelling, source and destination. Arithmetic owners perform explicit reductions. |
+| Constructor and program parameter | Fields in variant order or one algebraic operand | [Constructors](../src/kernel/primitives/kernel_term/algebraic.rs) retain the datatype and variant. The parameter wrapper retains its program type. |
+| Match | Scrutinee, then one body per arm | [Arms](../src/kernel/primitives/kernel_term/matches.rs) retain variant, binding types and written names. Only the corresponding body sees an arm's declarations. |
+| Fold | Start, end, seed, body | [Folds](../src/kernel/primitives/kernel_term/folds.rs) retain the index type. Only the body binds the accumulator and item. |
+| Pointer, slice, callback, pointer call, arithmetic and read | The complete value exposes address, provenance, array owner, bounds and count as applicable. A producer can also retain a call, the two arithmetic operands and stride, or a selected cell. | [Pointers](../src/kernel/primitives/kernel_term/pointers.rs) own qualifiers and access evidence. A bare operand change cannot certify a new pointer. Evidence can refine the same address. A moved value needs its new producer or the complete replacement value. |
+| Array reference, observed pointer | Pointer or original argument | The element type and point belong to the reference. Rebuild an observation from its complete source. Null references have no read point. |
+| Address, offset and whole-pointer predicates | Ordered address, offset or pointer inputs, according to the observation | [Address templates](../src/kernel/equality_graph/terms/congruence/scopes/addresses.rs) distinguish address roles and typed displacements. Only a whole-value equality carries the complete pointer domain. |
+| Integer, algebraic and float reads | Selected address, with a point and decoding | [Reads](../src/kernel/primitives/kernel_term/reads.rs) distinguish owned slots from descriptors. Only the read owner may select a replacement cell. Registered loads use their indexed definitions. |
+| Written or imported words, stored arguments, machine observation inputs and application counts | The selected producer, descriptor or complete application, according to its owner | A consumer must handle the named payload, request its exact identity or decline. An empty child slice grants no claim about free names or memory. |
+
+The [scheduler](../src/kernel/primitives/kernel_term/structure/walk.rs)
+requests one edge at a time. A visitor can stop before the next operand.
+A scoped fold memoizes completed values by term and local frame. An
+intrinsic summary can instead remove bound names at the parent. Readers
+of free variables, fresh names and Integer observations can supply one
+table for related roots in the same query. The walker stores a completed
+answer once in that table. An interrupted parent remains absent. A
+[scaling test](../src/scaling_tests/kernel/primitives/kernel_term.rs)
+counts copies and visits before and after interruption. Occurrence queries
+retain repeated positions. Consumers of opaque inputs select the payload
+before descent. Checked work exhaustion unwinds open scopes and
+propagates to the caller. A failed walk cannot supply a partial key or
+replacement.
+
+[Name maps](../src/kernel/primitives/kernel_term/structure/bindings.rs)
+record changes by carrier and restore shadowed names in reverse order.
+[Quantifiers](../src/kernel/quantifiers.rs) close a prefix in one
+simultaneous substitution. A guard sees only its own prefix. Pointer binders
+use the existing paired pointer and count renaming. The
+[typed transformer](../src/kernel/proof/term_rewrite/operands.rs)
+treats replacements as terminal. Fold and match owners freshen conflicting
+declarations before selecting their bodies. Picking a fresh name must
+reserve every name in the input, including local declarations. Testing
+whether the source of a rewrite would be shadowed needs only its free
+occurrences in the corresponding carrier. A field bound inside a match
+therefore cannot block an unrelated substitution outside that arm.
+
+An [explicit Boolean rewrite](../src/kernel/proof/equality_rewrite.rs)
+requires an actual occurrence. A change in the storage of a call argument
+cannot count as a replacement. An earlier rewrite may have selected a
+branch, as in the [tree membership proof](../examples/modeled-binary-tree/modeled_binary_tree.click).
+If the source is absent as written, the checker can select branches in
+that source using a Boolean literal or equality between two Boolean
+literals. For example, `if false == true { t } else { e }` denotes `e`.
+The target stays as written and the original equality controls capture.
+This step never consults other facts, guesses an unknown guard or retries
+after a refusal.
+
+[Integer rewriting](../src/kernel/proof/term_rewrite/retained_integer.rs)
+uses the same scheduler for both a stored field and a native API request.
+An exact substitution can match an observation through its existing
+rule W value reading. Only the guard owner can select an arm and skip the
+other one. The memo key includes the active scope, shadowing, load policy,
+match reduction and the requested reading. A restricted arithmetic query
+cannot acquire new inputs by hitting the cache of a more general rewrite.
+
+For example, `score(x, if c { p } else { q }) + 1` has an Integer result.
+Even when `p` and `q` are ordinary pointers, the call has no single
+pointer to put in a written argument. Rewriting `x` keeps the choice and
+both of its branches. This also works when the sum is converted to a
+machine integer. An API that promises a native result can decline a value
+outside its range. Computing the [Integer identity](../src/kernel/primitives/integer.rs)
+of a match uses the stored scrutinee and declaration keys, with each
+arm body identified by its shared Integer handle.
+
+A captured call exposes a borrowed argument at each position. The
+[application owner](../src/kernel/primitives/integer.rs) checks all
+replacements before publishing a new call. An unchanged argument keeps its
+original producer, including the selected read point. A complete pointer
+word retains its numeric operand, pointer and tag together. A numeric
+observation can use just the operand. [Contract certification](../src/kernel/api/contract_certification/retained_syntax.rs)
+checks the written admission rules even when two producers share an ID.
+A stored float needs no native argument to make this check.
+
+[Storage keys](../src/kernel/execution_value/storage_keys.rs) evaluate the
+logical inputs of a condition in postorder. Boolean calls use the same
+cached application identity as other typed calls. Each arm of a pointer
+choice supplies its complete pointer key, including bounds and count.
+None of these queries requires a native copy of the enclosing call.
+
+[Fact keys](../src/kernel/proof/fact_keys/typed.rs) combine scoped child
+identities. The [interner](../src/kernel/proof/fact_keys/canonical.rs)
+compares the complete shallow node on a fingerprint hit. Machine arguments
+share one scalar node table, including the two occurrences of a repeated
+producer. Separate load and comparison policies cannot reuse one another's
+cached keys. [Graph templates](../src/kernel/equality_graph/terms/congruence/scopes.rs)
+resolve the same declarations but keep graph classes local. Free captures
+remain indexed uses, so a union reconsiders just its affected parents.
+
+A datatype equation can also appear as a Boolean condition. Both forms
+use the same typed sides for substitution and graph lookup. The
+[constructor fact index](../src/kernel/proof/facts.rs) stores the complete
+datatype key. It can select a nested argument even when its parent has no
+native spelling. A graph lookup keeps its constructor witness as a stored
+term. Rules that project native fields select a constructor first and
+check its fields against the resolved schema. Resource fields use the
+same substitution on stored datatype and Integer roots.
+
+[Built-in equality](../src/kernel/reasoning/path_facts.rs) checks the
+result type and the exact arguments of a datatype call. For example,
+`wrap(select(if c { p } else { q }))` equals itself without choosing a
+pointer. Changing `q` alone establishes neither equality nor disequality.
+The [argument check](../src/kernel/primitives/kernel_term/algebraic_call.rs)
+visits nested calls by producer. An imported constructor with a missing
+field still fails its schema check, even on both sides of the same equation.
+
+[Address discovery](../src/kernel/equality_graph.rs) visits the unconditional
+arguments of a selected application. For `f(p, if c { q } else { r })`,
+it can register `p`. Neither `q` nor `r` alone is a premise. Congruence
+still retains both branches and the guard. Likewise a change to an
+address can move a [selected read](../src/kernel/proof/equality_rewrite/pointer_reads.rs)
+without establishing equality of its enclosing pointers.
+
+The [variable readers](../src/kernel/reasoning/variable_collection/retained_folds.rs),
+[resource diagnostics](../src/kernel/resource_tracker/mod.rs) and
+[rewrite projections](../src/kernel/proof/equality_rewrite/shared.rs)
+choose which inputs contribute to each question. For example, a diagnostic
+can treat a pure call as opaque while a capture check must inspect its
+arguments. [Execution substitution](../src/kernel/reasoning/substitution.rs)
+shares the datatype traversal for pointer and bitvector variables. It
+retains the distinction between an entry read and a selected scalar cell.
+The graph reads the arithmetic producer of an imported machine observation
+from Integer identity. No structural operation searches previous states
+for a value.
+
+### Native output
+
+[Descriptor outputs](../src/kernel/primitives/descriptor_values.rs) still
+serve callers that need a native value, including execution interfaces,
+proof output and Surface raising. A [selected constructor projection](../src/kernel/proof/term_rewrite/retained_matches.rs)
+can request a checked native field for a binding that requires that form.
+The stored program value's protocol hash and debug output keep the native
+spelling when one exists. A pointer choice has no single native address.
+It hashes the complete storage key and prints the typed root. An Integer
+or datatype field that cannot be printed natively also keeps its root
+available for diagnostics.
+
+The [conversion census](../docs/internals/testing.md#counting-native-carrier-conversions)
+counts the first request that fills a lazy output. It records the outermost
+conversion at its caller. Tests of a single operation also count nested
+conversions and check individual argument caches before and after a rewrite.
+The two measurements answer different questions. The corpus can locate a
+busy compatibility path. Only a test that starts with cold inputs can show
+that an operation needs no such path.
+
+## Verification
+
+The [matrix](../src/kernel/proof/term_operations_tests.rs) passes all 81
+cases for congruence in both premise orders, explicit rewriting, closing
+and reopening, and alpha-equivalence with free-variable controls. The
+[Surface fixture](../mdtests/typed_call_operations.md) replays three
+proofs with search disabled. [Scaling tests](../src/scaling_tests/kernel/proof/term_operations_tests.rs)
+measure shared terms and guarded prefixes at sizes 16, 64 and 256.
+
+The development gate passed with this implementation on upstream
+`2860705910` and on that upstream revision alone. The two pairs of runs
+were consecutive, with the implementation first. Both checkouts ran
+`scripts/check.sh --no-fail-fast` with the standard low-memory settings,
+four CPUs, an 8,000,000,000-byte cgroup limit and swap disabled. The
+toolchains, pinned frontends and downloaded dependencies were ready. Each
+cold run started with an empty Cargo target directory. Each warm run
+reused that build without edits.
+
+| Measurement | Upstream | With shared operations |
+| --- | ---: | ---: |
+| Cold gate | 36m 20.5s | 38m 02.2s |
+| Cold compilation, both Cargo steps | 24m 46s | 25m 44s |
+| Warm gate | 11m 36.7s | 10m 10.0s |
+| Largest compiler resident high-water mark | 7.151 GB | 7.181 GB |
+| Cold peak anonymous plus kernel memory | 7.103 GB | 7.172 GB |
+| Warm peak anonymous plus kernel memory | 2.897 GB | 2.874 GB |
+| Library tests plus fixture suites passed per run | 10,564 + 5 | 10,624 + 5 |
+
+The compiler peak was the kernel test binary in both builds. Samples
+every 500 ms read each compiler's `VmHWM` and the cgroup's `memory.stat`.
+These measures overlap. The cgroup peak including reclaimable file cache
+reached the cap on both cold runs. All four runs recorded zero swap and
+zero out-of-memory events. The branch included one more Markdown fixture
+and 60 more library tests.
+
+All four runs exceeded the ten-minute gate budget. An earlier run of the
+same upstream checkout took 23m 39.6s cold and 7m 30.5s warm with a peak
+compiler RSS of 7.156 GB. The measurements establish feasibility on this
+machine. Timing varied too much to infer a change in gate speed.
+
+On the same revision, both four-worker `scripts/omt-census.sh` runs
+passed 25 harness tests. They recorded 122,453 outermost conversions on
+upstream and 78,072 with these changes. Argument exports fell from 28,811
+to 911. The largest remaining site was debug formatting of stored program
+values (29,336). Cache accounting and caller attribution also changed.
+These counts locate conversions. They do not measure elapsed time or show
+whether a particular walker needs a native output.
 
 ## Migration in seven stages
 
